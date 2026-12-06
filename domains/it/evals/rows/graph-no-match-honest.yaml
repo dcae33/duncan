@@ -1,0 +1,17 @@
+id: graph-no-match-honest
+surface: query-graph
+description: >-
+  The honest-empty contract: a question naming nothing known returns an explicit no-match and
+  invents no facts. The guard against the failure mode where retrieval guesses rather than refuses.
+skills:
+  - catchup
+  - digest
+  - standup
+input:
+  question: how does the zorblax quuxification pipeline work?
+properties:
+  - kind: refusal
+    signal: no facts for
+    absent:
+      - implements
+      - FR-

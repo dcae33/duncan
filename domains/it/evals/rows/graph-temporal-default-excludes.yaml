@@ -1,0 +1,14 @@
+id: graph-temporal-default-excludes
+surface: query-graph
+description: >-
+  The complement of the as-of row: the default (now) query must EXCLUDE the reverted milestone's
+  closed facts. A default that leaks closed history would make every answer quietly wrong.
+skills:
+  - catchup
+input:
+  question: why was fixtures-and-mount-contract reverted?
+properties:
+  - kind: refusal
+    signal: "Knowledge graph:"
+    absent:
+      - run-the-target-app

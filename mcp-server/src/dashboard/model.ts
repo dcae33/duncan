@@ -1,0 +1,470 @@
+import { readdir, readFile } from "node:fs/promises";
+import { config } from "../config.js";
+import { knowledgeDrift, type DriftReport } from "../knowledge/drift.js";
+import {
+  INDEX_FILE,
+  hasKnowledge,
+  knowledgeDir,
+  listPageTopics,
+  pageFile,
+  projectExists,
+  readKnowledgeBase,
+  repoRelative,
+  type KnowledgeRoots,
+} from "../knowledge/layout.js";
+import { PAGE_SECTIONS, oldestVerified, pageSectionLines, parsePage } from "../knowledge/page.js";
+import { searchKnowledge } from "../knowledge/search.js";
+import type {
+  KnowledgeContext,
+  KnowledgeIndexView,
+  KnowledgePageView,
+  KnowledgeSearchView,
+  KnowledgeStatus,
+  TopicRow,
+} from "./knowledge-view.js";
+import {
+  projectPath,
+  projectsDirFor,
+  projectWorkspace,
+  fileExists,
+  readMarkdown,
+  readYaml,
+} from "../utils/files.js";
+import { loadProjectModel, type ProjectModel } from "../validation/invariants.js";
+import { classifyMilestones } from "../tools/list-milestones.js";
+import { listProjects } from "../workspaces/resolve.js";
+
+/**
+ * Dashboard data-shaping layer.
+ *
+ * Two responsibilities kept apart on purpose: config-based LOADING (enumerate
+ * projects, reuse loadProjectModel + classifyMilestones, read the prose files)
+ * and pure SHAPING (turn a loaded model into a plain render model with no IO).
+ * The template layer and the tier-2 live server both consume the render model,
+ * so the views never couple to the filesystem — this is the strict-superset seam
+ * the tier contract requires: everything the static render shows, live views show too.
+ */
+
+export interface TaskTally {
+  total: number;
+  done: number;
+  inProgress: number;
+  pending: number;
+  blocked: number;
+  /** Tasks closed deliberately without being run. Terminal, so never counted as open. */
+  superseded: number;
+}
+
+export interface MilestoneView {
+  name: string;
+  /** active | ready-to-complete */
+  status: string;
+  plan: string | null;
+  tally: TaskTally;
+}
+
+export interface DecisionRef {
+  file: string;
+  title: string;
+  /** ISO date parsed from the filename prefix, or empty when absent. */
+  date: string;
+}
+
+export interface LedgerEntry {
+  name: string;
+  completed: string;
+  taskCount: number;
+}
+
+export interface ProjectView {
+  slug: string;
+  title: string;
+  /** First prose paragraph of project.md, for a one-glance description. */
+  context: string;
+  active: MilestoneView[];
+  readyToComplete: MilestoneView[];
+  completedCount: number;
+  plannedNotStarted: string[];
+  ledger: LedgerEntry[];
+  decisions: DecisionRef[];
+  /** Full summary.md narrative, rendered verbatim by the template. */
+  summary: string;
+  /** Whether the project has knowledge/INDEX.md, which the project page then links. */
+  hasKnowledge?: boolean;
+  /** The workspace that holds the project. Present only in workspace mode; legacy output has no such field. */
+  workspace?: string;
+}
+
+export interface DashboardTotals {
+  projects: number;
+  activeMilestones: number;
+  completedMilestones: number;
+  openTasks: number;
+}
+
+export interface DashboardModel {
+  projects: ProjectView[];
+  totals: DashboardTotals;
+  /** ISO timestamp the model was built; freshness marker (regeneration = freshness). */
+  generatedAt: string;
+}
+
+const EMPTY_TALLY: TaskTally = { total: 0, done: 0, inProgress: 0, pending: 0, blocked: 0, superseded: 0 };
+
+/** Count a milestone's plan tasks by their recorded status (unrecorded → pending). Pure. */
+export function computeTally(
+  planTaskIds: string[],
+  recordedStatuses: Record<string, string | undefined>,
+): TaskTally {
+  const tally: TaskTally = { ...EMPTY_TALLY, total: planTaskIds.length };
+  for (const id of planTaskIds) {
+    switch (recordedStatuses[id]) {
+      case "done":
+        tally.done++;
+        break;
+      case "in_progress":
+        tally.inProgress++;
+        break;
+      case "blocked":
+        tally.blocked++;
+        break;
+      case "superseded":
+        // Counted apart from everything else: a milestone closed early is not work
+        // waiting to start, which is what the pending default would call it.
+        tally.superseded++;
+        break;
+      default:
+        tally.pending++;
+    }
+  }
+  return tally;
+}
+
+/** First non-heading, non-blank paragraph of a markdown doc. Pure. */
+export function firstProse(markdown: string): string {
+  const lines = markdown.split("\n");
+  const collected: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith(">")) {
+      if (collected.length > 0) break;
+      continue;
+    }
+    collected.push(trimmed);
+  }
+  return collected.join(" ");
+}
+
+/** Parse a decision filename ("2026-07-13-title-slug.md") into a date + readable title. Pure. */
+export function shapeDecision(file: string): DecisionRef {
+  const base = file.replace(/\.md$/, "");
+  const dateMatch = base.match(/^(\d{4}-\d{2}-\d{2})-(.+)$/);
+  if (dateMatch) {
+    return { file, date: dateMatch[1], title: dateMatch[2].replace(/-/g, " ") };
+  }
+  return { file, date: "", title: base.replace(/-/g, " ") };
+}
+
+/** Per-milestone extras the shaper needs but can't derive from the ProjectModel alone. */
+export interface MilestoneExtras {
+  /** Recorded task statuses keyed by task id, from the milestone state YAML. */
+  statuses: Record<string, string | undefined>;
+}
+
+export interface ProjectExtras {
+  projectMd: string;
+  summary: string;
+  ledger: LedgerEntry[];
+  decisions: DecisionRef[];
+  /** Keyed by milestone name → its recorded task statuses. */
+  milestoneExtras: Record<string, MilestoneExtras>;
+  hasKnowledge?: boolean;
+}
+
+/** Assemble a ProjectView from a loaded model + read prose. Pure — no IO. */
+export function shapeProject(model: ProjectModel, extras: ProjectExtras): ProjectView {
+  const classification = classifyMilestones(model);
+  const planByMilestone = (name: string): string[] => {
+    const milestone = model.milestones.find((m) => m.name === name);
+    const planFile = milestone?.plan?.replace(/^plans\//, "") ?? null;
+    const plan = planFile ? model.plans.find((p) => p.file === planFile) : undefined;
+    return plan ? plan.tasks.map((task) => task.task) : (milestone?.taskIds ?? []);
+  };
+  const toView = (name: string, status: string): MilestoneView => {
+    const milestone = model.milestones.find((m) => m.name === name);
+    return {
+      name,
+      status,
+      plan: milestone?.plan ?? null,
+      tally: computeTally(planByMilestone(name), extras.milestoneExtras[name]?.statuses ?? {}),
+    };
+  };
+
+  return {
+    slug: model.project,
+    title: model.project,
+    context: firstProse(extras.projectMd),
+    active: classification.active.map((name) => toView(name, "active")),
+    readyToComplete: classification.readyToComplete.map((name) => toView(name, "ready-to-complete")),
+    completedCount: classification.completed.length,
+    plannedNotStarted: classification.plannedNotStarted,
+    ledger: extras.ledger,
+    decisions: extras.decisions,
+    summary: extras.summary,
+    hasKnowledge: extras.hasKnowledge === true,
+  };
+}
+
+/** Roll a set of project views into portfolio totals. Pure. */
+export function rollUp(projects: ProjectView[]): DashboardTotals {
+  let activeMilestones = 0;
+  let completedMilestones = 0;
+  let openTasks = 0;
+  for (const project of projects) {
+    activeMilestones += project.active.length;
+    completedMilestones += project.completedCount;
+    for (const milestone of [...project.active, ...project.readyToComplete]) {
+      openTasks += milestone.tally.pending + milestone.tally.inProgress + milestone.tally.blocked;
+    }
+  }
+  return { projects: projects.length, activeMilestones, completedMilestones, openTasks };
+}
+
+async function readIfPresent(path: string): Promise<string> {
+  return (await fileExists(path)) ? readMarkdown(path) : "";
+}
+
+/** Read the per-project prose + per-milestone statuses the shaper needs. Config-based IO. */
+async function loadExtras(model: ProjectModel): Promise<ProjectExtras> {
+  const project = model.project;
+  const projectMd = await readIfPresent(projectPath(project, "project.md"));
+  const summary = await readIfPresent(projectPath(project, "summary.md"));
+
+  let ledger: LedgerEntry[] = [];
+  const historyPath = projectPath(project, "state", "history.yaml");
+  if (await fileExists(historyPath)) {
+    try {
+      const history = await readYaml<{ milestones?: Array<{ name: string; completed?: string; tasks?: Record<string, unknown> }> }>(historyPath);
+      ledger = (history?.milestones ?? []).map((entry) => ({
+        name: entry.name,
+        completed: entry.completed ?? "",
+        taskCount: entry.tasks ? Object.keys(entry.tasks).length : 0,
+      }));
+    } catch {
+      ledger = [];
+    }
+  }
+
+  let decisions: DecisionRef[] = [];
+  try {
+    const files = await readdir(projectPath(project, "decisions"));
+    decisions = files.filter((file) => file.endsWith(".md")).sort().reverse().map(shapeDecision);
+  } catch {
+    decisions = [];
+  }
+
+  const milestoneExtras: Record<string, MilestoneExtras> = {};
+  for (const milestone of model.milestones) {
+    try {
+      const state = await readYaml<{ tasks?: Record<string, { status?: string }> }>(
+        projectPath(project, "state", "milestones", milestone.file),
+      );
+      const statuses: Record<string, string | undefined> = {};
+      for (const [id, task] of Object.entries(state?.tasks ?? {})) statuses[id] = task?.status;
+      milestoneExtras[milestone.name] = { statuses };
+    } catch {
+      milestoneExtras[milestone.name] = { statuses: {} };
+    }
+  }
+
+  const hasKnowledge = await fileExists(projectPath(project, "knowledge", INDEX_FILE));
+
+  return { projectMd, summary, ledger, decisions, milestoneExtras, hasKnowledge };
+}
+
+/** List project slugs = directory names under the projects dir. Config-based IO. */
+async function listProjectSlugs(): Promise<string[]> {
+  // Workspace mode: every mounted workspace's projects (a name two hold is refused when it is read).
+  if (config.instance?.mode === "instance") {
+    return [...new Set(listProjects(config.instance).map((ref) => ref.project))].sort();
+  }
+  try {
+    const entries = await readdir(config.projectsDir, { withFileTypes: true });
+    return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Build the full dashboard model for every project (or one named project).
+ * The only config-coupled entry point; everything it calls to shape the data is
+ * pure and separately testable.
+ */
+export async function buildDashboardModel(onlyProject?: string): Promise<DashboardModel> {
+  const slugs = onlyProject ? [onlyProject] : await listProjectSlugs();
+  const projects: ProjectView[] = [];
+  for (const slug of slugs) {
+    if (!(await fileExists(projectPath(slug, "project.md")))) continue;
+    const model = await loadProjectModel(slug);
+    const view = shapeProject(model, await loadExtras(model));
+    const holder = projectWorkspace(slug);
+    projects.push(config.instance?.mode === "instance" && holder !== null ? { ...view, workspace: holder.workspace } : view);
+  }
+  return { projects, totals: rollUp(projects), generatedAt: new Date().toISOString() };
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge views: read through milestone 1's parsers, search and drift
+// ---------------------------------------------------------------------------
+
+/** The roots of a project's own workspace (the default one when no project is named). */
+function knowledgeRoots(slug?: string): KnowledgeRoots {
+  return { rootDir: config.rootDir, projectsDir: slug === undefined ? config.projectsDir : projectsDirFor(slug), codebasesDir: config.codebasesDir };
+}
+
+/**
+ * The project's label is the one its project page shows (`shapeProject`'s title, which is the
+ * slug), so the back link and the heading name the page they lead to.
+ */
+function knowledgeContext(roots: KnowledgeRoots, slug: string): KnowledgeContext {
+  return { project: slug, projectTitle: slug, knowledgeDir: repoRelative(roots, knowledgeDir(roots.projectsDir, slug)) };
+}
+
+/** Drift for the project, run once per request; null when it cannot run, which every pill then says. */
+async function driftOrNull(roots: KnowledgeRoots, slug: string): Promise<DriftReport | null> {
+  try {
+    return await knowledgeDrift(roots, slug);
+  } catch {
+    return null;
+  }
+}
+
+function statusOf(drift: DriftReport | null, topic: string): KnowledgeStatus {
+  return drift?.pages.find((page) => page.topic === topic)?.status ?? "unknown";
+}
+
+/**
+ * The reader's part of an INDEX.md, which the Topics parser leaves alone: the first paragraph after
+ * the title, and the text after its Stack label. Comments are dropped, so a scaffold's placeholder
+ * reads as nothing rather than as guidance on screen. Pure.
+ */
+export function indexProse(content: string): { intro: string; stack: string | null } {
+  const lines = content.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  const intro: string[] = [];
+  let introDone = false;
+  let stack: string | null = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (/^##\s/.test(line)) break;
+    const label = /^\**Stack\**:\**\s*(.*)$/i.exec(line);
+    if (label) {
+      if (stack === null && label[1].trim() !== "") stack = label[1].trim();
+      if (intro.length > 0) introDone = true;
+      continue;
+    }
+    if (line === "" || line.startsWith("#")) {
+      if (intro.length > 0) introDone = true;
+      continue;
+    }
+    if (!introDone) intro.push(line);
+  }
+  return { intro: intro.join(" "), stack };
+}
+
+/** A project's knowledge index view, or null when the project does not exist. */
+export async function loadKnowledgeIndexView(slug: string): Promise<KnowledgeIndexView | null> {
+  const roots = knowledgeRoots(slug);
+  if (!(await projectExists(roots.projectsDir, slug))) return null;
+  const context = knowledgeContext(roots, slug);
+  if (!(await hasKnowledge(roots.projectsDir, slug))) return { ...context, exists: false, intro: "", stack: null, topics: [] };
+
+  const base = await readKnowledgeBase(roots.projectsDir, slug);
+  const drift = await driftOrNull(roots, slug);
+  let prose: { intro: string; stack: string | null } = { intro: "", stack: null };
+  if (base.index) {
+    try {
+      prose = indexProse(await readFile(base.index.file, "utf-8"));
+    } catch {
+      // An index that vanished since it was parsed shows its topics without its paragraph.
+    }
+  }
+
+  const byTopic = new Map(base.pages.map((loaded) => [loaded.stem, loaded]));
+  const rows: TopicRow[] = (base.index?.entries ?? []).map((entry) => {
+    const loaded = byTopic.get(entry.topic);
+    return {
+      topic: entry.topic,
+      title: entry.title,
+      answer: entry.answer,
+      verified: loaded ? oldestVerified(loaded.page) : null,
+      status: statusOf(drift, entry.topic),
+      indexed: true,
+      hasPage: loaded !== undefined,
+    };
+  });
+  const indexed = new Set(rows.map((row) => row.topic));
+  for (const loaded of base.pages) {
+    if (indexed.has(loaded.stem)) continue;
+    rows.push({
+      topic: loaded.stem,
+      title: loaded.page.title,
+      answer: loaded.page.currentTruth[0] ?? "",
+      verified: oldestVerified(loaded.page),
+      status: statusOf(drift, loaded.stem),
+      indexed: false,
+      hasPage: true,
+    });
+  }
+  return { ...context, exists: true, ...prose, topics: rows };
+}
+
+export type KnowledgePageLoad =
+  | { found: true; view: KnowledgePageView }
+  | { found: false; missing: "project" | "topic" };
+
+/** One knowledge page's view. A topic is found only when it is a page: not the index, not an underscore file. */
+export async function loadKnowledgePageView(slug: string, topic: string): Promise<KnowledgePageLoad> {
+  const roots = knowledgeRoots(slug);
+  if (!(await projectExists(roots.projectsDir, slug))) return { found: false, missing: "project" };
+  if (!(await listPageTopics(roots.projectsDir, slug)).includes(topic)) return { found: false, missing: "topic" };
+
+  let content: string;
+  try {
+    content = await readFile(pageFile(roots.projectsDir, slug, topic), "utf-8");
+  } catch {
+    return { found: false, missing: "topic" };
+  }
+  const { page } = parsePage(content, topic);
+  const sections = pageSectionLines(content);
+  const drift = (await driftOrNull(roots, slug))?.pages.find((entry) => entry.topic === topic);
+  const status: KnowledgeStatus = drift?.status ?? "unknown";
+
+  return {
+    found: true,
+    view: {
+      ...knowledgeContext(roots, slug),
+      topic,
+      title: page.title,
+      aliases: page.aliases,
+      stamps: Object.entries(page.verified).map(([repository, stamp]) => ({ repository, ...stamp })),
+      status,
+      stale: (drift?.repositories ?? [])
+        .filter((repository) => repository.status === "stale")
+        .map((repository) => ({
+          repository: repository.repository,
+          commits: repository.commits ?? [],
+          commitCount: repository.commitCount ?? repository.commits?.length ?? 0,
+        })),
+      sections: PAGE_SECTIONS.map((heading) => ({ heading, lines: sections.get(heading) ?? [] })),
+    },
+  };
+}
+
+/** Search results for a project through knowledge-search, at its default limit and budget; null for an unknown project. */
+export async function loadKnowledgeSearchView(slug: string, query: string): Promise<KnowledgeSearchView | null> {
+  const roots = knowledgeRoots(slug);
+  if (!(await projectExists(roots.projectsDir, slug))) return null;
+  const hits = query.trim() === "" ? [] : (await searchKnowledge(roots, { query, project: slug })).hits;
+  return { ...knowledgeContext(roots, slug), query, hits };
+}

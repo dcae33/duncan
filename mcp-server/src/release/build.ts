@@ -1,0 +1,249 @@
+import { existsSync, readFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { ExportError, exportProduct } from "../product/export.js";
+import type { DenyList } from "../product/scan.js";
+import { archiveName, packArchive, runProgram, type Runner } from "./archive.js";
+import type { ReleaseRecord } from "./record.js";
+import { smokeArchive, type SmokeReport } from "./smoke.js";
+import { stageTree } from "./stage.js";
+
+/**
+ * release-build: one command builds the archive from a product tree into a target folder outside that
+ * tree. Its steps run in order and each is a gate that stops the build and names itself. It reads git
+ * and never writes it: no tag, no commit, no push, no upload. The default is a dry run.
+ */
+
+export class ReleaseBuildError extends Error {
+  constructor(
+    readonly step: string,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(`release-build stopped at the ${step} step: ${message}`);
+  }
+}
+
+export type SuiteFigures = ReleaseRecord["suite"];
+
+export interface ReleaseBuildOptions {
+  /** The product tree: a git checkout whose current commit carries the tag of its version. */
+  tree: string;
+  /** Where the archive and its checksum file go; outside the tree. */
+  target: string;
+  /** Default true: list the steps and what each would write, and write nothing. */
+  dryRun?: boolean;
+  /** Default false: skip the tag and clean-tree checks, name the archive and the record as a trial. */
+  trial?: boolean;
+  denyList: DenyList;
+  /** The working folder for the export and the staging; default a new folder in the system's temporary one. */
+  workDir?: string;
+  /** The command line entry that runs the suite as a heavy job; needed unless the suite step is replaced. */
+  cliPath?: string;
+}
+
+export interface ReleaseBuildDeps {
+  run?: Runner;
+  /** Runs the suite on the exported tree; default through the heavy job runner. */
+  suite?: (exportDir: string) => Promise<SuiteFigures>;
+  /** Unpacks the archive into a temporary install and uses it once; default the smoke step. */
+  smoke?: (archivePath: string, version: string) => Promise<SmokeReport>;
+}
+
+export interface BuildStep {
+  step: string;
+  writes: string;
+  /** In a dry run, whether the step would stop the build now. */
+  status?: "would-run" | "would-refuse";
+  reason?: string;
+}
+
+export interface ReleaseBuildReport {
+  dryRun: boolean;
+  trial: boolean;
+  version: string;
+  commit: string;
+  steps: BuildStep[];
+  archive?: string;
+  checksum?: string;
+  size?: number;
+  files?: number;
+  suite?: SuiteFigures;
+  scanFindings?: number;
+  smoke?: SmokeReport;
+  /** The working folder, kept when the build stopped so it can be looked at. */
+  workDir?: string;
+  /** The commands a person runs to publish the two files; empty for a trial. */
+  publish: string[];
+}
+
+const STEPS: BuildStep[] = [
+  { step: "tree", writes: "nothing: reads git for uncommitted changes and the tag of the version" },
+  { step: "export", writes: "the exported product tree in a working folder, after the personal data scan of it" },
+  { step: "install", writes: "mcp-server/node_modules in the working folder (needs the package registry)" },
+  { step: "build", writes: "mcp-server/dist in the working folder" },
+  { step: "suite", writes: "nothing in the target: the suite runs on the exported tree as one heavy job" },
+  { step: "stage", writes: "the staged archive content in the working folder" },
+  { step: "archive", writes: "release.yaml, the archive and its checksum file in the working folder" },
+  { step: "smoke", writes: "a temporary install in the system's temporary folder, removed afterwards; only when it passes are the archive and its checksum file copied into the target" },
+];
+
+function lastLines(text: string): string {
+  return text.trim().split("\n").slice(-15).join("\n");
+}
+
+function git(run: Runner, tree: string, args: string[]): string {
+  const result = run("git", ["-C", tree, ...args]);
+  if (result.status !== 0) throw new ReleaseBuildError("tree", `git ${args.join(" ")} failed in ${tree}: ${result.stderr.trim()}`);
+  return result.stdout.trim();
+}
+
+/** The version of the tree, its commit, and the reason the tree cannot be released as it is, if there is one. */
+function readTree(run: Runner, tree: string): { version: string; commit: string; problem?: string } {
+  const packagePath = join(tree, "mcp-server", "package.json");
+  if (!existsSync(packagePath)) throw new ReleaseBuildError("tree", `${packagePath} does not exist, so ${tree} is not a product tree.`);
+  const version = (JSON.parse(readFileSync(packagePath, "utf-8")) as { version: string }).version;
+  const commit = git(run, tree, ["rev-parse", "HEAD"]);
+  const changes = git(run, tree, ["status", "--porcelain"]);
+  if (changes !== "") return { version, commit, problem: `the tree has uncommitted changes:\n${lastLines(changes)}` };
+  if (!git(run, tree, ["tag", "--points-at", "HEAD"]).split("\n").includes(`v${version}`)) {
+    return { version, commit, problem: `the current commit ${commit.slice(0, 12)} carries no tag v${version}, the tag of mcp-server/package.json.` };
+  }
+  return { version, commit };
+}
+
+/** The lowest Node version the release runs on: the highest lower bound among the engine itself and its production packages, read from the lock file. */
+export function lowestNode(lockText: string): string {
+  const lock = JSON.parse(lockText) as { packages?: Record<string, { dev?: boolean; engines?: { node?: string } }> };
+  const bounds = Object.entries(lock.packages ?? {})
+    .filter(([, entry]) => entry.dev !== true)
+    .map(([, entry]) => />=\s*(\d+(?:\.\d+){0,2})/.exec(entry.engines?.node ?? "")?.[1])
+    .filter((bound): bound is string => bound !== undefined)
+    .map((bound) => [...bound.split(".").map(Number), 0, 0].slice(0, 3));
+  const isHigher = (candidate: number[], best: number[]): boolean => {
+    const index = candidate.findIndex((part, position) => part !== best[position]);
+    return index !== -1 && candidate[index] > best[index];
+  };
+  const highest = bounds.reduce((best, bound) => (isHigher(bound, best) ? bound : best), [0, 0, 0]);
+  return highest.join(".");
+}
+
+/** Run the suite of the exported tree through heavy-run and read the figures from its summary. */
+async function suiteThroughHeavyRun(run: Runner, cliPath: string | undefined, exportDir: string): Promise<SuiteFigures> {
+  if (cliPath === undefined) throw new Error("no command line entry was given to run the suite through the heavy job runner.");
+  const request = { command: ["npx", "jest", "--config", "jest.config.cjs"], cwd: join(exportDir, "mcp-server"), kind: "test", format: "json" };
+  const environment = { ...process.env };
+  delete environment.DUNCAN_ROOT;
+  const result = run(process.execPath, [cliPath, "heavy-run", JSON.stringify(request)], { env: environment });
+  let summary: { counts: { passed: number; failed: number; total: number } | null; exitCode: number } | undefined;
+  try {
+    summary = JSON.parse(result.stdout);
+  } catch {
+    summary = undefined;
+  }
+  if (summary === undefined || result.status !== 0 || summary.counts === null || summary.counts.failed > 0) {
+    throw new Error(`the suite did not pass on the exported tree.\n${lastLines(result.stderr || result.stdout)}`);
+  }
+  const { passed, failed, total } = summary.counts;
+  return { tests: total, passed, skipped: total - passed - failed };
+}
+
+export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBuildDeps = {}): Promise<ReleaseBuildReport> {
+  const run = deps.run ?? runProgram;
+  const dryRun = options.dryRun ?? true;
+  const trial = options.trial ?? false;
+  const tree = resolve(options.tree);
+  const target = resolve(options.target);
+  if (target === tree || target.startsWith(`${tree}${sep}`)) throw new ReleaseBuildError("tree", `the target ${target} is inside the tree ${tree}; it must be outside it.`);
+
+  const { version, commit, problem } = readTree(run, tree);
+  const blocked = problem !== undefined && !trial;
+  if (dryRun) {
+    return {
+      dryRun,
+      trial,
+      version,
+      commit,
+      steps: STEPS.map((step) => (step.step === "tree" ? { ...step, status: blocked ? "would-refuse" : "would-run", ...(blocked ? { reason: problem } : {}) } : { ...step, status: "would-run" })),
+      publish: [],
+    };
+  }
+  if (blocked) throw new ReleaseBuildError("tree", problem);
+  const archivePath = join(target, archiveName(version, trial));
+  if (existsSync(archivePath) || existsSync(`${archivePath}.sha256`)) throw new ReleaseBuildError("archive", `${archivePath} or its checksum file already exists; the build never overwrites a release.`);
+
+  const workDir = options.workDir === undefined ? await mkdtemp(join(tmpdir(), "duncan-release-")) : resolve(options.workDir);
+  const exportDir = join(workDir, "export");
+  const stop = (step: string, message: string, details?: unknown): never => {
+    throw new ReleaseBuildError(step, `${message}\nThe working folder ${workDir} was kept.`, details);
+  };
+
+  let scanFindings = 0;
+  try {
+    const exported = await exportProduct({ sourceRoot: tree, target: exportDir, dryRun: false, denyList: options.denyList });
+    scanFindings = exported.scan.findings.length;
+  } catch (error) {
+    if (error instanceof ExportError) stop(error.findings.length > 0 ? "scan" : "export", error.message, { findings: error.findings });
+    throw error;
+  }
+
+  // The tree's own packages are installed from the lock file, so what is built is what was locked.
+  const environment = { ...process.env };
+  delete environment.DUNCAN_ROOT;
+  const mcpDir = join(exportDir, "mcp-server");
+  for (const [step, args] of [["install", ["ci", "--no-audit", "--no-fund"]], ["build", ["run", "build"]]] as const) {
+    const result = run("npm", [...args], { cwd: mcpDir, env: environment });
+    if (result.status !== 0) stop(step, `npm ${args.join(" ")} failed.\n${lastLines(result.stderr || result.stdout)}`);
+  }
+
+  let suite!: SuiteFigures;
+  try {
+    suite = await (deps.suite ?? ((dir) => suiteThroughHeavyRun(run, options.cliPath, dir)))(exportDir);
+  } catch (error) {
+    stop("suite", (error as Error).message);
+  }
+
+  const stageDir = join(workDir, "stage");
+  try {
+    await stageTree(exportDir, stageDir);
+  } catch (error) {
+    stop("stage", (error as Error).message);
+  }
+  const node = lowestNode(readFileSync(join(mcpDir, "package-lock.json"), "utf-8"));
+  const packed = await packArchive(stageDir, join(workDir, "archive"), { version, commit, node, trial, suite, scan: { findings: scanFindings } }, run);
+
+  let smoke!: SmokeReport;
+  try {
+    smoke = await (deps.smoke ?? ((archive, smokeVersion) => smokeArchive({ archivePath: archive, version: smokeVersion, run })))(packed.archivePath, version);
+  } catch (error) {
+    stop("smoke", (error as Error).message);
+  }
+
+  await mkdir(target, { recursive: true });
+  await copyFile(packed.archivePath, archivePath);
+  await copyFile(packed.checksumPath, `${archivePath}.sha256`);
+  if (options.workDir === undefined) await rm(workDir, { recursive: true, force: true });
+  const { size } = await stat(archivePath);
+  return {
+    dryRun,
+    trial,
+    version,
+    commit,
+    steps: STEPS,
+    archive: archivePath,
+    checksum: `${archivePath}.sha256`,
+    size,
+    files: packed.record.files.length + 1,
+    suite,
+    scanFindings,
+    smoke,
+    publish: trial ? [] : publishCommands(version, archivePath, `${archivePath}.sha256`),
+  };
+}
+
+/** What a person runs to publish the two files. The build runs none of it. */
+function publishCommands(version: string, archive: string, checksum: string): string[] {
+  const quote = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`;
+  return [`git push origin v${version}`, `gh release create v${version} ${quote(archive)} ${quote(checksum)} --title "Duncan ${version}" --generate-notes`];
+}

@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/changelog/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Assemble a human-readable changelog from completed milestones — newest-first, grouped by milestone, derived from task names and summary.md. Completed milestones only; read-only."
+prompt = "Read domains/it/playbooks/changelog/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/changelog/ as the base directory. Arguments: {{args}}"

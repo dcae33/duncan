@@ -1,0 +1,89 @@
+# Upgrade notes
+
+What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
+
+## 1.0.4 (2026-12-06)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.4 and has nothing else to apply.
+- **From this version the product is used under the Apache License 2.0.** The text is in [`LICENSE`](LICENSE) and the copyright holder is named in [`NOTICE`](NOTICE).
+- **`scan-personal` lets the root `NOTICE` name its owner,** as it does the root `LICENSE`.
+
+### What you need to do
+
+- **Nothing has to be done.** A deny-list written for an earlier version reads unchanged. If you keep an identifier that is meant to stand in a few named files, such as an author's name in a readme, the optional field `allowIn` of a pattern lets that one pattern off in those files; see [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md), under `scan-personal`.
+
+## 1.0.3 (2026-12-05)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.3 and has nothing else to apply.
+- **The upgrade of an install writes the new launcher with the root's other files.** The launcher gains the word `mcp`, which starts the MCP server of the recorded version.
+- **Wrappers and init files carry a statement for an install** of how a playbook's command line and paths are read there.
+- **`next-tasks` is new and `sync-conv` answers.** Both are commands now; see [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md).
+
+### What you need to do
+
+- **If you registered the MCP server before, with a path into an engine folder,** remove that registration once and make it again through the launcher, as [`docs/guides/setup.md`](docs/guides/setup.md) describes: `claude mcp remove duncan`, then `claude mcp add duncan -- /absolute/path/to/root/duncan mcp`, and start a new session. It then holds across every later upgrade.
+- **If the server was never registered, nothing has to be done.** It is optional.
+- **Pointers in memory that name the old engine folder** are listed in the answer of the upgrade (`stale`), which gives the command line in `correctWith`. Show them with `./duncan engine-paths '{}'` and apply with `./duncan engine-paths '{"dryRun":false}'` on your word. Records keep what they said.
+
+## 1.0.2 (2026-12-03)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.2 and has nothing else to apply.
+- **Run the upgrade of an install from the new version's own folder.** Unpack 1.0.2 into `engine/1.0.2/`, check it with `node engine/1.0.2/mcp-server/dist/cli.js engine-verify '{}'`, and run `node engine/1.0.2/mcp-server/dist/cli.js upgrade '{}'` from there. Run from anywhere else, or from a folder not named after its version, it is refused and writes nothing. The steps are in [`docs/guides/upgrading.md`](docs/guides/upgrading.md), under Taking a release in an install.
+- **The upgrade now writes the root's files itself.** The init files, the launcher, the host settings and the command wrappers are written from the new engine folder once the version is recorded. You no longer run `gen-init-files` and `sync-wrappers` after it.
+- **The dry run shows these notes.** It also lists what the apply writes.
+
+### What you need to do
+
+Read the list of live files that name the old engine folder (`stale` in the answer, with the path that resolves now). The upgrade rewrites none of them: a rule in a workspace's memory, a note or a script that points at `engine/{old version}/` is yours to correct. The mentions in plans, decisions and the like are only counted. Then start a new agent session, so the host loads the new hooks and init files. The old engine folder is left as it was; remove it when you are done with it.
+
+## 1.0.1 (2026-12-03)
+
+### What changed
+
+- **Nothing to migrate.** An install on 1.0.0 has no migration to run: `upgrade` records 1.0.1 and has nothing else to apply.
+- **The new engine folder holds no init files and no command wrappers.** The release archive leaves out the engine's `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md` and the wrapper folders of the three hosts. This is intended: the root's own files are the ones a session should load.
+- **An install upgraded with the 1.0.1 command writes its root files again by hand.** The 1.0.1 command records the version and nothing else. An install upgraded with it keeps init files, host settings and command wrappers that name the old engine folder until you run `./duncan gen-init-files '{}'` and `./duncan sync-wrappers '{}'`. From 1.0.2 on the upgrade writes them itself, so the two commands are needed only for the step to 1.0.1. The steps are in [`docs/guides/upgrading.md`](docs/guides/upgrading.md), under Taking a release in an install.
+- **Nothing else needs a hand.** `project-move`, `workspace-unmount` and `workspace-mount` are new commands you may use from now on; see [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md). A mirror of a release in an organisation's repository is installed as [`docs/guides/installing.md`](docs/guides/installing.md) describes.
+
+## 1.0.0 (2026-11-19)
+
+### What changed
+
+- **First release.** The numbering starts here, and the numbers used before are history. A new install starts from the release archive: see [`docs/guides/installing.md`](docs/guides/installing.md). The notes below are for an install that was made before workspaces existed; it reads as 0.9.0, so `upgrade` brings it forward to 1.0.0.
+- **Workspaces.** Projects and personal files now live in workspaces (`workspaces/{ws}/`), each with its own folder, repository and boundary (`never-leaves` or `may-sync`). `instance.yaml` at the repository root lists them. An install with no `instance.yaml` still works unchanged until it is migrated.
+- **Upgrade.** `upgrade` compares the engine version with the one your instance recorded in `instance.yaml` and applies the migrations in between. `engine-drift` lists the engine files you changed against the product. The `/upgrade` skill walks an agent through a release.
+- **Export.** `export-product`, `product-classify` and `scan-personal` build and check the clean product tree. They matter if you maintain the product; an ordinary install can ignore them.
+
+### What the migration does to you
+
+Migration `001-legacy-to-main` runs on an install that has no `instance.yaml`. It creates the workspace `main`, moves all projects from `domains/it/projects/` and the personal files from `assistant/` (profile, memory, decisions, growth, tasks, inbox, journal, reports) into `workspaces/main/`, and rewrites root-relative mentions of the old paths in the moved markdown and YAML files. Operational data stays under `assistant/`. If your instance already has an `instance.yaml` with workspaces, it does nothing.
+
+### What you need to do after the migration
+
+1. **Run the dry run first** and read the plan: `node mcp-server/dist/cli.js upgrade '{}'`. Every move and every rewritten file is listed. A conflict (for example a project name that already exists in `workspaces/main/projects/`) stops the apply before it changes anything.
+2. **Keep a checkpoint branch** with the command the dry run prints, then apply with `upgrade '{"dryRun":false}'`.
+3. **Commit the move.** `workspaces/main` is its own repository, so start it and commit there first (`git -C workspaces/main init`, then add and commit). Then, in the instance repository, check that `/workspaces/` is in `.gitignore` and commit the removal of the old locations together with the new `instance.yaml`. The instance repository's history keeps the old copies.
+4. **Review the rewritten paths.** The apply lists every moved file whose old paths were rewritten. Skim a few. Files that were not moved can still name the old paths (scripts, hooks, notes under `assistant/`): `grep -rn "domains/it/projects" .` finds them.
+5. **Check the result.** `node mcp-server/dist/cli.js workspaces '{}'` lists `main` with your project count, and a second `upgrade '{}'` says `current`.
+
+### An instance with the engine at its root
+
+An instance that has the engine at its root, as a checkout does, is not upgraded in place. It moves into a new install in a new folder with `migrate-instance`, and the old folder is read and never changed. In short:
+
+1. Make an empty folder and unpack the release archive into its `engine/1.0.0/` folder (see [`docs/guides/installing.md`](docs/guides/installing.md)). Do not run `install-init`.
+2. From the engine folder inside it, run the dry run and read it: `node engine/1.0.0/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/old","report":"/path/to/report.json"}'`. It writes nothing. A file that matches no rule stops it and is named.
+3. Place or leave a path by hand with `placements` where the rule is not what you want, then apply: `migrate-instance '{"from":"/path/to/old","dryRun":false}'`. Run it from a plain terminal with no agent session open on the old folder, since a session writes its records there. It writes only inside the new folder, prints the old folder's fingerprint before and after, and ends with the check.
+4. Run `migrate-instance '{"from":"/path/to/old","check":true}'` whenever you want to see again that nothing was lost.
+5. Do the switch the apply prints, in the same sitting: rename the old folder, give the new folder the old name, create the scheduled task again from `night-shift-install`, commit what the migration added in each workspace. To go back, rename the two folders again.
+
+Records (plans, decisions, todos, journals) are copied as they were and not rewritten. The report lists the live files that name a path that moved, with the path that resolves now, so you can correct them. A night job that ran the engine's own test suite is left out and listed, because an install has no suite. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md).
+
+### Not changed
+
+Commands that take a `project` find it in any workspace without new arguments, so existing habits, plans and milestones keep working. Codebases stay in `codebases/` at the repository root.

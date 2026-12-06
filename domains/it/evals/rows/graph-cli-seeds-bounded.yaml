@@ -1,0 +1,12 @@
+id: graph-cli-seeds-bounded
+surface: query-graph
+description: >-
+  DELIBERATELY RED. Measures the CLI seeds-line cap (knowledge-graph baseline finding 1): the hook
+  bounds its seeds line and states what it withheld; the CLI prints every seed, which is what an
+  agent following the rules obligation pays tokens for. Goes green when the CLI renderer adopts the
+  bounded form with its "more matched" marker.
+input:
+  question: what does FR-004 require?
+properties:
+  - kind: contains
+    text: more matched

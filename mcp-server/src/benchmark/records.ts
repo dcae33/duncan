@@ -1,0 +1,113 @@
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { AgentEventTokens } from "../metrics/agent-event.js";
+import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
+import { BenchmarkError, type MediaLeftOut } from "./run-dir.js";
+import type { Figures } from "./figures.js";
+import type { Grade } from "./grade.js";
+import type { CodeGrade } from "./grade-code.js";
+import { RUNS_DIR, placesOf, type BenchmarkLocation } from "./places.js";
+import type { Configuration } from "./schema.js";
+import type { UsageReading } from "./usage.js";
+
+/**
+ * The run records. A record is the permanent result of one run, so it is written once with exclusive
+ * create and no command edits or deletes one: a number that changed after the fact is not a result.
+ */
+
+export const RECORD_SCHEMA_VERSION = 1;
+
+export { RUNS_DIR };
+
+export const ANSWER_CAP_CHARS = 4000;
+
+export type RecordOutcome = "graded" | "agent-failed" | "timed-out" | "capped" | "interrupted";
+
+export interface RunRecord {
+  schemaVersion: typeof RECORD_SCHEMA_VERSION;
+  roundId: string;
+  runId: string;
+  planId: string;
+  task: string;
+  configuration: string;
+  configurationResolved: Configuration;
+  repeat: number;
+  harnessCommit: string;
+  startedAt: string;
+  endedAt: string;
+  outcome: RecordOutcome;
+  /** A task that completed: a question's property verdicts, or a code task's hidden-test result. */
+  grade?: Grade | CodeGrade;
+  answer: string;
+  tokens: AgentEventTokens;
+  reportedCost?: { usd: number; basis: "notional" };
+  turns?: number;
+  /** The subscription's usage after the run, when the agent's stream had a reading. */
+  usage?: UsageReading;
+  wallMs: number;
+  sessionId?: string;
+  transcriptPath?: string;
+  runDir: string;
+  /** Per source, the binary media left out of the run directory, so a missing screenshot reads as a removal. */
+  mediaLeftOut?: MediaLeftOut[];
+  figures: Figures;
+}
+
+/** Where a run's record is written. */
+export const recordPath = (location: BenchmarkLocation, roundId: string, runId: string): string =>
+  join(placesOf(location).runsWrite, roundId, `${runId}.json`);
+
+/** Whether a record of the run exists in any place records are read from. */
+export const recordExists = (location: BenchmarkLocation, roundId: string, runId: string): boolean =>
+  placesOf(location).runs.some((folder) => existsSync(join(folder, roundId, `${runId}.json`)));
+
+/** Write a record once. An existing file is an error: the first record stands. */
+export async function writeRecord(location: BenchmarkLocation, record: RunRecord): Promise<string> {
+  const path = recordPath(location, record.roundId, record.runId);
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new BenchmarkError(`Record ${path} already exists; records are written once and never overwritten.`);
+    }
+    throw error;
+  }
+  return path;
+}
+
+/** Every readable record in the places records are read from, the first place holding a run standing for it. A file that does not parse is left out. */
+export async function readRecords(location: BenchmarkLocation): Promise<RunRecord[]> {
+  const records: RunRecord[] = [];
+  const seen = new Set<string>();
+  for (const root of placesOf(location).runs) {
+    const rounds = await readdir(root).catch(() => [] as string[]);
+    for (const round of rounds.sort()) {
+      const names = await readdir(join(root, round)).catch(() => [] as string[]);
+      for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
+        try {
+          const record = JSON.parse(await readFile(join(root, round, name), "utf-8")) as RunRecord;
+          if (record.schemaVersion !== RECORD_SCHEMA_VERSION || seen.has(`${record.roundId}/${record.runId}`)) continue;
+          seen.add(`${record.roundId}/${record.runId}`);
+          records.push(record);
+        } catch {
+          // An unreadable record cannot feed an estimate; it stays on disk untouched.
+        }
+      }
+    }
+  }
+  return records;
+}
+
+/** The median total tokens of past records for a task and configuration, or null when there are none. */
+export function medianTokens(records: readonly RunRecord[], task: string, configuration: string): number | null {
+  const totals = records
+    .filter((record) => record.task === task && record.configuration === configuration)
+    .map((record) => sumTokens(record.tokens))
+    .filter((total) => total > 0)
+    .sort((a, b) => a - b);
+  if (totals.length === 0) return null;
+  const middle = Math.floor(totals.length / 2);
+  return totals.length % 2 === 1 ? totals[middle] : Math.round((totals[middle - 1] + totals[middle]) / 2);
+}

@@ -1,0 +1,24 @@
+# Copy this file to standing.yaml and edit it. Standing jobs are free: they run every night (or on the
+# listed weekdays), one after another, and never start a model. A command is an argv list, never a shell
+# string; cwd is relative to the config root; timeoutMinutes defaults to 30 and is at most 120.
+jobs:
+  # The harness's own tests through heavy-run, which splits them into shards that fit the memory left
+  # beside anything a session left running.
+  - id: tests
+    command: [node, mcp-server/dist/cli.js, heavy-run, '{"command":["npm","test"],"cwd":"mcp-server"}']
+    cwd: .
+    timeoutMinutes: 45
+
+  # Cross-artifact drift in one project; replace my-project with a project under workspaces/*/projects/.
+  - id: validate
+    command: [node, mcp-server/dist/cli.js, validate, '{"project":"my-project"}']
+    cwd: .
+    timeoutMinutes: 10
+
+  # Where agent work went in the last seven days, imported from the host's transcripts. Mondays only.
+  # JSON, so the morning report can show its headline figures; run usage-report by hand for the tables.
+  - id: usage-report
+    command: [node, mcp-server/dist/cli.js, usage-report, '{"format":"json","sinceDays":7}']
+    cwd: .
+    timeoutMinutes: 10
+    days: [monday]

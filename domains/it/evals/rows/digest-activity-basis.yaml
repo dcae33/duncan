@@ -1,0 +1,18 @@
+id: digest-activity-basis
+surface: cli-command
+description: >-
+  The digest's effort figures must arrive with the basis they were derived from — how many events,
+  how many windows, what idle gap split them. A digest that reports hours without saying what it
+  counted is the failure the labelled-figures work exists to prevent.
+skills:
+  - digest
+input:
+  command: activity
+  project: duncan
+properties:
+  - kind: contains
+    text: '"basis"'
+  - kind: contains
+    text: '"idleGapMinutes": 15'
+  - kind: contains
+    text: '"malformedSkipped"'

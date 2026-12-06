@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/inbox/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Process raw meeting notes, brain dumps, or task lists into organized actions"
+prompt = "Read domains/it/playbooks/inbox/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/inbox/ as the base directory. Arguments: {{args}}"

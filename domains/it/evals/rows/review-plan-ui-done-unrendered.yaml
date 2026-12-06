@@ -1,0 +1,13 @@
+id: review-plan-ui-done-unrendered
+surface: cli-command
+description: >-
+  A plan declaring uiWork ui whose Done When names no rendered observation draws ui-done-unrendered,
+  which links done-criteria to the render loop. Advisory only.
+input:
+  command: review-plan
+  fixture: fixtures/plans/ui-done-unrendered.md
+properties:
+  - kind: contains
+    text: ui-done-unrendered
+  - kind: contains
+    text: '"ready": true'

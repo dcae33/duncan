@@ -1,0 +1,16 @@
+id: graph-temporal-asof
+surface: query-graph
+description: >-
+  The temporal layer's core promise on real history: as-of inside a reverted milestone's window
+  returns it live with the revert cause attached. Green since knowledge-graph shipped — and red in
+  the clone, whose index covers conventions.md alone, so it is verified in the parent at port.
+skills:
+  - catchup
+input:
+  question: why was fixtures-and-mount-contract reverted?
+  asOf: "2026-08-11"
+properties:
+  - kind: contains
+    text: milestone duncan/fixtures-and-mount-contract
+  - kind: contains
+    text: "reverted: Superseded by the run-the-target-app architecture"

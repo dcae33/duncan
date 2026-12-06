@@ -1,0 +1,317 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { builtCommand, hasBuiltCommand } from "./helpers/built-command";
+import { installHooks } from "./helpers/hook-fixture";
+
+/**
+ * The SessionStart memory hook, run as the harness runs it against fixture roots: a legacy root (one
+ * assistant/memory/MEMORY.md), and a workspace root (instance.yaml listing workspaces that each hold
+ * a memory/MEMORY.md). Workspace mode must print every workspace's index under a heading naming the
+ * workspace and its boundary, through recall when the built CLI is there and through the shell
+ * fallback when it is not; legacy mode must print what it always printed.
+ */
+
+const repoRoot = join(__dirname, "..", "..", "..");
+const hook = join(repoRoot, ".claude", "hooks", "load-memory.sh");
+const withBuild = hasBuiltCommand() ? it : it.skip;
+
+let root: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "load-memory-hook-"));
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+function runHook(env: NodeJS.ProcessEnv = {}): string {
+  // The hook finds the engine from where it sits, so the fixture root carries its own copy.
+  return execFileSync("bash", [join(installHooks(root), "load-memory.sh")], {
+    encoding: "utf-8",
+    env: { ...process.env, CLAUDE_PROJECT_DIR: root, ...env },
+  });
+}
+
+/** A CLI that hands every call to the built one, with the fixture as the root. */
+async function delegatingCli(): Promise<void> {
+  await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
+  await writeFile(join(root, "mcp-server", "dist", "cli.js"), `import(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
+}
+
+async function brokenCli(): Promise<void> {
+  await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
+  await writeFile(join(root, "mcp-server", "dist", "cli.js"), "process.stderr.write('boom'); process.exit(1);\n", "utf-8");
+}
+
+const WORK_INDEX = "# Memory index\n\n- [Short answers](feedback_short_answers.md) — keep replies short\n- [Portal copy](feedback_acme_portal_copy.md) — plain labels\n";
+const LIFE_INDEX = "# Memory index\n\n- [Quiet hours](feedback_quiet_hours.md) — no calls after nine\n";
+/** An index whose titles alone come to far more than a host shows in full. */
+const BIG_INDEX = `# Memory index\n\n${Array.from({ length: 500 }, (_, n) => `- [A rule with a fairly long title, number ${n}](feedback_rule_${n}.md) — its detail\n`).join("")}`;
+
+/** instance.yaml and the workspace folders; an index only for the names given. */
+async function workspaceRoot(indexes: Record<string, string>, instanceText?: string): Promise<void> {
+  for (const [name, boundary] of [["work", "never-leaves"], ["life", "may-sync"]] as const) {
+    await mkdir(join(root, "workspaces", name, "projects"), { recursive: true });
+    await mkdir(join(root, "workspaces", name, "memory"), { recursive: true });
+    await writeFile(join(root, "workspaces", name, "workspace.yaml"), `name: ${name}\nsphere: ${name}\nboundary: ${boundary}\n`, "utf-8");
+    if (indexes[name] !== undefined) await writeFile(join(root, "workspaces", name, "memory", "MEMORY.md"), indexes[name], "utf-8");
+  }
+  await mkdir(join(root, "workspaces", "work", "projects", "acme-portal"), { recursive: true });
+  await writeFile(
+    join(root, "instance.yaml"),
+    instanceText ?? "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\n  - name: life\n    path: workspaces/life\n",
+    "utf-8",
+  );
+}
+
+describe("the hook script", () => {
+  it("is valid bash", () => {
+    execFileSync("bash", ["-n", hook]);
+  });
+});
+
+describe("core rules", () => {
+  const CORE_WORK = "Commits: one short line per repo.\nNever push the parent.\n";
+  const CORE_LIFE = "Quiet hours after nine.\n";
+
+  async function withCore(work: string, life: string): Promise<void> {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    await writeFile(join(root, "workspaces", "work", "memory", "CORE.md"), work, "utf-8");
+    await writeFile(join(root, "workspaces", "life", "memory", "CORE.md"), life, "utf-8");
+  }
+
+  it("prints each workspace's core rules in full ahead of the titles, without a built CLI", async () => {
+    await withCore(CORE_WORK, CORE_LIFE);
+    const out = runHook();
+    expect(out).toContain("## Core rules: workspace work");
+    expect(out).toContain("Never push the parent.");
+    expect(out).toContain("Quiet hours after nine.");
+    expect(out.indexOf("Never push the parent.")).toBeLessThan(out.indexOf("## Memory index: workspace work"));
+  });
+
+  withBuild("prints them ahead of recall's titles through the built CLI", async () => {
+    await withCore(CORE_WORK, CORE_LIFE);
+    await delegatingCli();
+    const out = runHook({ DUNCAN_ROOT: root });
+    expect(out.indexOf("Never push the parent.")).toBeGreaterThanOrEqual(0);
+    expect(out.indexOf("Never push the parent.")).toBeLessThan(out.indexOf("Short answers"));
+  });
+
+  it("prints nothing extra when no workspace has core rules", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    expect(runHook()).not.toContain("## Core rules");
+  });
+
+  it("cuts oversized core rules at a line end and says so", async () => {
+    const long = Array.from({ length: 200 }, (_, n) => `Rule number ${n} says something worth keeping.`).join("\n");
+    await withCore(long, CORE_LIFE);
+    const out = runHook();
+    expect(out).toContain("(core rules cut here: over the limit)");
+    expect(out).toContain("Rule number 0 says");
+    expect(out).not.toContain("Rule number 199 says");
+    expect(out).toMatch(/keeping\.\n\(core rules cut here/);
+    expect(out).toContain("Quiet hours after nine.");
+  });
+
+  it("keeps core rules and titles together within the host's limit, on both paths", async () => {
+    const full = Array.from({ length: 60 }, (_, n) => `Rule number ${n} says something worth keeping.`).join("\n");
+    await workspaceRoot({ work: BIG_INDEX, life: LIFE_INDEX });
+    await writeFile(join(root, "workspaces", "work", "memory", "CORE.md"), full, "utf-8");
+    expect(runHook().length).toBeLessThan(10_000);
+    if (hasBuiltCommand()) {
+      await delegatingCli();
+      const out = runHook({ DUNCAN_ROOT: root });
+      expect(out).toContain("Rule number 59 says");
+      expect(out.length).toBeLessThan(10_000);
+    }
+  });
+});
+
+describe("workspace mode without a built CLI", () => {
+  it("prints each workspace's index under a heading naming the workspace and its boundary", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    const out = runHook();
+    expect(out).toContain("## Memory index: workspace work (boundary: never-leaves)");
+    expect(out).toContain("find it in workspaces/work/memory/MEMORY.md and read its file.");
+    expect(out).toContain("## Memory index: workspace life (boundary: may-sync)");
+    expect(out).toContain("find it in workspaces/life/memory/MEMORY.md and read its file.");
+    expect(out.indexOf("workspace work")).toBeLessThan(out.indexOf("workspace life"));
+    expect(out).toContain("- Short answers\n");
+    expect(out).toContain("- Portal copy\n");
+    expect(out).toContain("- Quiet hours\n");
+    // Each index sits under its own heading, as titles.
+    expect(out.indexOf("- Quiet hours")).toBeGreaterThan(out.indexOf("workspace life"));
+    expect(out.indexOf("- Short answers")).toBeLessThan(out.indexOf("workspace life"));
+    expect(out).not.toContain("keep replies short");
+  });
+
+  it("stays within what a host shows in full, and an index that overflows cannot crowd out the next", async () => {
+    await workspaceRoot({ work: BIG_INDEX, life: LIFE_INDEX });
+    const out = runHook();
+    expect(out.length).toBeLessThan(10000);
+    expect(out).toContain("- Quiet hours\n");
+    expect(out).toContain("(more in the index)\n");
+    // Cut at a line end, never mid-title.
+    const lastBeforeNote = out.split("\n(more in the index)")[0].split("\n").pop();
+    expect(lastBeforeNote).toMatch(/^- A rule with a fairly long title, number \d+$/);
+  });
+
+  it("prints every title when they all fit, however unevenly the workspaces share them", async () => {
+    const lopsided = `# Memory index\n\n${Array.from({ length: 150 }, (_, n) => `- [A rule with a fairly long title, number ${n}](feedback_rule_${n}.md) — its detail\n`).join("")}`;
+    await workspaceRoot({ work: lopsided, life: LIFE_INDEX });
+    const out = runHook();
+    expect(out.length).toBeLessThan(10000);
+    expect(out).toContain("number 149\n");
+    expect(out).not.toContain("(more in the index)");
+  });
+
+  it("succeeds when only one workspace has an index, and prints that one", async () => {
+    await workspaceRoot({ life: LIFE_INDEX });
+    const out = runHook();
+    expect(out).toContain("workspace life (boundary: may-sync)");
+    expect(out).toContain("- Quiet hours\n");
+    expect(out).not.toContain("workspace work");
+  });
+
+  it("prints nothing and succeeds when no workspace has an index", async () => {
+    await workspaceRoot({});
+    expect(runHook()).toBe("");
+  });
+
+  it("does not read the legacy assistant/memory once instance.yaml is mounted", async () => {
+    await workspaceRoot({});
+    await mkdir(join(root, "assistant", "memory"), { recursive: true });
+    await writeFile(join(root, "assistant", "memory", "MEMORY.md"), "- [Old](old.md) — not mounted\n", "utf-8");
+    expect(runHook()).toBe("");
+  });
+
+  it("reads quoted values, comments and CRLF line endings in instance.yaml", async () => {
+    await workspaceRoot(
+      { work: WORK_INDEX, life: LIFE_INDEX },
+      '# the instance\r\nversion: 1\r\ndefault: "work"\r\nworkspaces:\r\n  - name: "work"\r\n    path: \'workspaces/work\' # the first\r\n  - path: workspaces/life\r\n    name: life\r\nengine:\r\n  version: 1.0.0\r\n',
+    );
+    const out = runHook();
+    expect(out).toContain("workspace work (boundary: never-leaves)");
+    expect(out).toContain("workspace life (boundary: may-sync)");
+  });
+
+  it("never reads a path that leaves the root", async () => {
+    await workspaceRoot(
+      { work: WORK_INDEX },
+      "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\n  - name: out\n    path: ../elsewhere\n  - name: abs\n    path: /etc\n",
+    );
+    const out = runHook();
+    expect(out).toContain("workspace work");
+    expect(out).not.toContain("workspace out");
+    expect(out).not.toContain("workspace abs");
+  });
+
+  it("stays fail-open when the built CLI is broken", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    await brokenCli();
+    const out = runHook();
+    expect(out).toContain("workspace work (boundary: never-leaves)");
+    expect(out).toContain("workspace life (boundary: may-sync)");
+  });
+});
+
+describe("workspace mode with the built CLI", () => {
+  withBuild("prints recall's labelled output for every workspace, scoped to the global core", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    await delegatingCli();
+    const out = runHook({ DUNCAN_ROOT: root });
+    expect(out).toContain("## Memory index: workspace work (boundary: never-leaves)");
+    expect(out).toContain("## Memory index: workspace life (boundary: may-sync)");
+    expect(out).toContain("- Short answers\n");
+    expect(out).toContain("- Quiet hours\n");
+    // acme-portal is a project of the work workspace, so its memory is not part of the global core.
+    expect(out).not.toContain("Portal copy");
+    expect(out).toContain("_Project-scoped memories load on demand:_");
+  });
+
+  withBuild("stays within what a host shows in full, and counts what it left out", async () => {
+    await workspaceRoot({ work: BIG_INDEX, life: LIFE_INDEX });
+    await delegatingCli();
+    const out = runHook({ DUNCAN_ROOT: root });
+    expect(out.length).toBeLessThan(10000);
+    expect(out).toContain("- Quiet hours\n");
+    expect(out).toMatch(/\(\d+ more in the index\)/);
+  });
+});
+
+describe("an install with the engine in its own folder", () => {
+  const engine = (): string => join(root, "engine", "1.0.0");
+
+  async function installEngine(withCli: boolean): Promise<string> {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    const hooks = installHooks(engine());
+    if (withCli) {
+      await mkdir(join(engine(), "mcp-server", "dist"), { recursive: true });
+      await writeFile(join(engine(), "mcp-server", "dist", "cli.js"), `import(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
+    }
+    return join(hooks, "load-memory.sh");
+  }
+
+  const runFromEngine = (script: string): string =>
+    execFileSync("bash", [script], { encoding: "utf-8", env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
+
+  it("prints the titles of the root's workspaces from the hook inside the engine folder", async () => {
+    const out = runFromEngine(await installEngine(false));
+    expect(out).toContain("## Memory index: workspace work (boundary: never-leaves)");
+    expect(out).toContain("- Short answers");
+    expect(out).toContain("- Quiet hours");
+  });
+
+  withBuild("runs the engine's own command on the root and names it as read from the root", async () => {
+    const out = runFromEngine(await installEngine(true));
+    expect(out).toContain("Short answers");
+    expect(out).toContain("`node engine/1.0.0/mcp-server/dist/cli.js recall ");
+  });
+});
+
+describe("legacy mode", () => {
+  it("prints the one index under the old header when the CLI is not built", async () => {
+    await mkdir(join(root, "assistant", "memory"), { recursive: true });
+    await writeFile(join(root, "assistant", "memory", "MEMORY.md"), LIFE_INDEX, "utf-8");
+    expect(runHook()).toBe(
+      [
+        "## Operator memory index — assistant/memory/MEMORY.md",
+        "Titles only. When one bears on the task, find it in assistant/memory/MEMORY.md and read its file.",
+        "",
+        "- Quiet hours",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("prints nothing and succeeds with no index", () => {
+    expect(runHook()).toBe("");
+  });
+
+  withBuild("prints the titles of recall's global core through the built CLI", async () => {
+    await mkdir(join(root, "assistant", "memory"), { recursive: true });
+    await mkdir(join(root, "domains", "it", "projects", "acme-portal"), { recursive: true });
+    await writeFile(join(root, "assistant", "memory", "MEMORY.md"), WORK_INDEX, "utf-8");
+    await delegatingCli();
+    expect(runHook({ DUNCAN_ROOT: root })).toBe(
+      [
+        "## Operator memory index — assistant/memory/MEMORY.md",
+        "Titles only. When one bears on the task, find it in assistant/memory/MEMORY.md and read its file.",
+        "",
+        "- Short answers",
+        "",
+        "_Project-scoped memories load on demand:_ `node mcp-server/dist/cli.js recall '{\"project\":\"<name>\"}'`",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps its fallback text in the shipped script", () => {
+    const source = readFileSync(hook, "utf-8");
+    expect(source).toContain('echo "## Operator memory index — assistant/memory/MEMORY.md"');
+  });
+});

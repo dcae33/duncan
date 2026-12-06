@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Duncan · Feature Map</title>
+<!--
+  ══════════════════════════════════════════════════════════════════════════
+  Duncan — Interactive Feature Map
+  ══════════════════════════════════════════════════════════════════════════
+  A single, self-contained, dependency-free HTML artifact. Opens by double-click
+  (no server, no build). Presentation engine is generic; ALL project-specific
+  content lives in the `DATA` object below. To map another project: copy this
+  file and replace `DATA`.
+  ══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root {
+    --bg:        #0a0b18;
+    --bg-2:      #0d0f24;
+    --panel:     rgba(20, 23, 48, 0.72);
+    --panel-2:   rgba(28, 32, 62, 0.55);
+    --stroke:    rgba(122, 138, 255, 0.16);
+    --stroke-2:  rgba(122, 138, 255, 0.30);
+    --ink:       #e7e9ff;
+    --ink-dim:   #9aa0d0;
+    --ink-faint: #676d9e;
+    --core:      #35e0d0;  /* teal — core workflow */
+    --intel:     #9d7bff;  /* violet — intelligence */
+    --store:     #ffb454;  /* amber — storage */
+    --loop:      #ff6ec7;  /* magenta — self-improving */
+    --glow:      rgba(122, 138, 255, 0.55);
+    --mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, monospace;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    font-family: var(--sans);
+    background: radial-gradient(1200px 800px at 75% -10%, #191d3f 0%, var(--bg) 55%),
+                radial-gradient(900px 700px at 10% 110%, #14163a 0%, var(--bg) 60%),
+                var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── ambient starfield (behind everything) ── */
+  #starfield {
+    position: fixed; inset: 0; z-index: 0;
+    pointer-events: none; opacity: 0.9;
+  }
+
+  /* ── layout shell ── */
+  #shell { position: relative; z-index: 2; display: flex; min-height: 100vh; }
+
+  nav#sidebar {
+    position: sticky; top: 0; align-self: flex-start;
+    width: 246px; height: 100vh; flex-shrink: 0;
+    padding: 26px 16px 20px;
+    border-right: 1px solid var(--stroke);
+    background: linear-gradient(180deg, rgba(12,14,34,0.85), rgba(10,11,24,0.6));
+    backdrop-filter: blur(8px);
+    display: flex; flex-direction: column; gap: 4px;
+    overflow-y: auto;
+  }
+
+  .brand { padding: 0 10px 18px; }
+  .brand .logo {
+    font-family: var(--mono); font-size: 15px; font-weight: 700;
+    letter-spacing: -0.5px; color: var(--ink);
+    display: flex; align-items: center; gap: 9px;
+  }
+  .brand .logo .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--core); box-shadow: 0 0 12px var(--core);
+    animation: pulse 3.4s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100%{ opacity:1; transform:scale(1);} 50%{ opacity:.5; transform:scale(.8);} }
+  .brand .sub { font-size: 11px; color: var(--ink-faint); margin-top: 6px; padding-left: 18px; letter-spacing:.3px; }
+
+  .navlink {
+    display: flex; align-items: center; gap: 11px;
+    padding: 9px 12px; border-radius: 9px;
+    color: var(--ink-dim); font-size: 13.5px; font-weight: 500;
+    cursor: pointer; user-select: none;
+    border: 1px solid transparent;
+    transition: background .18s, color .18s, border-color .18s, transform .12s;
+  }
+  .navlink .idx { font-family: var(--mono); font-size: 10.5px; color: var(--ink-faint); width: 15px; }
+  .navlink:hover { background: var(--panel-2); color: var(--ink); }
+  .navlink:active { transform: translateX(1px) scale(.99); }
+  .navlink.active {
+    background: linear-gradient(90deg, rgba(157,123,255,0.18), rgba(53,224,208,0.06));
+    color: var(--ink); border-color: var(--stroke-2);
+  }
+  .navlink.active .idx { color: var(--intel); }
+
+  .navfoot { margin-top: auto; padding: 14px 12px 4px; font-size: 10.5px; color: var(--ink-faint); line-height: 1.7; }
+  .navfoot code { font-family: var(--mono); color: var(--ink-dim); }
+
+  main { flex: 1; min-width: 0; position: relative; }
+
+  .panel { display: none; padding: 44px clamp(24px, 4vw, 64px) 80px; max-width: 1180px; }
+  .panel.active { display: block; animation: fadeUp .5s cubic-bezier(.2,.7,.2,1); }
+  @keyframes fadeUp { from { opacity:0; transform: translateY(14px);} to { opacity:1; transform:none;} }
+
+  .eyebrow { font-family: var(--mono); font-size: 11.5px; letter-spacing: 2px; text-transform: uppercase; color: var(--intel); margin-bottom: 12px; }
+  h1.title { font-size: clamp(30px, 4.2vw, 46px); font-weight: 800; letter-spacing: -1.2px; line-height: 1.05; }
+  h2.sec { font-size: 26px; font-weight: 700; letter-spacing: -0.6px; margin: 0 0 6px; }
+  .lede { font-size: 16px; color: var(--ink-dim); line-height: 1.65; max-width: 720px; margin-top: 14px; }
+  .section-note { font-size: 13px; color: var(--ink-faint); margin: 4px 0 26px; max-width: 720px; line-height: 1.6; }
+
+  /* ── hero ── */
+  #hero .hero-inner { display: grid; grid-template-columns: 1.15fr 1fr; gap: 40px; align-items: center; min-height: 62vh; }
+  #hero .tagline { font-size: 18px; color: var(--ink-dim); line-height: 1.6; margin-top: 22px; max-width: 560px; }
+  .layerstack { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+  .layer {
+    position: relative; padding: 18px 20px; border-radius: 14px;
+    border: 1px solid var(--stroke); background: var(--panel);
+    overflow: hidden; transition: transform .2s, border-color .2s;
+  }
+  .layer:hover { transform: translateX(5px); border-color: var(--stroke-2); }
+  .layer::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background: var(--c); box-shadow: 0 0 16px var(--c); }
+  .layer .lname { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--ink); }
+  .layer .lblurb { font-size: 12.5px; color: var(--ink-dim); margin-top: 5px; line-height: 1.5; }
+
+  .statgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 40px; max-width: 640px; }
+  .stat { padding: 16px; border-radius: 13px; background: var(--panel); border: 1px solid var(--stroke); text-align: center; transition: transform .16s, border-color .16s; }
+  .stat:hover { transform: translateY(-3px); border-color: var(--stroke-2); }
+  .stat .num { font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--ink); letter-spacing: -1px; }
+  .stat .lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--ink-faint); margin-top: 5px; }
+
+  /* ── constellation ── */
+  .constel-wrap { position: relative; border: 1px solid var(--stroke); border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, rgba(10,12,30,0.5), rgba(9,10,22,0.7)); margin-top: 22px; }
+  #constellation { display: block; width: 100%; height: 560px; cursor: grab; }
+  #constellation:active { cursor: grabbing; }
+  .constel-legend { position: absolute; top: 14px; left: 14px; display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; background: rgba(9,10,22,0.66); border: 1px solid var(--stroke); border-radius: 11px; backdrop-filter: blur(4px); }
+  .constel-legend .li { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-dim); }
+  .constel-legend .sw { width: 9px; height: 9px; border-radius: 50%; }
+  .constel-hint { position: absolute; bottom: 14px; right: 16px; font-size: 11px; color: var(--ink-faint); font-family: var(--mono); }
+
+  /* feature detail drawer */
+  #drawer {
+    position: fixed; top: 0; right: 0; height: 100vh; width: min(440px, 92vw);
+    background: linear-gradient(180deg, #12142e, #0c0d1e);
+    border-left: 1px solid var(--stroke-2); z-index: 50;
+    transform: translateX(100%); transition: transform .38s cubic-bezier(.2,.8,.2,1);
+    padding: 28px 28px 40px; overflow-y: auto; box-shadow: -30px 0 60px rgba(0,0,0,.5);
+  }
+  #drawer.open { transform: none; }
+  #drawer .close { position: absolute; top: 18px; right: 20px; cursor: pointer; color: var(--ink-faint); font-size: 22px; line-height: 1; transition: color .15s, transform .15s; }
+  #drawer .close:hover { color: var(--ink); transform: rotate(90deg); }
+  #drawer .d-cat { font-family: var(--mono); font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; }
+  #drawer h3 { font-size: 24px; font-weight: 750; letter-spacing: -0.5px; margin: 10px 0 8px; }
+  #drawer .d-blurb { font-size: 14px; color: var(--ink-dim); line-height: 1.6; margin-bottom: 22px; }
+  .d-block { margin-bottom: 20px; }
+  .d-block .d-h { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; margin-bottom: 10px; }
+  .d-block.achieved .d-h { color: var(--core); }
+  .d-block.caveats .d-h { color: var(--store); }
+  .d-block.future .d-h { color: var(--intel); }
+  .d-block.spec .d-h { color: var(--ink-dim); }
+  .d-block p { font-size: 13.5px; color: var(--ink); line-height: 1.62; }
+  .d-block ul { list-style: none; display: flex; flex-direction: column; gap: 9px; }
+  .d-block li { font-size: 13px; color: var(--ink-dim); line-height: 1.55; padding-left: 18px; position: relative; }
+  .d-block li::before { content:"▸"; position: absolute; left: 0; color: var(--ink-faint); }
+  .d-links { display:flex; flex-wrap:wrap; gap:7px; margin-top: 6px; }
+  .chip { font-family: var(--mono); font-size: 11px; padding: 4px 9px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--stroke); color: var(--ink-dim); }
+
+  /* ── generic cards grid ── */
+  .cardgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 15px; margin-top: 8px; }
+  .fcard {
+    padding: 20px; border-radius: 15px; background: var(--panel); border: 1px solid var(--stroke);
+    cursor: pointer; transition: transform .18s cubic-bezier(.2,.8,.2,1), border-color .18s, box-shadow .18s;
+    position: relative; overflow: hidden;
+  }
+  .fcard:hover { transform: translateY(-4px); border-color: var(--stroke-2); box-shadow: 0 14px 40px rgba(0,0,0,.35); }
+  .fcard:active { transform: translateY(-1px) scale(.995); }
+  .fcard::after { content:""; position:absolute; inset:0 auto 0 0; width: 3px; background: var(--c); opacity:.85; }
+  .fcard .fc-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 11px; }
+  .fcard .fc-cat { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--c); }
+  .fcard .fc-status { font-size: 10px; padding: 3px 8px; border-radius: 20px; background: var(--panel-2); color: var(--ink-faint); border: 1px solid var(--stroke); }
+  .fcard h4 { font-size: 16.5px; font-weight: 700; letter-spacing: -0.3px; margin-bottom: 8px; }
+  .fcard p { font-size: 13px; color: var(--ink-dim); line-height: 1.55; }
+  .fcard .fc-more { margin-top: 13px; font-size: 11.5px; color: var(--ink-faint); font-family: var(--mono); display:flex; align-items:center; gap:6px; }
+  .fcard:hover .fc-more { color: var(--intel); }
+  .fcard .fc-specs { margin-top: 11px; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .fcard .fc-spec-lbl { font-family: var(--mono); font-size: 9.5px; letter-spacing: 1px; text-transform: uppercase; color: var(--ink-faint); }
+  .fcard .fc-spec { font-family: var(--mono); font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--stroke); color: var(--ink-dim); }
+
+  /* ── tier groups (the primary lens) ── */
+  .tier-group { margin-top: 30px; }
+  .tier-group:first-of-type { margin-top: 10px; }
+  .tier-group .tier-h { display:flex; align-items:baseline; gap:12px; margin-bottom: 4px; }
+  .tier-group .tier-n { font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--intel); padding: 3px 9px; border-radius: 7px; background: rgba(157,123,255,0.12); border: 1px solid var(--stroke-2); }
+  .tier-group .tier-name { font-size: 17px; font-weight: 700; letter-spacing: -0.3px; color: var(--ink); }
+  .tier-group .tier-blurb { font-size: 12.5px; color: var(--ink-faint); line-height: 1.55; margin: 0 0 14px; max-width: 720px; }
+
+  /* ── user-story journeys ── */
+  .journey { margin-top: 22px; padding: 20px 22px; border-radius: 16px; border: 1px solid var(--stroke); background: var(--panel); }
+  .journey:first-of-type { margin-top: 8px; }
+  .journey .j-h { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom: 16px; }
+  .journey .j-h h4 { font-size: 16px; font-weight: 700; letter-spacing: -0.3px; }
+  .journey .j-goal { font-size: 12.5px; color: var(--ink-faint); }
+  .jflow { display:flex; align-items:stretch; flex-wrap:wrap; gap: 8px; }
+  .jstep { display:flex; align-items:flex-start; gap:10px; flex: 1 1 190px; min-width: 168px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--stroke); border-left: 3px solid var(--c); }
+  .jstep .jnum { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--c); width: 20px; height: 20px; flex-shrink:0; display:grid; place-items:center; border-radius: 6px; background: rgba(255,255,255,0.04); border:1px solid var(--stroke); margin-top:1px; }
+  .jstep .js-label { font-size: 12.5px; color: var(--ink); line-height: 1.45; }
+  .jstep .js-cmd { font-family: var(--mono); font-size: 10.5px; color: var(--ink-dim); margin-top: 5px; }
+  .jarrow { align-self: center; color: var(--ink-faint); font-family: var(--mono); font-size: 15px; flex: 0 0 auto; }
+  @media (max-width: 720px) { .jarrow { display:none; } .jstep { flex-basis: 100%; } }
+
+  /* ── lifecycle flow ── */
+  .flow { display: flex; flex-direction: column; gap: 0; margin-top: 10px; }
+  .fstep { display: grid; grid-template-columns: 130px 1fr; gap: 20px; align-items: stretch; }
+  .fstep .rail { position: relative; display: flex; justify-content: flex-end; }
+  .fstep .rail .line { position: absolute; right: 22px; top: 0; bottom: 0; width: 2px; background: linear-gradient(var(--stroke), var(--stroke)); }
+  .fstep:first-child .rail .line { top: 50%; }
+  .fstep:last-child .rail .line { bottom: 50%; }
+  .fstep .node { position: relative; z-index: 2; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-family: var(--mono); font-size: 11px; font-weight: 700; margin: 14px 0; border: 1px solid var(--stroke-2); align-self: center; }
+  .fstep .rail .line { z-index: 0; }
+  .fstep .node.cli   { background: linear-gradient(0deg, rgba(53,224,208,0.14), rgba(53,224,208,0.14)), #0c0d1e; color: var(--core); box-shadow: 0 0 18px rgba(53,224,208,0.18); }
+  .fstep .node.mcp   { background: linear-gradient(0deg, rgba(157,123,255,0.16), rgba(157,123,255,0.16)), #0c0d1e; color: var(--intel); box-shadow: 0 0 18px rgba(157,123,255,0.2); }
+  .fstep .node.skill { background: linear-gradient(0deg, rgba(255,110,199,0.14), rgba(255,110,199,0.14)), #0c0d1e; color: var(--loop); box-shadow: 0 0 18px rgba(255,110,199,0.18); }
+  .fstep .body { padding: 14px 0; }
+  .fstep .body .cmd { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--ink); }
+  .fstep .body .surface { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-left: 10px; padding: 2px 7px; border-radius: 5px; vertical-align: middle; }
+  .fstep .body .surface.cli { background: rgba(53,224,208,0.14); color: var(--core); }
+  .fstep .body .surface.mcp { background: rgba(157,123,255,0.16); color: var(--intel); }
+  .fstep .body .surface.skill { background: rgba(255,110,199,0.14); color: var(--loop); }
+  .fstep .body .desc { font-size: 13px; color: var(--ink-dim); margin-top: 6px; line-height: 1.55; max-width: 640px; }
+  .boundary-note { margin-top: 26px; padding: 20px 22px; border-radius: 14px; border: 1px solid var(--stroke); background: var(--panel); }
+  .boundary-note h4 { font-size: 14px; margin-bottom: 8px; color: var(--ink); }
+  .boundary-note p { font-size: 13px; color: var(--ink-dim); line-height: 1.65; }
+  .boundary-note b { color: var(--intel); }
+
+  /* ── skills ── */
+  .stage-group { margin-top: 26px; }
+  .stage-group .stage-h { display:flex; align-items:center; gap:10px; font-family: var(--mono); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--ink-dim); margin-bottom: 13px; }
+  .stage-group .stage-h .bar { height:1px; flex:1; background: var(--stroke); }
+  .skillrow { display: grid; grid-template-columns: 168px 1fr; gap: 16px; padding: 12px 14px; border-radius: 11px; border: 1px solid transparent; transition: background .16s, border-color .16s; }
+  .skillrow:hover { background: var(--panel-2); border-color: var(--stroke); }
+  .skillrow .sk-name { font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--core); }
+  .skillrow .sk-trig { font-size: 11.5px; color: var(--ink-faint); margin-top: 4px; font-style: italic; }
+  .skillrow .sk-does { font-size: 13px; color: var(--ink-dim); line-height: 1.55; align-self: center; }
+
+  /* ── prompts ── */
+  .promptlist { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+  .prompt {
+    border: 1px solid var(--stroke); border-radius: 14px; overflow: hidden; background: var(--panel);
+    transition: border-color .2s;
+  }
+  .prompt:hover { border-color: var(--stroke-2); }
+  .prompt .p-say { display: flex; align-items: center; gap: 12px; padding: 16px 18px; cursor: pointer; user-select: none; }
+  .prompt .p-say .quote { font-size: 15px; color: var(--ink); flex: 1; }
+  .prompt .p-say .quote::before { content:"“"; color: var(--intel); font-size: 20px; margin-right: 2px; }
+  .prompt .p-say .quote::after  { content:"”"; color: var(--intel); font-size: 20px; margin-left: 2px; }
+  .prompt .p-say .caret { color: var(--ink-faint); font-family: var(--mono); font-size: 12px; transition: transform .25s; }
+  .prompt.open .p-say .caret { transform: rotate(90deg); }
+  .prompt .p-reveal { max-height: 0; overflow: hidden; transition: max-height .32s ease; }
+  .prompt.open .p-reveal { max-height: 220px; }
+  .prompt .p-inner { padding: 2px 18px 18px 18px; display: flex; gap: 20px; border-top: 1px solid var(--stroke); }
+  .prompt .p-col { flex: 1; }
+  .prompt .p-col .k { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--ink-faint); margin-bottom: 6px; }
+  .prompt .p-col .v { font-size: 13px; color: var(--ink-dim); line-height: 1.55; }
+  .prompt .p-col .v code { font-family: var(--mono); color: var(--core); font-size: 12.5px; }
+
+  /* ── tables (clients / config) ── */
+  .tbl { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  .tbl th { text-align: left; padding: 11px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--ink-faint); border-bottom: 1px solid var(--stroke-2); font-weight: 600; }
+  .tbl td { padding: 13px 14px; border-bottom: 1px solid var(--stroke); color: var(--ink-dim); vertical-align: top; line-height: 1.5; }
+  .tbl tr:hover td { background: var(--panel-2); }
+  .tbl td b { color: var(--ink); font-weight: 600; }
+  .tbl code { font-family: var(--mono); font-size: 12px; color: var(--core); }
+  .yes { color: var(--core); } .no { color: var(--ink-faint); }
+
+  /* ── directory tree ── */
+  .treewrap { display:grid; grid-template-columns: 1.3fr 1fr; gap: 26px; margin-top: 8px; }
+  .tree { font-family: var(--mono); font-size: 12.5px; line-height: 1.95; padding: 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--stroke); overflow-x:auto; }
+  .tree .t-dir { color: var(--intel); }
+  .tree .t-file { color: var(--ink-dim); }
+  .tree .t-note { color: var(--ink-faint); }
+  .tree .tracked::after { content:"  tracked"; color: var(--core); font-size: 10px; }
+  .tree .ignored::after { content:"  gitignored"; color: var(--store); font-size: 10px; }
+  .privacy-card { padding: 20px 22px; border-radius: 14px; border:1px solid var(--stroke); background: var(--panel); }
+  .privacy-card h4 { font-size: 14px; margin-bottom: 10px; }
+  .privacy-card .row { display:flex; gap:10px; margin-bottom: 11px; align-items:flex-start; }
+  .privacy-card .dot2 { width: 9px; height: 9px; border-radius: 3px; margin-top: 4px; flex-shrink: 0; }
+  .privacy-card .row .txt { font-size: 12.5px; color: var(--ink-dim); line-height: 1.5; }
+  .privacy-card .row .txt b { color: var(--ink); }
+
+  /* ── onboarding stepper ── */
+  .steps { counter-reset: s; margin-top: 12px; display:flex; flex-direction:column; gap: 14px; }
+  .ostep { display:grid; grid-template-columns: 44px 1fr; gap: 18px; padding: 18px 20px; border-radius: 14px; background: var(--panel); border:1px solid var(--stroke); transition: transform .16s, border-color .16s; }
+  .ostep:hover { transform: translateX(4px); border-color: var(--stroke-2); }
+  .ostep .snum { counter-increment: s; }
+  .ostep .snum::before { content: counter(s); font-family: var(--mono); font-weight: 700; font-size: 16px; width: 40px; height: 40px; border-radius: 11px; display:grid; place-items:center; background: linear-gradient(135deg, rgba(157,123,255,.2), rgba(53,224,208,.1)); border:1px solid var(--stroke-2); color: var(--ink); }
+  .ostep h4 { font-size: 15.5px; margin-bottom: 7px; }
+  .ostep .ocmd { font-family: var(--mono); font-size: 12.5px; color: var(--core); background: rgba(53,224,208,0.07); border:1px solid var(--stroke); padding: 7px 11px; border-radius: 8px; display:inline-block; margin: 4px 0 8px; }
+  .ostep p { font-size: 13px; color: var(--ink-dim); line-height: 1.55; }
+
+  .foot-tip { margin-top: 40px; padding: 16px 20px; border-radius: 12px; border:1px dashed var(--stroke-2); font-size: 12.5px; color: var(--ink-faint); line-height:1.6; }
+  .foot-tip code { font-family: var(--mono); color: var(--ink-dim); }
+
+  @media (max-width: 880px) {
+    nav#sidebar { position: fixed; z-index: 40; transform: translateX(-100%); transition: transform .3s; }
+    nav#sidebar.mobile-open { transform: none; }
+    #hero .hero-inner { grid-template-columns: 1fr; }
+    .treewrap { grid-template-columns: 1fr; }
+    #menubtn { display: grid; }
+  }
+  #menubtn { display:none; position: fixed; top: 16px; left: 16px; z-index: 45; width: 42px; height: 42px; border-radius: 11px; background: var(--panel); border:1px solid var(--stroke-2); color: var(--ink); place-items:center; cursor:pointer; font-size:18px; }
+</style>
+<!-- Inventory counts, derived from source of truth by `cli gen-stats` (never hand-edit).
+     Inline (not fetched) so the map stays a single file that opens from disk. -->
+<script id="stats-data" type="application/json">
+{
+  "version": "1.0.0",
+  "cliCommands": 95,
+  "mcpTools": 2,
+  "skills": 24,
+  "personas": 8,
+  "tests": 3273
+}
+</script>
+</head>
+<body>
+<canvas id="starfield"></canvas>
+<div id="menubtn" onclick="document.getElementById('sidebar').classList.toggle('mobile-open')">☰</div>
+
+<div id="shell">
+  <nav id="sidebar">
+    <div class="brand">
+      <div class="logo"><span class="dot"></span> Duncan</div>
+      <div class="sub">interactive feature map</div>
+    </div>
+    <div id="navlinks"></div>
+    <div class="navfoot">
+      Living artifact · rendered from <code>DATA</code><br />
+      Reuse: copy the file and swap <code>DATA</code>
+    </div>
+  </nav>
+
+  <main>
+    <!-- panels injected by the engine -->
+    <section class="panel active" data-panel="overview" id="hero"></section>
+    <section class="panel" data-panel="map"></section>
+    <section class="panel" data-panel="lifecycle"></section>
+    <section class="panel" data-panel="features"></section>
+    <section class="panel" data-panel="journeys"></section>
+    <section class="panel" data-panel="skills"></section>
+    <section class="panel" data-panel="prompts"></section>
+    <section class="panel" data-panel="clients"></section>
+    <section class="panel" data-panel="files"></section>
+    <section class="panel" data-panel="onboarding"></section>
+  </main>
+</div>
+
+<div id="drawer"><span class="close" onclick="closeDrawer()">✕</span><div id="drawer-body"></div></div>
+
+<script>
+/* ══════════════════════════════════════════════════════════════════════════
+   DATA — everything project-specific. Swap this whole object to map another
+   project.
+   ══════════════════════════════════════════════════════════════════════════ */
+const DATA = {
+  meta: {
+    name: "duncan",
+    version: "v0.9.0",
+    tagline: "A meta-repository that sits above your codebases and gives AI assistants durable, token-lean project context — so they stay useful across sessions, and the repo gets better with use.",
+    oneLiner: "Token-optimized context management: a spec-first workflow CLI + a 2-tool MCP server, control-posture decision cards, an append-only event log with derived-time views, a browser companion, a personal-assistant layer, and a self-improving loop — all LLM-neutral and repo-owned.",
+    stats: [
+      { num: "34", lbl: "CLI commands" },
+      { num: "2", lbl: "MCP tools" },
+      { num: "17", lbl: "skills" },
+      { num: "530", lbl: "tests" },
+      { num: "14", lbl: "features" },
+      { num: "v0.9.0", lbl: "current cut" },
+    ],
+  },
+
+  // The three nested scopes of the repo.
+  layers: [
+    { name: "assistant/", cvar: "--intel", blurb: "Personal layer — the operator's external brain: profile, memory, decisions, growth, inbox, journal, reports. Skills read it first." },
+    { name: "domains/", cvar: "--core", blurb: "Project layer — vision, specs, plans, and file-based task state per project. The durable context that travels with the repo." },
+    { name: "codebases/", cvar: "--store", blurb: "Code layer — the actual git repos you modify (gitignored). One project ≈ one codebases/{name}/." },
+  ],
+
+  // Feature nodes for the constellation. x,y are normalized 0..1. `depends` are edges.
+  features: [
+    { id:"workflow-cli", tier:1, name:"Workflow CLI", cat:"core", cvar:"--core", status:"shipped", x:0.50, y:0.50,
+      blurb:"Zod-validated commands driving the spec-first lifecycle with zero schema overhead in context.",
+      achieved:"The preferred surface: JSON-in/JSON-out commands (init, create-spec, create-plan, claim-task, update-status, complete, milestones, validate, sync-history …) cost zero tokens of schema per session — the schema never enters context, unlike an MCP tool. Same Zod validators as the MCP side.",
+      caveats:["Inline JSON gets shell-mangled on prose/special chars — prefer stdin or a file.","No HTTP transport yet (local stdio/CLI only).","CLI output must be re-read by the agent; not auto-structured like MCP."],
+      future:["`--http` transport mode for remote/hosted use.","Retry guardrails: max-retries / escalation when validation keeps failing."],
+      spec:["mcp-workflow-engine.md"],
+      links:["node mcp-server/dist/cli.js <cmd>","src/validation/schemas.ts"] },
+
+    { id:"mcp-tools", tier:1, name:"MCP Tools (2)", cat:"core", cvar:"--core", status:"shipped", x:0.70, y:0.34,
+      blurb:"Exactly two tools — the only operations whose structured output an agent actually reasons over.",
+      achieved:"get_next_tasks (available tasks + parallelism hints) and sync_conventions (codebase fingerprint vs stored conventions). Cut from 14 tools in v2.0 — an 86% diet — because every MCP schema lives in every session whether used or not.",
+      caveats:["Schema cost is paid per session for both tools.","MCP-only clients still need the CLI for CRUD-style ops.","Adding tools re-inflates the context budget — resist growth."],
+      future:["Hold the line at 2; only add a tool if its structured output is genuinely reasoned over.","Project-specific context resources as loadable MCP resources (researched, deferred)."],
+      spec:["mcp-workflow-engine.md"],
+      links:["get_next_tasks","sync_conventions"] },
+
+    { id:"control-posture", tier:1, name:"Control Posture", cat:"core", cvar:"--core", status:"shipped", x:0.62, y:0.44,
+      blurb:"Choose how much the agent decides on its own — decision cards, slices, a driver mode, and a watched approval rate.",
+      achieved:"A declared posture (autopilot → standard → review → driver) sets how the agent engages the loop: genuine forks surface as decision cards in a file inbox for accept / steer / take-over, and driver mode adds contracts-first artifacts, a pre-implementation drift registry, and two-point plan invariants. loop-metrics reports per-class acceptance and flags rubber-stamping when the approval rate runs too high.",
+      caveats:["Posture is operator-declared — the agent surfaces a risk mismatch but never self-escalates.","The rubber-stamp flag is a signal, not a verdict — read it against basis counts.","Terminal-first: the web companion can answer cards, but the files stay canonical."],
+      future:["Watch the approval-rate signal over real driver-mode use (dated review).","Tighten the decision-class taxonomy if cards fire on convention-settled calls."],
+      spec:["control-posture.md","control-posture-v2.md"],
+      links:["cli log-activity / answer-card","posture/cards.ts"] },
+
+    { id:"validate-engine", tier:3, name:"Validate Engine", cat:"intel", cvar:"--intel", status:"shipped", x:0.31, y:0.34,
+      blurb:"Deterministic cross-artifact drift detector over the spec→plan→state graph.",
+      achieved:"Catches invariants Zod can't see at create-time: implements-FR-resolves, active-milestone-has-file, milestone-task-in-plan, verify-runnable, and spec-drift (FRs added/removed/changed vs the snapshot stamped at create-plan). Read-only detect runs at session-start and after update-status/complete; fix mode is explicit-only + human-approved.",
+      caveats:["Spec-evolution baseline is a content-hash, not a git-SHA (a settled decision — revisit only if the commit style changes).","No scan caching — intentional: scanning is outside the LLM context, so it'd save CPU not tokens.","Task IDs are plan-scoped; cross-plan duplicate-ID checks are deliberately excluded."],
+      future:["Scan caching only if a per-project scan becomes slow.","Widen invariants as new cross-artifact drift classes surface."],
+      spec:["project-integrity.md"],
+      links:["cli validate","validation/verify-quality.ts"] },
+
+    { id:"history-ledger", tier:1, name:"History Ledger", cat:"core", cvar:"--core", status:"shipped", x:0.50, y:0.20,
+      blurb:"state/history.yaml is self-maintaining — no longer a stale one-time migration artifact.",
+      achieved:"complete auto-appends a canonical ledger entry (name, started, completed, plan, tasks); started is captured at first task-touch; sync-history reconciles with operator confirmation (surfaces plan-only milestones as candidates, never infers completion); a ledger-completeness validate invariant flags unledgered-but-done milestones.",
+      caveats:["Don't hand-edit — it's owned by complete/sync-history.","Legacy free-form plans backfill without a task breakdown.","No per-task timestamps exist in the model (documented limit)."],
+      future:["Per-task date stamps at status transitions — the highest-value lever for report effort-accuracy."],
+      spec:["history-ledger-automation.md"],
+      links:["cli complete","cli sync-history","utils/history.ts"] },
+
+    { id:"activity-timeline", tier:3, name:"Activity Log & Timeline", cat:"intel", cvar:"--intel", status:"shipped", x:0.40, y:0.68,
+      blurb:"An append-only event log with derived time — three labeled clocks and a decision timeline, corrections and all.",
+      achieved:"Every protocol moment logs an append-only JSONL event; time is derived at read, never stored. The timeline command renders the decision timeline plus three clocks (elapsed, active, attention) with honest basis counts, and the correct command issues append-only corrections. Sessionization uses a query-time idle threshold, so a stale session is provably inert.",
+      caveats:["Derived-not-stored: every figure is recomputed from the log at read time.","Whole-file re-parse per read is the latent cost as the log grows (retention is on the watch-list).","Corrections are append-only — nothing is edited in place."],
+      future:["Retention / compaction for the growing event log (deferred, logged).","Richer per-decision attribution as the log accretes."],
+      spec:["event-log-substrate.md","decision-timeline.md"],
+      links:["cli timeline / correct","activity/timeline.ts"] },
+
+    { id:"skills", tier:2, name:"Skills", cat:"core", cvar:"--core", status:"shipped", x:0.28, y:0.63,
+      blurb:"Lifecycle playbooks covering the begin→end journey — neutral Markdown, generated per-LLM wrappers.",
+      achieved:"Playbooks in domains/it/playbooks/{name}/SKILL.md are canonical; .claude/skills wrappers are generated (sync-wrappers, idempotent). They span planning (design-spec, plan-review), capture (wrap-up, document, changelog), ops (reflect, audit-project, validate) and the assistant surface (catchup, standup, digest, weekly-review, inbox, report, meeting-prep, growth).",
+      caveats:["The execution middle (get_next_tasks→claim→update) has no skill by design — a /work skill would over-trigger + add ceremony.","Wrappers must be regenerated after any playbook edit.","reflect is constitution-protected — change only via spec→plan→review."],
+      future:["Keep playbooks canonical, wrappers derived, as new LLM surfaces appear."],
+      spec:["llm-agnostic-feature-storage.md"],
+      links:["domains/it/playbooks/","cli sync-wrappers"] },
+
+    { id:"first-run-tutorial", tier:0, name:"First-Run Tutorial", cat:"core", cvar:"--core", status:"shipped", x:0.12, y:0.30,
+      blurb:"A guided /start-here initialization journey, plus a mandatory setup gate that unlocks the workflow once you're configured.",
+      achieved:"An act-per-file playbook narrates setup for the user's LLM(s) — profile, wire-up, a steered-memory act seeded by push-back from Act 0, a skills tour, and an optional first project. A grandfathering-aware setup gate blocks the core workflow commands until setup completes (an absent state file means ungated, so a live repo is never gated); the template state file ships clone-only.",
+      caveats:["The gate covers only the six core workflow commands; the tutorial's own commands stay exempt by construction.","Grandfathering by file-absence: a fresh clone is gated, an existing repo is not.","Expert escape hatch: an approval-gated setup skip."],
+      future:["Extend the wrapper generator beyond Claude to more custom-command tools (M8).","Richer zero-state guarantees as more acts are added."],
+      spec:["first-run-tutorial.md"],
+      links:["/start-here","setup/state.ts","setup/gate.ts"] },
+
+    { id:"personal-assistant", tier:5, name:"Personal Assistant", cat:"store", cvar:"--store", status:"shipped", x:0.50, y:0.79,
+      blurb:"workspaces/{ws}/ — an external brain per sphere above projects that the skills read and write; operational data stays in assistant/.",
+      achieved:"Per workspace: profile.md (identity, read first), decisions/ (append-only ADRs), growth/ (learning goals), memory/ (accreted LLM-neutral facts), plus inbox/journal/reports. Each workspace is its own git repository with a boundary (never-leaves or may-sync). A deliberate privacy split: durable knowledge is tracked; ephemeral/generated/raw input is not; machine data never leaves assistant/.",
+      caveats:["Empty in a fresh clone — it accretes with use.","Project-specific architecture belongs in project context, not memory (memory holds portable lessons)."],
+      future:["Relevance-gated recall keeps injection lean as the substrate grows (see its node)."],
+      spec:["personal-assistant.md"],
+      links:["workspaces/{ws}/profile.md","workspaces/{ws}/memory/MEMORY.md"] },
+
+    { id:"self-improving-loop", tier:4, name:"Self-Improving Loop", cat:"loop", cvar:"--loop", status:"evolving", x:0.72, y:0.62,
+      blurb:"The repo gets better with use — operator-approved at every step, nothing self-modifies silently.",
+      achieved:"propose (rank candidates → approve-list) → apply-proposal (persist with provenance) covers new skills, skill patches, memory/profile facts, and conventions. Items are born provisional and earn established via real use (record-use → operator-confirmed promote). Decay archives stale items non-destructively; a repeat-rejection blacklist durably silences declined proposals; loop-metrics answers 'is it helping?'.",
+      caveats:["confirm-before-persist everywhere — by design, never autonomous.","Telemetry needs Node ≥ 22.5 (node:sqlite).","Corpus is small — semantic backends aren't justified yet."],
+      future:["FTS5 / embedding backend for the similarity flagger (plugs into the same seam).","A /loop cadence for periodic self-review (its own design-spec)."],
+      spec:["self-improving-loop.md","producers-and-metric.md","decay-and-reflect.md"],
+      links:["cli propose / apply-proposal","src/self-improving/README.md"] },
+
+    { id:"telemetry", tier:4, name:"Telemetry Store", cat:"loop", cvar:"--loop", status:"shipped", x:0.86, y:0.74,
+      blurb:"A scoped node:sqlite event log — born-structured data with no file equivalent.",
+      achieved:"Append-only funnel / usage / violation events feed loop-metrics and the blacklist. Personal + gitignored, created on first write. It's the one sanctioned store: it OWNS born-structured telemetry rather than duplicating file-canonical state (the anti-parallel-source-of-truth rule).",
+      caveats:["No DB migration without explicit operator approval (hard rule).","Node ≥ 22.5 required.","Never a second copy of file state — telemetry only."],
+      future:["FTS5 is available in the store for a future similarity/search backend."],
+      spec:["self-improving-foundation.md"],
+      links:["assistant/self-improving/telemetry.db"] },
+
+    { id:"relevance-recall", tier:4, name:"Relevance-Gated Recall", cat:"loop", cvar:"--loop", status:"shipped", x:0.68, y:0.87,
+      blurb:"Stops injecting the whole memory index every session — surfaces only what's relevant.",
+      achieved:"The SessionStart hook injects only the cross-cutting global core; a session's project-scoped memories load on demand via recall {project}. Scope is derived from each memory's NAME matched against known project slugs (over-include on uncertainty → nothing is ever wrongly hidden). Core is computed live — no second index, no staleness.",
+      caveats:["v1 gates memory only — skills and conventions stay global until they grow.","Name-based scoping means a mis-named memory over-includes (safe, but noisier)."],
+      future:["Phase 2: file/prompt relevance, usage-weighted ranking, embeddings, a structured scope: field."],
+      spec:["relevance-gated-recall.md"],
+      links:["cli recall","recall.ts"] },
+
+    { id:"llm-agnostic-storage", tier:0, name:"LLM-Agnostic Storage", cat:"store", cvar:"--store", status:"shipped", x:0.19, y:0.50,
+      blurb:"The repo owns its data; the host LLM is a swappable loader.",
+      achieved:"memory → workspaces/{ws}/memory/, conventions → domains/it/conventions.md, skills → neutral playbooks. gen-init-files composes the official per-LLM set (AGENTS.md, GEMINI.md, .cursorrules, copilot-instructions.md) from one neutral source. A feature the repo brings stores its data in repo-owned neutral files — never a host LLM's harness store.",
+      caveats:["Claude gets a SessionStart hook for ambient parity; other LLMs load via the init-file pointer.","Init-file generator ↔ workflow-portability convergence is still pending (blocked on that spec being built)."],
+      future:["Fold gen-init-files into the workflow-portability entry-point mechanism."],
+      spec:["llm-agnostic-feature-storage.md","neutral-agent-rules.md"],
+      links:["cli gen-init-files","domains/it/init-source.md"] },
+
+    { id:"personas", tier:3, name:"Personas", cat:"intel", cvar:"--intel", status:"shipped", x:0.15, y:0.76,
+      blurb:"Bring-your-own specialist voices — a persona template you fill for the roles your work needs, loaded on demand.",
+      achieved:"A persona is a short Markdown brief that primes a specialist voice (architect, reviewer, QA, security, mentor …). The repo ships the format and a suggested starting set — never a fixed personal catalog — so a fresh clone's personas/ is empty by design; you create the ones your work needs from the sample format — the first-run tutorial walks you through it (see creating-personas.md) — and wire them into your host LLM's agents. Reached by natural language ('act as the security reviewer here').",
+      caveats:["Ships as a mechanism, not a bundled set — a fresh clone's personas/ is empty by design.","Read-only personas stay read-only; action personas get the tools they need.","Loaded on demand — not part of the always-on token budget."],
+      future:["Add domain personas (e.g. a finance analyst / auditor) as new domains appear."],
+      spec:["creating-personas.md"],
+      links:["domains/it/personas/README.md","docs/guides/creating-personas.md"] },
+  ],
+
+  // Edges between feature ids (undirected).
+  edges: [
+    ["workflow-cli","mcp-tools"], ["workflow-cli","validate-engine"], ["workflow-cli","history-ledger"],
+    ["workflow-cli","skills"], ["validate-engine","history-ledger"], ["skills","personal-assistant"],
+    ["skills","llm-agnostic-storage"], ["self-improving-loop","telemetry"], ["self-improving-loop","skills"],
+    ["self-improving-loop","personal-assistant"], ["self-improving-loop","validate-engine"],
+    ["relevance-recall","personal-assistant"], ["relevance-recall","self-improving-loop"],
+    ["llm-agnostic-storage","personal-assistant"], ["personas","skills"], ["personas","llm-agnostic-storage"],
+    ["control-posture","workflow-cli"], ["control-posture","history-ledger"], ["control-posture","activity-timeline"],
+    ["activity-timeline","workflow-cli"], ["activity-timeline","self-improving-loop"],
+    ["first-run-tutorial","workflow-cli"], ["first-run-tutorial","skills"], ["first-run-tutorial","llm-agnostic-storage"],
+  ],
+
+  // Spec-first lifecycle. surface ∈ cli | mcp | skill.
+  lifecycle: [
+    { cmd:"/design-spec", surface:"skill", label:"design-spec", desc:"The conceptual 'why & how' before any FRs — problem, vision, workflows. Optional but valuable for larger features." },
+    { cmd:"create-spec", surface:"cli", label:"create-spec", desc:"An FR-XXX spec: objective, actors, sequential requirements with acceptance, constraints, interfaces." },
+    { cmd:"create-plan", surface:"cli", label:"create-plan", desc:"YAML tasks tied to the spec. Validates task IDs, blockedBy refs, parallel-safety, runnable verifies. Stamps a spec snapshot." },
+    { cmd:"/plan-review", surface:"skill", label:"plan-review", desc:"Pre-finalize review: runnable verifies, oversized-task decomposition, describe-not-prescribe (no code in actions), structural integrity. Read-only." },
+    { cmd:"get_next_tasks", surface:"mcp", label:"get_next_tasks", desc:"The structured turning point: available tasks + parallel-group hints an agent reasons over to decide whether to fan out teammates." },
+    { cmd:"claim-task", surface:"cli", label:"claim-task", desc:"Claim an unblocked task (→ in_progress); records the milestone's plan on first touch." },
+    { cmd:"update-status", surface:"cli", label:"update-status", desc:"Move a task pending→in_progress→done (or blocked). Appends a non-fatal validate detect summary since state just changed." },
+    { cmd:"complete", surface:"cli", label:"complete", desc:"Close the milestone (all tasks done), append summary notes, auto-write the history ledger, flag convention review if config files were touched." },
+    { cmd:"/wrap-up", surface:"skill", label:"wrap-up", desc:"Capture the session — context, decisions, summaries, growth — AND run the self-improving producer (propose → operator-approved persist)." },
+  ],
+
+  // Skills grouped by lifecycle stage.
+  skillStages: [
+    { stage:"Plan", skills:[
+      { name:"/design-spec", trig:"before implementation, conceptual", does:"Create a design spec — the 'why & how' before FRs." },
+      { name:"/plan-review", trig:"draft plan ready to finalize", does:"Runnable verifies, oversized-task split, describe-not-prescribe, structural integrity. Read-only." },
+    ]},
+    { stage:"Execute", skills:[
+      { name:"(no skill — by design)", trig:"get_next_tasks → claim-task → update-status", does:"The execution middle is the conversational default. A skill here would over-trigger and add ceremony." },
+    ]},
+    { stage:"Capture & Close", skills:[
+      { name:"/wrap-up", trig:"end of a work session", does:"Update context/state/summaries/decisions/growth; propose self-improvements." },
+      { name:"/document", trig:"a milestone just shipped", does:"Scoped docs for a completed milestone from what actually changed." },
+      { name:"/changelog", trig:"assembling release notes", does:"Human-readable changelog from completed milestones, newest-first." },
+    ]},
+    { stage:"Integrity & Loop", skills:[
+      { name:"/validate", trig:"suspect spec→plan→state drift", does:"Render the validate engine's violations; explicit-only human-approved fix mode." },
+      { name:"/audit-project", trig:"hygiene / consistency check", does:"Scaffold, meta validity, roadmap/summary alignment, push-safety; safe fixes with --fix." },
+      { name:"/reflect", trig:"on-demand self-improvement pass", does:"Surface improvement proposals + decay candidates + loop-health digest as one approved batch." },
+    ]},
+    { stage:"Assistant & Reporting", skills:[
+      { name:"/catchup", trig:"resuming a cold project", does:"Narrative synthesis of what changed since you last touched it." },
+      { name:"/standup", trig:"quick status", does:"Concise standup update from recent activity." },
+      { name:"/digest", trig:"daily", does:"Cross-project activity + a neglected-project priority signal." },
+      { name:"/weekly-review", trig:"end of week", does:"Cross-project summary, inbox cleanup, priority planning." },
+      { name:"/inbox", trig:"raw notes to process", does:"Classify a brain dump into tasks/ideas/decisions and route them." },
+      { name:"/report", trig:"audience-scoped report", does:"Project report for a specific audience + timeframe." },
+      { name:"/meeting-prep", trig:"before a meeting", does:"Talking points + context for an upcoming meeting." },
+      { name:"/growth", trig:"skill development", does:"Review/update personal growth goals against recent work." },
+    ]},
+  ],
+
+  // Seamless prompting — natural language → what it transparently invokes.
+  prompts: [
+    { say:"catch me up on the my-app project", invokes:"/catchup", why:"Auto-loads that project's context (project.md + state) and synthesizes what changed since your last touch — no need to name the skill or the files." },
+    { say:"what should I work on next", invokes:"get_next_tasks (MCP)", why:"Returns unblocked tasks + parallel-group hints for the active milestone; the agent reasons over them to suggest an order." },
+    { say:"review this plan before I commit it", invokes:"/plan-review", why:"Runs the pre-finalize checks (runnable verifies, oversized tasks, describe-not-prescribe) and returns findings or a 'ready' verdict." },
+    { say:"act as the security reviewer here", invokes:"security-auditor persona", why:"Loads the specialist system-prompt on demand — read-only, focused on vulnerabilities and attack vectors." },
+    { say:"wrap up this session", invokes:"/wrap-up", why:"Captures context/state/decisions AND runs the self-improving producer — surfacing improvement proposals for your approval." },
+    { say:"is this project drifting?", invokes:"/validate or /audit-project", why:"Detects cross-artifact drift (spec→plan→state) or broader hygiene issues; read-only unless you ask for fixes." },
+  ],
+
+  // Client / LLM surface matrix.
+  clients: [
+    { name:"Claude Code", auto:"CLAUDE.md + .claude/skills + agents", mcp:true, notes:"Best supported. Slash-command skills + SessionStart memory hook work out of the box." },
+    { name:"Cursor", auto:".cursorrules", mcp:true, notes:"MCP via .cursor/mcp.json (template in mcp-server/configs/cursor.md)." },
+    { name:"Gemini", auto:"GEMINI.md + .gemini/agents", mcp:true, notes:"stdio MCP per mcp-server/configs/generic-stdio.md." },
+    { name:"GitHub Copilot", auto:".github/copilot-instructions.md", mcp:false, notes:"No MCP; the CLI works directly." },
+    { name:"Any other / generic", auto:"AGENTS.md", mcp:false, notes:"Neutral init file; non-MCP clients fall back to domains/it/prompts/archive/ playbooks." },
+    { name:"Web companion", auto:"gen-dashboard · serve", mcp:false, notes:"A browser head, not an LLM: a static dashboard (gen-dashboard) or a localhost live server (serve) with a decision-card UI, rendering — and writing back to — the same file-canonical state through the shared command layer." },
+  ],
+
+  // Directory tree lines. type ∈ dir | file | note ; git ∈ tracked | ignored | ''
+  tree: [
+    { d:0, type:"dir",  t:"duncan/", git:"" },
+    { d:1, type:"dir",  t:"assistant/", git:"", note:"personal external brain" },
+    { d:2, type:"file", t:"profile.md", git:"tracked" },
+    { d:2, type:"dir",  t:"memory/", git:"tracked", note:"LLM-neutral accreted facts" },
+    { d:2, type:"dir",  t:"decisions/  growth/", git:"tracked" },
+    { d:2, type:"dir",  t:"inbox/  journal/  reports/", git:"ignored" },
+    { d:2, type:"file", t:"self-improving/telemetry.db", git:"ignored" },
+    { d:1, type:"dir",  t:"domains/it/", git:"", note:"project + workflow context" },
+    { d:2, type:"file", t:"conventions.md", git:"tracked" },
+    { d:2, type:"dir",  t:"playbooks/", git:"tracked", note:"canonical skills" },
+    { d:2, type:"dir",  t:"personas/", git:"tracked" },
+    { d:2, type:"dir",  t:"projects/{name}/", git:"", note:"project.md · specs · plans · state" },
+    { d:3, type:"file", t:"todos.md", git:"ignored" },
+    { d:3, type:"file", t:"state/milestones/*.yaml", git:"ignored" },
+    { d:3, type:"file", t:"state/meta.yaml", git:"tracked" },
+    { d:1, type:"dir",  t:"codebases/", git:"ignored", note:"cloned project repos" },
+    { d:1, type:"dir",  t:"mcp-server/", git:"tracked", note:"CLI + MCP server (src, TOOLS.md)" },
+    { d:1, type:"dir",  t:".claude/  .gemini/  .github/", git:"", note:"generated per-LLM adapters" },
+    { d:1, type:"file", t:"CLAUDE.md · AGENTS.md · GEMINI.md", git:"tracked" },
+    { d:1, type:"dir",  t:"docs/", git:"tracked", note:"human reference — this map lives here" },
+  ],
+
+  privacy: [
+    { c:"--core",  k:"Tracked", v:"Durable knowledge that ships with the repo: Tier-0/1 files, all domains/, mcp-server/ source, assistant durable files (profile, memory, decisions, growth), docs/." },
+    { c:"--store", k:"Gitignored", v:"Ephemeral, generated, machine-specific or sensitive-by-default: codebases/*, assistant inbox/journal/reports, todos.md, milestone state YAML, telemetry.db, .claude/settings.local.json." },
+  ],
+
+  config: [
+    { k:"Root detection", v:"Walks up for CLAUDE.md / .ai to locate the repo root, so commands work from any subdirectory." },
+    { k:"Domain selection", v:"domains/{domain}/ scopes projects, personas, conventions (it, finance, …)." },
+    { k:"Permission modes", v:"Default (edit/create, branch only, never push) · Supervised (ask before edit/create) · Research (read-only). Every mode: never push to origin, never commit to main, no DB ops without approval." },
+    { k:"Client configs", v:"mcp-server/configs/ holds per-client MCP setup templates (Claude Code, Cursor, generic stdio)." },
+  ],
+
+  onboarding: [
+    { h:"Clone & build the server", cmd:"cd mcp-server && npm install && npm run build", p:"The CLI + MCP server compile to dist/. Node ≥ 22.5 unlocks the self-improving telemetry store." },
+    { h:"Initialize your first project", cmd:"cli init '{ \"name\": \"my-app\", \"vision\": \"…\", \"stack\": \"…\" }'", p:"Scaffolds workspaces/{ws}/projects/my-app/ (in the default workspace; workspace-init creates one) with project.md, specs/, plans/, state/." },
+    { h:"Write a spec, then a plan", cmd:"cli create-spec … → cli create-plan …", p:"Spec-first: every plan ties to a spec; every task implements an FR-XXX. Run /plan-review before finalizing." },
+    { h:"Execute the loop", cmd:"get_next_tasks → claim-task → update-status", p:"Ask 'what should I work on next', claim an unblocked task, mark it done. Parallel-group hints tell you what can fan out." },
+    { h:"Close & capture", cmd:"cli complete … → /wrap-up", p:"Complete auto-writes the ledger; /wrap-up captures the session and proposes improvements for your approval." },
+  ],
+
+  // User-story journeys — end-to-end paths that thread the tiers into things you set
+  // out to do (distinct from the command-sequence lifecycle). Each step names a feature.
+  journeys: [
+    { id:"first-run", name:"First run", goal:"From a fresh clone to your first closed milestone.",
+      steps:[
+        { s:"Clone & build the server", cmd:"npm install && npm run build", cvar:"--store" },
+        { s:"Run the guided setup — it unlocks the workflow", cmd:"/start-here", cvar:"--core" },
+        { s:"Create the personas & profile your work needs", cmd:"from the sample", cvar:"--intel" },
+        { s:"Initialize your first project", cmd:"cli init", cvar:"--core" },
+        { s:"Spec → plan → execute → complete", cmd:"the core loop", cvar:"--core" },
+      ] },
+    { id:"run-loop", name:"Run the loop", goal:"The daily spec-first cycle, one milestone.",
+      steps:[
+        { s:"Write a spec, then a plan", cmd:"create-spec · create-plan", cvar:"--core" },
+        { s:"Review it before it becomes the contract", cmd:"/plan-review", cvar:"--intel" },
+        { s:"Ask what's next; claim a task", cmd:"get_next_tasks · claim-task", cvar:"--core" },
+        { s:"Execute; mark tasks done as you go", cmd:"update-status", cvar:"--core" },
+        { s:"Close the milestone; capture the session", cmd:"complete · /wrap-up", cvar:"--core" },
+      ] },
+    { id:"drive-posture", name:"Drive with control posture", goal:"Decide how much the agent decides on its own.",
+      steps:[
+        { s:"Declare a posture for the work", cmd:"autopilot → driver", cvar:"--core" },
+        { s:"Genuine forks surface as decision cards", cmd:"the card inbox", cvar:"--core" },
+        { s:"Accept, steer, or take over each", cmd:"answer-card", cvar:"--core" },
+        { s:"Watch the approval rate for rubber-stamping", cmd:"loop-metrics", cvar:"--loop" },
+      ] },
+    { id:"self-improve", name:"Let it improve itself", goal:"The repo gets better with use — you approve every step.",
+      steps:[
+        { s:"Just use it — sessions leave telemetry", cmd:"the loop records use", cvar:"--loop" },
+        { s:"Wrap-up proposes improvements", cmd:"/wrap-up · propose", cvar:"--loop" },
+        { s:"Approve, and it persists with provenance", cmd:"apply-proposal", cvar:"--loop" },
+        { s:"Stale items decay; repeats get blacklisted; recall stays lean", cmd:"decay · blacklist · recall", cvar:"--loop" },
+      ] },
+  ],
+};
+
+const CAT_LABEL = { core:"Core workflow", intel:"Intelligence", store:"Storage", loop:"Self-improving" };
+
+/* Feature tiers — the primary navigation lens. A newcomer climbs Tier 0 → 5 in
+   learning order; each feature node carries a `tier`. cat/cvar stays a secondary
+   role accent. Source of the taxonomy: specs/one-point-oh.md § Feature tiers. */
+const TIERS = [
+  { n:0, name:"Foundation", blurb:"Safety rules, init, and the repo's shape — the ground the workflow stands on." },
+  { n:1, name:"The core loop", blurb:"Spec → plan → next-tasks → claim → execute → complete, and how you drive it — the daily workflow." },
+  { n:2, name:"Session skills", blurb:"Catchup, wrap-up, standup, digest, inbox, report — playbooks that carry a session begin-to-end." },
+  { n:3, name:"Integrity & meta", blurb:"Validate, plan-review, personas, the activity log & timeline — the checks that keep the graph honest." },
+  { n:4, name:"Self-improving loop", blurb:"Propose, decay, blacklist, recall, reflect — the repo gets better with use, operator-approved at every step." },
+  { n:5, name:"Personal-assistant layer", blurb:"Profile, memory, decisions, growth, journal — the external brain the skills read and write." },
+];
+const TIER_BY_N = Object.fromEntries(TIERS.map(t=>[t.n,t]));
+
+/* ══════════════════════════════════════ ENGINE ══════════════════════════════════════ */
+const $ = (s, r=document) => r.querySelector(s);
+const el = (tag, cls, html) => { const n=document.createElement(tag); if(cls) n.className=cls; if(html!=null) n.innerHTML=html; return n; };
+const cvar = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const featById = id => DATA.features.find(f=>f.id===id);
+
+const SECTIONS = [
+  ["overview","Overview"], ["map","Feature map"], ["lifecycle","Spec-first lifecycle"],
+  ["features","Feature tiers"], ["journeys","User journeys"], ["skills","Skills catalog"], ["prompts","Seamless prompting"],
+  ["clients","Clients & surfaces"], ["files","Files & state"], ["onboarding","Start here"],
+];
+
+/* ── nav ── */
+function buildNav(){
+  const wrap = $("#navlinks");
+  SECTIONS.forEach(([id,label],i)=>{
+    const a = el("div","navlink"+(i===0?" active":""),
+      `<span class="idx">${String(i).padStart(2,'0')}</span><span>${label}</span>`);
+    a.dataset.target = id;
+    a.onclick = ()=>activate(id);
+    wrap.appendChild(a);
+  });
+}
+function activate(id){
+  document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("active", p.dataset.panel===id));
+  document.querySelectorAll(".navlink").forEach(n=>n.classList.toggle("active", n.dataset.target===id));
+  $("#sidebar").classList.remove("mobile-open");
+  window.scrollTo({top:0, behavior:"instant"});
+  if(id==="map") requestAnimationFrame(()=>constellation.resize());
+}
+
+/* Inventory numbers come from the inline #stats-data block (generated by `cli gen-stats`
+   from source of truth), so headline counts can't silently drift. Falls back to DATA.meta. */
+function readStats(){
+  try {
+    const raw = JSON.parse(document.getElementById("stats-data").textContent);
+    const version = "v" + raw.version;
+    return {
+      version,
+      cards: [
+        { num: String(raw.cliCommands), lbl: "CLI commands" },
+        { num: String(raw.mcpTools), lbl: "MCP tools" },
+        { num: String(raw.skills), lbl: "skills" },
+        { num: String(DATA.features.length), lbl: "features" },
+        { num: String(raw.tests), lbl: "tests" },
+        { num: version, lbl: "current cut" },
+      ],
+    };
+  } catch { return { version: DATA.meta.version, cards: DATA.meta.stats }; }
+}
+
+/* ── overview / hero ── */
+function renderHero(){
+  const m = DATA.meta;
+  const live = readStats();
+  const layers = DATA.layers.map(l=>`
+    <div class="layer" style="--c:${cvar(l.cvar)}">
+      <div class="lname">${l.name}</div>
+      <div class="lblurb">${l.blurb}</div>
+    </div>`).join("");
+  const stats = live.cards.map(s=>`<div class="stat"><div class="num">${s.num}</div><div class="lbl">${s.lbl}</div></div>`).join("");
+  $("#hero").innerHTML = `
+    <div class="hero-inner">
+      <div>
+        <div class="eyebrow">${live.version} · living feature map</div>
+        <h1 class="title">${m.name}</h1>
+        <p class="tagline">${m.tagline}</p>
+        <div class="statgrid">${stats}</div>
+      </div>
+      <div class="layerstack">${layers}</div>
+    </div>
+    <p class="lede">${m.oneLiner}</p>
+    <div class="foot-tip">Navigate with the sidebar. The <b>Feature map</b> is interactive — drag to look around, click any node to open its <b>achieved / caveats / future-proofing</b> card. This whole page renders from one <code>DATA</code> object; the same engine maps any project in the repo.</div>`;
+}
+
+/* ── feature cards ── */
+function renderFeatureCards(){
+  const p = document.querySelector('[data-panel="features"]');
+  const fcard = f => {
+    const specs = (f.spec||[]).map(s=>`<span class="fc-spec">${s}</span>`).join("");
+    return `
+    <div class="fcard" style="--c:${cvar(f.cvar)}" data-fid="${f.id}">
+      <div class="fc-top"><span class="fc-cat">${CAT_LABEL[f.cat]}</span><span class="fc-status">${f.status}</span></div>
+      <h4>${f.name}</h4><p>${f.blurb}</p>
+      ${specs?`<div class="fc-specs"><span class="fc-spec-lbl">spec</span>${specs}</div>`:""}
+      <div class="fc-more">open card ▸</div>
+    </div>`;
+  };
+  // Group by tier (the primary lens); a newcomer climbs Tier 0 → 5 in learning order.
+  const groups = TIERS.map(t=>({ t, feats: DATA.features.filter(f=>f.tier===t.n) }))
+    .filter(g=>g.feats.length)
+    .map(g=>`
+      <div class="tier-group">
+        <div class="tier-h"><span class="tier-n">Tier ${g.t.n}</span><span class="tier-name">${g.t.name}</span></div>
+        <div class="tier-blurb">${g.t.blurb}</div>
+        <div class="cardgrid">${g.feats.map(fcard).join("")}</div>
+      </div>`).join("");
+  p.innerHTML = `<div class="eyebrow">04 · climb the tiers</div>
+    <h2 class="sec">Feature cards</h2>
+    <p class="section-note">Every feature as an <b>achieved / caveats / future-proofing</b> card, grouped by <b>tier</b> — the order you'd learn the product, from Tier 0 (foundation) up to Tier 5 (the personal-assistant layer). Each card cites the <b>design spec</b> it renders from (write-once). Click any card (or a constellation node) for the detail.</p>
+    ${groups}`;
+  p.querySelectorAll(".fcard").forEach(c=>c.onclick=()=>openDrawer(c.dataset.fid));
+}
+
+/* ── feature drawer ── */
+function openDrawer(id){
+  const f = featById(id); if(!f) return;
+  const c = cvar(f.cvar);
+  const list = arr => arr.map(x=>`<li>${x}</li>`).join("");
+  const links = (f.links||[]).map(l=>`<span class="chip">${l}</span>`).join("");
+  const specs = (f.spec||[]).map(s=>`<span class="chip">${s}</span>`).join("");
+  const tierLbl = TIER_BY_N[f.tier] ? `Tier ${f.tier} · ` : "";
+  $("#drawer-body").innerHTML = `
+    <div class="d-cat" style="color:${c}">${tierLbl}${CAT_LABEL[f.cat]}</div>
+    <h3>${f.name}</h3>
+    <div class="d-blurb">${f.blurb}</div>
+    <div class="d-block achieved"><div class="d-h">✓ Achieved</div><p>${f.achieved}</p></div>
+    <div class="d-block caveats"><div class="d-h">⚠ Caveats & limits</div><ul>${list(f.caveats)}</ul></div>
+    <div class="d-block future"><div class="d-h">◇ Future-proofing</div><ul>${list(f.future)}</ul></div>
+    ${specs?`<div class="d-block spec"><div class="d-h">◆ Canonical spec — full detail authored here</div><div class="d-links">${specs}</div></div>`:""}
+    ${links?`<div class="d-links">${links}</div>`:""}`;
+  $("#drawer").classList.add("open");
+}
+function closeDrawer(){ $("#drawer").classList.remove("open"); }
+document.addEventListener("keydown", e=>{ if(e.key==="Escape") closeDrawer(); });
+
+/* ── journeys ── */
+function renderJourneys(){
+  const p = document.querySelector('[data-panel="journeys"]');
+  const jrs = DATA.journeys.map(j=>{
+    const steps = j.steps.map((st,i)=>`
+      <div class="jstep" style="--c:${cvar(st.cvar)}">
+        <div class="jnum">${i+1}</div>
+        <div class="jbody"><div class="js-label">${st.s}</div>${st.cmd?`<div class="js-cmd">${st.cmd}</div>`:""}</div>
+      </div>${i<j.steps.length-1?'<div class="jarrow">→</div>':''}`).join("");
+    return `
+      <div class="journey">
+        <div class="j-h"><h4>${j.name}</h4><span class="j-goal">${j.goal}</span></div>
+        <div class="jflow">${steps}</div>
+      </div>`;
+  }).join("");
+  p.innerHTML = `<div class="eyebrow">05 · what you actually do</div>
+    <h2 class="sec">User-story journeys</h2>
+    <p class="section-note">Four end-to-end stories that thread the tiers into things you set out to do — distinct from the command reference. Each step names the feature or command it touches. The <b>First run</b> path is the one a new user follows from a fresh clone.</p>
+    ${jrs}`;
+}
+
+/* ── lifecycle ── */
+function renderLifecycle(){
+  const p = document.querySelector('[data-panel="lifecycle"]');
+  const steps = DATA.lifecycle.map(s=>`
+    <div class="fstep">
+      <div class="rail"><div class="line"></div><div class="node ${s.surface}">${s.surface.toUpperCase()}</div></div>
+      <div class="body">
+        <span class="cmd">${s.cmd}</span><span class="surface ${s.surface}">${s.surface}</span>
+        <div class="desc">${s.desc}</div>
+      </div>
+    </div>`).join("");
+  p.innerHTML = `<div class="eyebrow">03 · end-to-end flow</div>
+    <h2 class="sec">The spec-first lifecycle</h2>
+    <p class="section-note">Every task implements an FR; every plan ties to a spec. The surface badges show where each step lives — and why.</p>
+    <div class="flow">${steps}</div>
+    <div class="boundary-note">
+      <h4>Why the CLI ⇄ MCP boundary sits where it does</h4>
+      <p>An <b>MCP</b> tool exports its schema into <i>every</i> session, used or not — a standing token cost. So MCP holds only the two operations whose <b>structured output an agent actually reasons over</b>: <code>get_next_tasks</code> (parallelism decisions) and <code>sync_conventions</code> (a convention diff). Everything scriptable — spec/plan authoring, claim/update/complete, validate, the whole self-improving loop — is <b>CLI</b>, where the schema never enters context. Same Zod validators on both sides. That's the token-optimization thesis of the whole repo, in one boundary.</p>
+    </div>`;
+}
+
+/* ── skills ── */
+function renderSkills(){
+  const p = document.querySelector('[data-panel="skills"]');
+  const groups = DATA.skillStages.map(g=>`
+    <div class="stage-group">
+      <div class="stage-h">${g.stage}<span class="bar"></span></div>
+      ${g.skills.map(s=>`
+        <div class="skillrow">
+          <div><div class="sk-name">${s.name}</div><div class="sk-trig">${s.trig}</div></div>
+          <div class="sk-does">${s.does}</div>
+        </div>`).join("")}
+    </div>`).join("");
+  p.innerHTML = `<div class="eyebrow">06 · playbooks across the journey</div>
+    <h2 class="sec">Skills catalog</h2>
+    <p class="section-note">Skills are neutral Markdown playbooks (canonical in <code>domains/it/playbooks/</code>) with generated per-LLM wrappers. Grouped by where they sit in the lifecycle.</p>
+    ${groups}`;
+}
+
+/* ── prompts ── */
+function renderPrompts(){
+  const p = document.querySelector('[data-panel="prompts"]');
+  const items = DATA.prompts.map((pr,i)=>`
+    <div class="prompt" data-i="${i}">
+      <div class="p-say"><span class="quote">${pr.say}</span><span class="caret">▸</span></div>
+      <div class="p-reveal"><div class="p-inner">
+        <div class="p-col"><div class="k">invokes</div><div class="v"><code>${pr.invokes}</code></div></div>
+        <div class="p-col"><div class="k">why it works</div><div class="v">${pr.why}</div></div>
+      </div></div>
+    </div>`).join("");
+  p.innerHTML = `<div class="eyebrow">07 · natural language, no ceremony</div>
+    <h2 class="sec">Seamless prompting</h2>
+    <p class="section-note">Features are reached through ordinary prompts — you never name a skill, persona, or context file. Click a prompt to see what it transparently invokes and why.</p>
+    <div class="promptlist">${items}</div>`;
+  p.querySelectorAll(".prompt").forEach(pr=>pr.querySelector(".p-say").onclick=()=>pr.classList.toggle("open"));
+}
+
+/* ── clients ── */
+function renderClients(){
+  const p = document.querySelector('[data-panel="clients"]');
+  const rows = DATA.clients.map(c=>`
+    <tr><td><b>${c.name}</b></td><td><code>${c.auto}</code></td>
+    <td class="${c.mcp?'yes':'no'}">${c.mcp?'● yes':'○ no'}</td><td>${c.notes}</td></tr>`).join("");
+  p.innerHTML = `<div class="eyebrow">08 · swappable heads, one repo</div>
+    <h2 class="sec">Clients &amp; surfaces</h2>
+    <p class="section-note">The host LLM is a <b>swappable loader</b> — context, workflow, memory and conventions are repo-owned and neutral, generated into each client's native init format. The <b>browser companion</b> is a swappable <i>head</i> on the same files: a read/write surface, never a second source of truth.</p>
+    <table class="tbl"><thead><tr><th>Surface</th><th>Auto-loads / launch</th><th>MCP</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/* ── files & state ── */
+function renderFiles(){
+  const p = document.querySelector('[data-panel="files"]');
+  const tree = DATA.tree.map(n=>{
+    const pad = "  ".repeat(n.d);
+    const cls = n.type==="dir"?"t-dir":n.type==="file"?"t-file":"t-note";
+    const git = n.git?` <span class="${n.git}"></span>`:"";
+    const note = n.note?` <span class="t-note"># ${n.note}</span>`:"";
+    return `<div><span class="t-note">${pad}</span><span class="${cls} ${n.git}">${n.t}</span>${note}</div>`;
+  }).join("");
+  const priv = DATA.privacy.map(r=>`
+    <div class="row"><div class="dot2" style="background:${cvar(r.c)}"></div>
+    <div class="txt"><b>${r.k}</b> — ${r.v}</div></div>`).join("");
+  const cfg = DATA.config.map(c=>`<tr><td><b>${c.k}</b></td><td>${c.v}</td></tr>`).join("");
+  p.innerHTML = `<div class="eyebrow">09 · file-canonical, no database</div>
+    <h2 class="sec">Files, state & config</h2>
+    <p class="section-note">State is plain YAML under each project — no parallel source of truth. The only store is the personal telemetry log (born-structured data with no file equivalent).</p>
+    <div class="treewrap">
+      <div class="tree">${tree}</div>
+      <div class="privacy-card"><h4>Privacy model — what ships, what stays</h4>${priv}
+        <h4 style="margin-top:18px">Configuration</h4>
+        <table class="tbl" style="margin-top:4px">${cfg}</table>
+      </div>
+    </div>`;
+}
+
+/* ── onboarding ── */
+function renderOnboarding(){
+  const p = document.querySelector('[data-panel="onboarding"]');
+  const steps = DATA.onboarding.map(s=>`
+    <div class="ostep"><div class="snum"></div>
+      <div><h4>${s.h}</h4><div class="ocmd">${s.cmd}</div><p>${s.p}</p></div>
+    </div>`).join("");
+  p.innerHTML = `<div class="eyebrow">10 · clone → first milestone</div>
+    <h2 class="sec">Start here</h2>
+    <p class="section-note">A fresh clone is an empty template — populate it as you work. Five steps from zero to a closed milestone.</p>
+    <div class="steps">${steps}</div>
+    <div class="foot-tip">Full command reference: <code>mcp-server/TOOLS.md</code> · architecture deep-dive: <code>docs/repo-mental-map.md</code> · to map another project, copy this file and swap <code>DATA</code>.</div>`;
+}
+
+/* ══════════════ ambient starfield ══════════════ */
+(function starfield(){
+  const cv = $("#starfield"), ctx = cv.getContext("2d");
+  let stars=[], w,h, DPR=Math.min(devicePixelRatio||1,2);
+  function resize(){ w=cv.width=innerWidth*DPR; h=cv.height=innerHeight*DPR; cv.style.width=innerWidth+"px"; cv.style.height=innerHeight+"px";
+    const n=Math.round(innerWidth*innerHeight/9000);
+    stars=Array.from({length:n},()=>({x:Math.random()*w,y:Math.random()*h,z:Math.random(),r:Math.random()*1.3*DPR+.3,tw:Math.random()*Math.PI*2}));
+  }
+  function tick(t){
+    ctx.clearRect(0,0,w,h);
+    for(const s of stars){
+      s.tw+=0.012; const a=(0.35+0.65*(0.5+0.5*Math.sin(s.tw)))*(0.35+s.z*0.65);
+      s.y+=0.02*DPR*(0.3+s.z); if(s.y>h) s.y=0;
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,7); ctx.fillStyle=`rgba(150,165,255,${a})`; ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  }
+  addEventListener("resize",resize); resize(); requestAnimationFrame(tick);
+})();
+
+/* ══════════════ interactive constellation ══════════════ */
+const constellation = (function(){
+  let cv, ctx, W, H, DPR=Math.min(devicePixelRatio||1,2);
+  let nodes=[], hoverId=null, mouse={x:-999,y:-999}, view={x:0,y:0}, tView={x:0,y:0}, t=0;
+  const colorOf = f => cvar(f.cvar);
+
+  function build(){
+    nodes = DATA.features.map(f=>({ f, bx:f.x, by:f.y, ph:Math.random()*Math.PI*2, r:26 }));
+  }
+  function resize(){
+    if(!cv) return;
+    const box = cv.getBoundingClientRect();
+    W=cv.width=box.width*DPR; H=cv.height=box.height*DPR;
+  }
+  function pos(n){
+    const drift = 10*DPR;
+    const x = n.bx*W + Math.cos(t*0.0006+n.ph)*drift + view.x*DPR;
+    const y = n.by*H + Math.sin(t*0.0006+n.ph*1.3)*drift + view.y*DPR;
+    return {x,y};
+  }
+  function draw(){
+    t+=16; if(!cv){ requestAnimationFrame(draw); return; }
+    view.x += (tView.x-view.x)*0.06; view.y += (tView.y-view.y)*0.06;
+    ctx.clearRect(0,0,W,H);
+    const P = {}; nodes.forEach(n=>P[n.f.id]=pos(n));
+    // edges
+    DATA.edges.forEach(([a,b])=>{
+      const pa=P[a], pb=P[b]; if(!pa||!pb) return;
+      const hot = hoverId && (a===hoverId||b===hoverId);
+      const grad = ctx.createLinearGradient(pa.x,pa.y,pb.x,pb.y);
+      const ca=colorOf(featById(a)), cb=colorOf(featById(b));
+      grad.addColorStop(0,ca); grad.addColorStop(1,cb);
+      ctx.strokeStyle=grad; ctx.globalAlpha= hot?0.55:0.14; ctx.lineWidth=(hot?2:1)*DPR;
+      ctx.beginPath(); ctx.moveTo(pa.x,pa.y); ctx.lineTo(pb.x,pb.y); ctx.stroke();
+    });
+    ctx.globalAlpha=1;
+    // nodes
+    nodes.forEach(n=>{
+      const p=P[n.f.id], c=colorOf(n.f), hot=hoverId===n.f.id, R=n.r*DPR*(hot?1.16:1);
+      const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,R*2.4);
+      g.addColorStop(0,c); g.addColorStop(0.25,c); g.addColorStop(1,"rgba(0,0,0,0)");
+      ctx.globalAlpha=hot?0.42:0.24; ctx.fillStyle=g;
+      ctx.beginPath(); ctx.arc(p.x,p.y,R*2.4,0,7); ctx.fill();
+      ctx.globalAlpha=1;
+      ctx.beginPath(); ctx.arc(p.x,p.y,R,0,7);
+      ctx.fillStyle="#0c0d1e"; ctx.fill();
+      ctx.lineWidth=(hot?2.4:1.6)*DPR; ctx.strokeStyle=c; ctx.stroke();
+      // label
+      ctx.fillStyle= hot?"#fff":cvar("--ink-dim");
+      ctx.font=`${(hot?12.5:11.5)*DPR}px ${cvar("--sans")||"Inter, sans-serif"}`;
+      ctx.textAlign="center";
+      ctx.fillText(n.f.name, p.x, p.y+R+16*DPR);
+    });
+    requestAnimationFrame(draw);
+  }
+  function hitTest(mx,my){
+    let found=null;
+    nodes.forEach(n=>{ const p=pos(n); const d=Math.hypot(mx-p.x,my-p.y); if(d<n.r*DPR*1.4) found=n.f.id; });
+    return found;
+  }
+  function init(){
+    cv=$("#constellation"); if(!cv) return; ctx=cv.getContext("2d");
+    build(); resize();
+    cv.addEventListener("mousemove",e=>{
+      const b=cv.getBoundingClientRect();
+      mouse.x=(e.clientX-b.left)*DPR; mouse.y=(e.clientY-b.top)*DPR;
+      tView.x=(e.clientX-b.left-b.width/2)*0.04; tView.y=(e.clientY-b.top-b.height/2)*0.04;
+      const h=hitTest(mouse.x,mouse.y); hoverId=h; cv.style.cursor=h?"pointer":"grab";
+    });
+    cv.addEventListener("mouseleave",()=>{ hoverId=null; tView.x=0; tView.y=0; });
+    cv.addEventListener("click",e=>{
+      const b=cv.getBoundingClientRect();
+      const id=hitTest((e.clientX-b.left)*DPR,(e.clientY-b.top)*DPR);
+      if(id) openDrawer(id);
+    });
+    addEventListener("resize",resize);
+    requestAnimationFrame(draw);
+  }
+  return { init, resize, build };
+})();
+
+function renderMapPanel(){
+  const p = document.querySelector('[data-panel="map"]');
+  const legend = ["core","intel","store","loop"].map(k=>{
+    const f = DATA.features.find(x=>x.cat===k);
+    return `<div class="li"><span class="sw" style="background:${cvar(f.cvar)}"></span>${CAT_LABEL[k]}</div>`;
+  }).join("");
+  p.innerHTML = `<div class="eyebrow">02 · how it all connects</div>
+    <h2 class="sec">Feature constellation</h2>
+    <p class="section-note">Every feature and its dependencies. Drag to look around; hover to trace a feature's links; click a node for its full card.</p>
+    <div class="constel-wrap">
+      <canvas id="constellation"></canvas>
+      <div class="constel-legend">${legend}</div>
+      <div class="constel-hint">hover to trace · click to open</div>
+    </div>`;
+}
+
+/* ── boot ── */
+buildNav();
+renderHero();
+renderMapPanel();
+renderLifecycle();
+renderFeatureCards();
+renderJourneys();
+renderSkills();
+renderPrompts();
+renderClients();
+renderFiles();
+renderOnboarding();
+constellation.init();
+</script>
+</body>
+</html>

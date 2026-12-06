@@ -1,0 +1,16 @@
+id: standup-timeline-no-activity-stated
+surface: cli-command
+description: >-
+  Nothing happened is an answer. A project with no recorded events returns an empty entry list beside
+  an event count of zero rather than a plausible-sounding week, which is what a standup run on a
+  cheap tier is most at risk of producing.
+skills:
+  - standup
+input:
+  command: timeline
+  project: no-such-project
+properties:
+  - kind: contains
+    text: '"entries": []'
+  - kind: contains
+    text: '"events": 0'

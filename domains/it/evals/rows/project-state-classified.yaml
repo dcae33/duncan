@@ -1,0 +1,18 @@
+id: project-state-classified
+surface: cli-command
+description: >-
+  Operator shape 2 verbatim: "what work do we have planned/pending/in progress on project X?" The
+  milestones classification was allowlisted for this row; the answer must carry all four buckets by
+  name whatever their contents — a missing bucket cannot say "nothing is in that state".
+input:
+  command: milestones
+  project: duncan
+properties:
+  - kind: contains
+    text: '"active"'
+  - kind: contains
+    text: '"completed"'
+  - kind: contains
+    text: '"readyToComplete"'
+  - kind: contains
+    text: '"plannedNotStarted"'

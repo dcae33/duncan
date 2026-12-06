@@ -1,0 +1,171 @@
+import type { DashboardModel, ProjectView, MilestoneView, TaskTally } from "./model.js";
+
+/**
+ * Dashboard template layer — render model in, self-contained HTML out.
+ *
+ * No filesystem or CLI coupling: every function takes the plain render model and
+ * returns an HTML string, so the tier-2 live server drives the same templates
+ * from live reads. Pages are self-contained (inline CSS, no external requests,
+ * file://-openable) and carry a neutral default token theme — no org branding.
+ * The theme is a single :root token block a downstream override can restyle.
+ */
+
+/** Neutral default tokens + layout. Light and dark aware; no org branding. */
+const THEME = `
+:root {
+  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;
+  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;
+  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;
+    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;
+    --pending: #868e96; --blocked: #ff6b6b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 1.7rem; margin: 0 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 12px; }
+h3 { font-size: 1rem; margin: 0 0 6px; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }
+.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }
+.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }
+.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }
+.bar > span { display: block; height: 100%; }
+.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }
+.totals b { font-size: 1.4rem; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+td, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+pre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }
+ul.plain { margin: 6px 0; padding-left: 18px; }
+`;
+
+/** HTML-escape a value for safe interpolation into text/attributes. */
+export function esc(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** The page shell every console page shares. `style` adds rules for one view's own elements, on the same tokens. */
+export function page(title: string, body: string, style = ""): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)}</title>
+<style>${THEME}${style}</style>
+</head>
+<body><div class="wrap">${body}</div></body>
+</html>`;
+}
+
+function tallyBar(tally: TaskTally): string {
+  if (tally.total === 0) return "";
+  const pct = (n: number) => `${(n / tally.total) * 100}%`;
+  const seg = (n: number, color: string) => (n > 0 ? `<span style="width:${pct(n)};background:${color}"></span>` : "");
+  return `<div class="bar">${seg(tally.done, "var(--done)")}${seg(tally.inProgress, "var(--progress)")}${seg(tally.blocked, "var(--blocked)")}${seg(tally.superseded, "var(--muted)")}${seg(tally.pending, "var(--pending)")}</div>`;
+}
+
+/**
+ * One milestone's card. The conditional pills share an interpolation point rather than
+ * taking a line each: a line of its own emits its indentation whether or not the pill
+ * renders, which would change every page that has nothing to show there.
+ */
+function milestoneCard(milestone: MilestoneView): string {
+  const t = milestone.tally;
+  return `<div class="card">
+    <h3>${esc(milestone.name)} <span class="muted">${esc(milestone.status)}</span></h3>
+    <div class="tally">
+      <span class="pill done">${t.done} done</span>
+      <span class="pill prog">${t.inProgress} in progress</span>
+      <span class="pill pend">${t.pending} pending</span>
+      ${t.blocked > 0 ? `<span class="pill block">${t.blocked} blocked</span>` : ""}${t.superseded > 0 ? `<span class="pill muted">${t.superseded} superseded</span>` : ""}
+      <span class="muted">of ${t.total}</span>
+    </div>
+    ${tallyBar(t)}
+  </div>`;
+}
+
+/** The per-project page. Pure. */
+export function renderProjectPage(project: ProjectView): string {
+  const milestones = [...project.active, ...project.readyToComplete];
+  const body = `
+    <p class="muted"><a href="index.html">← portfolio</a></p>
+    <h1>${esc(project.title)}</h1>${project.workspace !== undefined ? `
+    <p class="muted">Workspace: ${esc(project.workspace)}</p>` : ""}
+    <p>${esc(project.context)}</p>${project.hasKnowledge ? `
+    <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}
+
+    <h2>Milestones${project.completedCount > 0 ? ` <span class="muted">(${project.completedCount} completed)</span>` : ""}</h2>
+    ${milestones.length > 0 ? milestones.map(milestoneCard).join("") : '<p class="muted">No active milestones.</p>'}
+    ${project.plannedNotStarted.length > 0 ? `<p class="muted">Planned, not started: ${project.plannedNotStarted.map(esc).join(", ")}</p>` : ""}
+
+    ${project.decisions.length > 0 ? `<h2>Decisions</h2><table><tbody>${project.decisions
+      .map((d) => `<tr><td class="muted">${esc(d.date)}</td><td>${esc(d.title)}</td></tr>`)
+      .join("")}</tbody></table>` : ""}
+
+    ${project.ledger.length > 0 ? `<h2>History ledger</h2><table>
+      <thead><tr><th>Milestone</th><th>Completed</th><th>Tasks</th></tr></thead>
+      <tbody>${project.ledger
+        .map((l) => `<tr><td>${esc(l.name)}</td><td class="muted">${esc(l.completed)}</td><td>${l.taskCount}</td></tr>`)
+        .join("")}</tbody></table>` : ""}
+
+    ${project.summary ? `<h2>Summary</h2><div class="card"><pre class="summary">${esc(project.summary)}</pre></div>` : ""}
+  `;
+  return page(project.title, body);
+}
+
+/** The portfolio index page. Pure. */
+export function renderPortfolioPage(model: DashboardModel): string {
+  const t = model.totals;
+  const body = `
+    <h1>Portfolio</h1>
+    <p class="muted">Generated ${esc(model.generatedAt)} · read-only snapshot</p>
+    <div class="card totals">
+      <div><b>${t.projects}</b><span class="muted">projects</span></div>
+      <div><b>${t.activeMilestones}</b><span class="muted">active milestones</span></div>
+      <div><b>${t.completedMilestones}</b><span class="muted">completed</span></div>
+      <div><b>${t.openTasks}</b><span class="muted">open tasks</span></div>
+    </div>
+    <h2>Projects</h2>
+    <div class="grid">
+      ${model.projects
+        .map(
+          (project) => `<a class="card" href="${esc(project.slug)}.html">
+            <h3>${esc(project.title)}${project.workspace !== undefined ? ` <span class="muted">${esc(project.workspace)}</span>` : ""}</h3>
+            <p class="muted">${esc(project.context || "—")}</p>
+            <div class="tally">
+              <span class="pill">${project.active.length} active</span>
+              <span class="pill done">${project.completedCount} done</span>
+            </div>
+          </a>`,
+        )
+        .join("")}
+    </div>`;
+  return page("Portfolio", body);
+}
+
+/** Render the whole model into a filename → HTML map. Pure. */
+export function renderDashboard(model: DashboardModel): Record<string, string> {
+  const pages: Record<string, string> = { "index.html": renderPortfolioPage(model) };
+  // The static snapshot has no knowledge routes to link to; only the companion server serves them.
+  for (const project of model.projects) {
+    pages[`${project.slug}.html`] = renderProjectPage({ ...project, hasKnowledge: false });
+  }
+  return pages;
+}

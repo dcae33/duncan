@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/wrap-up/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Capture session work — update context files, task state, summaries, decisions, and growth log based on what was actually done"
+prompt = "Read domains/it/playbooks/wrap-up/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/wrap-up/ as the base directory. Arguments: {{args}}"

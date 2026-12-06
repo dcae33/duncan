@@ -1,0 +1,15 @@
+id: graph-feature-history-spaced
+surface: query-graph
+description: >-
+  Operator shape 5's history half, spoken phrasing: what happened to a feature, asked without its
+  slug. AUTHORED RED 2026-08-19 with graph-feature-span-spaced, same cause, second phrasing — the
+  reverted milestone is only findable if "fixtures and mount contract" seeds what
+  "fixtures-and-mount-contract" seeds.
+skills:
+  - catchup
+input:
+  question: what happened to the fixtures and mount contract milestone?
+  topK: 6
+properties:
+  - kind: contains
+    text: duncan/fixtures-and-mount-contract

@@ -1,0 +1,16 @@
+id: standup-activity-two-clocks-labelled
+surface: cli-command
+description: >-
+  Active and elapsed are labelled where they are reported, so a standup cannot present when work
+  landed as how much effort it took. The two numbers answer different questions and the substrate
+  says which is which.
+skills:
+  - standup
+input:
+  command: activity
+  project: duncan
+properties:
+  - kind: contains
+    text: Summed activity-window durations (the effort number)
+  - kind: contains
+    text: First claim to done per task (when it landed, not effort)

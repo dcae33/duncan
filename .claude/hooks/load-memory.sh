@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# SessionStart adapter: inject the relevance-scoped memory CORE into context.
+#
+# The repo owns its memory (not a host LLM's store): assistant/memory/ in a root with no
+# instance.yaml, and each mounted workspace's memory/ folder in a root with one. This hook
+# surfaces the GLOBAL core each session (cross-cutting facts that apply to any project); a
+# session's project-scoped memories are pulled on demand by the `recall` CLI command once the
+# project is known. DERIVED, not authoritative: pointers only, bodies on demand.
+#
+# The core is computed live by `recall` (scope derived from each memory's name). In workspace
+# mode recall prints each workspace's index under a heading that names the workspace and its
+# boundary. Titles only: above about 10,000 characters the host replaces a hook's output with a
+# 2 KB preview, so a full index would never reach the session. If that command is unavailable or
+# fails (a fresh clone, an unbuilt CLI), the hook falls back to every title (one list per
+# workspace, each under its heading), so a session is never left without memory context. The
+# fallback reads instance.yaml and workspace.yaml with awk and sed so it needs nothing but a shell.
+#
+# A workspace's memory/CORE.md, when it has one, is printed in full ahead of the titles: the rules
+# to act on without being asked. Titles alone do not remind anyone. Core rules share the budget, so
+# the titles get what they leave.
+#
+# When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
+set -euo pipefail
+
+root="${CLAUDE_PROJECT_DIR:-.}"
+source "$(dirname "${BASH_SOURCE[0]}")/engine-dir.sh" 2>/dev/null || exit 0
+index="$root/assistant/memory/MEMORY.md"
+cli="$engine/mcp-server/dist/cli.js"
+instance="$root/instance.yaml"
+budget=9000
+core_limit=3000
+
+# Say compaction is due, when it is, and leave the rest of the budget to what follows.
+print_due_line() {
+  local line
+  [[ -f "$cli" ]] || return 0
+  line="$(node "$cli" memory-scan '{"dueLine":true}' 2>/dev/null || true)"
+  [[ -n "$line" ]] || return 0
+  printf '%s\n\n' "$line"
+  due_length=$((${#line} + 2))
+}
+
+# The titles of an index's `- [Title](file.md)` lines.
+index_titles() {
+  sed -n 's/^[[:space:]]*-[[:space:]]*\[\([^]]*\)\](.*$/- \1/p' "$1" 2>/dev/null || true
+}
+
+# Print titles, cut at a line end when they run past a length, saying so.
+print_titles() {
+  if ((${#1} > $2)); then
+    local cut="${1:0:$2}"
+    printf '%s\n%s\n' "${cut%$'\n'*}" "${3:-(more in the index)}"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Core rules for "label<TAB>file" lines, each under a heading. Only when they cannot all fit the
+# limit does each get an equal share, cut at a line end.
+print_core() {
+  local rows="$1" label file count=0 total=0 share text
+  while IFS=$'\t' read -r label file; do
+    [[ -n "$file" && -s "$file" ]] || continue
+    text="$(cat "$file")"
+    count=$((count + 1))
+    total=$((total + ${#text}))
+  done <<< "$rows"
+  ((count > 0)) || return 0
+  if ((total > core_limit)); then share=$((core_limit / count)); else share=$core_limit; fi
+  while IFS=$'\t' read -r label file; do
+    [[ -n "$file" && -s "$file" ]] || continue
+    echo "## Core rules: $label"
+    echo "Act on these without being asked."
+    echo
+    print_titles "$(cat "$file")" "$share" "(core rules cut here: over the limit)"
+    echo
+  done <<< "$rows"
+}
+
+# The mounted workspaces as "name<TAB>path" lines, in instance order. A path that is absolute or
+# climbs out of the root is skipped; the engine refuses those, and a fallback has no business
+# reading them.
+workspace_rows() {
+  awk '
+    function value(line) {
+      sub(/^[^:]*:[ \t]*/, "", line)
+      sub(/[ \t]+#.*$/, "", line)
+      gsub(/\r/, "", line)
+      gsub(/^["\047]|["\047][ \t]*$/, "", line)
+      return line
+    }
+    function flush() {
+      if (name != "" && path != "") print name "\t" path
+      name = ""; path = ""
+    }
+    /^workspaces:/ { inside = 1; next }
+    /^[^ \t#-]/ { if (inside) flush(); inside = 0 }
+    !inside { next }
+    /^[ \t]*-/ { flush(); sub(/^[ \t]*-[ \t]*/, "") }
+    /^[ \t]*name:/ { name = value($0) }
+    /^[ \t]*path:/ { path = value($0) }
+    END { if (inside) flush() }
+  ' "$instance" 2>/dev/null | while IFS=$'\t' read -r name path; do
+    case "$path" in /* | *..* | "") continue ;; esac
+    printf '%s\t%s\n' "$name" "$path"
+  done
+}
+
+# A workspace's boundary from its workspace.yaml, or nothing.
+workspace_boundary() {
+  sed -n 's/^boundary:[ \t]*//p' "$root/$1/workspace.yaml" 2>/dev/null | head -n 1 | tr -d '"\047\r '
+}
+
+# Workspace mode: instance.yaml lists the workspaces.
+if [[ -f "$instance" ]]; then
+  rows="$(workspace_rows || true)"
+
+  # No workspace has an index (a fresh instance) → emit nothing, succeed.
+  found=0
+  while IFS=$'\t' read -r name path; do
+    if [[ -f "$root/$path/memory/MEMORY.md" && -n "$name" ]]; then found=$((found + 1)); fi
+  done <<< "$rows"
+  [[ "$found" -gt 0 ]] || exit 0
+
+  core_rows=""
+  while IFS=$'\t' read -r name path; do
+    [[ -n "$name" ]] || continue
+    core_rows+="workspace $name"$'\t'"$root/$path/memory/CORE.md"$'\n'
+  done <<< "$rows"
+  core_rules="$(print_core "$core_rows")"
+  if [[ -n "$core_rules" ]]; then
+    printf '%s\n\n' "$core_rules"
+    budget=$((budget - ${#core_rules} - 2))
+  fi
+
+  due_length=0
+  print_due_line
+  budget=$((budget - due_length))
+
+  # Preferred path: recall's labelled, relevance-gated titles for every workspace.
+  if [[ -f "$cli" ]] && core="$(node "$cli" recall "{\"titles\":true,\"budget\":$budget}" 2>/dev/null)" && [[ -n "$core" ]]; then
+    printf '%s\n\n' "$core"
+    echo "_Project-scoped memories load on demand:_ \`node ${engine_prefix}mcp-server/dist/cli.js recall '{\"project\":\"<name>\"}'\`"
+  else
+    # Fallback: each workspace's titles under its own heading. Only when they cannot all fit does
+    # each workspace get an equal share, so one long index cannot crowd out the next.
+    room=$((budget - 200 * found))
+    total=0
+    while IFS=$'\t' read -r name path; do
+      [[ -n "$name" && -f "$root/$path/memory/MEMORY.md" ]] || continue
+      titles="$(index_titles "$root/$path/memory/MEMORY.md")"
+      total=$((total + ${#titles}))
+    done <<< "$rows"
+    if ((total > room)); then share=$((room / found)); else share=$room; fi
+    while IFS=$'\t' read -r name path; do
+      [[ -n "$name" && -f "$root/$path/memory/MEMORY.md" ]] || continue
+      boundary="$(workspace_boundary "$path" || true)"
+      if [[ -n "$boundary" ]]; then
+        echo "## Memory index: workspace $name (boundary: $boundary)"
+      else
+        echo "## Memory index: workspace $name"
+      fi
+      echo "Titles only. When one bears on the task, find it in $path/memory/MEMORY.md and read its file."
+      echo
+      print_titles "$(index_titles "$root/$path/memory/MEMORY.md")" "$share"
+      echo
+    done <<< "$rows"
+  fi
+  exit 0
+fi
+
+# Legacy mode. Absent index (e.g. a fresh clone) → emit nothing, succeed.
+[[ -f "$index" ]] || exit 0
+
+core_rules="$(print_core "memory"$'\t'"$root/assistant/memory/CORE.md")"
+if [[ -n "$core_rules" ]]; then
+  printf '%s\n\n' "$core_rules"
+  budget=$((budget - ${#core_rules} - 2))
+fi
+
+due_length=0
+print_due_line
+budget=$((budget - due_length))
+
+# Preferred path: the relevance-gated global core, computed live by `recall`.
+if [[ -f "$cli" ]] && core="$(node "$cli" recall "{\"titles\":true,\"budget\":$budget}" 2>/dev/null)" && [[ -n "$core" ]]; then
+  printf '%s\n\n' "$core"
+  echo "_Project-scoped memories load on demand:_ \`node ${engine_prefix}mcp-server/dist/cli.js recall '{\"project\":\"<name>\"}'\`"
+else
+  # Fallback: every title, so memory context is never lost.
+  echo "## Operator memory index — assistant/memory/MEMORY.md"
+  echo "Titles only. When one bears on the task, find it in assistant/memory/MEMORY.md and read its file."
+  echo
+  print_titles "$(index_titles "$index")" "$((budget - 200))"
+fi

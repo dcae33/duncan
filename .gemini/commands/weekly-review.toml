@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/weekly-review/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "End-of-week review with cross-project summary, inbox cleanup, and priority planning"
+prompt = "Read domains/it/playbooks/weekly-review/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/weekly-review/ as the base directory. Arguments: {{args}}"

@@ -1,0 +1,13 @@
+id: graph-ranking-seed-pair
+surface: query-graph
+description: >-
+  DELIBERATELY RED. Measures the ranking revision named in research/knowledge-graph-baseline.md
+  finding 2: under 100 ambiguous FR-004 seeds, predicate-alphabetical tie-breaks flood top-k with
+  other specs' declares facts, and the asked-about implements fact loses. Goes green when facts
+  connecting more distinct seed PAIRS outrank same-pair floods.
+input:
+  question: which tasks implement FR-004 of the milestone-outcomes spec?
+  topK: 6
+properties:
+  - kind: contains
+    text: milestone-outcomes#P1.4 implements

@@ -1,0 +1,155 @@
+import { execFile } from "node:child_process";
+import { realpath } from "node:fs/promises";
+import { promisify } from "node:util";
+
+/**
+ * The read-only git access knowledge drift needs, and nothing else.
+ *
+ * git runs without a shell, its arguments passed as a list, and only read commands (rev-parse,
+ * cat-file, merge-base --is-ancestor, log) are issued. Every failure comes back as null or false
+ * rather than an exception, so a missing repository or an unknown commit is a status in the report,
+ * never a crash. GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are dropped from the child's environment:
+ * set by a hook or a wrapper around the caller, they would point git at another repository than the
+ * directory it runs in.
+ */
+
+const run = promisify(execFile);
+
+export interface PathCommit {
+  sha: string;
+  /** Committer date, YYYY-MM-DD. */
+  date: string;
+  subject: string;
+  /** Files the commit touched among the paths asked about, repository-relative. */
+  files: string[];
+}
+
+function childEnv(): NodeJS.ProcessEnv {
+  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...rest } = process.env;
+  return { ...rest, GIT_OPTIONAL_LOCKS: "0", GIT_PAGER: "cat" };
+}
+
+async function git(dir: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await run("git", ["-c", "core.quotepath=off", ...args], {
+      cwd: dir,
+      env: childEnv(),
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 30_000,
+    });
+    return stdout;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the directory is the top level of its own work tree, not a folder inside another one. */
+export async function isRepositoryTopLevel(dir: string): Promise<boolean> {
+  const top = await git(dir, ["rev-parse", "--show-toplevel"]);
+  if (top === null) return false;
+  try {
+    return (await realpath(top.trim())) === (await realpath(dir));
+  } catch {
+    return false;
+  }
+}
+
+/** The full sha a revision names when it resolves to a commit, else null. */
+export async function resolveCommit(dir: string, revision: string): Promise<string | null> {
+  if (!/^[0-9a-f]{4,40}$/i.test(revision) && revision !== "HEAD") return null;
+  if ((await git(dir, ["cat-file", "-e", `${revision}^{commit}`])) === null) return null;
+  const sha = await git(dir, ["rev-parse", "--verify", "--quiet", `${revision}^{commit}`]);
+  return sha === null ? null : sha.trim();
+}
+
+export interface DefaultBranch {
+  /** The ref as a reader names it: origin/main, main, master, or HEAD. */
+  ref: string;
+  sha: string;
+}
+
+async function refCommit(dir: string, ref: string): Promise<string | null> {
+  const sha = await git(dir, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  return sha === null ? null : sha.trim();
+}
+
+/**
+ * The branch drift measures against: the one origin/HEAD points to when the clone knows it, else a
+ * local main, else master, else HEAD as a last resort. Measuring against HEAD alone would make a
+ * page's status depend on whichever branch happens to be checked out.
+ */
+export async function defaultBranch(dir: string): Promise<DefaultBranch | null> {
+  const remote = await git(dir, ["rev-parse", "--symbolic-full-name", "refs/remotes/origin/HEAD"]);
+  const candidates = remote !== null && remote.trim().startsWith("refs/remotes/") ? [remote.trim()] : [];
+  candidates.push("refs/heads/main", "refs/heads/master", "HEAD");
+  for (const full of candidates) {
+    const sha = await refCommit(dir, full);
+    if (sha !== null) return { ref: full.replace(/^refs\/(remotes|heads)\//, ""), sha };
+  }
+  return null;
+}
+
+/**
+ * The paths a commit does not hold, in the order given. A path ending in a slash must be a directory
+ * (a tree) there; any other path may be any entry.
+ */
+export async function pathsMissingAt(dir: string, commit: string, paths: string[]): Promise<string[]> {
+  const found = await Promise.all(
+    paths.map(async (path) =>
+      path.endsWith("/")
+        ? (await git(dir, ["cat-file", "-t", `${commit}:${path.slice(0, -1)}`]))?.trim() === "tree"
+        : (await git(dir, ["cat-file", "-e", `${commit}:${path}`])) !== null,
+    ),
+  );
+  return paths.filter((_, at) => !found[at]);
+}
+
+/** Whether `ancestor` is reachable from `descendant` (a commit is its own ancestor). */
+export async function isAncestor(dir: string, ancestor: string, descendant: string): Promise<boolean> {
+  return (await git(dir, ["merge-base", "--is-ancestor", ancestor, descendant])) !== null;
+}
+
+const RECORD = "\x1e";
+const FIELD = "\x1f";
+
+/**
+ * The commits after `from` up to `to` that touched any of the paths, newest first. A path ending in
+ * a slash covers everything under it. Paths are literal pathspecs, so a name with a wildcard
+ * character is never read as a pattern, and file names come back NUL-separated, so a name with a
+ * quote, a tab or a newline is read as written rather than C-quoted.
+ *
+ * Merges: git's default history simplification lists a merge only when it differs on these paths
+ * from every parent (a conflict resolution, or two lines that both touched them); a merge that took
+ * one side whole is skipped and that side's own commits are listed instead. A listed merge reports
+ * the files among the paths it changed relative to its first parent, which is what it brought onto
+ * the branch.
+ */
+export async function commitsTouching(dir: string, from: string, to: string, paths: string[]): Promise<PathCommit[] | null> {
+  if (paths.length === 0) return [];
+  const pathspecs = paths.map((path) => `:(literal)${path}`);
+  const output = await git(dir, [
+    "log",
+    "-z",
+    `--format=${RECORD}%H${FIELD}%cs${FIELD}%s`,
+    "--name-only",
+    "--diff-merges=first-parent",
+    `${from}..${to}`,
+    "--",
+    ...pathspecs,
+  ]);
+  // --diff-merges=first-parent also lists the merges simplification skips, so rev-list decides which commits count.
+  const simplified = await git(dir, ["rev-list", `${from}..${to}`, "--", ...pathspecs]);
+  if (output === null || simplified === null) return null;
+  const listed = new Set(simplified.split("\n"));
+  return output
+    .split(RECORD)
+    .filter((record) => record.trim() !== "")
+    .map((record) => {
+      // -z ends the header with a NUL and each file name with one; git puts a newline before the first name.
+      const [header, ...names] = record.split("\0");
+      const [sha, date, subject] = header.split(FIELD);
+      if (names.length > 0 && names[0].startsWith("\n")) names[0] = names[0].slice(1);
+      return { sha, date, subject, files: names.filter((name) => name !== "") };
+    })
+    .filter((commit) => listed.has(commit.sha));
+}

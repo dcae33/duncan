@@ -1,0 +1,265 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+// The export regenerates the skills map, which loads the file helpers and so the configuration.
+jest.mock("../config.js", () => ({ config: {} }));
+
+import { unpackArchive, runProgram, type Runner } from "../release/archive";
+import { ReleaseBuildError, lowestNode, releaseBuild, type ReleaseBuildDeps, type ReleaseBuildOptions } from "../release/build";
+import { RELEASE_FILE, readRecord } from "../release/record";
+import { parseDenyList } from "../product/scan";
+import { fingerprint } from "./helpers/install-fixture";
+
+const MANIFEST = `
+version: 1
+engine:
+  - "engine-manifest.yaml"
+  - "README.md"
+  - "LICENSE"
+  - "NOTICE"
+  - "mcp-server/**"
+instance: []
+neutralized: []
+`;
+
+const LOCK = {
+  lockfileVersion: 3,
+  packages: {
+    "": { name: "fixture" },
+    "node_modules/prod-package": { version: "1.0.0", engines: { node: ">=18.14.1" } },
+    "node_modules/other-package": { version: "1.0.0", engines: { node: ">= 20.1" } },
+    "node_modules/dev-package": { version: "1.0.0", dev: true, engines: { node: ">=22" } },
+  },
+};
+
+const DENY = parseDenyList(`
+version: 1
+patterns:
+  - name: operator-name
+    pattern: "Jane Roe"
+`);
+
+const figures = { tests: 40, passed: 38, skipped: 2 };
+
+let base: string;
+let tree: string;
+let target: string;
+
+function git(...args: string[]): string {
+  const result = spawnSync("git", ["-C", tree, ...args], { encoding: "utf-8" });
+  if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+function put(path: string, text: string): void {
+  mkdirSync(dirname(join(tree, path)), { recursive: true });
+  writeFileSync(join(tree, path), text, "utf-8");
+}
+
+/** The package and build steps replaced: they write what the real ones would leave in the working folder. */
+function stubbedRunner(calls: string[][] = []): Runner {
+  return (command, args, options) => {
+    calls.push([command, ...args]);
+    if (command === "npm" && args[0] === "ci" && options?.cwd !== undefined) {
+      for (const name of ["prod-package", "other-package", "dev-package"]) {
+        mkdirSync(join(options.cwd, "node_modules", name), { recursive: true });
+        writeFileSync(join(options.cwd, "node_modules", name, "index.js"), name, "utf-8");
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (command === "npm" && args[0] === "run" && options?.cwd !== undefined) {
+      mkdirSync(join(options.cwd, "dist"), { recursive: true });
+      writeFileSync(join(options.cwd, "dist", "cli.js"), "built", "utf-8");
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    return runProgram(command, args, options);
+  };
+}
+
+const passingSuite: ReleaseBuildDeps["suite"] = async () => figures;
+const passingSmoke: ReleaseBuildDeps["smoke"] = async () => ({ network: "off", commands: ["stand-in"] });
+
+const build = (overrides: Partial<ReleaseBuildOptions> = {}, deps: ReleaseBuildDeps = {}) =>
+  releaseBuild({ tree, target, dryRun: false, denyList: DENY, ...overrides }, { run: stubbedRunner(), suite: passingSuite, smoke: passingSmoke, ...deps });
+
+async function failure(promise: Promise<unknown>): Promise<ReleaseBuildError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(ReleaseBuildError);
+    return error as ReleaseBuildError;
+  }
+  throw new Error("the build did not fail");
+}
+
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "release-build-"));
+  tree = join(base, "tree");
+  target = join(base, "target");
+  mkdirSync(tree);
+  put("engine-manifest.yaml", MANIFEST);
+  put("README.md", "A sample tool.\n");
+  put("LICENSE", "Sample licence text.\n");
+  put("NOTICE", "Sample\nCopyright 2026 Sam Poe\n");
+  put("mcp-server/package.json", '{"name":"fixture","version":"1.2.3"}');
+  put("mcp-server/package-lock.json", JSON.stringify(LOCK));
+  put("mcp-server/tsconfig.json", "{}");
+  put("mcp-server/jest.config.cjs", "module.exports = {};");
+  put("mcp-server/src/a.ts", "export const a = 1;\n");
+  git("init", "--quiet");
+  git("add", "--all");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "fixture");
+  git("tag", "v1.2.3");
+});
+
+afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+describe("release-build", () => {
+  it("is a dry run by default: it lists the steps with what each writes and writes nothing", async () => {
+    const before = fingerprint(base);
+    const report = await releaseBuild({ tree, target, denyList: DENY }, { run: stubbedRunner(), suite: passingSuite });
+    expect(report).toMatchObject({ dryRun: true, trial: false, version: "1.2.3" });
+    expect(report.steps.map((step) => step.step)).toEqual(["tree", "export", "install", "build", "suite", "stage", "archive", "smoke"]);
+    expect(report.steps.every((step) => step.writes !== "" && step.status === "would-run")).toBe(true);
+    expect(fingerprint(base)).toEqual(before);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("refuses an uncommitted change and names it, in a dry run as would-refuse", async () => {
+    put("README.md", "changed\n");
+    const error = await failure(build());
+    expect(error.step).toBe("tree");
+    expect(error.message).toMatch(/uncommitted changes:\nM README.md/);
+    const dry = await releaseBuild({ tree, target, denyList: DENY }, { run: stubbedRunner() });
+    expect(dry.steps[0]).toMatchObject({ step: "tree", status: "would-refuse" });
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("refuses a commit with no tag of the version and names the tag", async () => {
+    put("README.md", "next\n");
+    git("add", "--all");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "next");
+    const error = await failure(build());
+    expect(error.step).toBe("tree");
+    expect(error.message).toContain("carries no tag v1.2.3");
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("refuses a target inside the tree", async () => {
+    const error = await failure(build({ target: join(tree, "out") }));
+    expect(error.message).toContain("must be outside it");
+  });
+
+  it("builds a trial archive named as one, on a tree with a change and no tag", async () => {
+    put("README.md", "changed\n");
+    git("tag", "--delete", "v1.2.3");
+    const report = await build({ trial: true });
+    expect(report.trial).toBe(true);
+    expect(report.archive).toBe(join(target, "duncan-1.2.3-trial.tar.gz"));
+    expect(report.publish).toEqual([]);
+    const unpacked = join(base, "unpacked");
+    await unpackArchive(report.archive as string, unpacked);
+    expect(readRecord(unpacked)).toMatchObject({ trial: true, version: "1.2.3" });
+  });
+
+  it("fails at the scan when an identifier of the deny list is in the tree, and leaves no archive", async () => {
+    put("README.md", "Written by Jane Roe.\n");
+    git("add", "--all");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "planted");
+    git("tag", "--force", "v1.2.3");
+    const error = await failure(build());
+    expect(error.step).toBe("scan");
+    expect(JSON.stringify(error.details)).toContain("operator-name");
+    expect(error.message).not.toContain("Jane Roe");
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("fails at the suite when a test fails, and leaves no archive", async () => {
+    const error = await failure(build({}, { suite: async () => Promise.reject(new Error("2 tests failed")) }));
+    expect(error.step).toBe("suite");
+    expect(error.message).toContain("2 tests failed");
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("fails at the smoke step when the unpacked archive does not run, naming the command, and leaves no archive in the target", async () => {
+    const error = await failure(build({}, { smoke: async () => Promise.reject(new Error("workspaces failed with 1: Cannot find package")) }));
+    expect(error.step).toBe("smoke");
+    expect(error.message).toContain("workspaces failed");
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("fails at the install when the package tool fails, naming it", async () => {
+    const failing: Runner = (command, args, options) => (command === "npm" ? { status: 1, stdout: "", stderr: "registry unreachable" } : runProgram(command, args, options));
+    const error = await failure(build({}, { run: failing }));
+    expect(error.step).toBe("install");
+    expect(error.message).toContain("registry unreachable");
+  });
+
+  it("leaves the archive and its checksum file in the target and the source tree unchanged", async () => {
+    const calls: string[][] = [];
+    const before = fingerprint(tree);
+    const head = git("rev-parse", "HEAD");
+    const report = await build({}, { run: stubbedRunner(calls) });
+
+    expect(readdirSync(target).sort()).toEqual(["duncan-1.2.3.tar.gz", "duncan-1.2.3.tar.gz.sha256"]);
+    expect(report).toMatchObject({ suite: figures, scanFindings: 0, trial: false, commit: head, smoke: { network: "off" } });
+    expect(report.publish).toEqual([
+      "git push origin v1.2.3",
+      `gh release create v1.2.3 '${join(target, "duncan-1.2.3.tar.gz")}' '${join(target, "duncan-1.2.3.tar.gz.sha256")}' --title "Duncan 1.2.3" --generate-notes`,
+    ]);
+    expect(fingerprint(tree)).toEqual(before);
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(git("tag")).toBe("v1.2.3");
+    expect(git("status", "--porcelain")).toBe("");
+
+    const gitCalls = calls.filter(([command]) => command === "git").map((call) => call[3]);
+    expect(gitCalls.length).toBeGreaterThan(0);
+    expect(gitCalls.every((name) => ["rev-parse", "status", "tag"].includes(name))).toBe(true);
+
+    const unpacked = join(base, "unpacked");
+    await unpackArchive(report.archive as string, unpacked);
+    expect(readRecord(unpacked)).toMatchObject({ version: "1.2.3", commit: head, node: "20.1.0", trial: false, suite: figures, scan: { findings: 0 } });
+    expect(existsSync(join(unpacked, "mcp-server", "src"))).toBe(false);
+    expect(existsSync(join(unpacked, "mcp-server", "node_modules", "dev-package"))).toBe(false);
+    expect(existsSync(join(unpacked, "mcp-server", "dist", "cli.js"))).toBe(true);
+    expect(existsSync(join(unpacked, RELEASE_FILE))).toBe(true);
+  });
+
+  it("holds the licence file and the notice file at the top of the archive's folder and in the record", async () => {
+    const report = await build();
+    const unpacked = join(base, "unpacked");
+    await unpackArchive(report.archive as string, unpacked);
+    const recorded = readRecord(unpacked)?.files.map((entry) => entry.path);
+    for (const file of ["LICENSE", "NOTICE"]) {
+      expect(existsSync(join(unpacked, file))).toBe(true);
+      expect(recorded).toContain(file);
+    }
+  });
+
+  it("gives the same file list and checksums when the same commit is built twice", async () => {
+    await build();
+    const second = join(base, "second");
+    await build({ target: second });
+    const [first, again] = [join(base, "unpacked-1"), join(base, "unpacked-2")];
+    await unpackArchive(join(target, "duncan-1.2.3.tar.gz"), first);
+    await unpackArchive(join(second, "duncan-1.2.3.tar.gz"), again);
+    expect(readRecord(again)).toEqual(readRecord(first));
+  });
+
+  it("never overwrites an archive that is already there", async () => {
+    await build();
+    const error = await failure(build());
+    expect(error.step).toBe("archive");
+    expect(error.message).toContain("never overwrites");
+  });
+});
+
+describe("lowestNode", () => {
+  it("is the highest lower bound among the production packages", () => {
+    expect(lowestNode(JSON.stringify(LOCK))).toBe("20.1.0");
+    expect(lowestNode(JSON.stringify({ packages: { "": {} } }))).toBe("0.0.0");
+    expect(lowestNode(JSON.stringify({ packages: { "": { engines: { node: ">=22" } }, "node_modules/prod-package": { engines: { node: ">=18" } } } }))).toBe("22.0.0");
+  });
+});

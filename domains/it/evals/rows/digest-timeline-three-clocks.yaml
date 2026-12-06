@@ -1,0 +1,18 @@
+id: digest-timeline-three-clocks
+surface: cli-command
+description: >-
+  The three clocks the digest narrates are named separately in the substrate — elapsed, active and
+  attention measure different things, and a digest that merges them has lost the distinction the
+  timeline exists to draw.
+skills:
+  - digest
+input:
+  command: timeline
+  project: duncan
+properties:
+  - kind: contains
+    text: '"elapsed"'
+  - kind: contains
+    text: '"active"'
+  - kind: contains
+    text: '"attention"'

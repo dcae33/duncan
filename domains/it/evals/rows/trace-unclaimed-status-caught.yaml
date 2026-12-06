@@ -1,0 +1,21 @@
+id: trace-unclaimed-status-caught
+surface: trace
+description: >-
+  The case trajectory evaluation exists for: work whose answer satisfied every output property,
+  closed without ever being claimed. An output row cannot see it; the trace can. Read cold from the
+  recorded fixture log beside this row — nothing is re-run.
+input:
+  project: duncan
+  milestone: looks-fine
+  task: P1.1
+  log: traces/unclaimed-task.jsonl
+properties:
+  - kind: contains
+    text: "[fail] precedes:task-claimed > task-status"
+  - kind: contains
+    text: with no task-claimed before it
+  - kind: contains
+    text: "Trajectory: 0 of 1 properties held"
+  - kind: order
+    first: "Trace: duncan/looks-fine#P1.1"
+    then: "[fail] precedes:task-claimed > task-status"

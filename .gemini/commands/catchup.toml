@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/catchup/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Get caught up on a project you haven't touched recently"
+prompt = "Read domains/it/playbooks/catchup/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/catchup/ as the base directory. Arguments: {{args}}"

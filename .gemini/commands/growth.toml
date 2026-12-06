@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/growth/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Review and update personal growth goals, track skill development progress"
+prompt = "Read domains/it/playbooks/growth/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/growth/ as the base directory. Arguments: {{args}}"

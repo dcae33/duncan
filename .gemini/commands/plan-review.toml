@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/plan-review/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Pre-finalize review of a draft plan — runnable verifies, oversized-task decomposition, describe-not-prescribe (no code in actions), structural integrity (delegated to validate), and consistency with past plans in the project. Read-only; produces findings or a \"ready\" verdict."
+prompt = "Read domains/it/playbooks/plan-review/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/plan-review/ as the base directory. Arguments: {{args}}"

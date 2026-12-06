@@ -1,0 +1,6 @@
+output_file: .cursorrules
+tool_header: ""
+tool_specific: |
+  ## Cursor-Specific
+  Use MCP tools for workflow actions. Configure MCP server in .cursor/mcp.json.
+format_notes: "Cursor reads .cursorrules from project root."

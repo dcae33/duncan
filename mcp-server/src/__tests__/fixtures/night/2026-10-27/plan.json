@@ -1,0 +1,26 @@
+{
+  "date": "2026-10-27",
+  "dryRun": false,
+  "plannedAt": "2026-10-26T23:55:05.002Z",
+  "jobs": [
+    {
+      "jobId": "free-tests",
+      "kind": "free",
+      "source": "tests",
+      "detail": "npm test -- --maxWorkers=2"
+    },
+    {
+      "jobId": "free-validate",
+      "kind": "free",
+      "source": "validate",
+      "detail": "node mcp-server/dist/cli.js validate {\"project\":\"ai-integrations\"}"
+    }
+  ],
+  "excluded": [
+    {
+      "source": "usage-report",
+      "reason": "not on tuesday"
+    }
+  ],
+  "problems": []
+}

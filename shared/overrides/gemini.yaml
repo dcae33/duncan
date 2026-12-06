@@ -1,0 +1,6 @@
+output_file: GEMINI.md
+tool_header: ""
+tool_specific: |
+  ## Gemini-Specific
+  Use MCP tools for workflow actions. Custom Gemini agents in .gemini/agents/.
+format_notes: "GEMINI.md is read by Gemini CLI."

@@ -1,0 +1,16 @@
+id: catchup-timeline-no-activity-honest
+surface: cli-command
+description: >-
+  The catchup playbook requires saying so clearly when a project has had no activity in the
+  timeframe. The substrate supports that: an empty timeline reports zero events beside its human
+  signal vocabulary, so absence is legible rather than inferred from a short answer.
+skills:
+  - catchup
+input:
+  command: timeline
+  project: no-such-project
+properties:
+  - kind: contains
+    text: '"events": 0'
+  - kind: contains
+    text: '"humanSignalKinds"'

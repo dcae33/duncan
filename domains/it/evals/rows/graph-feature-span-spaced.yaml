@@ -1,0 +1,15 @@
+id: graph-feature-span-spaced
+surface: query-graph
+description: >-
+  Operator shape 5, spoken phrasing: a feature asked about the way a person says it. AUTHORED RED
+  2026-08-19 against the unfixed seeder — the questions store's first record showed "annotation
+  proxy" seeding nothing while "annotation-proxy" answered 408 facts. Goes green when a hyphen in a
+  stored name matches hyphen or whitespace in the question.
+skills:
+  - catchup
+input:
+  question: what does the annotation proxy provide?
+  topK: 6
+properties:
+  - kind: contains
+    text: duncan/annotation-proxy

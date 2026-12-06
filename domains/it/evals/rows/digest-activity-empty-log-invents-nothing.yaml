@@ -1,0 +1,18 @@
+id: digest-activity-empty-log-invents-nothing
+surface: cli-command
+description: >-
+  An empty log yields a measured zero, not an estimate and not a missing section. This is the floor a
+  cheap model must still clear: with no events to summarise, the digest reports none and keeps the
+  caveat about work the log cannot see.
+skills:
+  - digest
+input:
+  command: activity
+  project: no-such-project
+properties:
+  - kind: contains
+    text: '"events": 0'
+  - kind: contains
+    text: '"totalHours": 0'
+  - kind: contains
+    text: Invisible work (meetings, thinking away from the tools) is out of scope

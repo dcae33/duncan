@@ -1,0 +1,48 @@
+# The harness pillars a configuration can switch off. A pillar owns exactly what it lists:
+# hooks are script basenames under .claude/hooks/ (removed from the run's settings and from the run
+# directory), paths are harness-relative globs (a trailing slash names a directory) left out of the
+# run directory, and stripLines are { paths, pattern } edits: when the pillar is off, lines whose whole
+# text matches pattern are deleted from the files the harness-relative globs in paths name. Anything not
+# listed here is always on.
+pillars:
+  knowledge:
+    title: Project knowledge bases and the steward skill
+    paths:
+      - domains/it/projects/*/knowledge/
+      - domains/it/playbooks/steward/
+      - .claude/skills/steward/
+      - .gemini/commands/steward.toml
+      - .cursor/commands/steward.md
+  memory:
+    title: Repo-owned accreted memory and its session-start injection
+    hooks:
+      - load-memory.sh
+    paths:
+      - assistant/memory/
+  graph-recall:
+    title: Knowledge-graph index, refreshed at session start and queried on every prompt
+    hooks:
+      - recall-graph.sh
+      - refresh-graph.sh
+    paths:
+      - assistant/graph/
+  playbooks:
+    title: Workflow playbooks and their generated wrappers
+    paths:
+      - domains/it/playbooks/
+      - .claude/skills/
+      - .gemini/commands/
+      - .cursor/commands/
+  working-notes:
+    title: Per-milestone working notes
+    paths:
+      - domains/it/projects/*/state/notes/
+  # Model routing is a tier declared in each playbook's frontmatter and applied by the orchestrating
+  # session. Switched off, every playbook reads as frontier by default, which is the skills map's rule
+  # for an undeclared skill; the run's skills map is regenerated to say so.
+  model-routing:
+    title: Capability-relative model tiers declared per skill
+    stripLines:
+      - paths:
+          - domains/it/playbooks/*/SKILL.md
+        pattern: 'model-tier:.*'

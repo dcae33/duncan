@@ -1,0 +1,457 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const repoRoot = join(__dirname, "..", "..", "..");
+const read = (...segments: string[]): string => readFileSync(join(repoRoot, ...segments), "utf-8");
+
+const COMMANDS = ["release-build", "engine-verify", "install-init"];
+
+describe("the release commands' documentation", () => {
+  const tools = read("mcp-server", "TOOLS.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const section = (name: string): string => {
+    const start = tools.indexOf(`## ${name}\n`);
+    return start === -1 ? "" : tools.slice(start, tools.indexOf("\n## ", start + 1));
+  };
+  const helpOf = (command: string): string => cli.match(new RegExp(`^ {2}${command} .*$`, "m"))?.[0] ?? "";
+
+  it.each(COMMANDS)("%s is in the CLI help, in the handler table and in TOOLS.md", (command) => {
+    expect(helpOf(command)).not.toBe("");
+    expect(cli).toContain(`"${command}": `);
+    expect(section(command).length).toBeGreaterThan(0);
+  });
+
+  it("documents what install-init writes, its refusals and that it writes nothing in the engine folder and runs no git", () => {
+    const install = section("install-init");
+    for (const phrase of ["`instance.yaml`", "`config.json`", "`.gitignore`", "`.ai/setup-state.yaml`", "the launcher `duncan`", "`kept`", "`gitInit`", "already holds an `instance.yaml` or an `mcp-server` folder", "nothing inside the engine folder", "runs no git"]) {
+      expect(install).toContain(phrase);
+    }
+    for (const phrase of ["nothing inside the engine folder", "runs no git", "git command"]) expect(helpOf("install-init")).toContain(phrase);
+  });
+
+  it("documents engine-verify as read-only, with its exit codes and the case of a root that holds the engine", () => {
+    const verify = section("engine-verify");
+    for (const phrase of ["**Read-only.**", "`release.yaml`", "`missing`", "`changed`", "`added`", "nothing to compare with", "Exit 0", "1 when it does not"]) expect(verify).toContain(phrase);
+    expect(helpOf("engine-verify")).toContain("read-only");
+  });
+
+  it("documents release-build's fields, every gate, that it never writes git and that it needs the registry", () => {
+    const build = section("release-build");
+    for (const field of ["`target`", "`tree`", "`dryRun`", "`trial`", "`workDir`"]) expect(build).toContain(field);
+    for (const gate of ["**tree**", "**export**", "**scan**", "**install**", "**build**", "**suite**", "**stage**", "**archive**", "**smoke**"]) expect(build).toContain(gate);
+    for (const phrase of ["no tag, no commit, no push, no upload", "package registry", "`heavy-run`", "`publish`"]) expect(build).toContain(phrase);
+    for (const phrase of ["never tags", "dry run", "trial", "package registry"]) expect(helpOf("release-build")).toContain(phrase);
+  });
+
+  it("documents allowIn and the two owner files in the section of scan-personal", () => {
+    const scan = section("scan-personal");
+    for (const phrase of ["allowIn", "`LICENSE`", "`NOTICE`"]) expect(scan).toContain(phrase);
+  });
+
+  it("documents the release lines of workspaces, the launcher of the night's task and the launcher of gen-init-files", () => {
+    expect(section("workspaces")).toContain("`release`");
+    expect(section("night-shift-install")).toContain("bash -l '<root>/duncan' night");
+    expect(tools).toMatch(/\| `gen-init-files` \|.*launcher `duncan`/);
+  });
+});
+
+describe("the reference and the help of the 1.0.3 commands", () => {
+  const tools = read("mcp-server", "TOOLS.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const section = (name: string): string => {
+    const start = tools.indexOf(`## ${name}\n`);
+    return start === -1 ? "" : tools.slice(start, tools.indexOf("\n## ", start + 1));
+  };
+  const helpOf = (command: string): string => cli.match(new RegExp(`^ {2}${command} .*$`, "m"))?.[0] ?? "";
+
+  it("holds an entry for next-tasks and an entry for sync-conv that describes its answer and keeps the pointer to /wrap-up", () => {
+    const next = section("next-tasks");
+    for (const phrase of ["`project`", "`milestone`", "`get_next_tasks`", "availableTasks", "allComplete", "`LEGACY_FORMAT`", "no plan for the milestone", "no tasks", "writes nothing"]) expect(next).toContain(phrase);
+    const sync = section("sync-conv");
+    for (const phrase of ["`sync_conventions`", "codebaseFingerprint", "currentConventions", "no folder in `codebases/`", "/wrap-up", "writes nothing"]) expect(sync).toContain(phrase);
+    expect(sync).not.toContain("no standalone behavior");
+  });
+
+  it("names the launcher's word mcp and says how to register the server", () => {
+    expect(tools).toContain("`mcp` hands over to the MCP server of that version");
+    const registering = section("Registering the MCP server");
+    for (const phrase of ["claude mcp add duncan -- /absolute/path/to/root/duncan mcp", "claude mcp remove duncan", "docs/guides/setup.md", "mcp-server/configs/"]) expect(registering).toContain(phrase);
+  });
+
+  it("no longer says a step is offered by MCP alone", () => {
+    expect(tools).not.toMatch(/not exposed via CLI|exists as a CLI alias|Why MCP, not CLI|has no standalone behavior/);
+    expect(tools).not.toMatch(/\| (See what to work on next|Audit codebase vs stored conventions) \| \*\*MCP/);
+    expect(tools).toContain("| See what to work on next | CLI `next-tasks`");
+  });
+
+  it("holds the entry of engine-paths and names its command line in the entry of the upgrade", () => {
+    const paths = section("engine-paths");
+    for (const phrase of ["`dryRun`", "`status`", "`files`", "`left`", "`records`", "no record", "no file of the root", "no file of an engine folder", "A second run finds nothing"]) expect(paths).toContain(phrase);
+    const upgrade = section("upgrade");
+    for (const phrase of ["`correctWith`", "./duncan engine-paths '{}'"]) expect(upgrade).toContain(phrase);
+  });
+
+  it("lists next-tasks and engine-paths in the help and describes sync-conv as what it does", () => {
+    expect(helpOf("next-tasks")).toContain("get_next_tasks");
+    expect(helpOf("engine-paths")).toContain("dryRun");
+    expect(helpOf("sync-conv")).toContain("sync_conventions");
+    expect(helpOf("sync-conv")).not.toMatch(/Sync conventions \(/);
+    expect(cli).toContain('"next-tasks": cmdNextTasks');
+    expect(cli).toContain('"engine-paths": cmdEnginePaths');
+  });
+});
+
+describe("the two readme files", () => {
+  const product = read("README.md");
+  const server = read("mcp-server", "README.md");
+
+  it("say the command line covers every step and the MCP server is an optional second surface", () => {
+    expect(product).toContain("`/plan-review` (a mandatory gate on every plan) → `next-tasks` → `claim-task`");
+    for (const phrase of ["covers every step", "optional second surface", "`get_next_tasks` and `sync_conventions`"]) expect(product).toContain(phrase);
+    for (const phrase of ["optional **MCP server**", "second surface", "`next-tasks`", "`sync-conv`", "each is also a command with the same answer"]) expect(server).toContain(phrase);
+    expect(product).not.toContain("The `get_next_tasks` MCP tool returns");
+    expect(server).not.toMatch(/is CLI-only|registers the two tools whose output/);
+  });
+});
+
+describe("the getting started page, the surface matrix and the loading strategies guide", () => {
+  const gettingStarted = read("docs", "getting-started.md");
+  const matrix = read("docs", "guides", "surface-matrix.md");
+  const loading = read("docs", "guides", "loading-strategies.md");
+
+  it("say the command line covers every step and the MCP server is an optional second surface", () => {
+    for (const text of [gettingStarted, matrix, loading]) {
+      expect(text).toContain("next-tasks");
+      expect(text).toMatch(/optional (second )?surface|optional MCP server/);
+    }
+    expect(gettingStarted).toContain("covers every step");
+    expect(matrix).toContain("`/plan-review` → `next-tasks` → `claim-task`");
+    expect(loading).toContain("node mcp-server/dist/cli.js next-tasks");
+  });
+
+  it("offer no step through MCP alone, and the matrix keeps its column of hosts that can use the server", () => {
+    expect(gettingStarted).not.toContain("are exposed over MCP");
+    expect(matrix).not.toMatch(/are also exposed as \*\*MCP tools\*\*|`\/plan-review` → `get_next_tasks`/);
+    expect(loading).not.toMatch(/get_next_tasks \(MCP\) or by reading|MCP only where it earns/);
+    expect(matrix).toContain("yes — `get_next_tasks`, `sync_conventions`");
+    expect(matrix).toContain("server connects; Copilot itself does not call tools");
+  });
+});
+
+describe("the installing and releasing guides", () => {
+  const cli = read("mcp-server", "src", "cli.ts");
+  const guides = ["installing.md", "releasing.md"].map((name) => ({ name, text: read("docs", "guides", name) }));
+
+  it.each(guides)("$name names only commands that exist", ({ text }) => {
+    const named = [...text.matchAll(/(?:cli\.js|\.\/duncan) ([a-z][a-z-]*)/g)].map((match) => match[1]);
+    expect(named.length).toBeGreaterThan(0);
+    for (const command of named) {
+      expect({ command, inTable: cli.includes(`"${command}": `) }).toEqual({ command, inTable: true });
+      expect({ command, inHelp: new RegExp(`^ {2}${command} `, "m").test(cli) }).toEqual({ command, inHelp: true });
+    }
+  });
+
+  it("have the installing guide name install-init and engine-verify, and the releasing guide release-build with its dry run and trial", () => {
+    const [installing, releasing] = guides.map((guide) => guide.text);
+    for (const phrase of ["install-init", "engine-verify", "sha256sum -c", "the launcher"]) expect(installing.toLowerCase()).toContain(phrase.toLowerCase());
+    for (const phrase of ["release-build", "dry run", "\"trial\":true", "gh release create", "one commit and one tag", "`git`, `tar` and a checksum tool"]) expect(releasing).toContain(phrase);
+  });
+
+  it("carry no em dash", () => {
+    for (const guide of guides) expect(guide.text).not.toContain("—");
+  });
+});
+
+describe("the guides that name the settings file", () => {
+  it("say an install keeps its settings in config.json at its root", () => {
+    expect(read("docs", "guides", "installing.md")).toContain("`config.json`: your settings. An install keeps them here, at its root.");
+    expect(read("docs", "guides", "upgrading.md")).toContain("`mcp-server/config.json` (the settings file only where the engine is the root)");
+    expect(read("domains", "it", "agent-rules.md")).toContain("an install sets its own in `config.json` at its root");
+  });
+});
+
+describe("the upgrade playbook", () => {
+  const playbook = read("domains", "it", "playbooks", "upgrade", "SKILL.md");
+
+  it("tells the two layouts apart by what is on disk and keeps the route of a root that carries the engine", () => {
+    for (const phrase of ["Tell the two layouts apart", "a root that carries the engine", "an install", "`mcp-server`", "`engine/`", "git merge", "### 1. Check the working tree is clean", "### 8. Keep a checkpoint, then apply", "### 9. Finish"]) {
+      expect(playbook).toContain(phrase);
+    }
+  });
+
+  it("names the install route's steps in order, and that the agent runs no generator and removes no engine folder", () => {
+    const steps = [
+      "### I1. Get the new version into its own engine folder",
+      "### I2. Check that folder",
+      "### I3. Dry run with the new version's command",
+      "### I4. Walk the notes and the lists with the operator",
+      "### I5. Apply on the operator's word",
+      "### I6. Check again through the launcher",
+      "### I7. Tell the operator to start a new agent session",
+    ];
+    const positions = steps.map((step) => playbook.indexOf(step));
+    expect(positions.every((position) => position !== -1)).toBe(true);
+    expect([...positions].sort((left, right) => left - right)).toEqual(positions);
+    expect(playbook.indexOf("### 9. Finish")).toBeLessThan(positions[0]);
+    for (const phrase of ["engine/{version}/mcp-server/dist/cli.js engine-verify", "engine/{version}/mcp-server/dist/cli.js upgrade", "`willWrite`", "`stale`", "You run no `gen-init-files` and no `sync-wrappers`", "remove no engine folder"]) {
+      expect(playbook).toContain(phrase);
+    }
+  });
+
+  it("names engine-paths: the upgrade lists and writes none, the dry run is shown and the apply waits for the operator's yes", () => {
+    const route = playbook.slice(playbook.indexOf("### I4."));
+    for (const phrase of ["`correctWith`", "`engine-paths`", "./duncan engine-paths '{}'", "./duncan engine-paths '{\"dryRun\":false}'", "Only on the operator's clear yes", "writes none"]) expect(route).toContain(phrase);
+    expect(route).not.toContain("are still the operator's to correct");
+    expect(route.indexOf("engine-paths '{}'")).toBeLessThan(route.indexOf("engine-paths '{\"dryRun\":false}'"));
+  });
+
+  it("describes both routes in its front matter description", () => {
+    const description = playbook.match(/^description: (.*)$/m)?.[1] ?? "";
+    for (const phrase of ["install", "engine folder", "working tree", "Never commits"]) expect(description).toContain(phrase);
+  });
+});
+
+describe("the agent rules and the plan review playbook", () => {
+  const rules = read("domains", "it", "agent-rules.md");
+  const planReview = read("domains", "it", "playbooks", "plan-review", "SKILL.md");
+
+  it("name the command next-tasks in the cycle and the next step, and neither gives the tool as the only way", () => {
+    expect(rules).toContain("**`/plan-review` (gate)** → `next-tasks` → `claim-task`");
+    expect(rules).not.toMatch(/→ `get_next_tasks`/);
+    expect(planReview).toContain("`next-tasks` (command; the MCP tool `get_next_tasks` gives the same answer)");
+    expect(planReview).not.toContain("`get_next_tasks` (MCP)");
+  });
+
+  it("say once, in the section for clients that cannot call MCP, that the command line covers every step and the server offers two as tools", () => {
+    const section = rules.slice(rules.indexOf("## Fallback for non-MCP clients"));
+    for (const phrase of ["covers every step of the workflow", "optional", "once registered", "`next-tasks` as `get_next_tasks`", "`sync-conv` as `sync_conventions`"]) expect(section).toContain(phrase);
+    expect(rules.split("covers every step of the workflow")).toHaveLength(2);
+  });
+});
+
+describe("the first-run tutorial", () => {
+  const wiring = read("domains", "it", "playbooks", "start-here", "act-2-wire-up.md");
+  const foundation = read("domains", "it", "playbooks", "start-here", "act-0-foundation.md");
+
+  it("names, in the wiring act, the launcher's registration with the word mcp, the registration where the engine is the root, the removal and the setup guide", () => {
+    expect(wiring).toContain("claude mcp add duncan -- /absolute/path/to/root/duncan mcp");
+    expect(wiring).toContain("claude mcp add duncan -- node /absolute/path/to/root/mcp-server/dist/index.js");
+    expect(wiring).toContain("claude mcp remove duncan");
+    expect(wiring).toContain("docs/guides/setup.md");
+    expect(wiring).toContain("mcp-server/configs/");
+    for (const phrase of ["optional", "`next-tasks`", "`sync-conv`", "new session", "SessionStart hook"]) expect(wiring).toContain(phrase);
+    expect(wiring).not.toMatch(/engine\/\d/);
+  });
+
+  it("says, in the foundation act, that an install is not built by hand and keeps the smoke check", () => {
+    expect(foundation).toContain("An install arrives built");
+    expect(foundation).toContain("pass this step over");
+    expect(foundation).toContain("milestones '{\"project\":\"any\"}'");
+  });
+});
+
+describe("the setup guide's section on the MCP server", () => {
+  const setup = read("docs", "guides", "setup.md");
+  const section = setup.slice(setup.indexOf("## 4. (Optional) Wire up MCP"), setup.indexOf("## 5. Verify MCP is connected"));
+  const installCase = section.slice(section.indexOf("### In an install"), section.indexOf("### Where the engine is the root"));
+  const rootCase = section.slice(section.indexOf("### Where the engine is the root"), section.indexOf("### Other hosts"));
+
+  it("holds a registration and a removal for an install and for a root that carries the engine", () => {
+    expect(installCase).toContain("claude mcp add duncan -- /absolute/path/to/root/duncan mcp");
+    expect(installCase).toContain("claude mcp remove duncan");
+    expect(installCase).toContain("holds across upgrades");
+    expect(rootCase).toContain("claude mcp add duncan -- node /absolute/path/to/root/mcp-server/dist/index.js");
+    expect(rootCase).toContain("claude mcp remove duncan");
+    for (const text of [installCase, rootCase]) expect(text).toContain("new session");
+  });
+
+  it("names no path of the form engine/{version}/ in a registration and no settings file form that the host does not document", () => {
+    for (const line of section.split("\n").filter((text) => text.includes("mcp add"))) expect(line).not.toMatch(/engine\/[\d{]/);
+    expect(section).not.toContain("mcpServers");
+    expect(section).not.toContain("settings.json");
+  });
+
+  it("carries no em dash", () => {
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("is matched by the installing guide's launcher section, which names the word mcp", () => {
+    const installing = read("docs", "guides", "installing.md");
+    const launcher = installing.slice(installing.indexOf("## The launcher"), installing.indexOf("## Check the engine folder"));
+    expect(launcher).toContain("`mcp` alone");
+    expect(launcher).toContain("MCP server");
+  });
+});
+
+describe("the four host pages", () => {
+  const pages: Record<string, { installForms: string[]; rootForms: string[]; removal: RegExp }> = {
+    "claude-code.md": { installForms: ["claude mcp add duncan -- /absolute/path/to/root/duncan mcp"], rootForms: ["claude mcp add duncan -- node /absolute/path/to/root/mcp-server/dist/index.js"], removal: /claude mcp remove duncan/ },
+    "cursor.md": { installForms: ['"command": "/absolute/path/to/root/duncan"', '"args": ["mcp"]'], rootForms: ['"args": ["/absolute/path/to/root/mcp-server/dist/index.js"]'], removal: /delete the `duncan` entry/ },
+    "vscode.md": { installForms: ['"command": "/absolute/path/to/root/duncan"', '"args": ["mcp"]'], rootForms: ['"args": ["/absolute/path/to/root/mcp-server/dist/index.js"]'], removal: /delete the `duncan` entry/ },
+    "generic-stdio.md": { installForms: ["/absolute/path/to/root/duncan mcp"], rootForms: ["node /absolute/path/to/root/mcp-server/dist/index.js"], removal: /delete the entry for this command/ },
+  };
+
+  for (const [file, page] of Object.entries(pages)) {
+    it(`${file} gives a registration and a removal for an install and for a root that carries the engine, and the note on a new session`, () => {
+      const text = read("mcp-server", "configs", file);
+      const install = text.slice(text.indexOf("## In an install"), text.indexOf("## Where the engine is the root"));
+      const root = text.slice(text.indexOf("## Where the engine is the root"));
+      for (const form of page.installForms) expect(install).toContain(form);
+      for (const form of page.rootForms) expect(root).toContain(form);
+      expect(install).toMatch(page.removal);
+      expect(root).toMatch(page.removal);
+      expect(text).toMatch(/new (Claude Code )?(session|chat)|Restart Cursor/);
+      expect(text).not.toMatch(/engine\/[\d{]/);
+      expect(text).not.toContain("\u2014");
+    });
+  }
+
+  it("closes with the command for the layout it speaks of", () => {
+    for (const file of ["claude-code.md", "cursor.md", "vscode.md"]) {
+      const text = read("mcp-server", "configs", file);
+      expect(text).toContain("`./duncan <cmd> '<json>'` in an install");
+      expect(text).toContain("`node mcp-server/dist/cli.js <cmd> '<json>'` where the engine is the root");
+    }
+  });
+});
+
+describe("the guides' route for an install", () => {
+  const upgrading = read("docs", "guides", "upgrading.md");
+  const installing = read("docs", "guides", "installing.md");
+  const route = upgrading.slice(upgrading.indexOf("## Taking a release in an install"), upgrading.indexOf("## Moving an instance with the engine at its root into an install"));
+
+  it("keeps each step of the section in order, with no hand step for the root's files", () => {
+    const steps = [
+      "1. **Get the new version into its own engine folder.**",
+      "2. **Check that folder from its own command.**",
+      "engine/{version}/mcp-server/dist/cli.js engine-verify '{}'",
+      "`\"inUse\": false`",
+      "3. **Run the dry run with the new version's own command.**",
+      "engine/{version}/mcp-server/dist/cli.js upgrade '{}'",
+      "(`notes`)",
+      "(`willWrite`)",
+      "(`stale`",
+      "4. **Apply.**",
+      "upgrade '{\"dryRun\":false}'",
+      "writes the root's files itself",
+      "`removedWrappers`",
+      "5. **Check through the launcher, and start a new session.**",
+      "`\"inUse\": true`",
+      "Start a new agent session",
+    ];
+    const positions = steps.map((step) => route.indexOf(step));
+    expect(steps.filter((_, index) => positions[index] === -1)).toEqual([]);
+    expect([...positions].sort((left, right) => left - right)).toEqual(positions);
+    expect(route).not.toContain("3. **Write the root's files again.**");
+    expect(route).not.toMatch(/```bash\n\.\/duncan gen-init-files/);
+  });
+
+  it("names engine-paths and what it leaves alone, and tells no one to correct the pointers by hand", () => {
+    for (const phrase of ["`correctWith`", "`engine-paths`", "./duncan engine-paths '{}'", "./duncan engine-paths '{\"dryRun\":false}'", "on your word", "no record", "Records keep what they said"]) expect(route).toContain(phrase);
+    expect(route).not.toContain("open each one and change the old path");
+  });
+
+  it("says when gen-init-files and sync-wrappers are still run, what the two refusals mean and what the old command answers", () => {
+    for (const phrase of ["`gen-init-files` and `sync-wrappers` stay available", "does not sit in the root's engine folder", "not named after the version it carries", "`newer`", "the command line that runs its upgrade", "names no checkpoint and no commit"]) {
+      expect(route).toContain(phrase);
+    }
+  });
+
+  it("sends a later version from an organisation's repository through the check of its folder and on to the upgrading guide", () => {
+    const last = installing.slice(installing.indexOf("## The engine folder is not a clone"));
+    for (const phrase of ["engine-verify '{}'", "not the folder in use yet", "upgrading.md", "Taking a release in an install", "do not run `install-init`"]) expect(last.toLowerCase()).toContain(phrase.toLowerCase());
+    expect(last).not.toContain("with steps 1 and 2");
+  });
+
+  it("names the generators in the launcher section only as what the upgrade now does itself", () => {
+    const launcher = installing.slice(installing.indexOf("## The launcher"), installing.indexOf("## Check the engine folder"));
+    expect(launcher).toContain("the upgrade to a later version writes them again itself");
+    expect(launcher).not.toContain("`gen-init-files` and `sync-wrappers`");
+  });
+
+  it("carries no em dash", () => {
+    expect(upgrading).not.toContain("\u2014");
+    expect(installing).not.toContain("\u2014");
+  });
+});
+
+describe("the readme's licence and author", () => {
+  const readme = read("README.md");
+  const authorName = read("NOTICE").split("\n")[1].replace(/^Copyright \d{4} /, "");
+  const titled = (heading: string): string => {
+    const start = readme.indexOf(`\n## ${heading}\n`);
+    if (start === -1) return "";
+    const end = readme.indexOf("\n## ", start + 1);
+    return readme.slice(start + 1, end === -1 ? undefined : end);
+  };
+  const licence = titled("Licence and author");
+
+  it("has the section and links it from the table of contents", () => {
+    expect(licence.length).toBeGreaterThan(0);
+    expect(readme).toContain("- [Licence and author](#licence-and-author)");
+  });
+
+  it("names the licence, links both files and says under which terms a contribution is taken", () => {
+    expect(licence).toContain("Apache License 2.0");
+    expect(licence).toContain("[`LICENSE`](LICENSE)");
+    expect(licence).toContain("[`NOTICE`](NOTICE)");
+    expect(licence).toMatch(/change you send to the project is taken under the same licence/);
+    expect(licence).toContain("fifth section");
+  });
+
+  it("names the author as the notice file does, with the profile and the three project addresses", () => {
+    expect(authorName.length).toBeGreaterThan(0);
+    expect(licence).toContain(authorName);
+    for (const address of ["https://github.com/dcae33", "https://github.com/dcae33/duncan", "https://github.com/dcae33/duncan/releases", "https://github.com/dcae33/duncan/issues"]) expect(licence).toContain(address);
+    expect(licence).not.toMatch(/@/);
+  });
+
+  it("clones the product from its own address in the quick start, with no placeholder for it", () => {
+    expect(readme).toContain("git clone https://github.com/dcae33/duncan.git duncan");
+    expect(readme).not.toContain("<this-repo>");
+  });
+
+  it("names no version number in the section Version", () => {
+    const version = titled("Version");
+    expect(version.length).toBeGreaterThan(0);
+    expect(version).not.toMatch(/\d+\.\d+/);
+  });
+});
+
+describe("the guides' addresses", () => {
+  const CLONE_ADDRESS = "https://github.com/dcae33/duncan.git";
+
+  it.each([
+    ["docs/getting-started.md", ["docs", "getting-started.md"], "<your-app-repo>"],
+    ["docs/guides/setup.md", ["docs", "guides", "setup.md"], "<project-repo-url>"],
+  ])("%s clones the product from the project's address and keeps the placeholder of the reader's own application", (_name, segments, placeholder) => {
+    const guide = read(...segments);
+    expect(guide).toContain(`git clone ${CLONE_ADDRESS} duncan`);
+    expect(guide).not.toMatch(/git clone <(this-repo|repo-url)>/);
+    expect(guide).toContain(`git clone ${placeholder}`);
+  });
+
+  it("names the releases page in the installing guide before its first step", () => {
+    const guide = read("docs", "guides", "installing.md");
+    const mention = guide.indexOf("https://github.com/dcae33/duncan/releases");
+    expect(mention).toBeGreaterThan(-1);
+    expect(mention).toBeLessThan(guide.indexOf("## 1. Check the archive"));
+  });
+});
+
+describe("the agent rules on estimates", () => {
+  const rules = read("domains", "it", "agent-rules.md");
+  const start = rules.indexOf("\n## Effort, Timeline, and Corrections\n");
+  const section = rules.slice(start + 1, rules.indexOf("\n## ", start + 1));
+
+  it("gives no estimate: a figure is measured and names its record, or it is unknown", () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(section).toContain("No estimates");
+    expect(section).toContain("`unknown`");
+    expect(section).toMatch(/recorded run of comparable work, and name the record/);
+  });
+
+  it("records what a run that spends model usage consumed, with the work", () => {
+    expect(section).toMatch(/read what it consumed \(tokens, tool uses, the model, the tasks done\) and record it with the work/);
+  });
+});

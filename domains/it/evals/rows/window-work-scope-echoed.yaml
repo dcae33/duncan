@@ -1,0 +1,23 @@
+id: window-work-scope-echoed
+surface: cli-command
+description: >-
+  Operator shape 1 verbatim: "what work did we do during month/week/day X?" The activity substrate
+  must echo the window it was asked about and count honestly inside it — an empty window reports
+  zeros with its basis, never figures from outside it. Window predates the log, so the zeros hold.
+skills:
+  - digest
+  - standup
+input:
+  command: activity
+  project: duncan
+  since: "2000-01-01T00:00:00Z"
+  until: "2000-01-02T00:00:00Z"
+properties:
+  - kind: contains
+    text: '"since": "2000-01-01T00:00:00Z"'
+  - kind: contains
+    text: '"until": "2000-01-02T00:00:00Z"'
+  - kind: contains
+    text: '"events": 0'
+  - kind: contains
+    text: '"totalMs": 0'

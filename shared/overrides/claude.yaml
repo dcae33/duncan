@@ -1,0 +1,13 @@
+output_file: CLAUDE.md
+tool_header: ""
+tool_specific: |
+  ## Workflow Actions
+  Use MCP tools for all workflow actions. Key tools: list_projects, get_project_context, create_spec, create_plan, get_next_tasks, claim_task, update_task_status, complete_milestone, init_project.
+
+  ## Permission Modes
+  | Mode | Edits | Creates | Local Commits | Push | DB Ops |
+  |------|-------|---------|---------------|------|--------|
+  | Default | Yes | Yes | Yes (branch) | Never | Ask lead |
+  | Supervised | Ask | Ask | Yes (branch) | Never | Ask lead |
+  | Research | No | No | No | Never | No |
+format_notes: "Standard markdown. CLAUDE.md is auto-loaded by Claude Code."

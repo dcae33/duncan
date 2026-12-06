@@ -1,0 +1,519 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { Configuration, TaskSource } from "./schema.js";
+import type { PillarId, Pillars, StripLines } from "./pillars.js";
+
+/**
+ * The run directory: a fresh, self-contained copy of the sources a task names, exported from git at
+ * fixed commits so the working trees stay untouched, with the pillars a configuration switches off
+ * left out. It sits outside every repository because a host agent loads the CLAUDE.md, AGENTS.md and
+ * hooks of every directory above its working directory, and a run must see only what it was given.
+ */
+
+const run = promisify(execFile);
+
+export class BenchmarkError extends Error {}
+
+export const BENCHMARK_RUNS_DIR_ENV = "AI_BENCHMARK_RUNS_DIR";
+
+/** Markers by which a host agent would pick up a parent's instructions or a repository around the run. */
+export const GUARDED_MARKERS = ["CLAUDE.md", "AGENTS.md", ".ai", ".git"];
+
+/** The benchmark playbook and its wrappers never reach a run: a run must not be able to start a round. */
+const ALWAYS_OMITTED = [
+  // The tasks hold the expected answers and the records hold earlier runs' answers.
+  "domains/it/benchmarks/",
+  "domains/it/playbooks/benchmark/",
+  ".claude/skills/benchmark/",
+  ".gemini/commands/benchmark.toml",
+  ".cursor/commands/benchmark.md",
+];
+
+const BASELINE_DATE = "2000-01-01T00:00:00Z";
+
+/**
+ * The runs root: the environment override when set, else the file's value, else the user cache
+ * directory. An empty value at either layer is skipped.
+ */
+export function resolveBenchmarkRunsDir(
+  fileValue: unknown,
+  envValue: string | undefined,
+  cacheBase: string,
+): string {
+  const usable = (value: unknown): string | null =>
+    typeof value === "string" && value.trim() !== "" ? resolve(value.trim()) : null;
+  return usable(envValue) ?? usable(fileValue) ?? join(cacheBase, "duncan", "benchmark-runs");
+}
+
+/** Refuse a runs root with an ancestor (or itself) that a host agent would read instructions or a repository from. */
+export function assertRunsRootIsolated(runsRoot: string): void {
+  for (let current = resolve(runsRoot); ; current = dirname(current)) {
+    const marker = GUARDED_MARKERS.find((name) => existsSync(join(current, name)));
+    if (marker !== undefined) {
+      throw new BenchmarkError(
+        `Runs root ${runsRoot} is not isolated: ${current} holds ${marker}, so a host agent would load it into the run. ` +
+          `Set ${BENCHMARK_RUNS_DIR_ENV} or benchmarkRunsDir to a directory outside every repository.`,
+      );
+    }
+    if (dirname(current) === current) return;
+  }
+}
+
+/**
+ * A harness-relative glob as a pattern over entry paths, where directories end in a slash. `*` stays
+ * inside a path segment and `**` crosses them; a pattern ending in a slash names a directory.
+ */
+export function globToRegExp(pattern: string): RegExp {
+  const body = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*/g, "\u0000")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]")
+    .replace(/\u0000/g, ".*");
+  return new RegExp(`^${body}$`);
+}
+
+function gitEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...rest } = process.env;
+  return { ...rest, GIT_OPTIONAL_LOCKS: "0", ...extra };
+}
+
+export async function git(dir: string, args: string[], extra: NodeJS.ProcessEnv = {}): Promise<string> {
+  const { stdout } = await run("git", args, { cwd: dir, env: gitEnvironment(extra), maxBuffer: 16 * 1024 * 1024 });
+  return stdout;
+}
+
+/**
+ * Binary media a run directory leaves out by default, by extension: screenshots, recordings, audio,
+ * PDFs and archives are bytes an agent cannot read and a run does not need, and one project's state
+ * alone held 1.2 GB of them. SVG is text and stays.
+ */
+export const MEDIA_EXTENSIONS = [
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "ico", "heic",
+  "webm", "mp4", "mov", "mkv", "avi",
+  "mp3", "wav", "ogg", "m4a",
+  "pdf",
+  "zip", "tar", "gz", "tgz", "7z",
+];
+
+export const isMediaPath = (path: string): boolean => {
+  const dot = path.lastIndexOf(".");
+  return dot > path.lastIndexOf("/") && MEDIA_EXTENSIONS.includes(path.slice(dot + 1).toLowerCase());
+};
+
+/** What a source's export left out. */
+export interface MediaLeftOut {
+  repo: string;
+  at: string;
+  files: number;
+  bytes: number;
+}
+
+/** Media a run keeps: all of it, or the run-directory-relative globs given. */
+export type KeepMedia = "all" | string[];
+
+const LITERAL_PATHSPECS_PER_CALL = 500;
+
+/** A git call of the export, its failure named as the export's. */
+async function exportGit(repositoryDir: string, source: TaskSource, args: string[]): Promise<string> {
+  try {
+    return await git(repositoryDir, args);
+  } catch (error) {
+    throw new BenchmarkError(
+      `Cannot export ${source.repo} at ${source.commit} from ${repositoryDir}: ${(error as Error).message.split("\n")[0]}`,
+    );
+  }
+}
+
+async function archiveInto(repositoryDir: string, source: TaskSource, archive: string, pathspecs: string[]): Promise<void> {
+  await exportGit(repositoryDir, source, ["archive", "--format=tar", "-o", archive, source.commit, ...(pathspecs.length === 0 ? [] : ["--", ...pathspecs])]);
+}
+
+/** Every file at a source's commit with its size, from the tree alone. */
+async function treeFiles(repositoryDir: string, source: TaskSource): Promise<{ path: string; bytes: number }[]> {
+  const listing = await exportGit(repositoryDir, source, ["ls-tree", "-r", "-l", "-z", source.commit]);
+  return listing
+    .split("\0")
+    .filter((line) => line !== "")
+    .flatMap((line) => {
+      const match = /^\d+ blob [0-9a-f]+\s+(\d+|-)\t(.*)$/s.exec(line);
+      return match === null ? [] : [{ path: match[2], bytes: match[1] === "-" ? 0 : Number(match[1]) }];
+    });
+}
+
+/**
+ * Export a repository at a commit into a destination directory, without touching the repository.
+ * With `media`, binary media are left out in the export itself, so their bytes are never copied, apart
+ * from the paths the run keeps; the return says how many files and bytes were left out.
+ */
+export async function exportSource(
+  repositoryDir: string,
+  source: TaskSource,
+  destination: string,
+  media?: { keep: KeepMedia | undefined },
+): Promise<MediaLeftOut> {
+  const scratch = await mkdtemp(join(tmpdir(), "benchmark-archive-"));
+  const leftOut: MediaLeftOut = { repo: source.repo, at: source.at, files: 0, bytes: 0 };
+  try {
+    await mkdir(destination, { recursive: true });
+    const archive = join(scratch, "source.tar");
+    if (media === undefined || media.keep === "all") {
+      await archiveInto(repositoryDir, source, archive, []);
+      await run("tar", ["-xf", archive, "-C", destination]);
+      return leftOut;
+    }
+    const keepPatterns = (media.keep ?? []).map(globToRegExp);
+    const runPath = (path: string): string => (source.at === "." ? path : `${source.at}/${path}`);
+    const mediaFiles = (await treeFiles(repositoryDir, source)).filter((file) => isMediaPath(file.path));
+    const kept = mediaFiles.filter((file) => keepPatterns.some((pattern) => pattern.test(runPath(file.path))));
+    for (const file of mediaFiles.filter((entry) => !kept.includes(entry))) {
+      leftOut.files += 1;
+      leftOut.bytes += file.bytes;
+    }
+    // Without glob magic a pathspec's * also matches /, so one exclusion per extension covers every depth.
+    await archiveInto(repositoryDir, source, archive, [".", ...MEDIA_EXTENSIONS.map((extension) => `:(exclude,icase)*.${extension}`)]);
+    await run("tar", ["-xf", archive, "-C", destination]);
+    for (let start = 0; start < kept.length; start += LITERAL_PATHSPECS_PER_CALL) {
+      const batch = kept.slice(start, start + LITERAL_PATHSPECS_PER_CALL).map((file) => `:(literal)${file.path}`);
+      const keptArchive = join(scratch, `kept-${start}.tar`);
+      await archiveInto(repositoryDir, source, keptArchive, batch);
+      await run("tar", ["-xf", keptArchive, "-C", destination]);
+    }
+    return leftOut;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Every entry under a directory as a relative path, directories with a trailing slash, depth first. */
+async function listEntries(dir: string, base = ""): Promise<string[]> {
+  const entries: string[] = [];
+  for (const entry of await readdir(join(dir, base), { withFileTypes: true })) {
+    const relative = base === "" ? entry.name : `${base}/${entry.name}`;
+    if (entry.isDirectory()) entries.push(`${relative}/`, ...(await listEntries(dir, relative)));
+    else entries.push(relative);
+  }
+  return entries;
+}
+
+/** Remove everything the patterns name from the run directory, a removed directory taking its contents with it. Returns the entries removed. */
+async function removeMatching(runDir: string, patterns: string[]): Promise<string[]> {
+  if (patterns.length === 0) return [];
+  const matchers = patterns.map(globToRegExp);
+  const removedDirectories: string[] = [];
+  const removed: string[] = [];
+  for (const entry of await listEntries(runDir)) {
+    if (removedDirectories.some((prefix) => entry.startsWith(prefix))) continue;
+    if (!matchers.some((matcher) => matcher.test(entry))) continue;
+    await rm(join(runDir, entry), { recursive: true, force: true });
+    removed.push(entry);
+    if (entry.endsWith("/")) removedDirectories.push(entry);
+  }
+  return removed;
+}
+
+/** Delete the lines each edit's pattern matches, whole line, from the files its globs name. Returns the files that changed. */
+async function stripMatchingLines(runDir: string, edits: StripLines[]): Promise<string[]> {
+  if (edits.length === 0) return [];
+  const entries = (await listEntries(runDir)).filter((entry) => !entry.endsWith("/") && !entry.startsWith(".git/"));
+  const edited: string[] = [];
+  for (const edit of edits) {
+    const matchers = edit.paths.map(globToRegExp);
+    const linePattern = new RegExp(`^(?:${edit.pattern})$`);
+    for (const entry of entries.filter((candidate) => matchers.some((matcher) => matcher.test(candidate)))) {
+      const text = await readFile(join(runDir, entry), "utf-8");
+      const lines = text.split("\n");
+      const kept = lines.filter((line) => !linePattern.test(line));
+      if (kept.length === lines.length) continue;
+      await writeFile(join(runDir, entry), kept.join("\n"));
+      if (!edited.includes(entry)) edited.push(entry);
+    }
+  }
+  return edited;
+}
+
+const PLAYBOOKS_HOME = "domains/it/playbooks";
+
+/**
+ * Rebuild the skills map after the playbooks were edited or removed, with the CLI built into the run
+ * directory and rooted there. The parent's CLI would index the parent's playbooks, and a map left as
+ * exported would still name the skills this run no longer has.
+ */
+async function regenerateSkillsMap(sourceDir: string): Promise<void> {
+  const cli = join(sourceDir, "mcp-server", "dist", "cli.js");
+  try {
+    await run("node", [cli, "skills-map", "{}"], {
+      cwd: sourceDir,
+      env: { ...process.env, DUNCAN_ROOT: sourceDir },
+      maxBuffer: 16 * 1024 * 1024,
+    });
+  } catch (error) {
+    throw new BenchmarkError(`The skills map could not be rebuilt in ${sourceDir}: ${(error as Error).message.split("\n")[0]}`);
+  }
+}
+
+function offPillars(configuration: Configuration, pillars: Pillars): Pillars[PillarId][] {
+  return configuration.off.map((id) => pillars[id]);
+}
+
+type SettingsGroup = { hooks?: { command?: string }[] };
+type JsonObject = Record<string, unknown>;
+
+function commandNames(command: unknown, hooks: string[]): boolean {
+  return typeof command === "string" && hooks.some((hook) => command.includes(`/.claude/hooks/${hook}`));
+}
+
+/** The hook groups with every entry that runs a removed hook dropped, and groups and events left empty dropped too. */
+function filterHooks(hooks: unknown, removedHooks: string[]): JsonObject {
+  const kept: JsonObject = {};
+  for (const [event, groups] of Object.entries((hooks ?? {}) as Record<string, SettingsGroup[]>)) {
+    const keptGroups = groups
+      .map((group) => ({ ...group, hooks: (group.hooks ?? []).filter((hook) => !commandNames(hook.command, removedHooks)) }))
+      .filter((group) => group.hooks.length > 0);
+    if (keptGroups.length > 0) kept[event] = keptGroups;
+  }
+  return kept;
+}
+
+/**
+ * The run's settings: the hooks of the pillars still on, in the repository's own shape, the harness's
+ * command rules, path permissions confined to the run directory, the task's own allowed commands, and a deny rule for any command
+ * naming the benchmark runner, which holds whatever the allow list says.
+ */
+/** A permission rule's path for everything under a directory. A leading double slash marks an absolute filesystem path; a single one is relative to the settings file. */
+export const absolutePathRule = (directory: string): string => `/${resolve(directory)}/**`;
+
+export function buildRunSettings(
+  baseSettings: JsonObject,
+  runDir: string,
+  removedHooks: string[],
+  appliedSettings: Record<string, unknown>,
+  allowCommands: string[] = [],
+): JsonObject {
+  const statusLine = baseSettings.statusLine as { command?: string } | undefined;
+  const harnessAllow = (baseSettings.permissions as { allow?: unknown } | undefined)?.allow;
+  // Command rules only: a real session runs with the harness's own allow list, but its path rules are relative to
+  // the harness, and `../` from a run directory is the round folder with every sibling run in it.
+  const harnessCommands = (Array.isArray(harnessAllow) ? harnessAllow : []).filter(
+    (rule): rule is string => typeof rule === "string" && rule.startsWith("Bash("),
+  );
+  return {
+    ...appliedSettings,
+    hooks: filterHooks(baseSettings.hooks, removedHooks),
+    ...(statusLine !== undefined && !commandNames(statusLine.command, removedHooks) ? { statusLine } : {}),
+    permissions: {
+      allow: [...new Set([
+        ...harnessCommands,
+        `Read(${absolutePathRule(runDir)})`,
+        `Edit(${absolutePathRule(runDir)})`,
+        `Write(${absolutePathRule(runDir)})`,
+        "Bash(node mcp-server/dist/cli.js:*)",
+        ...allowCommands,
+      ])],
+      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)"],
+    },
+  };
+}
+
+export interface RunDirectoryRequest {
+  runsRoot: string;
+  roundId: string;
+  runId: string;
+  sources: TaskSource[];
+  /** The repository directory a source's `repo` names. */
+  repositoryFor: (repo: string) => string;
+  configuration: Configuration;
+  pillars: Pillars;
+  /** The built `mcp-server/dist/` per harness commit, from ensureHarnessBuild. */
+  harnessDist?: Record<string, string>;
+  /** The task's own omissions: answer keys that live in its sources. */
+  omit?: string[];
+  /** The task's opt-in to binary media, which are otherwise left out of every source. */
+  keepMedia?: KeepMedia;
+  /** A code task's Bash permission patterns, added to the run's allow list. */
+  allowCommands?: string[];
+  /** Paths inside a source, such as mcp-server/node_modules, symlinked from the repository into the run directory. */
+  linkDependencies?: { repo: string; paths: string[] };
+}
+
+export interface RunDirectory {
+  runDir: string;
+  settingsPath: string;
+  /** The single baseline commit of the run directory's own repository. */
+  baselineCommit: string;
+  /** Per source, the binary media left out of the export. */
+  mediaLeftOut: MediaLeftOut[];
+}
+
+/**
+ * Make sure a source that is not the root can be seen by the run directory's own repository. The
+ * harness ignores `codebases/`, so without this the baseline would leave the code out and the run's
+ * diff would show none of the agent's change to it.
+ */
+async function unignoreSources(runDir: string, sources: TaskSource[]): Promise<void> {
+  const ignoreFile = join(runDir, ".gitignore");
+  if (!existsSync(ignoreFile)) return;
+  const hidden = new Set(
+    sources.filter((source) => source.at !== ".").flatMap((source) => {
+      const segments = source.at.split("/");
+      return segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+    }),
+  );
+  const lines = (await readFile(ignoreFile, "utf-8")).split("\n");
+  await writeFile(ignoreFile, lines.filter((line) => !hidden.has(line.trim().replace(/^\//, "").replace(/\/$/, ""))).join("\n"));
+
+  for (const source of sources.filter((entry) => entry.at !== ".")) {
+    const ignored = await git(runDir, ["check-ignore", "-q", "--", `${source.at}/probe`]).then(() => true, () => false);
+    if (ignored) throw new BenchmarkError(`${source.at} is ignored by the harness's ignore rules, so the run's diff would not show changes to it.`);
+  }
+}
+
+/** Symlink dependency paths, such as mcp-server/node_modules, from a repository's working tree into a directory holding its export. */
+export async function linkDependencyPaths(directory: string, repositoryDir: string, paths: string[]): Promise<void> {
+  for (const path of paths) {
+    const target = join(repositoryDir, path);
+    if (!existsSync(target)) throw new BenchmarkError(`Cannot link ${path}: ${target} does not exist. Install the dependencies there first.`);
+    const link = join(directory, path);
+    if (existsSync(link)) continue;
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(await realpath(target), link, "dir");
+  }
+}
+
+/** Link a code task's dependency directories, kept out of the baseline so they are not part of the run's diff. */
+async function linkDependencies(runDir: string, request: RunDirectoryRequest): Promise<void> {
+  const { repo, paths } = request.linkDependencies!;
+  const source = request.sources.find((entry) => entry.repo === repo);
+  if (source === undefined) throw new BenchmarkError(`linkDependencies names ${repo}, which is not one of the task's sources.`);
+  await linkDependencyPaths(join(runDir, source.at), request.repositoryFor(repo), paths);
+  // No trailing slash: a symlink is not a directory to git's ignore rules.
+  await appendFile(join(runDir, source.at, ".gitignore"), paths.map((path) => `\n${path}\n`).join(""));
+}
+
+/** Build a run directory: export, omit, write settings, then one baseline commit and no remote. */
+export async function buildRunDirectory(request: RunDirectoryRequest): Promise<RunDirectory> {
+  assertRunsRootIsolated(request.runsRoot);
+  const runDir = join(resolve(request.runsRoot), request.roundId, request.runId);
+  if (existsSync(runDir)) throw new BenchmarkError(`Run directory ${runDir} already exists; the runner never reuses or deletes one.`);
+  await mkdir(dirname(runDir), { recursive: true });
+  await mkdir(runDir);
+
+  const mediaLeftOut: MediaLeftOut[] = [];
+  for (const source of request.sources) {
+    mediaLeftOut.push(await exportSource(request.repositoryFor(source.repo), source, join(runDir, source.at), { keep: request.keepMedia }));
+  }
+
+  await git(runDir, ["init", "-q", "-b", "main"]);
+  await unignoreSources(runDir, request.sources);
+
+  for (const source of request.sources) {
+    const dist = source.repo === "harness" ? request.harnessDist?.[source.commit] : undefined;
+    if (dist === undefined) continue;
+    await cp(dist, join(runDir, source.at, "mcp-server", "dist"), { recursive: true });
+    // Ignored so the build output stays out of the baseline and out of the run's diff.
+    await appendFile(join(runDir, source.at, ".gitignore"), "\nmcp-server/dist/\n");
+
+    // The built CLI imports its dependencies, so without them every hook and the CLI itself would fail to start.
+    const modules = join(dirname(dist), "node_modules");
+    if (existsSync(modules)) {
+      await symlink(await realpath(modules), join(runDir, source.at, "mcp-server", "node_modules"), "dir");
+      // No trailing slash: a symlink is not a directory to git's ignore rules.
+      await appendFile(join(runDir, source.at, ".gitignore"), "mcp-server/node_modules\n");
+    }
+  }
+
+  if (request.linkDependencies !== undefined) await linkDependencies(runDir, request);
+
+  const off = offPillars(request.configuration, request.pillars);
+  const removedHooks = off.flatMap((pillar) => pillar.hooks);
+  const removed = await removeMatching(runDir, [
+    ...ALWAYS_OMITTED,
+    ...(request.omit ?? []),
+    ...off.flatMap((pillar) => pillar.paths),
+    ...removedHooks.map((hook) => `.claude/hooks/${hook}`),
+  ]);
+  const edited = await stripMatchingLines(
+    runDir,
+    off.flatMap((pillar) => pillar.stripLines),
+  );
+
+  for (const source of request.sources.filter((entry) => entry.repo === "harness")) {
+    const sourceDir = join(runDir, source.at);
+    const playbooksChanged = [...removed, ...edited].some((entry) => entry === `${join(source.at, PLAYBOOKS_HOME)}/` || entry.startsWith(`${join(source.at, PLAYBOOKS_HOME)}/`));
+    const hasBuild = request.harnessDist?.[source.commit] !== undefined;
+    if (playbooksChanged && hasBuild && existsSync(join(sourceDir, PLAYBOOKS_HOME))) await regenerateSkillsMap(sourceDir);
+  }
+
+  const settingsPath = join(runDir, ".claude", "settings.json");
+  let baseSettings: JsonObject = {};
+  try {
+    baseSettings = JSON.parse(await readFile(settingsPath, "utf-8")) as JsonObject;
+  } catch {
+    // A harness without settings gives the run none to inherit.
+  }
+  const appliedSettings = Object.fromEntries(
+    off.flatMap((pillar) => (pillar.setting === undefined ? [] : [[pillar.setting.key, pillar.setting.off] as const])),
+  );
+  await mkdir(dirname(settingsPath), { recursive: true });
+  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, request.allowCommands), null, 2)}\n`);
+
+  const author = {
+    GIT_AUTHOR_NAME: "benchmark",
+    GIT_AUTHOR_EMAIL: "benchmark@localhost",
+    GIT_AUTHOR_DATE: BASELINE_DATE,
+    GIT_COMMITTER_NAME: "benchmark",
+    GIT_COMMITTER_EMAIL: "benchmark@localhost",
+    GIT_COMMITTER_DATE: BASELINE_DATE,
+  };
+  await git(runDir, ["add", "-A"], author);
+  await git(runDir, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "baseline"], author);
+  const baselineCommit = (await git(runDir, ["rev-parse", "HEAD"])).trim();
+
+  return { runDir, settingsPath, baselineCommit, mediaLeftOut };
+}
+
+/** The full sha a repository's HEAD names. */
+export async function headCommit(dir: string): Promise<string> {
+  try {
+    return (await git(dir, ["rev-parse", "HEAD"])).trim();
+  } catch {
+    throw new BenchmarkError(`${dir} is not a git repository with a commit; the benchmark records the harness commit.`);
+  }
+}
+
+const BUILD_CACHE_DIR = ".build-cache";
+
+const BUILD_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * The harness built once per commit, so a run's hooks and CLI work. `mcp-server/dist/` is not in git,
+ * so the export lacks it and every hook would silently do nothing. The build runs in a cache under the
+ * runs root keyed by the commit, with the source repository's dependencies linked rather than
+ * installed. Returns the cache's `mcp-server/dist/`; a failed build is an error that stops the round.
+ */
+export async function ensureHarnessBuild(harnessDir: string, commit: string, runsRoot: string): Promise<string> {
+  assertRunsRootIsolated(runsRoot);
+  const cacheDir = join(resolve(runsRoot), BUILD_CACHE_DIR, commit);
+  const dist = join(cacheDir, "mcp-server", "dist");
+  if (existsSync(dist)) return dist;
+
+  await rm(cacheDir, { recursive: true, force: true });
+  await mkdir(dirname(cacheDir), { recursive: true });
+  await exportSource(harnessDir, { repo: "harness", commit, at: "." }, cacheDir);
+  const modules = join(harnessDir, "mcp-server", "node_modules");
+  if (existsSync(modules)) await symlink(modules, join(cacheDir, "mcp-server", "node_modules"), "dir");
+
+  try {
+    await run("npm", ["run", "build"], { cwd: join(cacheDir, "mcp-server"), env: process.env, timeout: BUILD_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+  } catch (error) {
+    await rm(cacheDir, { recursive: true, force: true });
+    const output = `${(error as { stdout?: string }).stdout ?? ""}${(error as { stderr?: string }).stderr ?? ""}`.trim();
+    throw new BenchmarkError(`The harness build failed at ${commit}; no run was started. ${output.slice(-400)}`);
+  }
+  if (!existsSync(dist)) throw new BenchmarkError(`The harness build at ${commit} produced no mcp-server/dist/; no run was started.`);
+  return dist;
+}

@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/benchmark/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Plan a harness benchmark round (by default the pillar round) from a request, show the operator the plan with each pillar's run or reused line and its token estimate, run it or queue it for tonight's night shift only after the operator confirms in the conversation, then report it"
+prompt = "Read domains/it/playbooks/benchmark/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/benchmark/ as the base directory. Arguments: {{args}}"

@@ -1,0 +1,451 @@
+<title>Duncan — the repo as a graph</title>
+<style>
+  :root{
+    /* Inherited from docs/feature-map/duncan.html — same family, same semantics. */
+    --bg:#0a0b18; --panel:#11132a; --panel-2:#161936; --line:#242848;
+    --ink:#e7e9ff; --ink-dim:#9aa0d0; --ink-faint:#676d9e;
+    --core:#35e0d0;   /* workflow spine: spec, plan, task, milestone */
+    --intel:#9d7bff;  /* knowledge: decision, memory, convention */
+    --store:#ffb454;  /* state + stores */
+    --loop:#ff6ec7;   /* events, the self-improving loop */
+    --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Menlo,Consolas,monospace;
+    --w:68ch;
+  }
+  /* Deliberately single-theme: this page is a companion to an existing committed-dark
+     document. Every colour is painted explicitly so it holds on any host ground. */
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto} *{animation:none!important;transition:none!important}}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:var(--sans); font-size:16px; line-height:1.65;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{display:grid; grid-template-columns:15rem minmax(0,1fr); gap:3rem; max-width:78rem; margin:0 auto; padding:0 1.5rem}
+  @media (max-width:60rem){ .wrap{grid-template-columns:1fr; gap:0} .rail{position:static!important; height:auto!important; border-right:0!important; padding:1.5rem 0 0!important} }
+
+  /* ---- rail ---- */
+  .rail{position:sticky; top:0; height:100vh; overflow-y:auto; padding:2.5rem 1rem 2rem 0; border-right:1px solid var(--line)}
+  .rail .brand{font-family:var(--mono); font-size:.7rem; letter-spacing:.16em; text-transform:uppercase; color:var(--ink-faint); margin-bottom:1.5rem}
+  .rail ol{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.15rem; counter-reset:s}
+  .rail a{
+    display:flex; gap:.6rem; align-items:baseline; text-decoration:none; color:var(--ink-dim);
+    font-size:.83rem; padding:.34rem .5rem; border-radius:3px; border-left:2px solid transparent;
+  }
+  .rail a:hover,.rail a:focus-visible{color:var(--ink); background:var(--panel); border-left-color:var(--core); outline:none}
+  .rail a .n{font-family:var(--mono); font-size:.68rem; color:var(--ink-faint); min-width:1.4rem}
+
+  /* ---- main ---- */
+  main{padding:2.5rem 0 6rem; min-width:0}
+  .lede{max-width:var(--w)}
+  h1{
+    font-family:var(--mono); font-size:clamp(1.5rem,3.4vw,2.1rem); line-height:1.2; font-weight:700;
+    letter-spacing:-.02em; margin:0 0 .6rem; text-wrap:balance;
+  }
+  h2{
+    font-family:var(--mono); font-size:1.12rem; font-weight:700; letter-spacing:.02em;
+    margin:0 0 .9rem; text-wrap:balance; color:var(--ink);
+  }
+  h3{font-family:var(--mono); font-size:.92rem; font-weight:700; margin:2rem 0 .6rem; color:var(--ink); letter-spacing:.01em}
+  p,li{max-width:var(--w)}
+  p{margin:0 0 1rem}
+  section{padding:3rem 0; border-top:1px solid var(--line)}
+  section:first-of-type{border-top:0}
+  .eyebrow{
+    font-family:var(--mono); font-size:.66rem; letter-spacing:.18em; text-transform:uppercase;
+    color:var(--ink-faint); margin:0 0 .5rem;
+  }
+  code{font-family:var(--mono); font-size:.87em; background:var(--panel-2); padding:.1em .35em; border-radius:3px; color:var(--ink)}
+  strong{color:var(--ink); font-weight:600}
+  em{color:var(--ink-dim); font-style:italic}
+  a{color:var(--core)}
+  ul{margin:0 0 1rem; padding-left:1.1rem}
+  li{margin:.3rem 0}
+  .dim{color:var(--ink-dim)}
+  .faint{color:var(--ink-faint)}
+
+  /* ---- data ---- */
+  .scroll{overflow-x:auto; margin:0 0 1.25rem; border:1px solid var(--line); border-radius:5px; background:var(--panel)}
+  table{border-collapse:collapse; width:100%; font-size:.85rem}
+  th,td{text-align:left; padding:.55rem .8rem; border-bottom:1px solid var(--line); vertical-align:top}
+  th{font-family:var(--mono); font-size:.68rem; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint); font-weight:600; white-space:nowrap}
+  tr:last-child td{border-bottom:0}
+  td.num{font-family:var(--mono); font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap}
+  td.mono,.m{font-family:var(--mono); font-size:.85em}
+
+  pre{
+    margin:0 0 1.25rem; padding:1rem 1.1rem; background:var(--panel); border:1px solid var(--line);
+    border-radius:5px; overflow-x:auto; font-family:var(--mono); font-size:.8rem; line-height:1.6; color:var(--ink-dim);
+  }
+  pre b{color:var(--core); font-weight:600}
+  pre i{color:var(--ink-faint); font-style:normal}
+
+  .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:5px; overflow:hidden; margin:0 0 1.5rem}
+  .stat{background:var(--panel); padding:.9rem 1rem}
+  .stat .v{font-family:var(--mono); font-variant-numeric:tabular-nums; font-size:1.45rem; font-weight:700; line-height:1.1; color:var(--ink)}
+  .stat .k{font-size:.7rem; color:var(--ink-faint); margin-top:.2rem; letter-spacing:.04em}
+
+  .note{border-left:2px solid var(--store); padding:.1rem 0 .1rem 1rem; margin:0 0 1.25rem; color:var(--ink-dim); max-width:var(--w)}
+  .note strong{color:var(--store)}
+  .warn{border-left-color:var(--loop)} .warn strong{color:var(--loop)}
+  .good{border-left-color:var(--core)} .good strong{color:var(--core)}
+
+  .chip{display:inline-block; font-family:var(--mono); font-size:.66rem; letter-spacing:.08em; text-transform:uppercase; padding:.16em .5em; border-radius:3px; border:1px solid; white-space:nowrap}
+  .c-core{color:var(--core); border-color:color-mix(in srgb,var(--core) 40%,transparent)}
+  .c-intel{color:var(--intel); border-color:color-mix(in srgb,var(--intel) 40%,transparent)}
+  .c-store{color:var(--store); border-color:color-mix(in srgb,var(--store) 40%,transparent)}
+  .c-loop{color:var(--loop); border-color:color-mix(in srgb,var(--loop) 40%,transparent)}
+
+  .cols{display:grid; grid-template-columns:repeat(auto-fit,minmax(17rem,1fr)); gap:1.25rem; margin:0 0 1.25rem}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:5px; padding:1rem 1.1rem}
+  .card h4{font-family:var(--mono); font-size:.8rem; margin:0 0 .5rem; color:var(--ink)}
+  .card p{font-size:.86rem; margin:0; color:var(--ink-dim); max-width:none}
+  figure{margin:0 0 1.5rem}
+  figcaption{font-size:.76rem; color:var(--ink-faint); margin-top:.5rem; max-width:var(--w)}
+  svg{display:block; max-width:100%; height:auto}
+  hr{border:0; border-top:1px solid var(--line); margin:2rem 0}
+</style>
+
+<div class="wrap">
+<nav class="rail" aria-label="Sections">
+  <div class="brand">Duncan</div>
+  <ol>
+    <li><a href="#read"><span class="n">00</span><span>How to read this</span></a></li>
+    <li><a href="#model"><span class="n">01</span><span>The repo as a graph</span></a></li>
+    <li><a href="#scale"><span class="n">02</span><span>The scale, measured</span></a></li>
+    <li><a href="#stores"><span class="n">03</span><span>Where it all lives</span></a></li>
+    <li><a href="#flow"><span class="n">04</span><span>The spec-first flow</span></a></li>
+    <li><a href="#mech"><span class="n">05</span><span>Mechanisms</span></a></li>
+    <li><a href="#skills"><span class="n">06</span><span>Skills &amp; prompts</span></a></li>
+    <li><a href="#surfaces"><span class="n">07</span><span>Surfaces &amp; loaders</span></a></li>
+    <li><a href="#kg"><span class="n">08</span><span>What a graph adds</span></a></li>
+    <li><a href="#build"><span class="n">09</span><span>How we'd build it</span></a></li>
+    <li><a href="#limits"><span class="n">10</span><span>What it won't do</span></a></li>
+  </ol>
+</nav>
+
+<main>
+
+<section id="read">
+  <p class="eyebrow">Companion document</p>
+  <h1>The repo as a graph</h1>
+  <div class="lede">
+    <p><strong>The existing feature map shows what this repo <em>does</em>. This one shows what it <em>knows</em></strong> — the entities it already stores, the edges already connecting them, and the machinery that reads and checks them.</p>
+    <p>That framing exists for a reason: a knowledge graph is not something you add to this repo. It is something this repo has been accumulating for months without a way to query it. Everything in sections 01–07 is what exists today, measured on 17 August 2026. Sections 08–10 are what would change, and what would not.</p>
+  </div>
+  <div class="note good"><strong>Read it in any order.</strong> The rail on the left holds position. Sections 01–03 are the data model and are the prerequisite for section 08; the middle sections are reference you can skim now and return to.</div>
+</section>
+
+<section id="model">
+  <p class="eyebrow">01</p>
+  <h2>The repo as a graph</h2>
+  <p>Ten entity types, already stored, already typed. The colours are the same four families the feature map uses, so a node's colour tells you which subsystem owns it.</p>
+
+  <figure>
+  <svg viewBox="0 0 900 430" role="img" aria-label="Entity relationship diagram of the repository's existing data model">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" fill="#676d9e"/>
+      </marker>
+      <style>
+        .n{fill:#11132a;stroke-width:1.5;rx:4}
+        .t{font-family:ui-monospace,Menlo,monospace;font-size:12px;font-weight:700;fill:#e7e9ff}
+        .s{font-family:ui-monospace,Menlo,monospace;font-size:9.5px;fill:#676d9e}
+        .e{stroke:#676d9e;stroke-width:1.2;fill:none;marker-end:url(#a)}
+        .el{font-family:ui-monospace,Menlo,monospace;font-size:9px;fill:#9aa0d0}
+      </style>
+    </defs>
+
+    <!-- workflow spine -->
+    <rect class="n" x="20"  y="30"  width="120" height="46" stroke="#35e0d0"/>
+    <text class="t" x="34" y="52">project</text><text class="s" x="34" y="66">13</text>
+
+    <rect class="n" x="205" y="30"  width="120" height="46" stroke="#35e0d0"/>
+    <text class="t" x="219" y="52">spec</text><text class="s" x="219" y="66">143</text>
+
+    <rect class="n" x="390" y="30"  width="120" height="46" stroke="#35e0d0"/>
+    <text class="t" x="404" y="52">FR</text><text class="s" x="404" y="66">813</text>
+
+    <rect class="n" x="205" y="130" width="120" height="46" stroke="#35e0d0"/>
+    <text class="t" x="219" y="152">plan</text><text class="s" x="219" y="166">136</text>
+
+    <rect class="n" x="390" y="130" width="120" height="46" stroke="#35e0d0"/>
+    <text class="t" x="404" y="152">task</text><text class="s" x="404" y="166">1,251</text>
+
+    <rect class="n" x="20"  y="130" width="120" height="46" stroke="#35e0d0"/>
+    <text class="t" x="34" y="152">milestone</text><text class="s" x="34" y="166">ledgered</text>
+
+    <!-- knowledge -->
+    <rect class="n" x="600" y="30"  width="120" height="46" stroke="#9d7bff"/>
+    <text class="t" x="614" y="52">decision</text><text class="s" x="614" y="66">33</text>
+
+    <rect class="n" x="600" y="110" width="120" height="46" stroke="#9d7bff"/>
+    <text class="t" x="614" y="132">memory</text><text class="s" x="614" y="146">100 · 91 links</text>
+
+    <rect class="n" x="600" y="190" width="120" height="46" stroke="#9d7bff"/>
+    <text class="t" x="614" y="212">convention</text><text class="s" x="614" y="226">shared rules</text>
+
+    <!-- state / events -->
+    <rect class="n" x="205" y="240" width="120" height="46" stroke="#ffb454"/>
+    <text class="t" x="219" y="262">state</text><text class="s" x="219" y="276">yaml ledger</text>
+
+    <rect class="n" x="390" y="240" width="120" height="46" stroke="#ff6ec7"/>
+    <text class="t" x="404" y="262">event</text><text class="s" x="404" y="276">1,024 · 7 kinds</text>
+
+    <rect class="n" x="20"  y="240" width="120" height="46" stroke="#ff6ec7"/>
+    <text class="t" x="34" y="262">card</text><text class="s" x="34" y="276">26 opened</text>
+
+    <!-- edges -->
+    <path class="e" d="M140 53 H205"/><text class="el" x="150" y="47">has</text>
+    <path class="e" d="M325 53 H390"/><text class="el" x="332" y="47">declares</text>
+    <path class="e" d="M265 130 V76"/><text class="el" x="270" y="105">specRef</text>
+    <path class="e" d="M325 153 H390"/><text class="el" x="337" y="147">contains</text>
+    <path class="e" d="M450 130 V76"/><text class="el" x="455" y="105">implements ×1,268</text>
+    <path class="e" d="M205 153 H140"/><text class="el" x="150" y="147">plan</text>
+    <path class="e" d="M80 176 V240"/><text class="el" x="86" y="212">task status</text>
+    <path class="e" d="M450 176 V240"/><text class="el" x="456" y="212">anchors</text>
+    <path class="e" d="M325 263 H390" /><text class="el" x="333" y="257">derives</text>
+    <path class="e" d="M140 263 H205"/><text class="el" x="146" y="257">answered</text>
+    <path class="e" d="M600 53 H510"/><text class="el" x="522" y="47">constrains</text>
+    <path class="e" d="M600 133 Q560 133 545 153 T510 153"/><text class="el" x="524" y="127">informs</text>
+    <path class="e" d="M660 156 V190"/><text class="el" x="666" y="177">promotes</text>
+    <path class="e" d="M690 110 Q730 90 690 76"/><text class="el" x="736" y="98">[[wikilink]]</text>
+    <path class="e" d="M450 60 Q470 100 450 130" stroke-dasharray="3 3"/>
+  </svg>
+  <figcaption>Counts are live, measured across all 13 projects on 17 Aug 2026. Every edge shown is already stored and already parsed — nine of them are enforced by <code>validate</code>. Colour follows the feature map: <span class="chip c-core">workflow</span> <span class="chip c-intel">knowledge</span> <span class="chip c-store">state</span> <span class="chip c-loop">events</span></figcaption>
+  </figure>
+
+  <h3>The edges that already exist</h3>
+  <div class="scroll"><table>
+    <tr><th>Edge</th><th>Written as</th><th>Where</th><th>Enforced?</th></tr>
+    <tr><td class="mono">plan → spec</td><td class="mono">## Spec + snapshot hash</td><td class="mono">plans/*.md</td><td><span class="chip c-core">validate</span></td></tr>
+    <tr><td class="mono">task → FR</td><td class="mono">implements: [FR-003]</td><td class="mono">plans/*.md</td><td><span class="chip c-core">validate</span></td></tr>
+    <tr><td class="mono">task → task</td><td class="mono">blockedBy: [P1.2]</td><td class="mono">plans/*.md</td><td><span class="chip c-core">claim-task</span></td></tr>
+    <tr><td class="mono">milestone → plan</td><td class="mono">plan:</td><td class="mono">state/milestones/*.yaml</td><td><span class="chip c-core">validate</span></td></tr>
+    <tr><td class="mono">milestone → task</td><td class="mono">tasks:</td><td class="mono">state/milestones/*.yaml</td><td><span class="chip c-core">validate</span></td></tr>
+    <tr><td class="mono">memory ↔ memory</td><td class="mono">[[slug]]</td><td class="mono">workspaces/{ws}/memory/*.md</td><td class="faint">no</td></tr>
+    <tr><td class="mono">event → task</td><td class="mono">project/milestone/task</td><td class="mono">activity/events.jsonl</td><td class="faint">no</td></tr>
+    <tr><td class="mono">decision → milestone</td><td class="mono">prose reference</td><td class="mono">decisions/*.md</td><td class="faint">no</td></tr>
+  </table></div>
+  <div class="note"><strong>The bottom three are the interesting ones.</strong> They are real edges that nothing traverses. A question like <em>“which decisions constrain the milestone I'm about to plan?”</em> is answerable in principle today and unanswerable in practice, because it means reading files until you find them.</div>
+</section>
+
+<section id="scale">
+  <p class="eyebrow">02</p>
+  <h2>The scale, measured</h2>
+  <p>Measured on 17 August 2026 across all 13 projects. This is the argument in a nutshell: the graph is not hypothetical and it is not small.</p>
+  <div class="stats">
+    <div class="stat"><div class="v">813</div><div class="k">functional requirements</div></div>
+    <div class="stat"><div class="v">1,251</div><div class="k">tasks</div></div>
+    <div class="stat"><div class="v">1,268</div><div class="k">implements edges</div></div>
+    <div class="stat"><div class="v">143</div><div class="k">specs</div></div>
+    <div class="stat"><div class="v">136</div><div class="k">plans</div></div>
+    <div class="stat"><div class="v">33</div><div class="k">decisions</div></div>
+    <div class="stat"><div class="v">1,024</div><div class="k">events</div></div>
+    <div class="stat"><div class="v">646</div><div class="k">markdown files</div></div>
+  </div>
+  <p>Roughly <strong>2,400 nodes and 2,800 typed edges</strong>, already written down, already machine-readable. The corpus is <strong>130 MB</strong> — far past what any context window loads, which is precisely why the current answer to “where is X” is a search rather than a lookup.</p>
+  <div class="note"><strong>For contrast:</strong> the reference implementation that prompted this question built its graph from 8 documents — 13 entities, 13 relations. Two orders of magnitude smaller than what is sitting in <code>workspaces/*/projects/</code> right now.</div>
+</section>
+
+<section id="stores">
+  <p class="eyebrow">03</p>
+  <h2>Where it all lives</h2>
+  <p>Everything is a file. That is a deliberate choice, reversed once — SQLite state was introduced and then discarded in v0.5.2 — and it is what makes a graph derivable rather than extractable.</p>
+  <div class="scroll"><table>
+    <tr><th>Store</th><th>Format</th><th>Holds</th><th>Written by</th></tr>
+    <tr><td class="mono">workspaces/{ws}/projects/{p}/specs</td><td class="mono">md</td><td>Specs, FRs, acceptance</td><td class="mono">create-spec</td></tr>
+    <tr><td class="mono">workspaces/{ws}/projects/{p}/plans</td><td class="mono">md</td><td>Phases, tasks, verifies, invariants</td><td class="mono">create-plan</td></tr>
+    <tr><td class="mono">workspaces/{ws}/projects/{p}/state</td><td class="mono">yaml</td><td>Task status, ledger, meta, cards</td><td class="mono">claim/update/complete</td></tr>
+    <tr><td class="mono">workspaces/{ws}/projects/{p}/decisions</td><td class="mono">md</td><td>ADRs with alternatives kept</td><td>by hand</td></tr>
+    <tr><td class="mono">workspaces/{ws}/memory</td><td class="mono">md + frontmatter</td><td>100 accreted facts, 91 wikilinks</td><td class="mono">apply-proposal</td></tr>
+    <tr><td class="mono">assistant/activity/events.jsonl</td><td class="mono">jsonl</td><td>1,024 anchored events, append-only</td><td class="mono">log-activity</td></tr>
+    <tr><td class="mono">assistant/self-improving</td><td class="mono">sqlite</td><td>Proposal funnel, violations</td><td class="mono">record-funnel</td></tr>
+    <tr><td class="mono">domains/it/conventions.md</td><td class="mono">md</td><td>Shared coding conventions</td><td class="mono">apply-proposal</td></tr>
+  </table></div>
+  <div class="note good"><strong>Why this matters for a graph.</strong> Every entity above is already typed and every edge already written in a fixed syntax. Deriving a graph from this is parsing, not inference — no model in the write path, no run-to-run variance.</div>
+</section>
+
+<section id="flow">
+  <p class="eyebrow">04</p>
+  <h2>The spec-first flow</h2>
+  <p>The cycle every milestone goes through. Each arrow is a command that validates its input and writes a file; each file is a node in the graph above.</p>
+<pre><b>create-spec</b>      objective, actors, FRs with acceptance, constraints
+     │             <i>→ specs/{name}.md</i>
+     ▼
+<b>create-plan</b>      phases → tasks (files, verify, done, implements, blockedBy)
+     │             <i>→ plans/{date}-{name}.md  + spec snapshot hash</i>
+     ▼
+<b>/plan-review</b>     MANDATORY GATE — runnable verifies, oversized tasks,
+     │             describe-not-prescribe, substrate grounding
+     │             <i>→ findings, or ready: true</i>
+     ▼
+<b>claim-task</b>       resolves blockedBy, surfaces invariants + design system
+     │             <i>→ state/milestones/{m}.yaml, event: task-claimed</i>
+     ▼
+   <i>[ implement — the CLI has no opinion here, by design ]</i>
+     │
+     ▼
+<b>update-status</b>    per task; runs drift detection on every call
+     │             <i>→ event: task-status</i>
+     ▼
+<b>complete</b>         refuses unless every task is done
+     │             <i>→ ledger entry, event: milestone-completed</i>
+     ▼
+<b>/wrap-up</b>         summary, decisions, todos, growth log
+</pre>
+  <div class="note warn"><strong>Known gap, hit twice on 11 Aug.</strong> There is no terminal status for work closed without being finished. <code>update-status</code> accepts only <code>pending · in_progress · blocked · done</code>, and <code>complete</code> demands all-done — so a reverted milestone needed a hand-written <code>reverted:</code> marker, and a superseded spike is stuck open. It is on the roadmap.</div>
+</section>
+
+<section id="mech">
+  <p class="eyebrow">05</p>
+  <h2>Mechanisms</h2>
+
+  <h3>Integrity: what <code>validate</code> enforces</h3>
+  <p>Eleven rules, walking the graph on every run. This is the part most worth understanding before section 08 — <strong>validate already builds the graph in memory, checks it, and throws it away.</strong></p>
+  <div class="scroll"><table>
+    <tr><th>Rule</th><th>Catches</th></tr>
+    <tr><td class="mono">implements-fr-resolves</td><td>A task claiming an FR that no spec defines</td></tr>
+    <tr><td class="mono">plan-spec-ref-missing</td><td>A plan pointing at a spec that isn't there</td></tr>
+    <tr><td class="mono">spec-drift-content</td><td>Spec wording moved after the plan was authored</td></tr>
+    <tr><td class="mono">spec-drift-fr-added / -removed</td><td>The FR set changed under a live plan</td></tr>
+    <tr><td class="mono">milestone-plan-ref-missing</td><td>State pointing at a plan that vanished</td></tr>
+    <tr><td class="mono">milestone-task-in-plan</td><td>State tracking a task the plan doesn't contain</td></tr>
+    <tr><td class="mono">ledger-completeness</td><td>Completed work missing from history</td></tr>
+    <tr><td class="mono">active-milestone-has-file</td><td>An active milestone with no state file</td></tr>
+    <tr><td class="mono">verify-runnable</td><td>A task verify that reads as prose, not a command</td></tr>
+  </table></div>
+
+  <h3>Snapshots and drift</h3>
+  <p>The repo's standard answer to “a projection stops matching its source”: take it by command, stamp it with a content hash, and report drift rather than silently rewriting.</p>
+  <div class="cols">
+    <div class="card"><h4>spec snapshot</h4><p>A plan records its spec's <code>contentHash</code> and FR set. Editing the spec afterwards trips <code>spec-drift-content</code> — which fired on this very session and was re-stamped deliberately.</p></div>
+    <div class="card"><h4>token snapshot</h4><p><code>refresh-tokens</code> projects a design system's CSS into structured values, no-ops when unchanged, reports drift when not.</p></div>
+    <div class="card"><h4>conventions</h4><p><code>sync-conventions</code> fingerprints a codebase against stored conventions.</p></div>
+  </div>
+
+  <h3>Declarations that steer the agent</h3>
+  <div class="scroll"><table>
+    <tr><th>Declaration</th><th>Values</th><th>Resolution</th></tr>
+    <tr><td class="mono">posture</td><td class="mono">autopilot · standard · review · driver</td><td>mid-flight &gt; task &gt; plan &gt; project.md &gt; standard</td></tr>
+    <tr><td class="mono">uiWork</td><td class="mono">none · mixed · ui · explore</td><td>task &gt; plan &gt; absent</td></tr>
+    <tr><td class="mono">designSystem</td><td class="mono">a named system</td><td>task &gt; plan &gt; project.md</td></tr>
+    <tr><td class="mono">invariants</td><td class="mono">must-not-break commands</td><td>green at claim and at complete</td></tr>
+    <tr><td class="mono">contracts</td><td class="mono">structures + interfaces</td><td>declared before implementation</td></tr>
+  </table></div>
+
+  <h3>The self-improving loop</h3>
+  <p>Observations become proposals; proposals are ranked, deduped against a blacklist, and routed to a layer — a memory, a convention, a rule, a skill. Nothing persists without operator approval. Telemetry lands in SQLite; <code>loop-metrics</code> asks whether it is helping.</p>
+  <div class="note"><strong>Events, measured:</strong> <span class="m">task-status 495 · task-claimed 417 · milestone-completed 41 · card-opened 26 · card-answered 26 · plan-drift 10 · slice-accepted 9</span>. Effort figures are derived from this log at read time and never stored — three labelled clocks, each carrying its own basis.</div>
+</section>
+
+<section id="skills">
+  <p class="eyebrow">06</p>
+  <h2>Skills &amp; reusable prompts</h2>
+  <p>Seventeen playbooks live at <code>domains/it/playbooks/{name}/SKILL.md</code> as the canonical source. Thin wrappers are generated per tool — <code>.claude/skills/</code>, <code>.gemini/commands/</code>, <code>.cursor/commands/</code> — by <code>sync-wrappers</code>. The universal fallback works anywhere: ask any assistant to read the playbook path and follow it.</p>
+  <div class="scroll"><table>
+    <tr><th>Skill</th><th>Does</th><th>Reads the graph?</th></tr>
+    <tr><td class="mono">plan-review</td><td>Mandatory gate before implementation</td><td><span class="chip c-core">heavily</span></td></tr>
+    <tr><td class="mono">validate</td><td>Renders drift findings, walks fixes</td><td><span class="chip c-core">heavily</span></td></tr>
+    <tr><td class="mono">audit-project</td><td>Hygiene + state consistency</td><td><span class="chip c-core">heavily</span></td></tr>
+    <tr><td class="mono">catchup</td><td>Re-orient on a project</td><td><span class="chip c-core">heavily</span></td></tr>
+    <tr><td class="mono">digest</td><td>Daily cross-project priority signal</td><td><span class="chip c-core">heavily</span></td></tr>
+    <tr><td class="mono">wrap-up</td><td>Capture the session into state</td><td><span class="chip c-store">writes</span></td></tr>
+    <tr><td class="mono">changelog · document · report · standup · weekly-review</td><td>Derive prose from what changed</td><td><span class="chip c-core">yes</span></td></tr>
+    <tr><td class="mono">design-spec · start-here · reflect · growth · inbox · meeting-prep</td><td>Authoring, onboarding, the loop, personal layer</td><td class="faint">lightly</td></tr>
+  </table></div>
+  <div class="note good"><strong>Note the third column.</strong> Eight of seventeen skills exist mainly to answer questions <em>about the graph</em> — and today each one answers them by reading files.</div>
+</section>
+
+<section id="surfaces">
+  <p class="eyebrow">07</p>
+  <h2>Surfaces &amp; loaders</h2>
+  <p>The host LLM is a swappable loader. Context, workflow, memory and conventions are repo-owned and LLM-neutral, so they travel with the repo whichever assistant reads them.</p>
+  <div class="cols">
+    <div class="card"><h4>CLI — 35 commands</h4><p>The preferred surface. Zero schema overhead in context. Exit 0 with JSON on stdout, exit 1 on stderr.</p></div>
+    <div class="card"><h4>MCP — 2 tools</h4><p>Deliberately tiny. Only where structured output earns its keep: <code>get_next_tasks</code>, <code>sync_conventions</code>.</p></div>
+    <div class="card"><h4>Companion — <code>serve</code></h4><p>Long-running localhost server. File watching, SSE, four validated-write endpoints. Cards answered from anywhere.</p></div>
+    <div class="card"><h4>Hooks</h4><p>A SessionStart hook injects the memory index each session — the same class of mechanism a graph would use.</p></div>
+  </div>
+  <div class="note"><strong>The MCP diet was deliberate.</strong> Tools cost schema tokens on every turn whether used or not; commands cost nothing until called. A knowledge graph should respect that instinct — which is exactly why the injection mechanism in the next section is interesting.</div>
+</section>
+
+<section id="kg">
+  <p class="eyebrow">08</p>
+  <h2>What a knowledge graph adds</h2>
+  <p>One mechanism, one consequence. The mechanism is <strong>push instead of pull</strong>.</p>
+  <div class="cols">
+    <div class="card"><h4>Pull — today</h4><p>You ask; the model searches, greps, reads files, greps again, then answers. Cost grows with the corpus. Accuracy depends on the model guessing the right vocabulary.</p></div>
+    <div class="card"><h4>Push — with a graph</h4><p>A hook queries the graph before the model wakes and injects the facts. One model call. Fixed cost. Accuracy comes from structure, not from search luck.</p></div>
+  </div>
+
+  <h3>The same question, both ways</h3>
+  <p><em>“Which decisions constrain the design-system work, and was any of it reverted?”</em></p>
+  <div class="scroll"><table>
+    <tr><th></th><th>Today</th><th>With a graph</th></tr>
+    <tr><td>Steps</td><td>grep specs → read 2–3 → grep decisions → read → grep summary</td><td class="mono">1 query</td></tr>
+    <tr><td>Tokens</td><td class="num">tens of thousands</td><td class="num">~400</td></tr>
+    <tr><td>The revert edge</td><td>found only if you happen to read <code>summary.md</code></td><td>an edge; it is simply there</td></tr>
+    <tr><td>Weak model</td><td>likely stops at the first plausible fact</td><td>reads the answer</td></tr>
+  </table></div>
+
+  <h3>What it changes, concretely</h3>
+  <ul>
+    <li><strong>Multi-hop questions become answerable.</strong> Not faster — <em>possible</em>. Search finds documents sharing words with the question; the revert lives in a document sharing none.</li>
+    <li><strong>Catch-up gets cheap.</strong> <code>/catchup</code>, <code>/digest</code>, <code>/standup</code> are all traversals dressed as prose.</li>
+    <li><strong>Cross-project questions stop being expensive.</strong> Thirteen projects; today a cross-project question means opening thirteen sets of files.</li>
+    <li><strong>The recall-shaped skills could run on a small model.</strong> Retrieval does the reasoning about structure; the model reads a result.</li>
+  </ul>
+  <div class="note good"><strong>The honest version of the “small models” claim.</strong> A graph moves work from reasoning to retrieval. Given the right 400 tokens, a small model matches a large one <em>on lookup</em>. It does not close the gap on judgement — <code>/plan-review</code>, writing a spec, or the direction calls made this week are not retrieval problems.</div>
+</section>
+
+<section id="build">
+  <p class="eyebrow">09</p>
+  <h2>How we'd build it</h2>
+  <p>Three tables, one recursive query, one hook — the reference design. With <strong>one deliberate departure that matters more than all the rest</strong>.</p>
+
+  <h3>The departure: derive, don't extract</h3>
+  <div class="scroll"><table>
+    <tr><th></th><th>Reference implementation</th><th>Ours</th></tr>
+    <tr><td>Graph source</td><td>An LLM reads prose and infers entities</td><td>A parser reads structured fields</td></tr>
+    <tr><td>Determinism</td><td class="faint">“extraction varies run to run”</td><td><span class="chip c-core">byte-identical every run</span></td></tr>
+    <tr><td>Cost to rebuild</td><td>An LLM pass over the corpus</td><td>A file walk</td></tr>
+    <tr><td>Wrong edges</td><td>Possible, and invisible</td><td>A parse bug — reproducible</td></tr>
+    <tr><td>Ontology</td><td>Designed from scratch</td><td>Already exists: 11 validate rules</td></tr>
+  </table></div>
+  <p>The reference design needs LLM extraction because its corpus is prose. Ours is not. <code>implements: [FR-003]</code> is already an edge; <code>[[slug]]</code> is already an edge; <code>blockedBy: [P1.2]</code> is already an edge. <strong>Extraction is the fragile part of that design and we can skip it entirely.</strong></p>
+
+  <h3>The shape</h3>
+<pre><b>entities</b>   id (uuid5 of type + normalised name), name, type, description, source
+<b>relations</b>  source_id, target_id, predicate, source
+<b>aliases</b>    entity_id, alias
+
+<i>identity is computed, never looked up:</i>
+  id = uuid5(type + ":" + normalise(name))
+  <i>→ "FR-003" in a spec and in a plan become one node, automatically</i>
+
+<b>traversal</b>  one recursive CTE, bounded by hops; seeds matched on name + alias
+<b>injection</b>  a prompt-submit hook queries and injects before the model wakes
+</pre>
+  <div class="note"><strong>Seeding suits our data unusually well.</strong> The reference implementation matches question words against entity names, and admits this fails on unfamiliar vocabulary. Our entity names are <em>identifiers</em> — <code>FR-003</code>, milestone slugs, project names — which appear literally in the questions people ask.</div>
+</section>
+
+<section id="limits">
+  <p class="eyebrow">10</p>
+  <h2>What it won't do</h2>
+  <p>Four honest limits, two of which bite us harder than they bite the reference implementation.</p>
+  <div class="scroll"><table>
+    <tr><th>Limit</th><th>Why it applies here</th><th>Severity for us</th></tr>
+    <tr><td>A fourth projection that can rot</td><td>Three exist already; drift has bitten all three</td><td><span class="chip c-store">known cost</span></td></tr>
+    <tr><td>Top-k crowding</td><td>Fixed-size injection + dense hubs = the chain link gets cut. Their corpus is 13 entities; ours is ~2,400</td><td><span class="chip c-loop">worse for us</span></td></tr>
+    <tr><td>No help with judgement</td><td>Reviewing a plan, writing a spec, calling a direction — none are retrieval</td><td><span class="chip c-loop">absolute</span></td></tr>
+    <tr><td>Every-prompt failure surface</td><td>The hook runs on every turn. The reference code has no error handling at all</td><td><span class="chip c-loop">must fix</span></td></tr>
+  </table></div>
+  <div class="note warn"><strong>The one that would actually hurt.</strong> Top-k crowding is a footnote at 13 entities and a design problem at 2,400. Ranking by path membership between seeds is the fix, and it is the work the reference implementation defers. Any spec we write has to take it seriously from the start rather than inherit it as a footnote.</div>
+  <hr>
+  <p class="faint">Counts measured 17 Aug 2026 against the working tree. Companion to <code>docs/feature-map/duncan.html</code>, which covers features, journeys and surfaces; this document covers the data model underneath them.</p>
+</section>
+
+</main>
+</div>

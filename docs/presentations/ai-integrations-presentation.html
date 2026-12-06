@@ -1,0 +1,927 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ai-integrations — A System for LLM-Augmented Work</title>
+<style>
+  /* -------- page setup -------- */
+  @page { size: 297mm 167mm; margin: 0; }   /* 16:9-ish */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #0f1115;
+    --bg-soft:   #161922;
+    --ink:       #e8eaf0;
+    --ink-dim:   #a3a8b6;
+    --ink-mute:  #6b7180;
+    --rule:      #262a36;
+    --accent:    #7aa2ff;
+    --accent-2:  #f0b27a;
+    --good:      #6ed8a8;
+    --warn:      #f0b27a;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter",
+                 "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* -------- slide frame -------- */
+  .slide {
+    width: 297mm;
+    height: 167mm;
+    padding: 14mm 18mm 12mm 18mm;
+    page-break-after: always;
+    page-break-inside: avoid;
+    break-after: page;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .slide:last-child { page-break-after: auto; }
+
+  .slide::after {
+    content: "";
+    position: absolute;
+    left: 18mm; right: 18mm;
+    bottom: 7mm;
+    border-top: 1px solid var(--rule);
+  }
+  .footer {
+    position: absolute;
+    left: 18mm; right: 18mm;
+    bottom: 3.5mm;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--ink-mute);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .footer .brand { color: var(--ink-dim); }
+  .pagenum::before { counter-increment: page; content: counter(page); }
+
+  /* -------- typography -------- */
+  h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+  h1 { font-size: 44px; line-height: 1.05; letter-spacing: -0.02em; }
+  h2 { font-size: 28px; line-height: 1.15; }
+  h3 { font-size: 17px; color: var(--ink); }
+  h4 { font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.12em;
+       color: var(--ink-mute); font-weight: 600; }
+  p  { margin: 0; }
+  strong { color: var(--ink); font-weight: 600; }
+  em { font-style: normal; color: var(--accent); }
+  code, .mono { font-family: "JetBrains Mono", ui-monospace, "SF Mono",
+                Menlo, Consolas, monospace; font-size: 12.5px; }
+
+  /* -------- shared blocks -------- */
+  .eyebrow {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    color: var(--accent);
+    margin-bottom: 10px;
+  }
+  .lead {
+    color: var(--ink-dim);
+    font-size: 16px;
+    max-width: 230mm;
+  }
+  .rule { height: 1px; background: var(--rule); margin: 14px 0 18px; }
+
+  ul.clean { list-style: none; padding: 0; margin: 0; }
+  ul.clean li {
+    padding: 7px 0;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    gap: 14px;
+  }
+  ul.clean li:last-child { border-bottom: none; }
+  ul.clean .k {
+    color: var(--accent);
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    flex: 0 0 110px;
+    padding-top: 2px;
+    text-transform: lowercase;
+  }
+  ul.clean .v { color: var(--ink-dim); flex: 1; }
+  ul.clean .v strong { display: block; color: var(--ink); margin-bottom: 2px; }
+
+  /* -------- title slide -------- */
+  .title {
+    background:
+      radial-gradient(1200px 600px at 80% -10%, rgba(122,162,255,0.18), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(240,178,122,0.12), transparent 60%),
+      var(--bg);
+    justify-content: space-between;
+  }
+  .title .brandmark {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: var(--ink-mute);
+  }
+  .title h1 {
+    font-size: 64px;
+    line-height: 1.0;
+  }
+  .title .subtitle {
+    margin-top: 18px;
+    font-size: 22px;
+    color: var(--ink-dim);
+    max-width: 220mm;
+    line-height: 1.35;
+  }
+  .title .meta {
+    display: flex;
+    gap: 32px;
+    color: var(--ink-mute);
+    font-size: 13px;
+    letter-spacing: 0.02em;
+  }
+  .title .meta strong { color: var(--ink); font-weight: 600; }
+
+  /* -------- 3-column pillars on overview -------- */
+  .pillars {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-top: 14px;
+    flex: 1;
+  }
+  .pillar {
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 16px 16px 14px;
+    background: var(--bg-soft);
+    display: flex;
+    flex-direction: column;
+  }
+  .pillar .num {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 0.16em;
+    margin-bottom: 8px;
+  }
+  .pillar h3 { margin-bottom: 6px; font-size: 19px; }
+  .pillar .one-liner {
+    color: var(--ink-dim);
+    font-size: 13.5px;
+    margin-bottom: 14px;
+    line-height: 1.4;
+  }
+  .pillar ul { padding: 0; margin: 0; list-style: none; }
+  .pillar li {
+    padding: 5px 0;
+    border-top: 1px solid var(--rule);
+    color: var(--ink-dim);
+    font-size: 12.5px;
+  }
+  .pillar li:first-child { border-top: none; }
+  .pillar li b { color: var(--ink); font-weight: 600; }
+
+  /* -------- 2-col layouts -------- */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 26px;
+    flex: 1;
+    margin-top: 8px;
+  }
+  .panel {
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg-soft);
+    padding: 16px 18px;
+  }
+  .panel h4 { margin-bottom: 10px; }
+
+  /* -------- skills grid (assistant layer slide) -------- */
+  .skills {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px 24px;
+    margin-top: 8px;
+    flex: 1;
+  }
+  .skill {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--rule);
+    align-items: baseline;
+  }
+  .skill .cmd {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    color: var(--accent);
+    font-size: 12.5px;
+  }
+  .skill .desc { color: var(--ink-dim); font-size: 12.5px; line-height: 1.4; }
+  .skill .desc b { color: var(--ink); font-weight: 600; }
+
+  /* -------- demo slides -------- */
+  .demo-grid {
+    display: grid;
+    grid-template-columns: 60mm 1fr;
+    gap: 20px;
+    flex: 1;
+    margin-top: 6px;
+  }
+  .demo-grid .step {
+    border-left: 2px solid var(--accent);
+    padding: 0 0 0 14px;
+  }
+  .demo-grid .step h3 { margin-bottom: 6px; }
+  .demo-grid .step .meta {
+    color: var(--ink-mute);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  .demo-grid .body { color: var(--ink-dim); font-size: 14px; line-height: 1.55; }
+
+  pre.tx {
+    background: #0a0c11;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 12px 14px;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--ink);
+    line-height: 1.55;
+    overflow: hidden;
+    white-space: pre-wrap;
+    margin: 0;
+  }
+  pre.tx .c { color: var(--ink-mute); }
+  pre.tx .p { color: var(--accent); }
+  pre.tx .o { color: var(--good); }
+  pre.tx .w { color: var(--warn); }
+
+  /* -------- numbers slide -------- */
+  .numbers {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    flex: 1;
+    margin-top: 14px;
+  }
+  .stat {
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: 18px 18px 14px;
+    background: var(--bg-soft);
+  }
+  .stat .big {
+    font-size: 56px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--accent);
+    line-height: 1;
+  }
+  .stat .label {
+    margin-top: 8px;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .stat .sub {
+    margin-top: 4px;
+    color: var(--ink-dim);
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+
+  /* -------- closing -------- */
+  .closing {
+    background:
+      radial-gradient(900px 600px at 100% 100%, rgba(122,162,255,0.16), transparent 55%),
+      var(--bg);
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .closing h1 { font-size: 52px; max-width: 200mm; }
+  .closing .lead { font-size: 18px; margin-top: 16px; }
+
+  /* -------- journey timeline -------- */
+  .timeline {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    flex: 1;
+    margin-top: 18px;
+  }
+  .phase {
+    border-top: 2px solid var(--rule);
+    padding-top: 12px;
+    position: relative;
+  }
+  .phase.now { border-top-color: var(--accent); }
+  .phase .dot {
+    position: absolute;
+    top: -7px; left: 0;
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: var(--rule);
+  }
+  .phase.now .dot { background: var(--accent); box-shadow: 0 0 0 4px rgba(122,162,255,0.18); }
+  .phase .when {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--ink-mute);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+  .phase h3 { font-size: 16px; margin-bottom: 6px; }
+  .phase p { color: var(--ink-dim); font-size: 12.5px; line-height: 1.5; }
+
+  /* -------- callout -------- */
+  .quote {
+    border-left: 3px solid var(--accent);
+    padding: 4px 0 4px 18px;
+    margin-top: 18px;
+    color: var(--ink);
+    font-size: 22px;
+    line-height: 1.35;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    max-width: 230mm;
+  }
+  .quote .src {
+    display: block;
+    margin-top: 10px;
+    color: var(--ink-mute);
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ -->
+<!-- SLIDE 1 — TITLE                                                -->
+<!-- ============================================================ -->
+<section class="slide title">
+  <div class="brandmark">ai-integrations · system overview</div>
+  <div>
+    <div class="eyebrow">A hands-on tour</div>
+    <h1>An external brain<br/>for LLM-augmented work.</h1>
+    <p class="subtitle">
+      A repository structure, workflow engine, and personal assistant layer
+      that turns Claude (and friends) into a partner who actually remembers
+      what you built — and why.
+    </p>
+  </div>
+  <div class="meta">
+    <div>see <span class="mono">README.md</span> for the canonical entry point</div>
+  </div>
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 2 — THE JOURNEY                                          -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Where this came from</div>
+  <h2>Four phases of working with LLMs.</h2>
+  <p class="lead" style="margin-top:8px;">
+    Each phase solved a problem the previous one revealed. The repo is the
+    accumulation, not a clean-room design.
+  </p>
+
+  <div class="timeline">
+    <div class="phase">
+      <div class="dot"></div>
+      <div class="when">Phase 1</div>
+      <h3>Copy-paste prompts</h3>
+      <p>Ask the model. Get an answer. Lose the context the moment the tab closes. Output without memory.</p>
+    </div>
+    <div class="phase">
+      <div class="dot"></div>
+      <div class="when">Phase 2</div>
+      <h3>Personas &amp; loaders</h3>
+      <p>Reusable role guidelines and per-project context files. The model finally knows what stack we use.</p>
+    </div>
+    <div class="phase">
+      <div class="dot"></div>
+      <div class="when">Phase 3</div>
+      <h3>Workflow engine</h3>
+      <p>Specs, plans, tasks, state. Every line the model writes traces back to a requirement, persisted in SQLite.</p>
+    </div>
+    <div class="phase now">
+      <div class="dot"></div>
+      <div class="when">Phase 4 — now</div>
+      <h3>Assistant layer</h3>
+      <p>Above the projects: meeting capture, daily digests, reports, decisions, growth. The author's memory, externalized.</p>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 3 — THE PROBLEM                                          -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">The problem worth solving</div>
+  <h2>When the model writes the code,<br/>who remembers what was built?</h2>
+
+  <div class="quote">
+    Output increased dramatically. The operator's ability to track, recall,
+    and communicate that output did not keep pace.
+  </div>
+
+  <div class="two-col" style="margin-top: 22px;">
+    <div class="panel">
+      <h4>Five gaps</h4>
+      <ul class="clean" style="margin-top:6px;">
+        <li><span class="k">meeting</span><span class="v"><strong>Notes don't become actions</strong>Tasks, ideas, decisions scattered or lost.</span></li>
+        <li><span class="k">memory</span><span class="v"><strong>Authorship fades</strong>You drove it; you can't articulate it weeks later.</span></li>
+        <li><span class="k">reports</span><span class="v"><strong>Status is expensive</strong>Reconstructed manually, every time.</span></li>
+        <li><span class="k">strategy</span><span class="v"><strong>No thinking partner</strong>Tools track delivery, not growth or positioning.</span></li>
+        <li><span class="k">side-quests</span><span class="v"><strong>Ideas die</strong>No place to park them with enough context.</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h4>What the system has to do</h4>
+      <ul class="clean" style="margin-top:6px;">
+        <li><span class="k">capture</span><span class="v">Catch raw input — meeting dumps, brain dumps — and route it.</span></li>
+        <li><span class="k">remember</span><span class="v">Persist what got built, why, by whom, against which requirement.</span></li>
+        <li><span class="k">retrieve</span><span class="v">Reconstruct status for any audience, any timeframe, on demand.</span></li>
+        <li><span class="k">reflect</span><span class="v">Connect work back to growth goals and decision history.</span></li>
+        <li><span class="k">stay-cheap</span><span class="v">Token-efficient: load only what's needed, never the whole repo.</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 4 — ARCHITECTURE OVERVIEW                                -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">The product, at a glance</div>
+  <h2>Three pillars, one repo.</h2>
+  <p class="lead" style="margin-top:8px;">
+    Each pillar is a layer; each layer consumes the one below. You can adopt
+    them incrementally — context first, workflow next, assistant last.
+  </p>
+
+  <div class="pillars">
+    <div class="pillar">
+      <div class="num">PILLAR 01</div>
+      <h3>Context System</h3>
+      <p class="one-liner">The "make the LLM useful on <em>your</em> code" layer.</p>
+      <ul>
+        <li><b>Project loaders</b> · one-line entry per project</li>
+        <li><b>Personas</b> · architect, reviewer, QA, security…</li>
+        <li><b>Convention sync</b> · fingerprint vs documented</li>
+        <li><b>Multi-tool</b> · Claude · Cursor · Copilot · Gemini</li>
+        <li><b>Incremental loading</b> · ~800 tokens / session</li>
+      </ul>
+    </div>
+    <div class="pillar">
+      <div class="num">PILLAR 02</div>
+      <h3>Workflow Engine</h3>
+      <p class="one-liner">The "track what gets built" layer. Spec-first, SQLite-backed.</p>
+      <ul>
+        <li><b>Spec → Plan → Task → Done</b> with FR-XXX traceability</li>
+        <li><b>YAML task plans</b> · parallelism, deps, verify</li>
+        <li><b>State DB</b> · SQLite, queryable, FTS5 search</li>
+        <li><b>Worktrees</b> · multiple agents, isolated</li>
+        <li><b>Permission modes</b> · Default · Supervised · Research</li>
+      </ul>
+    </div>
+    <div class="pillar">
+      <div class="num">PILLAR 03</div>
+      <h3>Assistant Layer</h3>
+      <p class="one-liner">The "translate output into memory and communication" layer.</p>
+      <ul>
+        <li><b>Inbox</b> · classify &amp; route raw input</li>
+        <li><b>Wrap-up</b> · close gap between plan and reality</li>
+        <li><b>Digest · Standup · Report</b> · status, on demand</li>
+        <li><b>Decisions · Growth</b> · durable second-brain</li>
+        <li><b>Persona-aware</b> · routes to the right lens</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 5 — PILLAR 1: CONTEXT                                    -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Pillar 01 · Context System</div>
+  <h2>Teach the model your repo, cheaply.</h2>
+
+  <div class="two-col">
+    <div>
+      <ul class="clean" style="margin-top:14px;">
+        <li><span class="k">tier 0</span><span class="v"><strong>Always loaded</strong>CLAUDE.md — house rules, hard limits, conventions.</span></li>
+        <li><span class="k">tier 1</span><span class="v"><strong>On demand</strong>Project loaders, personas, prompts. Pulled when needed.</span></li>
+        <li><span class="k">tier 2</span><span class="v"><strong>Reference only</strong>Human docs in <span class="mono">docs/</span> — never loaded by AI.</span></li>
+        <li><span class="k">personas</span><span class="v"><strong>Specialist lenses, your set</strong>Empty in a fresh clone. Suggested starting set: architect · code-reviewer · qa-tester · security-auditor · implementer · doc-assistant · master-dev-mentor.</span></li>
+        <li><span class="k">portable</span><span class="v"><strong>Tool-agnostic</strong>CLAUDE.md · .cursorrules · GEMINI.md · copilot-instructions.md — same context, four surfaces.</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h4>What a session actually loads</h4>
+      <pre class="tx" style="margin-top:8px;"><span class="c"># Resume work on a project</span>
+<span class="p">&gt;</span> Read workspaces/main/projects/my-app/load-my-app.md
+
+<span class="c"># Loader pulls in:</span>
+  project.md          <span class="c">~ 320 tok</span>
+  state/meta.yaml     <span class="c">~  90 tok</span>
+  active milestone    <span class="c">~ 240 tok</span>
+                      ─────────────
+                      <span class="o">~ 650 tok</span>
+
+<span class="c"># Naive "load everything":</span>
+                      <span class="w">~ 22 000 tok</span>
+
+<span class="c"># 96% reduction. The model has headroom
+# for the actual task, not the docs.</span></pre>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 6 — PILLAR 2: WORKFLOW                                   -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Pillar 02 · Workflow Engine</div>
+  <h2>Every line of code traces back to a requirement.</h2>
+
+  <div class="two-col">
+    <div>
+      <ul class="clean" style="margin-top:14px;">
+        <li><span class="k">create-spec</span><span class="v"><strong>WHAT to build</strong>FR-XXX requirements with acceptance criteria, actors, constraints.</span></li>
+        <li><span class="k">create-plan</span><span class="v"><strong>HOW to build it</strong>YAML tasks: files, owner, blockedBy, parallel, verify, done.</span></li>
+        <li><span class="k">claim-task</span><span class="v"><strong>WHO is doing it</strong>Atomic claim — no two agents on the same task.</span></li>
+        <li><span class="k">update-status</span><span class="v"><strong>State of play</strong>pending → in_progress → done. Live in SQLite.</span></li>
+        <li><span class="k">complete</span><span class="v"><strong>Done is done</strong>Validates all tasks done; appends to summary.md; flags convention review if configs changed.</span></li>
+        <li><span class="k">search</span><span class="v"><strong>FTS5 across tasks</strong>"Where did we build the auth flow?" — answered in milliseconds.</span></li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h4>A task, in YAML</h4>
+      <pre class="tx" style="margin-top:8px;">- task: <span class="p">P1.1</span>
+  name: <span class="o">Create login endpoint</span>
+  files: [src/auth/login.ts]
+  owner: backend
+  parallel: true
+  blockedBy: []
+  implements: [<span class="p">FR-001</span>]
+  action: |
+    Implement JWT login with httpOnly
+    cookies. Reject invalid creds 401.
+  verify: <span class="c">curl -X POST /auth/login → 200</span>
+  done:   Valid creds return cookie;
+          invalid creds return 401.</pre>
+      <p class="lead" style="font-size:12.5px; margin-top:10px;">
+        Machine-checkable. The model knows what's blocked, what can run in
+        parallel, and how to prove the task is done.
+      </p>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 7 — PILLAR 3: ASSISTANT                                  -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Pillar 03 · Assistant Layer</div>
+  <h2>Eleven skills. One operator. Persistent memory.</h2>
+
+  <div class="skills">
+    <div class="skill">
+      <span class="cmd">/inbox</span>
+      <span class="desc"><b>Capture.</b> Paste raw notes — items get classified (task / watch / idea / prototype / decision / question / research / learning) and routed to the right project file.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/wrap-up</span>
+      <span class="desc"><b>Close the loop.</b> End of session: updates SQLite tasks, summary.md, todos.md, decision log, growth log — based on what actually happened.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/digest</span>
+      <span class="desc"><b>Daily.</b> Yesterday's task + git activity across every codebase, plus suggested priorities for today.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/standup</span>
+      <span class="desc"><b>Three bullets.</b> Did / doing / blocked. Scoped to a project if asked. Verbal-delivery ready.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/report</span>
+      <span class="desc"><b>Audience-shaped.</b> Standup · team-sync · quarterly · stakeholder. Same data, four registers.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/weekly-review</span>
+      <span class="desc"><b>End of week.</b> Cross-project status, inbox cleanup, growth check, focus areas for next week.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/meeting-prep</span>
+      <span class="desc"><b>Walk in informed.</b> Project context + recent decisions + open questions, framed for the meeting type.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/catchup</span>
+      <span class="desc"><b>Cold reboot.</b> "I haven't touched this project in three weeks." Get a clean summary of what changed since.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/audit-project</span>
+      <span class="desc"><b>State integrity.</b> Scan a project for drift between repo and DB — dangling milestones, missing plan refs, spec/state mismatches. Proposes targeted fixes.</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/growth</span>
+      <span class="desc"><b>Connect work to goals.</b> "You did three architecture sessions this month — relevant to your system-design goal."</span>
+    </div>
+    <div class="skill">
+      <span class="cmd">/design-spec</span>
+      <span class="desc"><b>Think before requirements.</b> Problem · vision · architecture · workflows — the conceptual step before FRs.</span>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 8 — DEMO 1                                               -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Demo 01 · From notes to action</div>
+  <h2>Meeting just ended. Now what?</h2>
+
+  <div class="demo-grid">
+    <div class="step">
+      <div class="meta">Pain</div>
+      <h3>The 30-min decay</h3>
+      <p class="body">
+        Half the value of a meeting is gone within the hour. Tasks live in
+        scratchpads. Side-quests die. Decisions get re-litigated next week.
+      </p>
+      <div class="meta" style="margin-top:18px;">Fix</div>
+      <h3>One command</h3>
+      <p class="body">
+        <span class="mono" style="color:var(--accent);">/inbox</span>
+        + the raw dump. Items are classified, routed, and timestamped before
+        you finish your coffee.
+      </p>
+    </div>
+    <div>
+      <pre class="tx"><span class="p">&gt;</span> /inbox
+<span class="c">  --- pasted from chat ---</span>
+  Tasked Alex to wire the new settings page
+  Idea: maybe we should split the QA dashboard
+  Decision: we're sticking with Postgres on my-app
+  Question: who owns the migration window?
+  I should learn more about pgvector
+  --- end ---
+
+<span class="o">✓ Routed 5 items</span>
+  watch     <span class="p">→</span> workspaces/main/projects/my-app/watching.md
+  idea      <span class="p">→</span> workspaces/main/inbox/ideas.md   <span class="c">(tag: dashboard)</span>
+  decision  <span class="p">→</span> workspaces/main/decisions/2026-05-04-postgres-my-app.md
+  question  <span class="p">→</span> workspaces/main/inbox/questions.md
+  learning  <span class="p">→</span> workspaces/main/growth/goals.md  <span class="c">(pgvector)</span>
+
+<span class="c"># Nothing landed in todos.md — Alex owns
+# the settings task, so it's a watch item, not yours.</span></pre>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 9 — DEMO 2                                               -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Demo 02 · Spec → Plan → Execute</div>
+  <h2>From "we should build X" to a parallelized plan.</h2>
+
+  <div class="demo-grid">
+    <div class="step">
+      <div class="meta">Step 1</div>
+      <h3>Spec the requirements</h3>
+      <p class="body">
+        <span class="mono" style="color:var(--accent);">create-spec</span>
+        produces FR-001…FR-N with acceptance criteria. The model can't
+        invent scope — it has to map back to a requirement.
+      </p>
+      <div class="meta" style="margin-top:14px;">Step 2</div>
+      <h3>Plan the work</h3>
+      <p class="body">
+        <span class="mono" style="color:var(--accent);">create-plan</span>
+        emits YAML tasks with deps and parallelism marked.
+        <span class="mono" style="color:var(--accent);">get_next_tasks</span>
+        returns groups safe to run concurrently.
+      </p>
+      <div class="meta" style="margin-top:14px;">Step 3</div>
+      <h3>Execute with traceability</h3>
+      <p class="body">
+        <span class="mono" style="color:var(--accent);">claim-task</span> →
+        work → <span class="mono" style="color:var(--accent);">update-status</span>.
+        Three weeks later you can ask: <em>"why does this file exist?"</em>
+        and the trail goes back to FR-007.
+      </p>
+    </div>
+    <div>
+      <pre class="tx"><span class="p">&gt;</span> get_next_tasks my-app auth-v1
+
+<span class="o">availableTasks</span>: 5
+<span class="o">parallelGroups</span>:
+  [P1.1, P1.2, P1.3]   <span class="c"># no shared files</span>
+  [P1.4]               <span class="c"># blocked on P1.1</span>
+  [P1.5]               <span class="c"># blocked on P1.2</span>
+<span class="o">suggestedApproach</span>: parallel
+<span class="o">taskCount</span>: 3 agents
+
+<span class="c"># Spawn three agents in worktrees:
+#   codebases/my-app/.worktrees/teammate-1
+#   codebases/my-app/.worktrees/teammate-2
+#   codebases/my-app/.worktrees/teammate-3
+# Ports auto-offset by index. No collisions.</span>
+
+<span class="p">&gt;</span> claim-task my-app auth-v1 P1.1
+<span class="o">✓ assigned</span> you@example.com
+  files: [src/auth/login.ts]
+  implements: [FR-002, FR-003]
+  verify: npm run test:auth</pre>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 10 — DEMO 3                                              -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">Demo 03 · Wrap-up &amp; report</div>
+  <h2>"What did I ship this quarter?" — answered in 4 seconds.</h2>
+
+  <div class="demo-grid">
+    <div class="step">
+      <div class="meta">End of session</div>
+      <h3><span class="mono" style="color:var(--accent);">/wrap-up</span></h3>
+      <p class="body">
+        Reads the conversation. Infers files touched, decisions made,
+        unplanned work. Updates the DB, summary, decision log,
+        growth log. Closes the gap between plan and reality.
+      </p>
+      <div class="meta" style="margin-top:14px;">On demand</div>
+      <h3><span class="mono" style="color:var(--accent);">/report</span></h3>
+      <p class="body">
+        Same SQLite + git data, four registers: standup,
+        team-sync, quarterly, stakeholder. The audience changes;
+        the source of truth doesn't.
+      </p>
+    </div>
+    <div>
+      <pre class="tx"><span class="p">&gt;</span> /report my-app 2026-Q1 stakeholder
+
+<span class="o">## my-app — Q1 2026</span>
+
+<span class="o">Outcomes</span>
+• Auth-v1 shipped — JWT + session refresh
+• Settings page rewrite live in production
+• Workflow engine integration — spec-first across the team
+
+<span class="o">In flight</span>
+• Dashboard redesign — UX review next week
+• Migration to Postgres 16 blocked on infra review
+
+<span class="o">Risks</span>
+• Library version pin (decision logged 2026-Q1)
+• Solo on-call coverage during the next release window
+
+<span class="c"># Same data, ask for "standup" and you get
+# 3 bullets of did/doing/blocked instead.</span></pre>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 11 — WHY IT WORKS                                        -->
+<!-- ============================================================ -->
+<section class="slide">
+  <div class="eyebrow">The numbers</div>
+  <h2>Why the design holds up.</h2>
+
+  <div class="numbers">
+    <div class="stat">
+      <div class="big">96<span style="font-size:32px;">%</span></div>
+      <div class="label">Less context per session</div>
+      <div class="sub">Incremental loading: ~800 tokens vs ~22,000 in a naive setup. The model has room for the actual problem.</div>
+    </div>
+    <div class="stat">
+      <div class="big">10</div>
+      <div class="label">Workflow surfaces</div>
+      <div class="sub">8 CLI commands + 2 MCP tools. Same Zod validation. Spec → Plan → Task → Done with FR-XXX traceability throughout.</div>
+    </div>
+    <div class="stat">
+      <div class="big">11</div>
+      <div class="label">Personal-assistant skills</div>
+      <div class="sub">Inbox · wrap-up · digest · standup · report · weekly-review · meeting-prep · catchup · audit-project · growth · design-spec.</div>
+    </div>
+    <div class="stat">
+      <div class="big">7</div>
+      <div class="label">Suggested personas</div>
+      <div class="sub">Architect · code-reviewer · QA · security · implementer · doc-assistant · mentor. Empty in a fresh clone — author your own as you need them.</div>
+    </div>
+    <div class="stat">
+      <div class="big">N</div>
+      <div class="label">Projects, your call</div>
+      <div class="sub">One repo can host as many projects as you have. Each gets its own context, specs, plans, milestones, and DB rows — no cross-contamination.</div>
+    </div>
+    <div class="stat">
+      <div class="big">4</div>
+      <div class="label">AI tools, one source of truth</div>
+      <div class="sub">CLAUDE.md · .cursorrules · GEMINI.md · copilot-instructions.md. Switch surfaces without rebuilding context.</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<!-- SLIDE 12 — CLOSING                                             -->
+<!-- ============================================================ -->
+<section class="slide closing">
+  <div class="eyebrow">Takeaway</div>
+  <h1>The model is the cheap part.<br/><span style="color:var(--accent);">Context is the product.</span></h1>
+  <p class="lead">
+    LLMs that don't know your code, conventions, or history are tourists.
+    The repo is a shape that turns them into colleagues — with memory,
+    traceability, and a way to talk about the work after it's done.
+  </p>
+  <div class="quote" style="margin-top: 28px;">
+    Want a tour of the live system? Pick a project — let's run it together.
+  </div>
+
+  <div class="footer">
+    <span class="brand">ai-integrations</span>
+    <span class="pagenum"></span>
+  </div>
+</section>
+
+</body>
+</html>

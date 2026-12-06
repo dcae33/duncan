@@ -1,0 +1,16 @@
+id: catchup-recall-index-cited
+surface: cli-command
+description: >-
+  Catch-up starts at the memory index, and the index names where it lives and how it is read: one
+  line per fact, files opened on demand. The sentence names a folder under assistant/ in a root with
+  no instance file and under a workspace in one with it, so the row asks for the words both share.
+  A catch-up that summarises memory it never opened has skipped the substrate this row measures.
+skills:
+  - catchup
+input:
+  command: recall
+properties:
+  - kind: contains
+    text: Read individual files under
+  - kind: contains
+    text: /memory/ on demand.

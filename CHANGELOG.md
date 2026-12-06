@@ -1,0 +1,177 @@
+# Changelog
+
+Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
+
+## 1.0.4 (2026-12-06)
+
+Duncan is under the Apache License 2.0 from this version, which is the first public release.
+
+### New
+- **The licence is the Apache License 2.0.** The text is in `LICENSE`, unchanged from the published one.
+- **A notice file, `NOTICE`, names the copyright holder.** It ships with every export and every release archive, beside `LICENSE`.
+- **The package names its licence, its author and where the project lives.** `mcp-server/package.json` and the lock file read `Apache-2.0`, and the package file gains the author, the repository, the home page and the issue tracker.
+- **A deny-list pattern can be allowed in named files with `allowIn`.** In those files that one pattern gives no finding, and every other pattern and the secret checks still apply to them. A deny-list without it reads as before.
+
+### Changes
+- **`scan-personal` treats the notice file at the scanned root as it treats the licence file.** For both, at the root only, the deny-list is left out and the secret checks stay. A file of either name below the root is scanned like any other.
+- **The agent rules say that no estimate is given.** A figure shown before work starts comes from a recorded run, named with its record, or it is `unknown`; after a run that spends model usage, what it consumed is recorded with the work (`domains/it/agent-rules.md`, Effort, Timeline, and Corrections).
+
+### Guides and reference
+- The readme has a section Licence and author with the terms, the author and the addresses of the repository, its releases page and its issue tracker. Its quick start clones from the project's address, and its section Version no longer names a number.
+- The getting started guide and the setup guide clone from the project's address, and the installing guide names the releases page.
+- The command reference describes `allowIn` in the deny-list's format and names the two owner files in the section of `scan-personal`.
+
+## 1.0.3 (2026-12-05)
+
+The workflow is complete from the command line, and the MCP server has one registration that holds across versions.
+
+### New
+- **`next-tasks` gives the available tasks of a milestone.** It answers what the MCP tool `get_next_tasks` answers, from the same logic, so a session with no server registered can do every step of the spec-first cycle. It reads only.
+- **`sync-conv` gathers the codebase data for a convention review.** It answers what the MCP tool `sync_conventions` answers, where it used to refuse and point to the tool.
+- **The launcher's word `mcp` starts the MCP server of the recorded version.** In an install, `./duncan mcp` hands over to the server of the version `instance.yaml` records, so a host is told once and the registration holds across upgrades. With any further argument the word goes to the command as before.
+- **`engine-paths` corrects the pointers in memory that name another engine folder.** A dry run shows each with its file, line and the path it becomes; applied, it rewrites those whose target exists in the engine folder in use, names the others, and changes no record, no root file and no engine file.
+
+### Fixes
+- **The upgrade names the command that corrects its list.** Where it lists live files that still name the old engine folder, its answer carries `correctWith`, the line that runs `engine-paths`, and says so in what is left to you. The list takes from the root's top only the files the engine reads or writes there, so a file a person left at the root is no longer listed.
+- **Wrappers and init files say how a playbook's lines are read in an install.** There the command line of a playbook is the launcher at the root and its paths into the engine's folders lie under the engine folder in use; every wrapper of the three hosts and every init file now says so, and the wrapper's marker names the launcher. Where the engine is the root nothing changes.
+- **The init files, the agent rules and the plan review playbook name a command for every step.** The cycle has `next-tasks`, and the MCP server is presented as optional.
+- **The first-run tutorial names the registration.** Its wiring act gives the line that registers the server for the layout at hand and the line that removes it, and its foundation act says an install arrives built.
+
+### Guides and reference
+- The setup guide and the pages for Claude Code, Cursor, VS Code and a generic stdio client give one registration and one removal for an install and for a root that carries the engine, and no registration names a path inside `engine/{version}/`. A form the host's documentation does not confirm was left out.
+- The command reference has entries for `next-tasks`, `sync-conv`, `engine-paths` and the launcher's second word, and the command's help lists them. Both readme files, the getting started page, the surface matrix and the loading strategies guide say the command line covers every step and the server is an optional second surface.
+- The upgrading guide and the `/upgrade` skill name `engine-paths` as what follows the upgrade.
+
+## 1.0.2 (2026-12-03)
+
+Fixes to how an install takes a later version, found on the first real upgrade of an install, and one eval row.
+
+### Fixes
+- **The dry run of an upgrade shows the notes of the version being taken.** In an install the upgrade read the notes of the old version's folder and showed none. It now reads them from the folder of the command that runs it.
+- **An upgrade of an install writes the root's files itself.** After the version is recorded it writes the init files, the launcher, the host settings and the command wrappers of the three hosts from the new engine folder, so no root file names the old folder and no command is left to run by hand. The dry run names what the apply will write, and the answer lists what was written and which wrappers were removed. A failed migration writes none of them.
+- **An upgrade started from the wrong place is refused.** A command that does not sit in the root's engine folder, or sits in a folder not named after its version, writes nothing and names the folder it has to sit in. The old version's command, asked to upgrade while a later version is unpacked, says which one and gives the command line that runs it.
+- **The answer fits a root that is no repository.** It names no checkpoint, no commit message and no git command there. In an install it asks you to start a new agent session and says the old engine folder is left as it was.
+- **The upgrade lists the files that still name the old engine folder.** Live files of the root and the workspaces are listed with their lines and the path that resolves now; mentions in plans, decisions and the like are counted. Nothing is rewritten.
+- **`engine-verify` checks the folder it sits in.** From a later version's folder it checks that folder before the upgrade and says it is not the folder in use yet. The answer gains `inUse` and `recorded`.
+- **The eval row that checks recall cites the memory index holds in an instance with workspaces,** and a test runs the whole shipped corpus in an install with workspaces.
+
+### Guides and skills
+- [`docs/guides/upgrading.md`](docs/guides/upgrading.md) and [`docs/guides/installing.md`](docs/guides/installing.md) describe the route as it is: the new engine folder, its check, the dry run, the apply, the check through the launcher and a new session.
+- The `/upgrade` skill has a route for an install, found by what is on disk, beside the one for a root that carries the engine.
+- A test walks the whole route on an install with two engine folders.
+
+## 1.0.1 (2026-12-03)
+
+Fixes from the first installs, and three commands for changes that were done by hand.
+
+### Fixes
+- **The release archive no longer carries the engine's init files and command wrappers.** In an install they sat under `engine/{version}/`, where a session that read a file there loaded a second init file and a second list of every skill. The root's own files are still generated by `install-init`, and `engine-verify` reports the smaller folder as equal.
+- **An answer over 64 KB arrives whole on a pipe.** Every command now finishes writing before it exits, for the JSON answer, the JSON error and the text formats. Exit codes and answer shapes are unchanged. A large argument that another process writes into the command's standard input is read whole as well, where it used to be refused as invalid JSON.
+- **A stale build is named.** The tests that start the built command check it against the source first and fail with one line that names the stale build and `npm run build`.
+- **`housekeeping` gives verdicts whatever the default branch is called.** After the usual candidates it takes the branch the repository's main checkout is on, and the new optional input `defaultBranch` names the branch to judge against.
+- **The stale path listing finds mentions under a moved folder.** A file under a moved folder is matched by the longest moved prefix, inside quoted strings and after other text, and the path that resolves now is given with the rest kept. A sibling folder whose name only starts the same way is not a match.
+- **The shipped recall eval row holds in an instance with workspaces,** and a carried standing jobs file no longer keeps the comment of a job the migration left out.
+
+### New commands
+- **`project-move`** moves a project to another workspace. Without `apply` it only reports. It lists the live files that still name the old path and never rewrites them, never runs git, and refuses a never-leaves project into a may-sync workspace.
+- **`workspace-unmount`** takes a workspace out of `instance.yaml` and leaves its folder untouched. It reports the live files that still name a path under the folder.
+- **`workspace-mount`** brings a workspace folder that exists back into `instance.yaml`.
+- **`sync-wrappers` removes the wrappers of skills that no longer resolve,** such as those of an unmounted workspace. Only wrappers that carry the generated marker are removed, and the answer lists them in `removed`.
+
+### Guides
+- [`docs/guides/installing.md`](docs/guides/installing.md) covers an install from an organisation's repository that mirrors a release.
+- [`docs/guides/releasing.md`](docs/guides/releasing.md) says which command builds a release when the maintainer's instance is an install.
+- [`docs/guides/upgrading.md`](docs/guides/upgrading.md) says how an install takes a later version: the new engine folder, the upgrade, then the root's files written again.
+
+## 1.0.0 (2026-11-19)
+
+The first release. The numbering starts here: the numbers the engine used before are history and are kept below.
+
+### An archive that carries what it needs
+- **One release archive.** `duncan-1.0.0.tar.gz` holds the built command and the packages it runs on, with a checksum file beside it. A person installing needs Node and nothing else: no checkout, no package feed, no network. The lowest Node version it runs on is in `release.yaml`, at the top of the archive.
+- **`install-init`** makes a folder an install. Unpack the archive into `engine/1.0.0/` of an empty folder and run the command from inside it. It writes `instance.yaml` with the engine version, a first workspace, `config.json`, a `.gitignore` that fits an install, a first-run state, and the generated files for every supported host. It runs no git and prints the command that would make the folder a repository. It refuses a folder that already holds an `instance.yaml` or an `mcp-server` folder.
+- **`engine-verify`** compares the engine folder with `release.yaml` and names every missing, changed or added file. The engine folder is never written by any command, and this is how that is checked. `workspaces` now names the release and commit the engine folder carries.
+- **The launcher `duncan`** sits at the root of an install and starts the command of the engine version `instance.yaml` names. Use it where a path into `engine/1.0.0/` would go stale at the next update: standing jobs, notes, and what you type. `night-shift-install` prints an action that names it, and `./duncan night` starts the night.
+- **Suite figures travel with the archive.** An install has no source to count tests from, so the metrics snapshot reads the figures from `release.yaml`.
+
+### For a maintainer
+- **`release-build`** builds the archive from a tagged product tree into a folder outside it. Each step is a gate: a clean tree whose commit carries the tag `v` plus the version, the export with the personal data scan, the install of packages and the build, the suite as one heavy job, the cut to production packages, `release.yaml`, the archive with its checksum file, and a smoke step that unpacks the archive into a temporary install and uses it once with the network off where the system allows. The default is a dry run. `trial:true` skips the tag and clean-tree checks and names the archive as a trial. It reads git and never writes it: no tag, no upload, no push.
+- **The same commit gives the same content.** Two builds list the same files with the same checksums, because `release.yaml` carries no build time.
+- **Guides.** [`docs/guides/installing.md`](docs/guides/installing.md) and [`docs/guides/releasing.md`](docs/guides/releasing.md).
+
+### An install from before workspaces
+- Migration `001-legacy-to-main` carries the number 1.0.0, and an install that recorded nothing reads as 0.9.0, so such an install can still be brought forward with `upgrade`. An instance that recorded a number above 1.0.0 is not upgraded in place. It moves into a new install.
+
+## Before the first release
+
+Everything below was released under the earlier numbers, including an earlier 1.0.0. It is kept as it was.
+
+### 1.2.0 — 2026-11-02
+
+#### Memory that keeps itself small
+- **Automatic compaction.** `memory-scan` says what needs compacting and whether a run is due, at no model cost. A model drafts a plan by the `compact-memory` playbook, and `memory-compact-apply` checks and applies it: it refuses a plan that would lose track of a rule, leaves anything major for you, archives originals and commits inside the workspace. The night shift runs it when a workspace is due; without the night shift a session-start line says so and it waits for you. Reminder sayings are folded into the use counts on each run.
+- **Recall eval.** `memory-recall-eval` tests whether rules reach a fresh session, from a set you keep in the workspace. It prints a plan and runs only with the plan's confirm value.
+
+#### Named Duncan
+- **The engine is called Duncan everywhere.** The npm package is `duncan-mcp`, the MCP server `duncan`, the root override `DUNCAN_ROOT` (was `AI_INTEGRATIONS_ROOT`), the user cache folder `duncan/`, and the night-shift task `duncan night shift`. An existing clone renames its folder and re-registers the MCP server; a night-shift task installed under the old name is deleted and created again.
+
+#### Workspaces and the boundary check
+- **Workspaces.** Projects and personal files (profile, memory, decisions, growth, tasks, inbox, journal, reports) live in workspaces under `workspaces/{ws}/`, listed in `instance.yaml`. Each workspace has a sphere (a free label such as work or life), its own repository and a boundary: `never-leaves` stays on this machine, `may-sync` may be copied to another one. `workspace-init` creates one and prints its `git init` line, `workspaces` lists them, `where` finds a project. An install with no `instance.yaml` keeps working as one implicit workspace.
+- **Memory that reaches the session.** The session-start hook now injects titles, within 9,000 characters, through `recall` with `titles:true`. Above about 10,000 characters Claude Code replaces a hook's output with a 2 KB preview, so a full index never reached a session. Full lines stay in each `MEMORY.md` and in `recall`.
+- **Core rules, in full, every session.** A workspace's `memory/CORE.md` is printed ahead of the titles, within 3,000 characters across workspaces. Titles alone do not remind anyone, and the hook also runs when a session compacts, so these survive that too.
+- **Reminders at the moment a rule applies.** A memory's frontmatter can name `triggers` (shell command patterns and prompt words) and a one-line `rule`. The `memory-reminder` hook injects the line on a match, with no model involved: at most three rules and 600 characters per event, each rule again only after 30 minutes. It never decides whether a command runs.
+- **Topic memories.** A `topic_*.md` merges overlapping rules: it counts as a rule at session start, and answers to the self-improving loop for the keys it absorbed through `metadata.dedup-keys`.
+- **Every command covers every workspace.** Milestones, metrics, usage and effort reports, the graph, knowledge search, the dashboard and the live server read all workspaces and tag each project with its own. A project name held by two workspaces is reported as a conflict, never merged. Memory is injected at session start under a heading per workspace, and a new fact goes to the workspace of the project it is about, else to the default one.
+- **`boundary-check`** scans a `may-sync` workspace for the names of projects in `never-leaves` workspaces and for the patterns of the instance deny-list, and exits 1 on any finding. It is the gate a copy to another machine passes.
+
+#### Product export and the personal-data scan
+- **Engine manifest.** `engine-manifest.yaml` classifies every path as engine (ships and is replaced by releases), instance (your data, never ships) or neutralized (a file holding both, shipped in a neutral version). `product-classify` reports the counts and any path the manifest does not cover.
+- **`scan-personal`** checks a tree against a deny-list of names, addresses, hostnames, project names and home paths kept as instance data, plus built-in checks for private keys and token-shaped strings. It prints file, line and pattern name, never the matched text, and exits 1 on any finding. The `LICENSE` file at the scan root names its owner, so the deny-list skips its text; the secret checks still read it.
+- **`export-product`** builds the clean product tree from an instance: engine files copied, neutralized files written in their neutral form, empty folders with their READMEs, a fresh first-run state, then the scan, refusing to finish on a finding. A dry run shows the plan and writes nothing. It never runs git.
+
+#### Upgrade and engine drift
+- **`upgrade`** compares the engine version of the working tree with the one the instance recorded in `instance.yaml`, lists the pending migrations with the files each would move or rewrite, and prints the upgrade notes of every version in between. A dry run is the default. With `dryRun:false` it applies the migrations in order, records each one as it finishes and then the new version; a failing migration stops the run with its id unrecorded, and the next run continues there. It never commits.
+- **Migration 001** turns a legacy install into one workspace named `main`: projects and personal files move into it and root-relative mentions of the old paths are rewritten in the moved markdown and YAML files. It refuses before writing when something would be overwritten.
+- **`engine-drift`** lists the engine files this instance changed or lacks compared with the product version it last merged (the `product` remote, branch `next`), using read-only git. Neutralized files are listed apart as expected divergence, and a missing product ref is reported as unknown.
+- **The `/upgrade` skill** walks an agent through a release: clean tree, fetch and merge by the operator, drift, dry run, the notes, a checkpoint branch, apply, and the commit message to use. [`docs/guides/upgrading.md`](docs/guides/upgrading.md) is the guide and [`UPGRADE.md`](UPGRADE.md) holds the notes for each version.
+
+### 1.1.0 — 2026-09-06
+
+#### Ask the repo
+- **Knowledge graph.** `refresh-graph` derives a queryable index from the repo's own structured fields (specs, plans, milestones, decisions, the ledger) into `assistant/graph/`; `query-graph` answers a question from it, ranked by how tightly a fact bridges the things the question named, with an honest no-match. Every fact carries a validity window, so `asOf` answers as of a past date.
+- **Facts before the model wakes.** A prompt hook (`.claude/hooks/recall-graph.sh`) injects the ranked facts for each prompt within a fixed byte budget; a session-start hook (`refresh-graph.sh`) keeps the index fresh. Both are silent on any failure.
+- **Spoken names work.** A hyphenated name in the index matches its spoken form in a question (`annotation proxy` finds `annotation-proxy`); a predicate the question names (`implement`) wins ties.
+
+#### Measure the repo
+- **Eval corpus.** Rows under `domains/it/evals/rows/` assert properties of deterministic surfaces — `query-graph` and an allowlisted set of read-only commands (`activity`, `milestones`, `recall`, `timeline`, `validate`). `eval-run` runs them, `eval-baseline` records immutable baselines, `eval-delta` differences a candidate against the standing baseline regressions-first, `eval-mine` drafts rows from recorded plan-drift events. A trace surface evaluates what a run did, not only what it printed.
+- **Model routing.** Playbooks declare a `model-tier` (`light` / `standard` / `frontier`); `set-model-tier` refuses a change without a green eval delta covering the skill's rows; `routing-report` digests routed-run and escalation events.
+- **Metrics series.** `snapshot-metrics` appends one dated record over eight sources — corpus health, questions asked, graph size, test count, portfolio validation, cumulative effort, routing, ledgered milestones — to `assistant/metrics/snapshots.jsonl`; milestone completion captures automatically; `backfill: true` derives history from recorded baselines.
+- **Questions store.** `query-graph` logs each question it answers; `record-question` captures the ones a session answered another way, with how well; `/wrap-up` harvests them. Eval sweeps never write to it.
+- **Monthly effort report.** `effort-month` splits a month's working days across projects in proportion to attended time (quiet waits removed, named additions for work the tools cannot see), in half days that sum back exactly, with shipped and active milestones per project and a basis on every figure; the `/lead-report` skill composes the narrative around it and hands the numbers back to adjust before sending.
+- **Waiting clock.** Prompt and stop hooks (`turn-marker.sh`) record when the agent went quiet and when the operator next acted; `activity` reports `waiting` and `attended` — effort with waiting-on-operator taken out, but only where nothing was running.
+
+#### Point at the running app — annotate mode
+- **`annotate-proxy`** fronts a running dev server (websockets and hot reload pass through), injects a selection overlay into HTML only, and never modifies the proxied project. Start it with a registry alias (`'{"alias":"my-app"}'`), or say "start annotate on my-app" — the `/annotate` skill does the same.
+- **Launch registry.** `domains/{domain}/.personal/launch-registry.yaml` (gitignored) records how each frontend runs; `launch-ui` prints the dev-server command and the proxy invocation. One project may register several frontends via a `project` field.
+- **Marks.** Point at an element, write a note, save: the mark lands under `assistant/annotations/` stamped with its project, and a pointer is appended to that project's `todos.md`. `marks` renders them ready to act on. The picker offers the full element stack under a click, lets you walk the ancestor ladder before saving, pauses CSS animation while armed, records what was animating, and anchors selectors on ids, purposeful attributes and author classes before falling back to structure.
+
+#### Honest outcomes
+- Tasks can close as `superseded` (with a required reason) and milestones complete with an `outcome`; `revert-milestone` annotates the ledger without deleting; `get_next_tasks`, the dashboard, `sync-history` and `validate` all understand the vocabulary.
+- `validate` withholds findings on plans whose milestones are done, reporting them under `exempted` with a count.
+- `milestones` classifies a project's work as active, completed, ready-to-complete or planned.
+
+#### Design-system contract
+- A project may declare its design system; `refresh-tokens` snapshots its tokens, plans carry a `uiWork` level, and `quality-gate` honors the declaration. The agent asks at plan time when work looks like UI and nothing is declared.
+
+#### Front door
+- README rewritten for 1.1: intro, table of contents, features grouped by what you do with them, documentation by theme, how to extend the repo.
+
+#### Under the hood
+- Hooks resolve through `CLAUDE_PROJECT_DIR`, so a session whose shell sits in a subdirectory still finds them.
+- The three JSONL stores share one writer/reader; comments cite nothing outside the repo; the test suite grew from 546 to 1,430.
+
+**Still open from 1.0:** the swappable-loader thesis has not yet been proven end to end on a non-Claude client.
+
+### 1.0.0 — 2026-07-28
+
+The stranger-usable cut: clone, initialize any supported LLM, run a full spec → plan → execute → complete cycle unaided. Event log, control posture, web companion, decision timeline, first-run tutorial, feature map.

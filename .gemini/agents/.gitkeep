@@ -1,0 +1,4 @@
+# Drop your personal Gemini agent .md files here (git-ignored).
+# See docs/guides/creating-gemini-agents.md for the format and a full template.
+# Note: Gemini CLI loads EVERY .md in this directory as an agent definition,
+# so keep only valid agent files here — no README or .example.md (they fail to load).

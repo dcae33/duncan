@@ -1,0 +1,53 @@
+{
+  "project": "ai-integrations",
+  "violations": [
+    {
+      "rule": "plan-spec-ref-missing",
+      "artifact": "plans/20260429-scheduler-infrastructure.md",
+      "identifier": "scheduler-infrastructure.md (design spec — workflows W-001..W-005 referenced as `implements:` until promoted to an implementation spec with FR-XXX IDs)",
+      "message": "Plan \"20260429-scheduler-infrastructure.md\" references spec \"scheduler-infrastructure.md (design spec — workflows W-001..W-005 referenced as `implements:` until promoted to an implementation spec with FR-XXX IDs)\", which does not exist."
+    },
+    {
+      "rule": "success-criterion-unmet",
+      "artifact": "specs/context-governor.md",
+      "identifier": "SC-002",
+      "message": "Success criterion \"SC-002\" of spec \"context-governor.md\" is met by no plan's Done When, and all 2 of its plan(s) are closed — plan the work that meets it, or revise the spec."
+    }
+  ],
+  "exempted": [
+    {
+      "rule": "plan-spec-ref-missing",
+      "artifact": "plans/20260528-discard-db.md",
+      "identifier": "20260528-discard-db.md",
+      "message": "Plan \"20260528-discard-db.md\" has no parseable Spec reference."
+    },
+    {
+      "rule": "spec-drift-content",
+      "artifact": "plans/20260811-fixtures-and-mount-contract.md",
+      "identifier": "fixtures-and-mount-contract.md",
+      "message": "Spec \"fixtures-and-mount-contract.md\" changed (wording/acceptance) since this plan was authored, though its FR set is unchanged."
+    },
+    {
+      "rule": "spec-drift-content",
+      "artifact": "plans/20261013-metrics-v2-capture.md",
+      "identifier": "metrics-v2.md",
+      "message": "Spec \"metrics-v2.md\" changed (wording/acceptance) since this plan was authored, though its FR set is unchanged."
+    },
+    {
+      "rule": "spec-drift-content",
+      "artifact": "plans/20261014-metrics-v2-usage-report.md",
+      "identifier": "metrics-v2.md",
+      "message": "Spec \"metrics-v2.md\" changed (wording/acceptance) since this plan was authored, though its FR set is unchanged."
+    },
+    {
+      "rule": "spec-drift-content",
+      "artifact": "plans/20261015-metrics-v2-baseline-and-trim.md",
+      "identifier": "metrics-v2.md",
+      "message": "Spec \"metrics-v2.md\" changed (wording/acceptance) since this plan was authored, though its FR set is unchanged."
+    }
+  ],
+  "summary": {
+    "count": 2,
+    "exempted": 5
+  }
+}

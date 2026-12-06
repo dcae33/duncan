@@ -1,0 +1,18 @@
+id: catchup-recall-project-scoped
+surface: cli-command
+description: >-
+  Scoping recall to a project narrows which pointers load and never removes the index header that
+  says what the list is, the reader's only signal that a short list is a scoped list and not an empty
+  memory. The header reads differently with and without an instance file, so the row asks for the
+  words both share, ahead of the sentence that follows the header.
+skills:
+  - catchup
+input:
+  command: recall
+  project: duncan
+properties:
+  - kind: order
+    first: memory index
+    then: Repo-owned, LLM-neutral
+  - kind: contains
+    text: Repo-owned, LLM-neutral

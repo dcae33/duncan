@@ -1,0 +1,239 @@
+{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "permissions": {
+    "allow": [
+      "Read(../**)",
+      "Write(../**)",
+      "Edit(../**)",
+      "Read(/tmp/**)",
+      "Write(/tmp/**)",
+      "Bash(cd:*)",
+      "Bash(ls:*)",
+      "Bash(pwd:*)",
+      "Bash(tree:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(wc:*)",
+      "Bash(find:*)",
+      "Bash(grep:*)",
+      "Bash(rg:*)",
+      "Bash(sort:*)",
+      "Bash(uniq:*)",
+      "Bash(diff:*)",
+      "Bash(awk:*)",
+      "Bash(sed:*)",
+      "Bash(jq:*)",
+      "Bash(du:*)",
+      "Bash(df:*)",
+      "Bash(stat:*)",
+      "Bash(file:*)",
+      "Bash(date:*)",
+      "Bash(which:*)",
+      "Bash(env:*)",
+      "Bash(printenv:*)",
+      "Bash(basename:*)",
+      "Bash(dirname:*)",
+      "Bash(echo:*)",
+      "Bash(mkdir:*)",
+      "Bash(touch:*)",
+      "Bash(cp:*)",
+      "Bash(mv:*)",
+      "Bash(ln:*)",
+      "Bash(chmod:*)",
+      "Bash(tar:*)",
+      "Bash(unzip:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(pnpm:*)",
+      "Bash(yarn:*)",
+      "Bash(bunx:*)",
+      "Bash(node:*)",
+      "Bash(python3:*)",
+      "Bash(tsc:*)",
+      "Bash(nest:*)",
+      "Bash(jest:*)",
+      "Bash(eslint:*)",
+      "Bash(prettier:*)",
+      "Bash(vite:*)",
+      "Bash(sqlite3:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git blame:*)",
+      "Bash(git branch:*)",
+      "Bash(git ls-files:*)",
+      "Bash(git ls-tree:*)",
+      "Bash(git cat-file:*)",
+      "Bash(git config --list)",
+      "Bash(git config --get:*)",
+      "Bash(git describe:*)",
+      "Bash(git reflog:*)",
+      "Bash(git shortlog:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git remote -v)",
+      "Bash(git remote show:*)",
+      "Bash(git ls-remote:*)",
+      "Bash(git fetch:*)",
+      "Bash(git worktree:*)",
+      "Bash(git checkout -b:*)",
+      "Bash(git stash:*)",
+      "Bash(git grep:*)",
+      "Bash(git apply:*)",
+      "Bash(git checkout:*)",
+      "Bash(git switch:*)",
+      "Bash(git mv:*)",
+      "Bash(git add:*)",
+      "WebSearch",
+      "WebFetch(domain:developer.mozilla.org)",
+      "WebFetch(domain:npmjs.com)",
+      "WebFetch(domain:github.com)"
+    ],
+    "deny": [
+      "Bash(git commit:*)",
+      "Bash(git merge:*)",
+      "Bash(git push:*)",
+      "Bash(git reset:*)",
+      "Bash(git rebase:*)",
+      "Bash(git checkout -- :*)",
+      "Bash(git restore:*)",
+      "Bash(git clean:*)",
+      "Bash(git rm:*)",
+      "Bash(git revert:*)",
+      "Bash(git cherry-pick:*)",
+      "Bash(git tag:*)",
+      "Bash(git remote add:*)",
+      "Bash(git remote remove:*)",
+      "Bash(git remote rename:*)",
+      "Bash(git remote set-url:*)",
+      "Bash(git filter-branch:*)",
+      "Bash(git filter-repo:*)",
+      "Bash(git pull:*)",
+      "Bash(git submodule:*)",
+      "Bash(git branch -d:*)",
+      "Bash(git branch -D:*)",
+      "Bash(git branch --delete:*)",
+      "Bash(git branch -f:*)",
+      "Bash(git branch --force:*)",
+      "Bash(git branch -M:*)",
+      "Bash(git worktree remove:*)",
+      "Bash(git worktree prune:*)",
+      "Bash(git stash drop:*)",
+      "Bash(git stash clear:*)",
+      "Bash(git checkout .:*)",
+      "Bash(git checkout -f:*)",
+      "Bash(git checkout --force:*)",
+      "Bash(git checkout -B:*)",
+      "Bash(git switch -f:*)",
+      "Bash(git switch --force:*)",
+      "Bash(git switch --discard-changes:*)",
+      "Bash(git switch -C:*)",
+      "Bash(git am:*)"
+    ],
+    "additionalDirectories": [
+      ".."
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/load-memory.sh\""
+          },
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/refresh-graph.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/recall-graph.sh\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/turn-marker.sh\" start",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/memory-reminder.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/turn-marker.sh\" end",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/heavy-guard.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/memory-reminder.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scratchpad-guard.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/context-budget.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/statusline.sh\"",
+    "padding": 0
+  }
+}

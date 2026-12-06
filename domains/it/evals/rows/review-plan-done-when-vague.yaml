@@ -1,0 +1,16 @@
+id: review-plan-done-when-vague
+surface: cli-command
+description: >-
+  A Done When entry that names nothing the operator could run, open or read draws the done-when-vague
+  advisory, quoting the entry; the concrete entry beside it draws nothing. Advisory only, so the plan
+  stays ready.
+input:
+  command: review-plan
+  fixture: fixtures/plans/done-when-vague.md
+properties:
+  - kind: contains
+    text: done-when-vague
+  - kind: contains
+    text: The sign-in feature works properly
+  - kind: contains
+    text: '"ready": true'

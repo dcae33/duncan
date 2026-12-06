@@ -1,0 +1,6 @@
+output_file: .github/copilot-instructions.md
+tool_header: ""
+tool_specific: |
+  ## Copilot-Specific
+  Use MCP tools for workflow actions when available.
+format_notes: "GitHub Copilot reads from .github/copilot-instructions.md."

@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/document/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Generate scoped documentation for a completed milestone — a changelog entry, API delta, or architecture note — from what actually changed (the milestone's plan task files, its spec, and summary.md). Read-only; the operator curates the final prose."
+prompt = "Read domains/it/playbooks/document/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/document/ as the base directory. Arguments: {{args}}"

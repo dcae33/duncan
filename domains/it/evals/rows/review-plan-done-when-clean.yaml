@@ -1,0 +1,14 @@
+id: review-plan-done-when-clean
+surface: cli-command
+description: >-
+  A UI plan whose Done When names a command and a rendered route at stated widths draws neither
+  done-criteria advisory: the checks stay quiet on work stated well.
+input:
+  command: review-plan
+  fixture: fixtures/plans/done-when-clean.md
+properties:
+  - kind: refusal
+    signal: '"advisories": []'
+    absent:
+      - done-when-vague
+      - ui-done-unrendered

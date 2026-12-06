@@ -1,0 +1,1542 @@
+# Workflow Reference — CLI Commands and MCP Tools
+
+This package exposes the workflow through two surfaces. The **CLI** handles everything that's safely expressed as JSON-in / JSON-out — the workflow commands plus the self-improving-loop commands (below). The **MCP server** is an optional second surface: once registered, it offers two of the commands, `next-tasks` and `sync-conv`, as the tools `get_next_tasks` and `sync_conventions` (2 tools). The command line covers every step without it. Both share the same Zod validators in `src/validation/schemas.ts`; task state lives in YAML files under `workspaces/{ws}/projects/{name}/state/` (see Workspaces below).
+
+CLI commands return JSON data on stdout (exit 0) or `{ "error": ... }` on stderr (exit 1). The `{ "success": true, ... }` envelope and error codes below apply to the MCP tools.
+
+**Root override.** `DUNCAN_ROOT`, when set to an existing directory carrying a root marker (`CLAUDE.md`, `.ai`, `instance.yaml` or `domains/`, as the upward walk requires), replaces the detected repository root for one process, and the projects and codebases directories follow it. It is read ahead of `rootDir` in `mcp-server/config.json` and the upward walk from the CLI's own location, so a second checkout's built CLI can read and check another tree without editing a tracked file (`DUNCAN_ROOT=/path/to/other node mcp-server/dist/cli.js validate '{"project":"x"}'`). An empty value is ignored; a value that is not a directory or carries no marker writes one warning to stderr and falls back to the usual resolution. The context soft cap keeps its own setting.
+
+**Settings.** What an install chooses (`contextSoftCap`, `contextBudgetWarning`, the benchmark, night and heavy job settings, `domain`) is read from `config.json` at the root, beside `instance.yaml`. A missing or unreadable file gives the defaults. The file in the engine's `mcp-server` folder keeps one job in every layout, helping to find the root through its `rootDir` (after `DUNCAN_ROOT`, before the upward walk); its other keys count only where the engine is the root, as on every instance in the single-root layout, and there a key in the root's own file wins over the same key in the engine's. A `rootDir` in the root's own file is ignored. The root's file also holds `settledClashes`, the operator's choices for a name two workspaces hold (see `settle-clash`). Nothing writes a settings file but `settle-clash`.
+
+**Two folders: the root and the engine folder.** The root is the folder of `instance.yaml`: it holds the workspaces, the machine data under `assistant/`, the codebases and the files generated for the hosts (`CLAUDE.md` and the other init files, the skill wrappers). The engine folder holds what the engine ships: the playbooks, the source of the init files, the built command, the launcher script, `UPGRADE.md` and this reference. It is the root itself when the root has an `mcp-server` folder, as every instance in the single-root layout has; otherwise it is `engine/{version}/` under the root, with the version taken from the `engine` block of `instance.yaml`. In an install the launcher `duncan` at the root starts the command of the engine version `instance.yaml` records, with the arguments and exit code passed through, so a path to it does not go stale at an upgrade. Two words are its own when given alone: `night` hands over to the night script of that version, and `mcp` hands over to the MCP server of that version (`mcp-server/dist/index.js`), which speaks the protocol on its standard streams and gets nothing from the launcher on standard output. With any further argument either word goes to the command like any other. A root with neither, or whose version has no folder, is refused with a message naming the folder looked for, by the first command that reads an engine file. The upward walk from the CLI's own location stops at the first folder with a root marker; when that folder sits at `engine/{name}/` under a folder holding `instance.yaml`, the outer folder is the root, so a command run from inside an install's engine works on the install. The hook scripts and the night launcher find the engine from where they sit and take the project folder the host names (or `DUNCAN_ROOT`) as the root, so they work from inside `engine/{version}/` with the root's workspaces and records. Nothing writes into an engine folder of its own. Learned conventions and skills are read in layers, the engine's first and then each workspace's in the order `instance.yaml` lists them, and what an instance learns or changes is written to a workspace (see "Layers: conventions and skills" under the workspaces section). Personas, design systems, eval rows and fixtures, benchmark tasks and plans have homes in the workspaces, and run records, check records, calibration configurations and the launch registry under `assistant/` (see "Layers: personas, design systems and eval rows" under the workspaces section); the old locations are still read. The init overrides ship with the engine, and the deny list stays at the root.
+
+All responses use the envelope `{ "success": true, ...data }` on success or `{ "success": false, "error": { "code", "message", "suggestion", "context?" } }` on failure.
+
+## Error codes
+
+| Code | Meaning |
+|---|---|
+| `NOT_FOUND` | Project, file, milestone, or task does not exist |
+| `VALIDATION_ERROR` | Input failed schema or business-rule validation |
+| `ALREADY_EXISTS` | Spec / plan / project already exists at that path |
+| `BLOCKED` | Task cannot proceed because dependencies are incomplete |
+| `STATE_CONFLICT` | Task already claimed by someone else, or already done |
+| `LEGACY_FORMAT` | Legacy XML plan files detected; migration required |
+
+---
+
+# Part 1 — CLI commands (`node mcp-server/dist/cli.js <command> '<json>'`)
+
+JSON can be passed as the second argument or piped on stdin. **For prose-bearing input** (notes, summaries, anything with quotes, newlines, or shell metacharacters), prefer stdin or a file — inline JSON gets mangled by the shell:
+
+```bash
+echo '<json>' | node mcp-server/dist/cli.js <command>      # stdin
+node mcp-server/dist/cli.js <command> "$(cat args.json)"   # from a file
+```
+
+Well-formed inline JSON still works. An unparseable inline argument fails with a message naming the stdin/file alternative.
+
+## init
+
+Initialize a new project: creates `workspaces/{ws}/projects/{name}/` with the conventional layout (`project.md`, `summary.md`, `roadmap.md`, `todos.md`, `specs/`, `plans/`, `state/`). With workspaces mounted (see Workspaces below) the project is created in the default workspace's `projects/` folder, or in the workspace named by `workspace`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | kebab-case project identifier |
+| `vision` | string | yes | One-paragraph description |
+| `stack` | string | yes | Tech stack summary |
+| `conventions` | string | no | Coding conventions block |
+| `hasCodebase` | boolean | no | Create a `codebases/{name}/` placeholder (default: false) |
+| `workspace` | string | no | The workspace to create the project in; default the instance's default workspace. Only `main` is valid in legacy mode |
+
+Errors: `VALIDATION_ERROR` (bad name), `ALREADY_EXISTS` (a project of that name in any mounted workspace; the message names the workspace), an unknown workspace. With workspaces mounted the result also carries `workspace`.
+
+```bash
+node mcp-server/dist/cli.js init '{
+  "name": "my-api",
+  "vision": "REST API for inventory across warehouses.",
+  "stack": "Node.js, Express, PostgreSQL, TypeScript",
+  "hasCodebase": true
+}'
+```
+
+## create-spec
+
+Create an FR-XXX spec file under `workspaces/{ws}/projects/{project}/specs/{name}.md`, where `{ws}` is the workspace that holds the project. Validates ID sequence, non-empty fields, schema shape.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `name` | string | yes | Spec filename in kebab-case (no `.md`) |
+| `objective` | string | yes | 1–2 sentences |
+| `actors` | object[] | yes | Each: `{ name, description }` |
+| `requirements` | object[] | yes | Sequential from FR-001. Each: `{ id, name, description, acceptance }` |
+| `constraints` | string[] | yes | Non-functional requirements |
+| `interfaces` | object | yes | `{ provides, consumes }` |
+| `openQuestions` | string[] | no | Items needing clarification |
+| `successCriteria` | object[] | yes (new specs) | How the operator will judge the whole work, distinct from per-FR `acceptance`. Sequential from SC-001. Each: `{ id, outcome, observedBy }`, where `observedBy` is a command, route, capture or document. Rendered as `## Success Criteria` after the Objective. Specs written before the field parse unchanged and are never rewritten. |
+
+Errors: `NOT_FOUND` (project), `VALIDATION_ERROR`, `ALREADY_EXISTS`.
+
+```bash
+node mcp-server/dist/cli.js create-spec '{
+  "project": "my-app",
+  "name": "user-auth",
+  "objective": "Enable users to authenticate via OAuth2 and manage sessions.",
+  "actors": [{"name": "End User", "description": "Authenticates and accesses protected resources"}],
+  "requirements": [{
+    "id": "FR-001",
+    "name": "OAuth2 Login",
+    "description": "Support OAuth2 authorization code flow",
+    "acceptance": "User logs in via Google OAuth2 and receives a session token"
+  }],
+  "constraints": ["Support Google and GitHub providers"],
+  "interfaces": { "provides": "POST /auth/login, POST /auth/logout", "consumes": "OAuth2 provider APIs" },
+  "successCriteria": [{
+    "id": "SC-001",
+    "outcome": "A new user signs in with Google and lands on the dashboard",
+    "observedBy": "the /login route in the dev server"
+  }]
+}'
+```
+
+## create-plan
+
+Create a YAML-task plan tied to a spec. Validates spec ref exists, task IDs are unique, `blockedBy` refs resolve, and parallel tasks don't share files.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `name` | string | yes | Plan name (no date prefix, no `.md`) |
+| `specRef` | string | yes | Spec filename, e.g. `user-auth.md` |
+| `overview` | string | yes | 2–3 sentences |
+| `doneWhen` | object[] | yes (new plans) | What done means for this milestone. Each: `{ outcome, meets? }`, `meets` naming the spec's SC ids, e.g. `[{ "outcome": "npm test passes and /login signs a new user in", "meets": ["SC-001"] }]`. Rejected when a `meets` id is not in the spec, or when the spec declares criteria and no entry meets one; a spec without criteria imposes nothing. Rendered as `## Done When` after the Overview, surfaced by `claim-task` and `complete`. At plan-review, `done-when-vague` flags an entry that names nothing observable, and `ui-done-unrendered` a `ui`/`explore` plan whose entries name nothing rendered (both advisories). |
+| `dependencies` | string[] | no | Other plans that must complete first |
+| `posture` | string | no | Plan-level control posture: `autopilot`, `standard`, `review`, or `driver`. Rendered as a `**Posture**:` line; unknown values fail with a field-level error. Absent falls through the resolution chain (task > plan > `project.md` > `standard`) — see agent-rules.md § Control Posture. |
+| `uiWork` | string | no | Plan-level UI-work declaration: `none`, `mixed`, `ui` or `explore`. Rendered as a `**UI work**:` line, which `review-plan` reads; without it a plan that touches UI files draws the `ui-work-undeclared` advisory. Per-task `uiWork` refines it — see agent-rules.md § UI Work. |
+| `designSystem` | string | no | Plan-level design-system override, the name of a design system, found in a workspace's `design-systems/` folder (the old `domains/{domain}/design-systems/` is still read, and a workspace system of the same name wins). Rendered as a `**Design system override**:` line; resolved task > plan > `project.md`. |
+| `contracts` | object | no | Contracts-first declaration (control posture), rendered as a `## Contracts` section before the phases. `{ structures?, interfaces? }`, each a list of `{ name, description }`. Both keys optional and empties tolerated; a plan without it renders unchanged. In driver posture, data-shape and pattern cards are filed against these — a driver plan lacking them draws the `contracts-first` advisory at plan-review. |
+| `invariants` | string[] | no | Must-not-break runnable commands (control posture), rendered as a `## Invariants` section. Each is gated at create-plan by the same runnable-command predicate as `verify` — a prose entry is rejected, naming the entry. Surfaced by `claim-task` and `complete` (below); absent parses unchanged. |
+| `phases` | object[] | yes | Each phase: `{ name, tasks[] }` |
+
+Each task in `phases[].tasks`:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `task` | string | yes | `P{n}.{n}` format, e.g. `P1.1` |
+| `name` | string | yes | Short, action-oriented |
+| `files` | string[] | yes | Files to create / modify |
+| `owner` | string | yes | `backend`, `frontend`, `research`, `lead`, ... |
+| `posture` | string | no | Per-task posture override for a single risky task (same values as the plan-level field). Existing plans without it parse unchanged. |
+| `parallel` | boolean | no | Default false |
+| `blockedBy` | string[] | no | Task IDs that must finish first |
+| `implements` | string[] | yes | FR-XXX IDs from the spec |
+| `action` | string | yes | Implementation instructions (multiline OK) |
+| `verify` | string | yes | Machine-checkable command |
+| `done` | string | yes | Expected outcome |
+
+Errors: `NOT_FOUND`, `VALIDATION_ERROR`, `ALREADY_EXISTS`, `LEGACY_FORMAT`.
+
+## claim-task
+
+Claim an unblocked task (sets status `in_progress`). Returns related tasks in the same phase. Single-user: no `assignee` is required or recorded.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | Milestone name. May be a descriptive phrase; it is normalized to kebab-case (e.g. "Automate the history ledger" → `automate-the-history-ledger`). |
+| `taskId` | string | yes | e.g. `P1.1` |
+| `plan` | string | no | Plan filename this milestone belongs to. Auto-resolved from the milestone name if omitted (matches a plan file containing the name). |
+
+On first touch, the milestone records its `plan` (so it stays consistent with `milestoneStateSchema` and the validate engine). If no plan can be resolved and none is passed, the command fails — a milestone must belong to a plan (spec-first).
+
+When the milestone's plan has a Done When section, the response carries `doneWhen` (the parsed entries), so the executor sees the outcome being worked toward even in a fresh context. Plans without it produce today's output unchanged.
+
+When the milestone has a working-notes file (written by `checkpoint`), the response carries `notesPath`, the file's path from the repo root, so the executor resumes from it. The notes themselves are never echoed.
+
+When the milestone's plan declares `invariants`, the response carries `invariants: { commands, reminder }` — the must-not-break checklist plus the two-point-contract reminder. This is the **claim** point of the two-point check: run the commands now; a red baseline means the invariant was already broken or badly written. The CLI surfaces the commands and never executes them (the `verify`-field precedent). Plans without invariants produce today's output unchanged.
+
+Errors: `VALIDATION_ERROR`, `NOT_FOUND`, `STATE_CONFLICT`, `BLOCKED`.
+
+## update-status
+
+Update a single task's status. Creates the milestone state row if missing (recording its `plan`) and bumps `lastUpdated`. Appends a non-fatal `detect` summary (validate run) to the response since state just changed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | Milestone name (descriptive phrases are normalized to kebab-case) |
+| `taskId` | string | yes | e.g. `P1.1` |
+| `status` | string | yes | `pending`, `in_progress`, `blocked`, `done`, or `superseded` |
+| `blocker` | string | no | Reason (only when `status` is `blocked`) |
+| `reason` | string | with `superseded` | Why the task was closed without being run. Required, and the command refuses without it. |
+| `plan` | string | no | Plan filename this milestone belongs to. Auto-resolved from the milestone name if omitted; fails if unresolvable and not passed. |
+
+`superseded` is terminal the way `done` is: it records a task deliberately closed without being run, because the question it answered changed. The `reason` is demanded at the moment the status is set — a superseded task with no reason is indistinguishable from an abandoned one, which is the ambiguity the status exists to remove — and it is stored on the task in the milestone state file. A superseded task is not offered by `get_next_tasks` and cannot be claimed; set it back to `pending` if its question is live again.
+
+**The phase-boundary handoff.** When a `done` or `superseded` status closes the last open task of a plan phase (tasks `P{n}.*`) and a later phase exists, the response carries `handoff`: one line telling the agent to save its notes with `checkpoint` and carry on with the next phase. A reset, at the soft cap or on the operator's call, uses `checkpoint` with `handoff: true` and continues from its `resumePrompt`. The last phase, any other status, a task that was already closed, and a phase with a task still open add nothing. It rides the CLI output, so it works on every host.
+
+**The knowledge line.** When a `done` or `superseded` status closes the last open task of a plan phase (the last phase included) and any knowledge page's `sources` meet that phase's task files, the response carries `knowledge: { pages: [{ topic, page, files }], reminder }`: the pages, their repo-relative paths, the task files that met them, and a one-sentence reminder to update those pages' Current truth, Where in code, Common confusions and Changes and restamp them before stopping. A task file under `codebases/` is matched against the repository key it begins with; any other task file is read as a path inside each repository the page lists. A path meets a source when one equals or contains the other. No intersection, or no `knowledge/` directory, adds nothing, and a knowledge read problem never changes the command's outcome.
+
+## complete
+
+Close out a milestone. Validates every task is terminal — `done` or `superseded` — optionally appends `summaryNotes` to `summary.md`, records the milestone in the history ledger, and appends a non-fatal `detect` summary (validate run) to the response since state just changed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | Milestone name |
+| `summaryNotes` | string | no | Appended to `summary.md` |
+| `outcome` | string | no | `completed` (the default) or `superseded` |
+| `reason` | string | with `outcome: superseded` | Why the milestone closed with work left unrun. Required, and the command refuses without it. |
+
+`outcome: "superseded"` with a `reason` is the one-move close: every still-open task (`pending`, `in_progress`, `blocked`) becomes `superseded` carrying that reason, and the milestone closes — so a spike overtaken by events ends in one honest command instead of a per-task ritual. Anything else a task records is left exactly as written, including an earlier supersession and the legacy `completed`, and if that leaves the milestone non-terminal the call refuses **before writing anything**: a refused close leaves the state file byte-identical.
+
+The ledger entry records the outcome — `superseded` when any task was, `completed` otherwise — and carries each superseded task's reason. Naming `completed` cannot override a superseded task; the entry would then disagree with its own task list. An entry written before this field existed has no `outcome` and reads as `completed`.
+
+When the plan has a Done When section, the response carries `doneWhen: { checklist, reminder }` (unticked `- [ ]` lines; the operator judges each) and the ledger entry records the entries as `doneWhen: [{ outcome, meets? }]`. Plans without the section, and ledger entries written before it, are unchanged.
+
+When any knowledge page's `sources` meet the plan's task files (all of them), the response carries the same `knowledge: { pages, reminder }` field `update-status` adds at a phase close; otherwise nothing is added.
+
+When the plan declares `invariants`, the response carries `invariants: { commands, reminder }` — the **complete** point of the two-point check: run them and confirm still-green. A red exit names exactly which guarantee bent; never complete over a red invariant without an explicit operator override (a protocol rule, not a CLI gate — the CLI does not execute the commands). Plans without invariants produce today's output unchanged.
+
+Errors: `NOT_FOUND`, `STATE_CONFLICT` (response includes `remainingTasks`).
+
+## checkpoint
+
+Write or refresh the milestone's working-notes file, `state/notes/{milestone}.md`, from its plan and milestone state (resolved the way `claim-task` resolves them).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | Milestone name (descriptive phrases are normalized to kebab-case) |
+| `handoff` | boolean | no | Also record a handoff and return a resume prompt for a fresh session |
+
+**Two parts.** The generated part sits between `<!-- checkpoint:start … -->` and `<!-- checkpoint:end -->` and is rebuilt on every checkpoint: the plan, its Done When, tasks done, in progress, blocked (with blocker), superseded (with reason) and pending, and the next actions (the task in progress, then the unblocked pending tasks in plan order, each with its verify). It holds no timestamp, id or model output, so two checkpoints of the same state are byte-identical. Everything outside the markers is the agent's part — codebase notes, mid-task decisions, drift — and is kept verbatim. A file without the markers (hand-written before checkpoint existed) is kept whole as the agent's part, after the generated one, on its first checkpoint.
+
+Returns `{ notesPath, changed }` (`notesPath` from the repo root; `changed` false when the text is identical and the file is left as it was). With `handoff: true` it also appends a `session-handoff` activity event — `task` the task in progress, if one, and `meta: { handoffId, nextAction }` — and returns `handoffId` (`h-` plus six hex digits) and `resumePrompt`: one line naming the project, milestone and handoff id and the exact `resume` command to run first. The notes are never echoed.
+
+Errors: `VALIDATION_ERROR` naming the field — a missing `project` or `milestone`, an unknown project, a milestone with neither state nor a plan, a non-boolean `handoff`.
+
+## resume
+
+Start a fresh session on a milestone warm: one command, then one read of the file it names.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | Milestone name |
+| `handoff` | string | no | The handoff id from `checkpoint`'s resume prompt |
+
+It rebuilds the generated part of the notes from state first, so the state a session resumes from is never stale even after a session that stopped without a checkpoint; a milestone without a notes file gets one. That refresh does not count as a checkpoint. It then appends a `session-resumed` activity event (`task` the task in progress, `meta: { handoffId?, notesBehind }`) and returns:
+
+- `notesPath` — the notes file, from the repo root; read it next
+- `nextAction` — what to do first: the task in progress (`continue P2.1 …`), else the first unblocked pending task, else `complete the milestone`; null when everything left is blocked
+- `inProgress` — the ids of the tasks in progress
+- `handoff` — `{ id, found }` when one was named, else null. An id the activity log does not hold is `found: false`, not an error: the session still resumes
+- `notesBehind` — true when the milestone has activity after the file was last checkpointed or edited (for a file that did not exist, any activity at all): the agent-written part may be behind
+
+The output stays a few lines of JSON whatever the notes hold. Read-only on the notes beyond the refresh. The `handoff` id is what links the two sessions in the metrics (see `import-transcripts`).
+
+## The context-budget hook
+
+The budget trigger: a host hook, not a command. After every tool call, `.claude/hooks/context-budget.sh` (PostToolUse, via the checked-in entry `mcp-server/dist-hooks/context-budget.mjs`) reads the tail of the session's transcript for the latest assistant usage and takes the context as input plus cache read plus cache creation. Past the **soft cap** it injects one line as PostToolUse `additionalContext`: the context and the cap, then checkpoint with handoff on a milestone and give the operator the `resumePrompt`, otherwise stop at a natural point and suggest a fresh session.
+
+- **Opt-in.** `contextBudgetWarning` in `config.json` at the root says who sees the line: `"off"` (the default, since organic session growth is acceptable and the status line shows the context), `"subagents"` (only subagents, for the implementer context budget in agent-rules) or `"on"` (every session); `true` and `false` read as on and off. The environment variable `AI_CONTEXT_BUDGET_WARNING` overrides it for one session; an unusable value is ignored. When off, the hook returns before reading the transcript.
+- **The soft cap** is `contextSoftCap` in `config.json` at the root (tokens, default **300000**), read through `config.ts`. The environment variable `AI_CONTEXT_SOFT_CAP` overrides it for one session (e.g. a low cap to see a crossing); a value that is not a positive whole number is ignored.
+- **Once per crossing.** The steps are the cap and every further 100k (300k, 400k, 500k…); each warns once per session. A context that drops (the host compacted) and climbs again warns only past a step not yet warned. Subagents climb their own steps: a subagent's hook carries its parent's `transcript_path` with its own `agent_id`, so its context is read from `{session}/subagents/agent-{agent_id}.jsonl` beside the parent's and its state is keyed by that id. A subagent whose transcript is missing is not warned (never with the parent's context).
+- **State** is the highest step warned per session, in `assistant/activity/context-budget.json` (gitignored), pruned of sessions older than 7 days on write. Losing it costs at most one repeated warning.
+- **Silent otherwise.** With the warning off for the session, below the cap, at a step already warned, and on any failure (no dist, an unreadable transcript, malformed stdin, no node) it prints nothing and exits zero, so it costs no tokens on the calls that do not cross.
+
+## The status line
+
+The governor's main surface: a host status line, not a command. `.claude/settings.json` installs `.claude/hooks/statusline.sh` as Claude Code's `statusLine` (via the checked-in entry `mcp-server/dist-hooks/statusline.mjs`, module `src/governor/statusline.ts`). The host runs it after every assistant message and renders the line under the prompt, so it costs no model tokens:
+
+```
+ctx 142k / 1M · 14% · cap 300k 47% · Opus 5.5 · 5h 34% · personal/main
+```
+
+- **The context** is input plus cache read plus cache creation of the latest message, as the context-budget hook takes it, shown against the window and against the **soft cap** (`contextSoftCap`, `AI_CONTEXT_SOFT_CAP`). Then the model, the five-hour limit's use, and the current branch of the session's directory (git, at most half a second).
+- **Colour** marks the context's share of the cap and the five-hour limit's share: green, yellow from 50%, red from 80%. `NO_COLOR` turns it off.
+- **Always one line.** Before the first message the context shows `ctx —`; input that will not parse, an unbuilt dist or a missing node prints `ctx ?`. It never prints an error.
+- **Other hosts:** the module is host-neutral (session JSON in, one line out); Claude Code is the only adapter today.
+
+## annotate-proxy
+
+Front an already-running dev server so UI work can be pointed at: passes everything through (websocket upgrades included, so hot reload survives), injects the selection overlay into HTML responses only, rewrites the Content-Security-Policy header in transit, and never modifies the project it proxies. Long-running, localhost-only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `alias` | string | either this… | **The normal way to start.** An alias from the launch registry (below): the entry's port becomes the target and its project the stamp — `'{"alias":"my-app"}'`. Refused beside `target` or `project`. |
+| `target` | string | …or these two | Origin of the running dev server, e.g. `http://localhost:4200` |
+| `project` | string | | Which project these marks belong to. Validated against the projects directory; an unknown alias is refused naming every valid one. |
+| `port` | number | no | Listen port, default 7318 |
+
+`project` is required and never guessed. The proxy fronts whatever dev server it is pointed at and a dev server does not know which project it is, so without an alias a mark arrives carrying a URL and nothing else — and gets carried to its project by hand, or not at all. Every mark saved by the session is stamped with the alias (the proxy's own, not the page's: a page can say anything), and a one-line pointer is appended to that project's `todos.md`:
+
+```
+## Marks from the browser
+
+Pointed at in a proxied session; read one in full with `marks '{"id":"..."}'`.
+
+- [ ] mark `cafe1234` on /checkout — this red is not our red
+```
+
+The routing is append-only and best-effort. It never rewrites or reorders the file, and a todos file that cannot be written changes nothing about the save — the mark is on disk before the routing is attempted, and the response's `routedTo` is `null` rather than the path when it did not happen.
+
+### What the picker does in the page
+
+While the picker is armed the page is held still: an injected stylesheet pauses CSS animations and stops transitions, and it is removed the moment the mark is saved or abandoned. A frozen frame is pickable and a moving one is luck. An app's own `!important` rule on a more specific selector still outranks it, which is the limit of doing this with a stylesheet.
+
+Clicking offers **the whole stack** at that point, not silently the topmost element, and the confirm panel steps **up the ancestor ladder and back down** — so a click that landed on a sibling painted over the thing meant, or inside it, is corrected without re-clicking. Each step is labeled with the tag, id, classes, test id and role the stored mark already records. A point with one element under it behaves exactly as it did.
+
+A saved mark records what was animating on the element at pick time, by name and progress. This covers CSS animations and transitions; motion driven by JavaScript is not visible from the page, and the mark says so where it renders rather than reading as "nothing was moving".
+
+Selectors anchor on the sturdiest handle the element actually has — an id, then a test hook or another written-on-purpose attribute (`name`, `aria-label`, `role`), then an author-written class — and fall back to a structural `nth-of-type` path only when there is no handle. Every candidate is checked against the live page and refused if it names more than one element, so a duplicated id or a shared class produces an honest structural selector rather than one that resolves to somebody else. The basis used is recorded on the mark as `id`, `attribute`, `class` or `structure`, with a line on how far to trust it.
+
+## launch-ui
+
+**Read-only.** Print the two commands that put a project's frontend behind the annotation proxy: the dev server, then the proxy pointed at it. It prints and never executes — both are long-running processes that own a terminal and a port, and a tool that spawns them decides when they stop.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `alias` | string | yes | Registry alias. An unknown one is refused naming every known one. |
+| `proxyPort` | number | no | Proxy listen port for the printed invocation, default 7318 |
+
+### The launch registry
+
+`assistant/launch-registry.yaml` at the root (the old `domains/{domain}/.personal/launch-registry.yaml` is still read while the new file is absent) — one block per runnable frontend:
+
+```yaml
+my-project:
+  command: npm start
+  cwd: codebases/my-project
+  port: 4200
+my-project-admin:
+  command: npm run start:admin
+  cwd: codebases/my-project
+  port: 4300
+  project: my-project
+```
+
+| Key | Description |
+|---|---|
+| *(the block name)* | The alias — the lookup key, and the project stamp unless `project` says otherwise |
+| `command` | The dev-server command, run as-is in `cwd` |
+| `cwd` | Where to run it, relative to the repo root unless already absolute |
+| `port` | The port the dev server listens on — what the proxy is pointed at |
+| `project` | Optional: the project this frontend's marks belong to. One project can run several frontends — a user-facing app and an admin app — and only one block can carry the project's own name; the others declare it here. |
+
+The proxy invocation is **derived, not stored**: a copy of the port in the file is a second place for it to be right, and so a second place for it to go wrong the day the dev server moves.
+
+The registry is **personal data and ships with no entries**. It names one machine's checkouts, paths and ports, so what this repo carries is the mechanism, this documentation and the sample above — never an operator's registry. `.personal/` is gitignored throughout the repo, which is why the file lives there: a registry cannot reach a commit by being forgotten about. A missing registry is not an error to decode — the refusal is the setup instruction, naming the path and the shape of one entry.
+
+## marks
+
+Read what the operator marked in the browser — each mark rendered ready to act on (project, selector with its stated trust, ancestor path, computed styles, geometry, what was animating, note). Marks live under `assistant/annotations/` (gitignored, lingering until explicitly cleared).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | no | Name one mark |
+| `clear` | boolean | no | Delete all marks (the only removal path) |
+
+A mark taken before the proxy required a project renders unchanged, saying so where the project would be.
+
+## revert-milestone
+
+Mark a ledgered milestone reverted. **Operator-confirmed** (`approved: true`), the shape `promote` and `retire` use, because it edits the project's record of what happened rather than its working state.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | Milestone name (descriptive phrases are normalized to kebab-case) |
+| `reason` | string | yes | Why it was reverted. Required: a bare revert records that something was undone while losing the part a later reader needs. |
+| `approved` | boolean | yes | Must be `true` — operator confirmation |
+| `date` | string | no | `YYYY-MM-DD`, defaults to today. Pass it when recording a revert after the fact, so the entry carries the date it happened. |
+
+The entry gains `revertedOn` and `revertedReason` in place. Nothing is deleted, reordered, or otherwise altered — the work happened, and reverted is an outcome rather than an erasure, so an entry that was ledgered keeps everything it said. Reverting a milestone absent from `state/history.yaml` is refused: there is no record to annotate, and the message names `complete` or `sync-history` as the way to record it first.
+
+## milestones
+
+**Read-only.** Classify a project's milestones from file-canonical state into `active`, `completed`, and `plannedNotStarted`. Surfaces a milestone that has a plan in `plans/` but no state file yet — invisible from `meta.yaml` alone until the first `claim-task` lazily bootstraps it — so a resuming session can see it as a candidate next focus. Performs no writes and never auto-activates.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes (unless `all`) | Project name |
+| `all` | boolean | no | `true` lists every project of every mounted workspace instead: `{ projects: [{ project, workspace, active, completed, readyToComplete, plannedNotStarted }] }`, `workspace` present only when workspaces are mounted. Not combined with `project` |
+
+Output: `{ project, active: [...], completed: [...], plannedNotStarted: [...] }` (with workspaces mounted, `workspace` follows `project`). Classification: `active` = listed in `meta.yaml` `activeMilestones` or with a state file that still has incomplete tasks; `completed` = recorded in `state/history.yaml` or with a state file whose tasks are all done; `plannedNotStarted` = a plan exists with no corresponding state file.
+
+## next-tasks
+
+**Read-only.** The available tasks of a milestone: the same logic and the same answer as the MCP tool `get_next_tasks`, so a session with no server registered can ask what to work on next.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | The milestone's name (the YAML filename in `state/milestones/` without `.yaml`) or a plan name found in `plans/` |
+
+Output: `{ success, project, milestone, totalTasks, doneTasks, availableTasks, hints, allComplete }`, each field as the `get_next_tasks` entry below describes it. Tasks that are done, superseded, blocked by hand or waiting on a task that is not done are left out. Refusals, exit 1 with the message on standard error and the code and suggestion under `details`: a missing `project` or `milestone`, a plan in the old format (`LEGACY_FORMAT`), no plan for the milestone, a plan with no tasks (`NOT_FOUND`). It writes nothing.
+
+## sync-conv
+
+**Read-only.** Gather the codebase data for a convention review: the same logic and the same answer as the MCP tool `sync_conventions`, described below. Capturing or pausing session or project state for resume is not this command: use **`/wrap-up`**.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+
+Output: `{ success, project, currentConventions, codebaseFingerprint }` as the `sync_conventions` entry below shows. Refusals, exit 1: a missing `project`, a project that does not exist, a project with no folder in `codebases/` (the code and suggestion under `details`). It writes nothing.
+
+## validate
+
+Detect cross-artifact drift across a project's spec→plan→state graph. **Read-only**: loads specs, plans, `meta.yaml`, and milestone YAMLs, runs invariants, and returns a JSON violations list. Performs no writes. Reuses `validation/schemas.ts` and deliberately does **not** re-check within-plan invariants Zod already enforces at create time.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+
+Invariants checked:
+- Every task `implements` FR exists in the plan's referenced spec (`implements-fr-resolves`).
+- Every `activeMilestones` entry in `meta.yaml` has a milestone YAML file (`active-milestone-has-file`).
+- Every task id in a milestone YAML exists in that milestone's plan (`milestone-task-in-plan`).
+- Every task `verify` is a runnable command, not prose (`verify-runnable`).
+- A spec hasn't drifted since a plan was authored — FRs added/removed or content changed against the snapshot stamped at `create-plan` (`spec-drift-fr-added`/`spec-drift-fr-removed`/`spec-drift-content`). Plans with no snapshot are skipped.
+- Every spec success criterion is met by some plan's Done When once all of that spec's plans are closed (`success-criterion-unmet`). When none of those plans has a Done When section (criteria added after the work was archived), the finding is listed under `exempted`, never dropped.
+- The project's `knowledge/` directory, when it has one, is structurally sound (artifact: the repo-relative knowledge file). `knowledge-frontmatter-invalid`: the frontmatter does not parse, lacks `topic` or `title`, or its topic is not the file stem; `aliases` is not a list of strings; `sources` is not a mapping of lists; or a source path is empty, names the repository root (`.`), is absolute or leaves its repository (that path is dropped; the rest are posix-normalised, a trailing slash kept for a directory). `knowledge-section-missing`: a page lacks one of the five headings (identifier names it). `knowledge-index-missing`: pages exist but no `INDEX.md`. `knowledge-index-entry-without-page` and `knowledge-page-not-indexed`: the index and the pages disagree. `knowledge-source-missing`: a source path is not in its repository's working tree, or a directory source is not a directory (identifier `repository:path`); checked only when the working tree is on the default branch `knowledge-drift` measures against, read from the repository's `.git` files (a linked worktree's `.git` file followed), and skipped for a tree on another branch or a detached HEAD, which may predate a path (drift checks the paths at the default branch's tip instead). A checkout that cannot be read is checked as on the default branch. `knowledge-repository-missing`: a source repository is not its own git top level under `codebases/`, reported once per page and repository with its paths left unchecked. `knowledge-stamp-invalid`: a source repository without a stamp, a stamp for a repository not in `sources`, or a malformed date or sha. Files starting with an underscore are ignored, a project without `knowledge/` adds nothing, and none of these rules is withheld on archived plans. `knowledge-repository-missing` stays in the output but is not recorded as violation telemetry: it says which codebases this machine has cloned, so counting it would make `loop-metrics` differ per machine.
+
+Output: `{ project, violations: [{ rule, artifact, identifier, message }], summary: { count } }`. Exit 0 with an empty array when clean.
+
+> Task IDs (`P{phase}.{task}`) are **plan-scoped by design** — a cross-plan duplicate-ID check is intentionally excluded; it would flag every healthy multi-plan project.
+
+### Triggers (detect mode only — fix mode is never automatic)
+
+Detect is cheap and read-only, so it runs at several points; **none of them ever apply fixes**:
+
+- **Session start** — run `validate` for the active project to surface inherited drift.
+- **After `update-status` / `complete`** — these commands append a non-fatal `detect` summary (`{ count, violations }`) to their JSON output, since state just changed. A failure in detect never changes the host command's success.
+- **`create-plan` gate** — the verify-quality predicate (`validation/verify-quality.ts`) rejects prose verifies at creation time, extending the existing Zod gate.
+
+Scan caching is intentionally **not** implemented: scanning happens inside the CLI (outside the LLM context), so a fresh scan and a cached result return identical JSON — caching would save CPU, not tokens, and detect is already sub-second. Revisit only if a per-project scan becomes noticeably slow (e.g. invariants begin reading source files).
+
+## activity
+
+**Read-only.** Labeled effort figures derived live from the append-only activity event log. `claim-task`, `update-status`, and `complete` each append one anchored event (`task-claimed` / `task-status` with the new status in `meta` / `milestone-completed`) as a best-effort, non-fatal side effect — a store failure never changes a command's exit code or output. The store is JSONL at `assistant/activity/events.jsonl` (personal, gitignored; the mechanism ships, the data never does). Time is **derived at read, never stored**: sessionization clusters events into activity windows, and the clocks report over them.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project anchor to report on |
+| `milestone` | string | no | Restrict to one milestone |
+| `task` | string | no | Restrict to one task |
+| `idleGapMinutes` | number | no | Window-closing idle threshold (default 15); a query-time knob, never persisted |
+| `since` / `until` | string | no | ISO timestamp bounds (inclusive) |
+
+Output carries every figure's **basis** so nothing reads as false precision: `basis` = `{ events, windows, idleGapMinutes, corrections, malformedSkipped }`; `active` = summed activity-window durations (`totalMs`/`totalHours` plus `byProject`/`byMilestone`/`byTask`) — the effort number, with idle gaps and stale sessions contributing nothing; `elapsed` = per task, first claim to done (when it landed, not effort). Invisible work (meetings, thinking away from the tools) is declared out of scope, not silently absorbed. With no store present the command exits 0 with an explicit empty-basis result.
+
+**The waiting clock** measures the span from the agent going quiet to the operator's next action, so effort figures can leave it out. Two host hooks emit the markers — `turn-start` on UserPromptSubmit (the operator acted) and `turn-end` on Stop (the agent went quiet), carried by `.claude/hooks/turn-marker.sh` and best-effort like every other emitter. A marker carries the session id as `ref`, so parallel sessions pair their own ends and starts, and the pseudo-project `-`, because a hook cannot know which project a session serves; markers never form or join windows and never appear as a project in any figure. Output gains two sections: `waiting` = `{ markers, intervals, totalMs, totalHours, withinWindowsMs, withinWindowsHours }` — closed waits only, since an open one has no honest duration yet, with `withinWindows` the part that fell inside the scoped windows *with nothing running*; and `attended` = `{ totalMs, totalHours }`, active minus that part — the effort number with waiting-on-operator taken out. A wait with any event strictly inside it subtracts nothing: something was running through it (a delegated implementer keeps emitting while the operator is away), and misclassifying work as dead time would falsify the record in the costlier direction. A log without markers reports zero waiting and `attended` equal to `active`.
+
+**Corrections** (`correction` events: `meta` = `{ targetKind: 'window'|'task', target, action: 'discard'|'set', value?, reason }`) adjust derived numbers at read time without ever editing the log; later corrections supersede earlier ones for the same target. A window is targeted by its `ref` (its first event's timestamp); a task by its `project/milestone/task` key. The **`correct` command** (below) is the validated surface that issues them.
+
+## effort-month
+
+**Read-only.** A month's effort the way it is reported upward: the calendar's working days (weekdays minus the holidays you name) split across projects **in proportion to measured attended time** — sessionized activity with quiet waits removed — in half days, summing back to the working days exactly. Work the tools cannot see (meetings, thinking away from the keyboard) enters only as named `additions`. Every figure carries its basis, and the caveat says what it must: measured time undercounts by construction, so the operator adjusts the days before sending.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string | yes | `YYYY-MM` |
+| `holidays` | string[] | no | `YYYY-MM-DD` dates; only weekdays inside the month reduce the working days |
+| `hoursPerDay` | number | no | What a day stands for when reading additions (default 8); the split itself is proportional |
+| `additions` | object[] | no | `{ project, hours, reason }` — echoed on the project so the report can name them |
+| `idleGapMinutes` | number | no | The sessionization threshold, as for `activity` |
+
+Output: `weekdays`, `holidays`, `workingDays`, then `projects[]` by days descending — `attendedHours`, `manualHours`, `totalHours`, `days`, `shipped[]` (milestones completed in the month with dates and outcomes), `active[]`, `additions[]` — plus `unmeasured[]` (projects with nothing measured, listed rather than dropped) and `basis`. Rounding drift settles by largest remainder, ties to the smaller share, so the same month always splits the same way. The `/lead-report` playbook composes the narrative around these numbers.
+
+## setup (the mandatory setup gate)
+
+The first-run setup gate (M6, first-run-tutorial). A fresh clone ships a tracked `.ai/setup-state.yaml` marked incomplete, so the **project-workflow commands** (`init`, `create-spec`, `create-plan`, `claim-task`, `update-status`, `complete`) refuse until setup completes, failing with an error that names `/start-here`. **Every other command passes by construction** — the `setup` command itself, everything the tutorial needs (`gen-init-files`, `sync-wrappers`, `recall`, the loop commands), and all read-only commands — so the tutorial can never lock itself out. **Grandfathering:** an **absent** state file reads as complete, so pre-gate installs (including a live repo that predates the gate) are never gated; delete the file to opt out entirely.
+
+The `setup` command inspects and advances the state via `action`:
+
+| `action` | Effect |
+|---|---|
+| `status` (default) | Report `{ present, gated, completed, skipped, acts, skip? }` |
+| `stamp` (`act`) | Record an act as completed (the `/start-here` acts call this) |
+| `complete` | Flip the completed flag (the tutorial does this at the intermission) |
+| `skip` (`approved:true`, `reason`, `by?`) | Approval-gated expert escape hatch; records skip provenance and completes |
+
+The gate is deterministic and LLM-neutral; a soft gate in `agent-rules.md` + the init files routes any host LLM into `/start-here` when the state file is present and incomplete.
+
+## timeline
+
+**Read-only.** The per-milestone decision timeline plus the three clocks, derived live from the event log — the chronological companion to `activity`'s effort summary.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project anchor |
+| `milestone` / `task` | string | no | Restrict the view |
+| `idleGapMinutes` | number | no | Window-closing idle threshold (default 15); query-time, never persisted |
+| `since` / `until` | string | no | ISO timestamp bounds |
+
+Output: `entries[]` (ordered `{ ts, kind, label, ref?, task?, windowRef?, detail? }` — each protocol moment labeled, associated with its activity window; unknown kinds keep their raw name), and `clocks` = `{ elapsed, active, attention }` — elapsed (claim→done per task, when it landed), active (summed windows with corrections applied, the effort number), attention (`{ agentTurns, humanSignals, byKind, humanSignalKinds }` — the agent-turn vs human-signal split, with the classification stated). `basis` carries `{ events, windows, idleGapMinutes, corrections }`. Corrections are reflected at read time; the log is never edited. Empty store → an explicit empty view.
+
+## correct
+
+Append one **validated, append-only** correction (decision-timeline, M5) so a derived figure is adjusted at read time without ever editing the log. The meta shape is validated first (raw `log-activity` is not); the append is best-effort/non-fatal.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project anchor |
+| `targetKind` | string | yes | `window` or `task` |
+| `target` | string | yes | A window `ref` (its first event's timestamp) or a `project/milestone/task` key |
+| `action` | string | yes | `discard` or `set` |
+| `value` | number | for `set` | Milliseconds; a `set` requires it |
+| `reason` | string | yes | The operator's reason (required — the human's word is on the record) |
+| `milestone` / `task` | string | no | Anchors for the emitted event |
+
+A malformed correction is rejected naming the bad field. `applyCorrections` honors the appended event at read time (later corrections supersede earlier ones for the same target).
+
+## log-activity
+
+Append one activity event from a control-posture protocol moment (agent-rules.md § Control Posture, emission map). The terminal head's explicit emitter — where the workflow commands emit ambiently, this is called at card/slice/lesson moments.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | yes | One of the closed vocabulary: `task-claimed`, `task-status`, `milestone-completed`, `correction`, `card-opened`, `card-answered`, `slice-accepted`, `steer`, `take-over`, `lesson-accepted`, `plan-drift`, `routed-run`, `escalation`, `tier-change`, `turn-start`, `turn-end`, `session-handoff`, `session-resumed`. Unknown kinds are rejected at the command layer to keep the vocabulary honest. The two turn markers are the hooks' to emit (see `activity` above), and the two session kinds `checkpoint` and `resume`'s; they are in the vocabulary because it is the event store's, not because a session should log them by hand. |
+| `project` | string | yes | Project anchor — always required |
+| `milestone` | string | no | Milestone anchor |
+| `task` | string | no | Task anchor, e.g. `P1.1` |
+| `ref` | string | no | Pointer at the protocol artifact — a card id (`C2`), slice id (`S3`), or the task/slice a drift is filed against |
+| `meta` | object | no | Kind-specific payload (e.g. `{ answer }` on `card-answered`) |
+
+**`plan-drift`** (control posture) records one pre-implementation deviation from a declared contract, interface, or task action — `meta` = `{ declared, instead, why }`, `ref` at the task or slice. It is filed *before* the code exists, so drift is a reviewed artifact, not a review-time discovery.
+
+**Model-routing kinds**: `routed-run` — `meta` = `{ skill, tier, tokens, frontierTokens, basis }`, where `basis` says how the frontier counterfactual was arrived at and is required, because a cost figure without one is a claim rather than a measurement. `escalation` — `meta` = `{ skill, from, to, check }`, exactly one tier step up, naming the check that failed; escalating from `frontier` is refused, since a run that fails there fails honestly. `tier-change` — appended by `set-model-tier` with the eval-delta citation that licensed it, so the ledger of tier moves is derivable from the log. `set-model-tier` writes the tier into the skill that wins: with workspaces mounted, an engine skill is first copied into a workspace (the one of `project`, else the default) and the copy is changed, so the engine is never written; a skill a workspace already holds is changed in place; legacy mode changes the playbook. The result's `playbook` names the file changed. The shapes are validated where `routing-report` reads them, not only where they are written: a record that does not validate is counted as unknown with the rule it broke named, and contributes to no figure.
+
+**`card-answered` meta convention** (control posture): when answering a card, record `matchedRecommendation` and `matchedDefault` (booleans) and the decision `class` in `meta`, so the posture metrics section (below) computes acceptance and per-class rubber-stamp signals from the log alone. Events missing the flags are counted as unknown, never guessed.
+
+**`card-opened` origin convention** (unsurfaced-decisions-audit): a retro card raised by the adversarial audit pass records `origin: audit` in the `card-opened` `meta`; a normally filed card needs no origin (absence means `filed`). The blind-spot rate in the posture section derives from this. The card schema carries the same optional `origin` field (`filed | audit`).
+
+**Card premises + staleness** (card-staleness-guard): the card schema carries an optional `premises` list — `{ path, hash }` entries fingerprinting the files a decision depends on at filing time (`utils/hash` `contentHash`, the spec-evolution precedent). `checkCardStaleness(card, root)` (posture/staleness.ts) re-fingerprints each premise and returns `{ stale, checkable, premises: [{ path, state }], changed }` where state is `fresh | changed | missing`; a card with no premises is `checkable: false`, never assumed fresh. Pure, no writes, tolerant of missing files. A stale card triggers the warn-and-supersede flow (agent-rules.md § Control Posture): answer knowingly, or supersede and refile with fresh premises and a back-reference. No new commands or event kinds.
+
+The timestamp is **stamped by the command, never accepted from the caller**. The store append is best-effort and non-fatal: a store failure still exits 0, reporting `appended: false` with a note — a broken store never breaks the session.
+
+---
+
+## Knowledge graph: refresh-graph / query-graph
+
+The repo's derived, regenerable index. `refresh-graph` re-derives it from the repo's structured sources (no args; `dryRun?`, `force?`) and no-ops when nothing drifted. `query-graph` answers a question from the index — ranked, temporal, honest no-match:
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `question` | string | yes | The question, verbatim |
+| `hops` | number | no | Walk depth from the seeds |
+| `topK` | number | no | Facts shown (rank-then-truncate) |
+| `asOf` | string | no | Answer as of a past date |
+
+**Knowledge topics.** Each project's `knowledge/` is a source: every page (underscore files aside) is a `topic` entity named `{project}/{topic}`, described by its `INDEX.md` one-line answer (else its first Current truth statement), titled with the page title, sourced to the page path and dated by its oldest verified stamp. Its aliases are the topic name, the title and every frontmatter alias. Each source path is a `codepath` entity named `{repository}:{path}` (`shop/shop-api:src/auth/`), one per distinct path, so pages describing the same file meet at one node. A codepath's identity is its name exactly as written, case and the split between repository and path included, with only a trailing slash dropped (`src/auth` and `src/auth/` are one node; `src/Auth.ts` and `src/auth.ts` are two). Two predicates join them: `describes` (topic to codepath, dated by that repository's stamp) and `cites` (topic to a spec or decision of the same project its Why section links to). A Why link cites only when, resolved relative to the page in the case it is written in, it lands on the file that spec or decision was read from. A relative Why link that does not, and a page whose frontmatter will not parse, are counted skips with the reason; a web link (any URL scheme, or `//host`) is neither cited nor skipped. A page edit is source drift like any other. **Schema change.** The entities table gains a nullable `title` column, set for topics only. An index built before it gains the column in place on its next write (`refresh-graph`, which also rewrites every row), never on a read: the prompt hook, `query-graph` and metrics capture leave the file as they found it, and a topic read from an index without the column renders its qualified name (`shop/roles`) where the title would go. After porting, the first `refresh-graph` adds the column.
+
+**Topic lines.** When the question names a topic (by name, title or alias), that topic leads the seeds and the answer opens with one line per matched topic, at most two, the longer match first: `{title}: {answer} ({page path}, verified {date})`, or `unverified`. An answer longer than 280 characters is cut there and ends in `…`. `query-graph` and the prompt hook render it with the same function, so identical questions give identical bytes. In the hook the topic lines count against the same 3,000-byte bound and displace the lowest-ranked facts (stated in the withheld-facts note), and a matched topic is injected even when no fact connects to it. If two topic lines and no facts still exceed the bound, the hook drops to one topic line, then to none, where it needs at least one fact as before. **The hook's topic gate.** A topic seeds the hook only when the prompt also names the topic's project (seeds the project entity), or names the topic by its full title or by an alias or name of more than one word. A single-word alias alone ("roles" in a prompt about another project) contributes nothing to the hook: no topic line and no facts through the topic. `query-graph` is not gated. A question whose seeds are not within the hop limit of a topic renders exactly as before.
+
+`query-graph` prints text, never JSON. The command also appends each question it answers (verbatim, with match counts) to the personal questions store at `assistant/activity/questions.jsonl` — best-effort, after the answer renders, so a store failure never touches the answer. The session-start hook and the eval surfaces reach the graph library directly and write nothing — the sweep's zero-telemetry property is asserted in the suite.
+
+## Knowledge base: knowledge-scaffold / knowledge-search / knowledge-drift / knowledge-gaps
+
+A project's optional `knowledge/` directory holds a one-screen `INDEX.md` and one page per topic (`{topic}.md`) with fixed frontmatter (`topic`, `title`, `aliases`, `sources` per repository key, `verified` per repository key with `date` and `commit`) and five sections (Current truth, Where in code, Why, Common confusions, Changes). The format is in `docs/guides/knowledge-base.md`; the steward playbook (`domains/it/playbooks/steward/SKILL.md`) asks and maintains on top of these commands. None runs a model. Files starting with an underscore are not pages, and a project without `knowledge/` gives empty results, never an error.
+
+### knowledge-scaffold
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name; a project that does not exist is refused |
+| `topics` | string[] | no | Kebab-case topic names; a name that is not kebab-case is refused, naming it, before anything is written |
+
+Creates `knowledge/INDEX.md` (title, a placeholder paragraph and Stack line, an empty Topics heading) and `knowledge/_template.md` (the frontmatter keys and the five headings, each with a comment saying what belongs there) when absent, and one page per named topic from the template with its frontmatter filled, plus an index bullet for each page it created. Never overwrites a file: an existing page is reported as kept, and the only change to an existing file is the index bullets for pages this run created, added at the end of the Topics section. A second identical run creates nothing. Output: `{ project, created, kept, updated }`, repo-relative paths.
+
+### knowledge-search
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `query` | string | yes | The question, as asked |
+| `project` | string | no | Absent searches every project with a `knowledge/` directory |
+| `limit` | number | no | Hits returned, default 3 |
+| `budget` | number | no | Characters the printed result may take, default 1500 |
+
+Read-only. Matching folds case, accents and plurals and ignores words shorter than three letters and common stop words. An alias or title phrase found in the question outranks words shared with the topic, title or aliases, which outrank words shared with the page's statements and its Where in code bullets (ranking only: Where in code is never returned as a line). An unknown project, a path-like name included, returns empty `hits` and `projects`. Output, printed as compact JSON: `{ query, projects, hits: [{ project, topic, title, page, verified, score, lines: [{ section, text }] }], truncated }`. `verified` is the oldest date across the page's stamps, or `unverified`; `lines` are at most three Current truth or Common confusions statements, most query words first, or the page's first Current truth statement when only its name matched. Hits order by score, then project, then topic, so the same query over the same tree prints identical bytes. When the printed result (query, projects and hits) exceeds the budget, lines are dropped from the lowest hit first, then whole hits, and `truncated` is true; the top hit is always kept with its page path, so only a query or project list longer than the budget on its own leaves the output over it.
+
+### knowledge-drift
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+
+Read-only: runs git read commands only (`rev-parse`, `cat-file`, `merge-base --is-ancestor`, `log`) without a shell in each source repository, with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` dropped from git's environment, and writes nothing. Each repository is measured at its default branch, whatever is checked out: the branch `origin/HEAD` points to when set, else a local `main`, else `master`, else `HEAD` as a last resort; `ref` names the one used and `head` is its tip. For each page, each repository it lists is `fresh` (stamped at that tip, or no commit since the stamp touched the page's paths, and every path present at the tip), `stale` (commits since the stamp touched them, or a source path the tip does not hold, listed in `missingSources`; a directory source must be a directory there), `missing-repository` (no git top level with a commit at `codebases/{key}`), or `unknown-commit` (no stamp, a stamp naming no commit, or a stamp the default branch does not contain, such as a feature branch's head); the last two carry a `reason`. A page is `stale` when any repository is or lists `missingSources` (an `unknown-commit` repository keeps its status and reason), `unverifiable` when none is stale and any is missing or unknown, `untracked` with no sources, `fresh` otherwise. Output: `{ project, pages: [{ topic, page, status, repositories: [{ repository, verifiedCommit, ref, head, status, reason?, commits?, commitCount?, missingSources? }] }], summary: { fresh, stale, untracked, unverifiable } }`; a stale repository lists the newest ten commits (`sha`, `date`, `subject`, `files` among the page's paths) and the total in `commitCount`. A directory source catches any file under it. File names are read NUL-separated, so quotes, tabs and newlines in a name come back as written. A merge is listed only when it differs on the page's paths from every parent (one that took a side whole is skipped and that side's commits are listed); its `files` are those it changed relative to its first parent. Needs git 2.31 or later (`--diff-merges`). Only committed history counts. Exit 0 whatever the pages' status; exit 1 only for a missing project.
+
+### knowledge-gaps
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | no | One project's gaps |
+| `since` | string | no | YYYY-MM-DD; gaps recorded on or after it |
+
+Read-only over the questions store. An open gap is a record with a project and `gap: true`, `sourceKind` code or none, or `quality` unanswered, that no later record of the same project closes by naming its `ts` in `closesGap`. Output: `{ store, total, projects: [{ project, count, gaps: [{ ts, question, sourceKind?, quality?, note? }] }], skipped }`, projects in name order. A missing store lists nothing, exit 0.
+
+## snapshot-metrics
+
+Append one dated record of the repo's metric sources to the tracked series at `assistant/metrics/snapshots.jsonl` — the longitudinal store future feature decisions measure against (the mechanism ships; the accumulated series is each install's own). Nine sources, each read in isolation: the eval corpus (run live), the questions store, the knowledge-graph index, test-case count (the suite's figure in the engine folder's `release.yaml` when it has one, else counted over the engine folder's source tests, and named missing when it has neither), portfolio validate totals, cumulative sessionized effort, routing events, ledgered milestones per project, and the usage block from the agent events. A source that cannot be read is named in the record's `missing` list and costs no other section.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `trigger` | string | no | `on-demand` (default), `complete`, or `wrap-up` — the approved capture cadence; completions also capture automatically, never blocking the completion |
+| `backfill` | boolean | no | Derive history instead of capturing: one record per recorded eval baseline (its corpus totals + cumulative ledger milestones at its date), idempotent by baseline id, everything unmeasured named `missing`. Nothing is interpolated. |
+
+**The usage block** (schema version 2; version-1 records still read). Before capturing, the command runs the incremental `import-transcripts`, as `usage-report` does, then records `usage`: `{ window: { since, until }, figures, totals, import: { eventsWritten, durationMs } }`. `figures` are the context governor's baseline figures (the `usage-report` **context** section) over the seven days ending at the capture, each with its basis; `totals` are cumulative over every stored event — `turns`, `contextSum`, `above400kContextSum`, `imageTokens`, `mainTokens`, `subagentTokens`, `unattributedTokens` — so any two snapshots difference cleanly, except `unattributedTokens`, which is read under the attribution rule in force at each capture, so a difference between a snapshot from before the kept-project rule and one from after it does not measure usage; `import` states what the import it ran wrote and how long it took. An unreadable transcript root or agent-event store puts `usage` in `missing` and costs no other source. The capture a `complete` makes runs no import and reads the store as the last import left it (no `import` field). Backfilled records carry no usage block. Once the operator drops `snapshot:usage` (`review-data-point`), the block is no longer captured, and not named missing.
+
+## import-transcripts
+
+Import what is new in the host's session transcripts into the agent-event store: one event per tool call (tool, target, the issuing message's tokens and context size, images read, the estimated size of its result, duration, ok or error), one per API message that issued no call, and session and subagent start and end records. Claude Code is the only host with an importer; it reads every directory under `~/.claude/projects`, each session's main file and its `subagents/agent-*.jsonl`.
+
+**On demand only.** No hook runs it, so a session does no work for metrics: run it by hand, or let a report run it before it reads. It is read-only over the transcripts and writes only the store at `assistant/metrics/agent-events/` (one JSONL file per month, personal and gitignored) and its cursor beside it, `import-cursor.json`.
+
+**Incremental and idempotent.** The cursor records each transcript's size, modification time and the byte offset read to, so unchanged files are not opened and grown ones are read from where the last run stopped. Every event carries the host's dedup keys (message id, tool-use id), and events the store already holds are dropped before appending, so a second run, a lost cursor or a rewritten file never writes an event twice. One API message is written by the host as several records repeating the same usage; its tokens are counted once, on its first tool call.
+
+**Shell commands are never stored in full**: only the head (the first segment's program and first subcommand, past any leading `cd` hop, assignment or subshell, plus the script name of `npm run` and the like; a workflow CLI call keeps its command name) and a hash of the full text. Workflow CLI calls also keep the project, milestone, task, status and handoff id (a string `handoff`, as `resume` names it) from their JSON argument, single-quoted, double-quoted with escaped quotes, or echoed into the call on stdin; an argument built from a variable keeps only the command name.
+
+**Tool results are measured, never kept**: each call records `resultTokens`, its result's text length divided by four plus the image estimate when it returned images (`resultTokensBasis: "estimated"`). The schema is version 4 (version 4 added the workflow call's `handoff`); events written by earlier versions lack the later fields, so rebuild the store (delete it with its cursor and re-import) to measure them.
+
+**Attribution by handoff.** A session whose `resume` names a handoff id the activity log recorded takes that handoff's project, milestone and task from its first event, with basis `handoff` (beside `claim`, `inherited`, `path`, `kept`, `opening` and `unattributed`), until a claim of its own takes over; resuming again follows the latest. The session that handed off is the one whose `checkpoint` call for that milestone is the latest at or before the handoff, and the pair is returned as a session link. A resume naming an unknown id attributes nothing and is reported with the rejected claims (`unknown-handoff`).
+
+**A session keeps its project.** Attribution is read from the events when a report runs, never stored. Outside a claim, a session keeps the project last named in it: a successful workflow call of any command that carries a project the instance knows sets it (a failed call, an unknown name, or a claim or resume the result rejects sets nothing), and a path under a project's folder or codebase sets it only while no workflow call has. A claimed, handed-off or inherited project holds while its task is open; once no task is open, a workflow call that names another project moves the session to that one (basis `kept`, no milestone or task) until it claims again, and a path never does. Precedence for one event: a believed claim or handoff first, then the event's own path (for that event only, whatever is kept), then the kept project (basis `kept`), then the opening project (basis `opening`). The events a session records before anything in it names a project take the first project it names, as `opening`. A subagent spawned outside a task starts from its parent's kept project, or from the parent's opening project when the parent had named nothing yet, until it names or claims something itself. `kept` and `opening` carry the project only, never a milestone or task. A session in which nothing ever names a project stays unattributed, and so do its tokens.
+
+**How far back it reaches is the host's decision.** Claude Code deletes transcripts older than its `cleanupPeriodDays` setting (in `~/.claude/settings.json`), and what it deleted before the first import is gone. The result states, per transcript directory, the window the remaining files cover, and for sessions the cursor knew that have since been deleted, the gap they leave (`pruned`); events already imported are never removed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dir` | string | no | One transcript directory, by name under the root or as an absolute path; default every directory |
+| `dryRun` | boolean | no | Read and count everything, write neither events nor cursor |
+| `since` | string | no | ISO date or timestamp: import only events at or after it. A windowed pass reads its files whole and leaves the cursor untouched |
+
+Returns `filesRead`, `filesUnchanged`, `eventsWritten` (on a dry run, the events that would be), `duplicatesDropped`, `messagesDeduplicated`, `linesSkipped`, `coverage[]` and `pruned[]` (each `{ dir, files, earliest, latest }`), `unreadable[]` (`{ path, reason }` for a directory or file that could not be read; never fatal), `failedMonths`, and `durationMs`.
+
+## usage-report
+
+Where agent work goes, read from the agent-event store: which files and commands cost the most, what every session re-learns, what a milestone cost by task and phase, and what the workflow's quality signals say about it.
+
+**Run on demand by the operator.** No hook runs it and nothing injects it into a session, so collecting stays free of AI tokens. An agent reads a report only when the operator asks for one. Every section is capped at `limit` rows (per project where a section groups by project) and states how many rows the cap cut, so reading a report costs a bounded number of tokens.
+
+**Imports first.** Before reading, it runs the incremental `import-transcripts` over every transcript directory and reports how long that took (`import.durationMs`), so the cost of keeping the store fresh stays visible. `noImport: true` skips it and reads the store as it is. Otherwise read-only: it reads only the store's month files its window reaches, attributes events to project, milestone and task at read time (see `import-transcripts`), then applies the filters.
+
+**Every figure carries its basis**: `measured` (tokens and context size the host reported per message), `estimated` (result sizes, at about four characters a token, and image tokens) or `unmeasured` (nothing recorded it; reported as such, never as zero).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | no | Only events attributed to this project |
+| `milestone` | string | no | Only events attributed to this milestone |
+| `task` | string | no | Only events attributed to this task id |
+| `since` | string | no | ISO date or timestamp, inclusive |
+| `sinceDays` | number | no | The last this many days, counted back from now; for a standing job, where a date would go stale. Not with `since` |
+| `until` | string | no | ISO date or timestamp, exclusive |
+| `section` | string | no | One of `hotspots`, `rediscovery`, `cost`, `images`, `subagents`, `steps`, `quality`, `context`, `hours`, `review`; default all |
+| `limit` | number | no | Rows per section, per group where the section groups; default 10 |
+| `format` | string | no | `json` (default) or `text`, the same content as short tables |
+| `noImport` | boolean | no | Skip the import and read the store as it is |
+
+An unknown option or a bad value is refused with an error naming the option.
+
+Sections:
+
+- **hotspots**: files read most, ranked by estimated result tokens, with reads, sessions and re-reads within one session; playbooks and rule files (agent-rules, conventions, CLAUDE, AGENTS, GEMINI) listed as their own group.
+- **rediscovery**: shell commands repeated across sessions, by command hash and shown by head only, ranked by sessions times result tokens; and files read in the first ten calls of three or more sessions.
+- **cost**: measured tokens per project, milestone, task, phase, basis and workflow command, each with its share of the filtered total; time in a milestone with no task open is its own row. The `basis` rows list, per project, the tokens attributed by `claim`, `inherited`, `handoff`, `path`, `kept` and `opening`, so a reader sees how much of a project's total rests on a kept or opening project and not on a claim, handoff or path. Two notes state the share of the window's tokens with no project and the share that is kept or opening.
+- **images**: image count and estimated image tokens per project and milestone, and their share of all input.
+- **subagents**: tokens in subagent sessions per token in their parent sessions, per milestone and overall, with the subagent count.
+- **steps**: context size at each workflow call (claim-task, update-status, complete and the rest), median and maximum per command.
+- **quality**: corrections and take-overs (activity log), superseded tasks and milestones (ledger and milestone state), reopened tasks, gate failures (test, build and check commands that failed) and annotation marks, each naming its source.
+- **context**: the context governor's baseline figures, one row each with its basis — main-session turns, mean context per turn, the share of context spent on turns above 400k (a turn exactly at 400,000 is not above), the first turn's context per main session (min, median at index floor(n/2) of the sorted list, max), image tokens, the subagent multiplier (subagent tokens per token of every main session) and the unattributed share (over the window before the project, milestone and task filters). A turn is one API message of a main session; subagent turns never enter the three governor figures. A window with no main-session turns reports them unmeasured.
+- **hours**: agent hours and attended hours per project, measured from the stored events (no model call, no new capture). A stretch of work is two events of one session no more than 15 minutes apart, and it counts for the project of the event that closes it, by the attribution rule above. Agent hours count every session, subagents included; attended hours count the main sessions only, where a reply within 15 minutes keeps the stretch going. Time that sessions cover together counts once, per project and in the total row. Rows carry the number of main sessions. The window and every filter apply, and a stretch is never cut at an event a filter leaves out. It cannot see work away from the tools, nor a pause of more than 15 minutes between two events. The turn markers of the activity log are not read: a late stray stop can stretch one turn over days.
+- **review**: the data points due for review (see `review-data-point`) and not dropped — each with name, owner, introduced and review date, and a use figure: for a record field, the share of the window's events carrying it; for an event kind, the share of events of that kind; for a section or the snapshot usage block, how many `usage-report` or `snapshot-metrics` calls the agent events show in the window. Least used first; says so in one note when nothing is due.
+
+Returns `{ coverage: { window, files, monthFiles, events, skipped }, import: { ran, eventsWritten, durationMs, pruned?, unreadable? }, filters, sections: { [name]: { rows, cut, basis, notes, groupBy? } } }`. `coverage.files` counts the transcript files whose records reach into the window; `import.pruned` names history the host has deleted since an earlier import.
+
+## review-data-point
+
+Record the operator's keep or drop of a data point. Every measured data point is in the registry (`mcp-server/src/metrics/data-points.ts`) with the date it arrived and a review date 60 days later: each agent-event field by name, each event kind as `kind:<name>`, each `usage-report` section as `section:<name>`, and the snapshot usage block as `snapshot:usage`. The `usage-report` **review** section lists those due, with their use; the reflect playbook offers them to the operator and records each answer here.
+
+Decisions are appended, one JSON line each, to `assistant/metrics/data-point-reviews.jsonl` — tracked, like the snapshot series, because they are operator records. The latest decision per name wins (by date, then by order appended), so a later keep undoes a drop. **keep** moves the next review to the decision's date plus 60 days. **drop** takes the data point out of capture and reports from then on: the importer leaves a dropped field off new events and writes no event of a dropped kind, `usage-report` does not compute a dropped section and reports it dropped, a section resting on a dropped field reports its figures unmeasured with a note naming the field, and `snapshot-metrics` stops recording a dropped usage block. Stored events are never rewritten; older ones that carry a dropped field read as before.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | A registered data point; any other name is refused |
+| `decision` | string | yes | `keep` or `drop`. Fields every event needs (`v`, `kind`, `host`, `sessionId`, `ts`, and the per-kind keys `tool`, `toolUseId`, `messageId`) cannot be dropped; the refusal names the field |
+| `reason` | string | no | Why, in the operator's words |
+| `date` | string | no | YYYY-MM-DD; default today |
+
+Returns `{ review, store, state, nextReview }`, the state (`due`, `not-due`, `dropped`) as of the decision's date. A malformed line in the store is skipped, never fatal.
+
+# Part 1b — Self-improving loop commands
+
+The loop lets the repo improve with use — new skills, skill patches, profile/memory facts, conventions — **operator-approved at every step (confirm-before-persist); nothing self-modifies silently.** These commands are loop-internal: the `/wrap-up` and `/reflect` skills invoke them. Telemetry is a scoped `node:sqlite` store at `assistant/self-improving/telemetry.db` (personal, gitignored, created on first write; needs Node ≥ 22.5). Full contracts and the data model live in `src/self-improving/README.md`.
+
+| Command | Purpose | Key fields | Writes? |
+|---|---|---|---|
+| `propose` | Evaluate a batch of candidate proposals → ranked, deduped approve-list (validate → route → constitution → dedup → gate → autonomy; rejection-aware). | `candidates[]`, `substrateFiles?[]`, `threshold?`, `telemetryDb?` | read-only |
+| `apply-proposal` | Persist one **approved** proposal to its routed layer with provenance frontmatter (memory-fact / profile-fact / skill-create / skill-patch / convention-rule / decay). With workspaces mounted, a `memory-fact` and a `profile-fact` land in one workspace: the one named by `workspace`, else the workspace of `project`, else the workspace of the project in the memory file's name, else the instance default; the result then carries `workspace` and `reason` (`workspace`, `project`, `default-unscoped`, `default-unresolved` or `default-conflict`, the last when two workspaces hold the project name, or `held` when a patched skill already sits in that workspace). A `convention-rule` is appended to that workspace's `conventions.md`, under `## Learned Conventions` (created when absent), never to the engine's file. A `skill-create` is written to that workspace's `skills/<name>/SKILL.md`, and the instance's map `assistant/skills-map.md` is refreshed; a name another workspace already holds is refused with the ways out (write into that workspace with `workspace`, choose another name, or pass `replace:true`), and with `replace:true` the result carries the `clash`. A `skill-patch` changes a skill a workspace holds in place; an engine skill is first copied into the workspace (its whole folder, the copy recording `engine-version` and `engine-fingerprint` of the file it was taken from) and the copy is changed. A skill proposal may name the engine's playbook path as its `target`: only the skill's name is read from it. A `decay` of a `SKILL.md` retires the skill the way `retire` does. Legacy mode writes every type where it always did. A `skill-patch` **adds** to the playbook: appended by default, or at the end of a named section with `patch: {mode:"section", anchor:"## 4. ..."}`; `mode:"replace"` is opt-in and refused if it would cut the body below half without `allowShrink:true`. A `skill-create` needs `description` (written with `name` = the skill's directory). | `proposal` (`patch?`, `description?`), `approved:true`, `date`, `source?`, `project?`, `workspace?`, `replace?` | yes (approval-gated) |
+| `record-funnel` | Record one proposal-funnel event (surfaced / accepted / rejected / persisted). Creates the telemetry DB on first use. | `event`, `proposalType`, `dedupKey`, `date`, `scope?`, `telemetryDb?` | yes (telemetry) |
+| `record-use` | Record a use of an accreted item: bump `use-count` / `last-used`, log a usage event, report `promotable`. | `target`, `date`, `threshold?`, `scope?` | yes |
+| `record-question` | Record one operator question a session answered: the wrap-up capture point, and the steward's. Refuses without `question` or `date`, naming the field; `quality` outside good/partial/poor/unanswered, `sourceKind` outside knowledge/code/none, a non-boolean `gap` and an empty `closesGap` are refused too, naming the field. `sourceKind` says where the answer came from, `gap: true` files a gap for the knowledge base's maintain pass, `closesGap` names the `ts` of an earlier gap this answer resolves; `ts` defaults to the current instant when `date` is today (UTC) and to `{date}T00:00:00Z` for a backdated record, so two asks recorded today never share a ts; `timestamp` overrides it. The printed `recorded.ts` is what a later `closesGap` names. Appends to `assistant/activity/questions.jsonl` (personal, gitignored) and echoes the record. The schema version stays 1: every field is optional, so older records and older readers are unaffected. | `question`, `date`, `timestamp?`, `answeredBy?`, `quality?`, `project?`, `note?`, `sourceKind?`, `gap?`, `closesGap?` | yes (questions store) |
+| `promote` | **Operator-confirmed** promotion: clear `provisional` (provisional → established). | `target`, `date`, `approved:true` | yes (approval-gated) |
+| `skills-map` | Rebuild the derived skills index from skill frontmatter. With workspaces mounted it writes the instance's map, `assistant/skills-map.md`, listing every skill of the engine and the workspaces with the layer it comes from and the layers it replaces, and the names a workspace retired; the engine's own index beside its playbooks (`domains/it/playbooks/SKILLS.md`) is rebuilt too only where the engine is the root. Each entry in the result carries `layer` (and `replaces` when it replaces one), and `clashes` lists a name two workspaces hold. Legacy mode rebuilds `domains/it/playbooks/SKILLS.md` as before. An explicit `skillsDir` indexes that folder alone and writes its map there; a folder inside an engine folder of its own is refused. | `skillsDir?` | yes (index) |
+| `flag-similar` | Flag existing skills similar to a candidate (keyword + dedup-key namespace), ranked. Without `skillsDir` it compares against the instance's skills, the engine's and each workspace's. | `candidate{name,description,dedupKey}`, `skillsDir?`, `threshold?` | read-only |
+| `retire` | Retire a skill non-destructively and remove its generated wrappers across every tool (`.claude/skills`, `.gemini/commands`, `.cursor/commands`), the retire half of decay. With workspaces mounted, `target` names the skill (an engine playbook path works): a skill a workspace holds is archived in that workspace's `skills/_archive/`, and an engine skill gets a `RETIRED.yaml` marker (`retired-on`, `reason`) in `skills/<name>/` of the workspace of `project`, else the default, which takes it out of the instance's skills while nothing in the engine moves; a workspace's changed copy of an engine skill is archived and marked in the same workspace, so the engine's does not come back. The instance's map is rebuilt and the result names the `workspace` with the `archivedTo` folder, the `marker`, or both. Legacy mode archives the playbook (moved to `_archive/`, marked retired). | `target`, `date`, `approved:true`, `reason?`, `project?`, `workspace?` | yes (approval-gated) |
+| `sync-wrappers` | Regenerate every playbook's thin custom-command wrappers for each supported tool: Claude (`.claude/skills/<name>/SKILL.md`), Gemini CLI (`.gemini/commands/<name>.toml`), and Cursor (`.cursor/commands/<name>.md`), from the instance's skills: the engine's playbooks and each workspace's skills, one set per name, from the file that wins. Each wrapper is a pointer to that file by its path from the root (`domains/it/playbooks/<name>/SKILL.md` in the single-root layout, under `engine/{version}/` in an install, `workspaces/{ws}/skills/<name>/SKILL.md` for a workspace's skill), never a copy, so the skill stays the single source of truth. A retired skill gets none. A wrapper is removed when it carries its host's generated marker and its skill is not in the set just resolved (a retired skill, or a skill of a workspace that is no longer mounted); a skill folder or command file without the marker was written by a person and is never touched, and a Claude skill folder left empty by the removal goes with it. The wrappers are written under the root. Idempotent, so a second run removes nothing; reports the count per tool, every path written, `removed` (the wrappers taken away, empty when there were none), and `clashes`: each name two workspaces hold (made by hand or by a later mount), with the later listed workspace as the `winner`, reported on every sync until the operator settles it with `settle-clash`, after which it is listed with `settled: true` and the chosen winner. A settled record whose winner no longer holds the name is listed under `staleSettled` and changes nothing. | none | yes (derived) |
+| `settle-clash` | Record which workspace wins a skill name two workspaces hold, in the root's `config.json` (`settledClashes`, each record with `kind`, `name` and `winner`), keeping every other key and the file's indentation and creating the file when absent. The record makes its winner win whatever the order in `instance.yaml`; creating an item on that name is no longer refused. Refused, with a message saying what was found, without `approved:true`, for a kind other than `skills`, for a root with no `instance.yaml`, for a name fewer than two workspaces hold, for a winner that does not hold it, and for a settings file that is not a JSON object. Settling a name again replaces its record. Returns `{ record, clash, settingsFile }`, `clash` being the clash as the resolution now sees it (`settled: true`). | `kind`, `name`, `winner`, `approved:true` | writes `config.json` at the root |
+| `gen-init-files` | Regenerate the per-LLM init files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md`) from the engine's `domains/it/init-source.md` and the root's `init-overrides`, and the host's settings file `.claude/settings.json` from the engine's `mcp-server/templates/product/settings.json`, with every hook command and the status line pointing at the hook scripts in the engine folder (`.claude/hooks/...` in the single-root layout, `engine/{version}/.claude/hooks/...` in an install). Idempotent. In an install it also writes the launcher `duncan` at the root, rewritten only when its content differs and never written where the engine is the root. Returns `files`, `written` and `hostSettings` (`file`, `written`, and `waitingForMigration` or `skipped`). What an install adds of its own belongs in `.claude/settings.local.json`, which the host merges itself and this command never reads or writes. A settings file that holds entries the template does not have (allowed paths, other keys) is left as it is and those entries are listed under `waitingForMigration`; a file holding only generated hooks, current or from another engine version, is rewritten. | none | yes (derived) |
+| `loop-metrics` | "Is it helping?" digest: proposal funnel accept/reject rates, promotion + usage totals, top recurring violations, plus the **posture section** (below). Zeroed when no telemetry yet. | `telemetryDb?` | read-only |
+| `memory-scan` | What needs compacting and whether a run is due; see its section. | `workspace?`, `dueLine?` | read-only |
+| `memory-compact-apply` | Apply a compaction plan to one workspace, the one path without per-item approval; see its section. | `workspace`, `plan`, `firstPass?` | writes, commits inside the workspace |
+| `memory-fold` | Count a workspace's logged rule uses into its files with no model; see its section. | `workspace` | writes, commits inside the workspace |
+| `scan-stale` | Flag stale decay candidates from skill/memory frontmatter (never-earned provisional + long-unused established). With workspaces mounted it scans the profile and memory folder of every workspace, or of the one named by `workspace` (an unknown name fails), and names each candidate by its path under `workspaces/{ws}/`. With no `skillsDir` it reads the instance's own skills, the engine's playbooks and each workspace's, each from the file that wins (a candidate's path is that file, absolute), because the host's wrappers carry none of the lifecycle fields; an explicit `skillsDir` is read as before, one `SKILL.md` per folder. | `date`, `skillsDir?`, `memoryDir?`, `provisionalTrialDays?`, `stalenessDays?`, `workspace?` | read-only |
+
+`validate` and `quality-gate` also record their findings as violation telemetry (best-effort, non-fatal) so recurring mistakes feed `loop-metrics`.
+
+## memory-scan
+
+What needs compacting in a workspace's memory, and whether a run is due. Read-only and free: it starts no model.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | no | One workspace; default every mounted one |
+| `dueLine` | boolean | no | Print only the session-start line, or nothing when none is due or nights are running |
+
+Reports near-duplicate clusters, stale items, broken or doubled frontmatter, oversized files and index lines, budget use (index 20,000 characters, core rules 3,000 across workspaces), memories new since the last run (`newSinceLastRun`), kept files whose rules changed since the last run (`changedSinceLastRun`), and reminder sayings not yet in the use counts. `due` is true at ten new memories, or at seven days since the last run when there is something to do: a new memory, a changed file or over budget. A quiet workspace is not due just because time passed, and counting uses never makes one due.
+
+A run records a short fingerprint of each kept file in `_archive/MAP.json`, taken without its `use-count` and `last-used` fields, and a file is changed when its fingerprint differs from the last run's. For a last run that recorded none, a file modified after that run's date counts as changed. A file the last run did not know is new, not changed.
+
+### Memory by host
+
+| Host | How core rules reach a session | Reminders at the moment they apply | Status |
+|---|---|---|---|
+| Claude Code | Session-start hook, and the init file `CLAUDE.md` | Yes: `UserPromptSubmit` and `PreToolUse` hooks | tested |
+| Gemini CLI | Init file `GEMINI.md` names each workspace's `memory/CORE.md` | No | not tested |
+| Cursor | Init file `.cursorrules` names each workspace's `memory/CORE.md` | No | not tested |
+| Codex | Init file `AGENTS.md` names each workspace's `memory/CORE.md` | No | not tested |
+| GitHub Copilot | Init file `.github/copilot-instructions.md` names each workspace's `memory/CORE.md` | No | not tested |
+
+Tested means a real session on that host showed the rules reaching the model. A host's reminders ship only after a real session on that host has shown the injection reaching the model.
+
+## memory-compact-check
+
+Everything `memory-compact-apply` would refuse or hold back, without writing anything. Exit 1 when it would refuse. The night's compaction job may run this and nothing else.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | yes | The workspace the plan is for |
+| `plan` | string or object | yes | The path of a JSON plan, or the plan itself |
+| `firstPass` | boolean | no | Allow archiving over half of the workspace |
+
+## memory-compact-apply
+
+Apply a compaction plan to one workspace. The one path that persists memory without per-item approval, by the operator's decision of 2026-11-04, and bounded here. The plan's shape is in the `compact-memory` playbook.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | yes | The workspace the plan is for |
+| `plan` | string or object | yes | The path of a JSON plan, or the plan itself |
+| `firstPass` | boolean | no | Allow archiving over half of the workspace. Only when the operator asks; the night never passes it |
+
+**Refuses the whole plan, with no file changed:** a file archived with nothing absorbing it, an absorber that does not exist, an absorber that does not list or name its source, an operator correction whose absorber lacks its dedup-key or a `kept-from` note, a topic update that drops what it already absorbed, a plan for another workspace or a file outside the memory folder, core rules over budget, a bad trigger or an over-long rule, text that breaks the boundary of a workspace that may leave the machine, and a memory folder git cannot undo.
+
+**Leaves unapplied and lists in the report:** the plan's own `majors` (a contradiction, a meaning that would change), a core rewrite that removes a rule, and a run archiving over half of a workspace.
+
+Otherwise: commits memory first if it has uncommitted changes, moves originals unchanged to `memory/_archive/` and records them in `_archive/MAP.json`, writes the topics and core rules, relinks `[[names]]`, folds `assistant/self-improving/reminder-uses.jsonl` into the use counts, rebuilds `MEMORY.md`, writes `reports/<date>-memory-compaction.md` when there is anything to say, and commits only `memory/` and that report. An empty plan folds the log and records the run. Reverting the commit restores the files.
+
+## memory-fold
+
+Count a workspace's logged rule uses into the `use-count` and `last-used` fields of the kept files they name, commit once inside that workspace and take the counted lines out of `assistant/self-improving/reminder-uses.jsonl`. It starts no model. It is not a compaction run: it adds no run to `_archive/MAP.json` (it records its own date there as `lastFold`), and it leaves each file's fingerprint and modification time as they were, so it never makes a workspace due.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | yes | The workspace whose uses are counted |
+
+Returns `workspace`, `usesCounted`, `filesTouched`, `usesDropped` (uses naming a file that no longer exists, removed from the log) and `commit`. With no uses waiting it changes nothing and says so. It commits uncommitted memory changes as a snapshot first, writes the counts, commits `memory/` with one line, and only then removes the counted lines, so a failure before the commit loses none; a line added meanwhile stays. It refuses, changing nothing, for a folder that is not in a git repository, is ignored by git or is in the middle of a merge.
+
+The night shift plans it as a free job, `free-fold-<workspace>`, for a workspace that has uses waiting, no compaction job that night, and neither a run nor a fold in the last seven days. It needs no usage reading and does not cause the probe to be planned.
+
+## memory-recall-eval
+
+Whether rules reach a fresh session. Spends model usage, so it has two steps: without `confirm` it prints the planned sessions and estimated tokens and starts nothing; with the plan's `confirm` value it runs. Never started by a hook, playbook or the night shift, and a standing job naming it is refused.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | yes | Reads `evals/memory-recall.yaml` in that workspace |
+| `model` | string | no | Default `haiku` |
+| `repeat` | number | no | Sessions per situation, default 2 |
+| `confirm` | string | no | The plan's confirm value; it changes when the set or the options do |
+
+Each item of the set has an `id`, a `kind` (`ask`: say what applies; `task`: do it, with no rule named), a `prompt`, and `require`, `forbid` (regular expressions) and `maxLines`. Sessions run with tools off from the root, so they hold only what loaded at session start. Writes `reports/recall-eval-<date>.json` with a score per situation and a total, says how the previous run scored, and removes the transcripts it created by exact session id. Refuses with an API key in the environment.
+
+## recall
+
+**Read-only.** Print the relevance-scoped memory index as markdown (not JSON).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | no | A project name: the global core plus that project's memories. Without it, the global core alone |
+| `titles` | boolean | no | True prints the global core as titles within 9,000 characters, the form the session-start hook injects: above about 10,000 a host replaces a hook's output with a short preview. Over the limit, the longest list gives up project and reference notes first, then later rules, and counts what it left out. Takes precedence over `project` |
+| `budget` | number | no | With `titles`, the characters to stay within in place of 9,000. The session-start hook passes what its core rules leave |
+
+With workspaces mounted the output has one block per workspace, in mount order, each headed `## Memory index: workspace {name} (boundary: {boundary})` and followed by `Repo-owned, LLM-neutral. Read individual files under {folder}/ on demand.` and the selected pointers of that workspace's `memory/MEMORY.md`. A workspace with no index still gets its heading. Memories are scoped against the projects of all workspaces. The session-start hook prints the same blocks. With no `instance.yaml` the output is the single legacy block headed `## Operator memory index — assistant/memory/MEMORY.md`, unchanged. The command takes no `workspace` input: it always reads every mounted workspace.
+
+## benchmark-run
+
+Plan a harness benchmark round, or run a confirmed plan. **Spends model tokens only when given a `planId`.** A round runs each task under each configuration for a number of repeats, in a fresh run directory built outside every repository, and writes one immutable record per run. Tasks, configurations, pillars and the file shapes are described in `domains/it/benchmarks/README.md`. A round starts only on the operator's explicit request; the `benchmark` skill plans, shows the plan and waits for confirmation.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `tasks` | string or string[] | for a plan | Task ids from the `benchmarks/tasks/` folder of any workspace (the old `domains/it/benchmarks/tasks/` is still read), or a set name such as `smoke` (a tag on tasks) |
+| `configs` | string or string[] | no | Configuration names from the engine's shipped `domains/it/benchmarks/configs/` and the instance's own `assistant/benchmarks/configs/`, `off-<pillar>` for the generated configuration with one pillar off, or `pillars` for the whole pillar round. Default `pillars` |
+| `repeats` | integer | no | Runs per task and configuration, 1 to 20, default 3 |
+| `force` | boolean | no | Plan every pillar of a pillar round instead of reusing matched pairs from earlier rounds |
+| `planId` | string | for a run | The id a plan printed. With it, `tasks`, `configs` and `repeats` are ignored |
+
+**Without `planId`** it validates the inputs, writes the round plan to `benchmarks/plans/<planId>.json` of the workspace holding the tasks (a round whose tasks come from more than one workspace is refused) and returns it with a `confirm` line. The plan lists the runs, the harness commit and a token estimate: per run, the median of past records with the same task and configuration, otherwise `unknown`; the total is `unknown` while any run is unknown. It starts no agent and spends no tokens. A code task is refused unless its check record is current and measures (see `benchmark-task-check`).
+
+**The pillar round.** `configs` of `pillars` (the default) expands to `full` plus one generated `off-<pillar>` configuration per pillar, each copying `full`'s model, effort, guard cap and agent command with that one pillar off. A pillar is reused rather than run when an earlier round holds both `full` and `off-<pillar>` for every requested task and repeat, on the same footing, and the harness history from that round's commit to the plan's touches none of the pillar's paths, line-edit paths or hooks and none of the shared paths (`CLAUDE.md`, `AGENTS.md`, `domains/it/agent-rules.md`, `.claude/settings.json`, `.claude/hooks/`, `mcp-server/src/`). `full` runs whenever any pillar does, and a reused pillar's pair always comes from one round. The plan's `pillars` lists each pillar as `run` with the reason, or `reused from <round> (harness <sha>, N commits ago)`. A task source of `harness` may give `commit: head`, resolved to the harness HEAD when the plan is made and stored per run, so the plan runs what it showed.
+
+**With `planId`** it loads the plan, refuses one that is unknown, older than 24 hours, whose harness commit has moved, or that was already run, then runs every run in order: build the run directory, run the agent command, grade the answer by the task's properties (a code task: store `agent.diff`, write the hidden tests, run the task's command), read the transcript figures and write the record with exclusive create to `domains/it/benchmarks/runs/<planId>/<runId>.json`. A timeout, a non-zero exit and a spent cap are recorded as outcomes (`timed-out`, `agent-failed`, `capped`), never thrown. The runner writes a `[n/total] <run> started` and `<outcome>` line to stderr per run, so a long round is not silent. Outcomes are `graded`, `timed-out`, `agent-failed`, `capped` and `interrupted`. Returns `{ planId, runs[], recordsDir }`, one `{ task, configuration, repeat, outcome, pass, tokens }` per run.
+
+The default agent command is `claude -p … --output-format stream-json --verbose`: each record takes the result line's figures as before and gains `usage`, the subscription's five-hour and weekly utilization, reset times, limit status and `isUsingOverage` from the stream's last `rate_limit_event` (absent when the stream had none: unknown, never zero). A single JSON object, as a custom `agentCommand` may print, still parses with no `usage`. The night shift runs queued plans through this same runner, with a check before every run.
+
+The runs root is the `benchmarkRunsDir` config key, the `AI_BENCHMARK_RUNS_DIR` environment variable, or `duncan/benchmark-runs/` under the user cache directory. A root with an ancestor holding `CLAUDE.md`, `AGENTS.md`, `.ai/` or `.git` is refused. Binary media are left out of every source of a run directory during the export, so their bytes are never copied: images (png, jpg, jpeg, gif, webp, bmp, tiff, ico, heic), video (webm, mp4, mov, mkv, avi), audio (mp3, wav, ogg, m4a), pdf and archives (zip, tar, gz, tgz, 7z), recognised by extension in any case; SVG is text and stays. A task opts back in with `keepMedia`: `all`, or a list of run-directory-relative globs. The record's `mediaLeftOut` gives, per source, the files and bytes left out, so a missing screenshot reads as a removal. The runner never deletes a run directory, and records are never edited or deleted by any command.
+
+Exit 1 on a missing or stale plan, unknown tasks or configurations, invalid benchmark files (named per file), or an invalid runs root.
+
+## benchmark-status
+
+List the benchmark runs that are live now; read-only, no input. Returns `{ live: [{ round, run, pid, minutes }] }`: the round id, the run id, the run's process group id and the minutes since it started. A live run is one whose run directory holds `agent.pid` (written with the process group id while its agent or its grader command runs, removed when it ends) and whose process group is still alive; a stale file is ignored. The pid files sit under the runs root, so this works from any shell.
+
+## benchmark-stop
+
+Stop the live benchmark runs.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `run` | string | no | A run id from `benchmark-status`; without it every live run is stopped |
+
+It ends each run's whole process group, SIGTERM and then SIGKILL after a short grace period, so nothing the agent started (test runners, builds) survives. The run it stopped is recorded as `interrupted` and its round stops there; the earlier records stand. Returns `{ stopped, unverified }` in the shape `benchmark-status` lists. A group is signalled only when one of its processes is confirmed, through `/proc`, to be working inside the run's directory, so a pid file whose pid was reused by an unrelated process never kills it. Where that cannot be checked (no `/proc`), the run is listed under `unverified` and left running for the operator to stop by hand. An interrupt (Ctrl+C or SIGTERM) of the runner itself does the same for its current run. Every agent, grader and check command runs in its own process group, and a timeout ends the whole group the same way.
+
+## benchmark-task-scaffold
+
+Write a code task from a closed plan task. Starts no agent and spends no tokens.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `plan` | string | yes | The plan's file name |
+| `task` | string | yes | The plan task id, such as `P1.1` |
+| `shippedCommit` | string | yes | The commit that shipped the task |
+| `base` | string | yes | The commit the task was started from |
+| `repo` | string | no | Codebase key, default `duncan` |
+
+It writes `benchmarks/tasks/<milestone>-<task>.yaml` in the workspace of the project: the instruction from the task's name and action, the hidden tests from the test files its `verify` names that exist at the shipped commit, the command from its `verify`, the harness at `head` and the codebase at `base`. It refuses to overwrite a task, a commit the repository does not hold, equal commits and a `verify` that names no test file. Every file the shipped commit changed that the harness also holds at the same path goes into the task's `omit`: in a self-hosting harness at `head` (Duncan benchmarking itself) the shipped change is already there, and the agent must not find it. Returns `{ taskId, path, hiddenTests, command, linkDependencies, omit }`.
+
+## benchmark-task-check
+
+Check that a code task measures something. Starts no agent and spends no tokens.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `task` | string | yes | A code task id |
+
+It exports the graded source at the base and at the shipped commit into temporary directories under the runs root, links the task's dependencies, writes the hidden tests into both, runs the task's command in each and writes `assistant/benchmarks/checks/<task>.json` with an instance file (`domains/it/benchmarks/checks/<task>.json` without one, a place an instance file still reads): the task file's content hash, each result (exit code and a 2,000-character output tail), the verdict and when. The verdict is `measures` only when the tests fail at the base and pass when shipped; otherwise `refused` with the reason. Exit 0 with the verdict whatever it is. `benchmark-run` refuses a code task with no record, a refused one, or a task file that changed since.
+
+## benchmark-report
+
+Report a benchmark round from its records; read-only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `round` | string | no | A round id, default the latest |
+| `format` | string | no | `text` (default) or `json`, with the same figures |
+
+Per configuration: runs, success rate, median tokens per success, median wall time, median turns, median error ratio (failed over total tool calls) and outcomes other than graded. Per pillar: the delta against `full` (off minus full) for success rate and median tokens per success, computed per repeat index and shown as min, median and max, marked not separable where the two configurations' per-repeat ranges overlap; a reused pillar's delta comes from its own round, named. Also the runs whose answer claimed success on a fail, and the round's tokens against the budget: the `benchmarkRoundBudgetTokens` config key (positive integer; `AI_BENCHMARK_ROUND_BUDGET_TOKENS` overrides it) or the words `no budget set`. Every figure names its basis; tokens are the cost measure and dollars are notional. Exit 1 only for an unknown round. The same figures are on `serve` at `/benchmarks` and `/benchmarks/<round>`.
+
+## night-queue
+
+Manage the night shift's queue. Starts nothing. The night shift (see `night-shift-run`) runs the queued benchmark plans between 1am and 7:30, inside its budget; the records root is `assistant/night-shift/` (the `nightShiftDir` config key, or `AI_NIGHT_SHIFT_DIR`), and `assistant/night-shift/README.md` describes every file.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | `add`, `list` or `remove` |
+| `kind` | string | for add | `benchmark`, the only kind in this version; any other, including a codebase grant or an overnight task, is refused by name |
+| `planId` | string | for add | A plan id from `benchmark-run` without a plan id; the plan must exist and not be stale |
+| `note` | string | no | Free text kept with the entry |
+| `id` | string | for remove | The entry id, the plan id in lower case |
+
+`add` writes `queue/<id>.yaml` (`id`, `kind`, `planId`, `queuedAt`, `note`) and creates the queue directory on the first add. `list` returns `{ pending, done }`: an entry is done when a job record that ended it exists (`completed`, `failed` or `stale`, or any record that ran some of its runs, since a plan runs once), and pending otherwise, so a job skipped for budget is tried again the next night. The runner never edits or deletes a queue file; only `remove` does. Exit 1 on an unknown or stale plan, a refused kind, a plan already queued or an unknown entry.
+
+## night-skip
+
+Make one night run nothing. Starts nothing.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `date` | string | no | `YYYY-MM-DD`; default tonight: today before 00:50, otherwise tomorrow |
+| `reason` | string | no | Kept in the skip file and shown in the report |
+| `undo` | boolean | no | `true` removes the skip |
+
+Writes `skip/<date>.yaml`. A second call for the same date returns `alreadySkipped: true` with the file's content. A night with a skip file plans no jobs, takes no snapshot, and its report says it was skipped and why.
+
+## night-weekly-override
+
+Raise the weekly ceiling the nights may use, for the current seven-day window only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ceiling` | number | yes | 0 to 1; the default ceiling is 0.5 |
+
+It needs a usage reading on file from an earlier night or probe, since the reading names the window, and it refuses otherwise (and when the latest reading's window has ended). It writes `overrides/weekly-<resetsAt>.yaml` (`ceiling`, `setAt`), so the override ends with its window.
+
+## night-shift-run
+
+Run the night shift, or plan one with `dryRun`. **Spends model tokens when a benchmark plan is queued**, always inside the budget gate; started by the scheduler entry (`night-shift-install`) or by the operator.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean | no | Plan and report every job as `would-run` or `would-skip` with its rule, start no process, write under `nights/<date>/dry-run/` |
+
+Refuses outside 00:50 to 07:30 local time unless `dryRun`, and refuses with `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` set, so a night can never turn into money. A night is run once: a second start for the same date is refused, and a missed night is never caught up. In order:
+
+1. the skip check; 2. a snapshot of the config root and every git repository under `codebases/` (HEAD, branch, local branches, stashes, `git status`, worktrees; remote-tracking refs left out, so a fetch counts as clean); 3. when a plan is queued, a probe (one line on the cheapest model, guard cap $0.05, in its own work directory with the night's settings) for a usage reading; 4. each queued benchmark plan, run by run through the benchmark runner; 5. the standing free jobs from `standing.yaml`; 6. the second snapshot; 7. `report.md` and `report.json`.
+
+Jobs run one after another, each in its own process group. **The budget gate** runs before every job and every benchmark run, and skips with the rule and figures recorded: `api-key` (an API key variable is set, refuses the whole night); `cutoff` (no job starts at or after 07:30); `limit-status` (a model job is skipped when the last reading's status is not `allowed` or it shows `isUsingOverage`); `near-limit` (five-hour utilization over 85%); `morning-free` (the window the job would run in must leave at least 30% free at 8am: utilization plus the estimate at most 0.70 when that window resets after 08:00, 0.85 otherwise); `weekly` (the nights have used over 50% of this week, or over the override). Free jobs are subject only to `cutoff` and `api-key`. A job's estimate is the median five-hour change of past runs of the same task and configuration (the probe: the probe), and an unknown estimate counts as 20 points. After every model job and run the usage is re-read: on `limit-status` or `near-limit`, or a run cut by the limit (`cut`), no model job starts again that night and the free jobs still run. A free job's timeout is cut so it ends by 07:55. A free job whose command is heavy (a test suite, a build, a type-check, lint, recognised as `heavy-run` recognises them) is run through the harness's own `heavy-run`, so it sizes itself around anything a session left running; the dry run shows the wrapped command.
+
+Files in `nights/<date>/`: `plan.json`, `jobs/<jobId>.json` (written once, never edited: kind, source, start and end, outcome, skip rule and figures, usage before and after, tokens, notional cost, round and run ids, exit code and a 2,000-character output tail), `jobs/<jobId>.out` (a free job's whole output, at most its last 1,000,000 characters, when it is longer than the tail; named in the record's `outputFile`), `snapshot-before.json`, `snapshot-after.json`, `report.md`, `report.json`, `runner.log` and, while it runs, `runner.pid`. Model jobs run with generated settings: permission mode `dontAsk`, reads anywhere, edits and writes only under the job's work directory and the night's directory, and `rm`, `git commit`, `push`, `reset`, `restore`, `clean`, `checkout`, `switch`, `stash`, `branch -d`/`-D`, `worktree remove` and the benchmark runner denied. Job work directories are under `nightShiftWorkDir` (`AI_NIGHT_WORK_DIR`, default `duncan/night-shift/` under the user cache directory), refused when an ancestor holds `CLAUDE.md`, `AGENTS.md`, `.ai/` or `.git`. `AI_NIGHT_CLOCK` (an ISO time) starts the runner's clock at that time, for tests. Exit 1 on a refusal.
+
+## night-status
+
+List the live night; read-only, no input. Returns `{ live: [{ date, pid, group, minutes, verified, current? }] }` with the current job (`jobId`, `kind`, `minutes`, `group`, `verified`). A night is live when its `runner.pid` names a living process that sits in the recorded process group, with some process of the group working in the config root; a stale file or a reused pid is not listed. Benchmark runs started by hand are not listed here (see `benchmark-status`).
+
+## night-stop
+
+Stop the live night. SIGTERMs the runner, which ends the current job's whole process group, records the job as `interrupted`, takes the second snapshot and writes the report; a runner still alive after 30 seconds is killed with its job's group. Returns `{ stopped, unverified }` in the shape `night-status` lists; only a runner confirmed as the night's own is signalled, and benchmark runs started by hand are never touched.
+
+## night-report
+
+Print a night's morning report, recomputed from its records; read-only.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `date` | string | no | `YYYY-MM-DD`, default the latest night |
+| `format` | string | no | `text` (default) or `json`, with the same figures |
+
+In this order: any change outside the night's own files from the two snapshots (or "clean"), the usage at the start and the end, how many jobs were planned and ran, how long they took and what the plan left out and why (`planned` in the JSON), each job with kind, start and end, outcome, tokens, notional cost and the change in five-hour and weekly use (each row links its record, `jobs/<jobId>.json`, and a job that ran a benchmark round also links the round's page in the console, `http://localhost:7317/benchmarks/<round id>` (`roundPage` in the JSON), with the `serve` command named under the table), the findings of each free job that ran, the skips with their rules and figures, and the queue left for the next night. **Findings** are read from the job's whole output, or its tail for an older record: for `validate`, the violation count, each violation's rule, artifact and identifier (at most 10, the rest counted; from a cut tail, what is left of it and how many more the summary counts) and the exempted count; for a test run, Jest's or Vitest's counts, or heavy-run's totals over every shard, and the failing tests; for a usage report in JSON, its total, window, share with no project and top three projects (`usage` in the JSON); for a job that exited non-zero, the last 10 lines of its error output; otherwise a line saying the output was not read, with the record linked. Costs are notional (tokens at API prices; nothing is billed on the subscription). The runner writes the same into `report.md` and `report.json`. Exit 1 only for a night with no record.
+
+## night-shift-install
+
+Print the Windows Task Scheduler commands for the night shift; runs nothing and creates no task, no input. Returns `{ create, delete, action, note }`: `create` is a `schtasks /Create` for a daily task named `duncan night shift` at 00:55 whose action is `wsl.exe -d <WSL_DISTRO_NAME> -- bash -l '<engine folder>/scripts/night-shift.sh'`, the launcher's absolute path, and `delete` is the matching `schtasks /Delete`. In an install (the engine in `engine/{version}/`) the action names the launcher at the root instead, `bash -l '<root>/duncan' night`, and the launcher hands the word `night` over to the night script of the engine version `instance.yaml` names, so the task survives an update; the length limit is checked on that action. The launcher `scripts/night-shift.sh` takes the folder above its own as the engine and finds the root as the command does (`DUNCAN_ROOT` when it names a folder, else the folder above `engine/{name}/` when that holds `instance.yaml`, else the engine folder itself), makes sure `nights/` exists under the records root the runner uses (`AI_NIGHT_SHIFT_DIR`, else `nightShiftDir` in the root's `config.json`, or in `mcp-server/config.json` where the engine is the root, else `assistant/night-shift/`; without node, the variable or the default), clears `NODE_OPTIONS`, runs the engine's `node mcp-server/dist/cli.js night-shift-run '{}'` with the root as the working folder and as `DUNCAN_ROOT`, and appends everything it prints to `nights/runner-launch.log`. It exists because the scheduler caps a task's command at 261 characters: when the action would still be longer (a very long path), the command refuses and names the limit and the length. The path is quoted so spaces survive. Paste the commands into a Windows cmd prompt, not PowerShell, which escapes quotes differently. The task runs only while the operator is logged on to Windows (the Task Scheduler default), and the PC must not be asleep at 00:55. Exit 1 when `WSL_DISTRO_NAME` is not set.
+
+## heavy-run
+
+Run a heavy job (a test suite, a build, a type-check, lint) sized to the memory the machine has left. Agents put it in front of every such command, in any codebase; the `heavy-guard` PreToolUse hook denies the bare form and gives the wrapped one. Built after the WSL VM went down four times under a default-worker Jest suite beside an Angular production build.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `command` | string[] | yes | The job as an argv array, run without a shell: `["npm","test"]`, not `"npm test"` |
+| `cwd` | string | no | Where the job runs, default the current directory; a relative path is resolved against it |
+| `kind` | string | no | `test`, `build`, `typecheck`, `lint` or `other`; inferred from the argv when left out |
+| `timeoutMinutes` | number | no | How long one wait may last before giving up, default 30 |
+| `format` | string | no | `text` (default) or `json` |
+
+**What it runs.** The kind and the tool come from the argv: `npx`, `npm`/`yarn`/`pnpm` test and run forms (the script is read from the `package.json` of `cwd`, following chained scripts such as `npm run lint && npm run build && npm test`), and the tools `jest`, `vitest`, `tsc` (`typecheck` with `--noEmit`, else `build`), `ng build`/`test`/`lint`, `nest build` and `eslint`.
+
+- **A Jest or Vitest run** (one test runner and nothing else) is split into shards with the runner's `--shard` option and run one shard at a time. Each worker is estimated at the per-worker peak of a default run, so when fewer workers fit than a default run uses (one per core, less one), the files are divided over that many more shards. Each shard gets `--maxWorkers=N` (or `--runInBand`, or Vitest's `--no-file-parallelism`, for one) and `--passWithNoTests`; the command's own worker options are replaced. Never more shards than test files (Jest is asked with `--listTests`; Vitest is not listed). A run that names its tests runs whole with the workers that fit. A shard starts with the workers that fit at that moment, never more than planned, so a dip in memory slows it rather than holding it back; it waits only when not even one process in band fits. Exit codes and failing test names are combined over the shards.
+- **Any other heavy job**, and a test run inside a chained script, runs whole once its estimated peak fits. A job run whole also waits for every other job run whole, so two unsplit heavy jobs never run together; shards only wait for memory.
+
+**Capacity.** `MemAvailable` from `/proc/meminfo` (Node's free memory where there is none) less the headroom less the estimated peaks of the registered jobs still running. A running job's current use is already out of `MemAvailable`, so the reading errs towards waiting. Configuration in `config.json` at the root: `heavyHeadroomMb` (default 4096; `AI_HEAVY_HEADROOM_MB` for one session), `heavyJobsDir` (default `duncan/heavy-jobs/` under the user cache directory; `AI_HEAVY_JOBS_DIR`) and `heavyJobEstimates`, any of `testInBandMb` 2048, `testWorkerMb` 1024, `typecheckMb` 1536 (tsc and nest build), `buildMb` 4096 (ng build and ng test), `lintMb` 1536 and `otherMb` 2048.
+
+**The registry.** One JSON file per running job (`id`, `pid`, `pgid`, `runnerPid`, `argv`, `cwd`, `kind`, `estimatedPeakMb`, `startedAt`, `shard`), written under a lock before the job starts and removed when it ends, including on SIGINT or SIGTERM, which also end the job's whole process group. An entry whose process and group are gone counts as gone and is deleted by the next reader, so a runner killed outright leaves nothing that blocks. Every session and the night runner share it.
+
+**Examples.**
+
+```
+# The clone's Jest suite
+node /path/to/duncan/mcp-server/dist/cli.js heavy-run '{"command":["npm","test"],"cwd":"/path/to/repo/mcp-server"}'
+# An Angular production build
+node /path/to/duncan/mcp-server/dist/cli.js heavy-run '{"command":["npx","ng","build","--configuration","production"],"cwd":"/path/to/app"}'
+# One test file
+node /path/to/duncan/mcp-server/dist/cli.js heavy-run '{"command":["npx","jest","src/__tests__/night-report.test.ts"]}'
+```
+
+**Reading the output.** heavy-run's own lines start with `heavy-run:`; the job's output passes through between them.
+
+- `heavy-run: test (jest), 3 shards of 12 workers: 12.6 GB free for heavy jobs fits 12 workers at 1.0 GB; a default run spreads 210 test files over 31 workers, so 3 shards of 12` is the plan and why.
+- `heavy-run: shard 2/3 (12 workers, est. 12.0 GB): npm test -- --maxWorkers=12 --shard=2/3 --passWithNoTests` starts a shard, and `heavy-run: shard 2/3 exit 0 in 41s (70 passed, 0 failed)` ends it.
+- `heavy-run: waiting (3 min) for 4.0 GB; 1.2 GB free for heavy jobs (15.2 GB available - 4.0 GB headroom - 10.0 GB held by 2 jobs): pid 1234 test shard 1/4 "npx jest" in /repo, 2 min, 2.0 GB` is printed when a wait starts and every minute after it; `waiting ... to finish: one job run whole at a time` names the job run whole it waits for.
+- The closing `heavy-run summary:` gives the outcome (`ran`, `timed-out`, `never-fits`, `interrupted`), the exit code, wall time, time waited, each shard's exit, duration and counts, the test totals and every failing test.
+
+With `format` `json`, stdout carries only the summary (`command`, `cwd`, `kind`, `tool`, `outcome`, `shardsPlanned`, `shardsRun`, `workersPerShard`, `reason`, `capacity`, `shards[]`, `counts`, `failingTests`, `waitedMs`, `wallMs`, `exitCode`) and the job's stdout and heavy-run's lines go to stderr.
+
+**Exit codes.** The job's own (the first failing shard's for a split run); 75 when a wait timed out, or at once when the job's estimate is more than the machine's memory less the headroom (`never-fits`: run its parts separately); 130 or 143 when interrupted; 1 for invalid input.
+
+## housekeeping
+
+Inventory what a project's work has left behind, with the exact commands that would clean each item up, for the operator to run. Read-only: it runs none of the commands, and git reads run with optional locks off, so not even an index refresh is written. `/wrap-up` shows its text form for each project the session worked in.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | A project with `workspaces/{ws}/projects/<project>/` (in any mounted workspace) or `codebases/<project>/` |
+| `fetch` | boolean | no | Run `git fetch` in each repository first, default `false`; the only write the command can make, and only when asked |
+| `defaultBranch` | string | no | The branch to judge every worktree against, before every candidate below; a branch name, found as `origin/<name>` and then locally. A name that exists in neither is refused, naming it, and nothing is judged |
+| `format` | string | no | `json` (default) or `text`, the cleanup list as the wrap-up shows it |
+
+**Worktrees.** Every worktree of every repository under `codebases/<project>` (the directory itself when it is a repository, else each directory one level inside it holding `.git`), wherever the worktree lives. Each carries `path`, `repository` (from `codebases/<project>`), `branch`, `head`, `mainCheckout`, `defaultBranch` (the input when given, else `origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`, and last the branch the repository's main checkout is on: its upstream when it has one, the local branch otherwise; a detached head gives no candidate, and the `reason` of an unjudged worktree lists what was tried), `inDefaultBranch` (HEAD is an ancestor of it), `containedIn`, `branchOnRemote` (a remote-tracking ref exists, as of the last fetch), `dirtyFiles`, `lastChangeAt` (the later of the HEAD commit and the dirty files' modification times), `verdict`, `reason` and `commands`.
+
+- **`containedIn`** names the default-branch commit that already holds every change the worktree has against its merge base: unmerged commits, staged, unstaged and untracked files alike. A file is held by a later commit that touched it when that commit's version is identical, or when it adds and removes the same lines as the worktree does, a tenth of them allowed to differ (a file with under ten changed lines must match fully). That second rule covers a change another commit took and extended; the `reason` says how many files were identical and how many lines were not found verbatim.
+- **Verdicts**, in this order: `in-use` for the repository's main checkout (never proposed for removal), a locked worktree, one a process works in, or one changed in the last 24 hours; `removable` when clean and in the default branch (or its directory is gone: `git worktree prune`); `contained` when every change is held; `unmerged-work` otherwise; `unknown` with the reason when git could not answer. Commands: `git -C <repo> worktree remove <path>` (with `--force` only when contained and dirty, said in the reason) and `git -C <repo> branch -d <branch>`, or `-D` with the reason when the branch is held by content or `-d` would check a ref that does not hold it. When the worktree is the only thing in its `codebases/<project>/.worktrees/<name>/` folder, `rmdir <folder>` follows the remove line, since `git worktree remove` deletes only the `<repo>` folder; a folder that also holds another repository's worktree, or anything else, gets none. `in-use`, `unmerged-work` and `unknown` carry no command.
+
+**Branches.** Local branches no worktree has checked out whose tip is in the default branch, the default branch's own local name left out: `repository`, `branch`, `head`, `defaultBranch`, `branchOnRemote`, `lastChangeAt`, `reason`, `commands`.
+
+**Empty folders.** `emptyFolders` lists the folders under `codebases/<project>/.worktrees/` that are already empty, as an earlier worktree removal leaves them: `path`, `reason`, `commands` (`rmdir <path>`). `rmdir` removes a folder only while it is empty, so neither this command nor the one after a remove line can take anything with it.
+
+**Servers.** Listening TCP ports (from `/proc/net/tcp` and `tcp6`, matched to processes through `/proc/<pid>/fd`) whose process works under `codebases/<project>`: `pid`, `command`, `port`, `cwd`, `startedAt`, `stopCommand` (`kill <pid>`). Another user's processes are passed over.
+
+**Containers.** Running Docker containers whose mounts, compose working directory or working directory lie under `codebases/<project>`: `id`, `name`, `image`, `mounts`, `stopCommand` (`docker stop <name>`). Docker gets 3 seconds per call; when it is missing, stopped or slow, `containers` is empty and `containersUnavailable` gives the reason.
+
+**Test data.** The lines under a `Test data` heading in the agent part of each active milestone's working notes (`state/notes/<milestone>.md`), per milestone with `notesPath` and `entries` (`line`, `store`). The convention (agent-rules, Hard Rules) writes one line per batch of records, `store: <database or URL>; records: <ids or name prefix>; by: <what created them>; at: <when>`; a line in another form is listed with `store: null`.
+
+`generatedAt` and `fetchFailures` (`repository`, `reason`) complete the JSON; every list is present, empty when there is nothing. The text form groups worktrees, branches and empty folders as safe to clean up (empty folders last), needing a decision, and in use or unknown (no command), then servers, containers and test data, each item on one line with its commands beneath. Exit 1 for invalid input, an unknown project or a `defaultBranch` that names no branch.
+
+```
+node mcp-server/dist/cli.js housekeeping '{"project":"shop","format":"text"}'
+```
+
+## product-classify
+
+Classify every file of a tree as `engine`, `instance`, `neutralized` or `unclassified` through the engine manifest, `engine-manifest.yaml` at the repository root. Read-only: it lists files with `git ls-files` (tracked, then untracked and not ignored) and nothing else, and walks the folder instead (skipping `.git`, `node_modules` and `dist`) when the root is not a git repository, so it also works on an exported tree before that is initialised. A file the manifest names exactly that git ignores (a generated `AGENTS.md`) is added and listed under `ignoredButNamed`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `root` | string | no | The tree to classify, absolute or relative to the repository root; default the repository root. The manifest is always the repository's own |
+| `show` | string[] | no | Classes whose paths to list, from `engine`, `instance`, `neutralized`, `unclassified`; default none, only counts |
+
+Returns `root`, `source` (`git` or `walk`), `total`, `counts` per class, `unclassified` (every path that matched nothing), `ties` (paths where entries of different classes matched equally; the class that ships less won), `ignoredButNamed`, `ok`, and `paths` for the classes asked for in `show`. **Exits 1 while any path is unclassified**, with the same JSON on stderr: a path that matches no entry is never guessed.
+
+The manifest has three groups of globs (`*` and `?` inside one path segment, `**` across folders, a trailing `/` for everything beneath a folder). The most specific match wins, so a file's own entry beats its folder's and a deeper folder beats its parent. `engine` ships and is replaced by patches; `instance` never ships; `neutralized` entries (`path` plus exactly one of `template`, a file under `mcp-server/templates/product/`, or `removeSection`, a markdown heading to drop) ship in a neutral version, and the instance's own version differing is expected. An optional `shipsEmpty` list names folders the product creates empty. Unknown fields are refused by name.
+
+```
+node mcp-server/dist/cli.js product-classify '{"show":["unclassified"]}'
+```
+
+## scan-personal
+
+Scan a tree for personal and organisational identifiers before anything ships. Read-only. Two sets of checks:
+
+- **The deny-list**, `.ai/deny-list.yaml` of the instance running the command. It is **instance data and never ships**: it is made of the operator's own identifiers, and a scanned tree that contains the file is itself a finding (`deny-list-file`, reported without reading it). A missing file is an error, since an empty list would pass everything.
+- **Built-in secret checks**: `secret-private-key` (a `-----BEGIN ... PRIVATE KEY-----` line), `secret-token` (long token-shaped strings with the typical provider prefixes: `sk-`, `ghp_` and its siblings, `github_pat_`, `glpat-`, `xox*-`, `AKIA`, `AIza`, `npm_`, three-part `eyJ` tokens) and `secret-password-assignment` (`password`, `passwd` or `pwd` assigned a literal value; a field name, a placeholder or an environment reference is not reported).
+
+Deny-list format:
+
+```yaml
+version: 1
+patterns:
+  - name: operator-name        # lowercase letters, digits, hyphens; unique; what a finding reports
+    pattern: "Jane Roe"        # literal text, not a regular expression
+    caseSensitive: false       # optional, default false
+    wholeWord: false           # optional, default false: true needs a non-word character (or the line edge) on both sides
+    allowIn: [README.md]       # optional, default none: files whose text this pattern is not applied to
+```
+
+`allowIn` is a list of one or more file paths, relative to the scanned root and written with forward slashes. Each is the whole path of one file, never a pattern, so `docs/guide.md` does not let off a `guide.md` in another folder. In those files this one pattern gives no finding in the text, and every other pattern and every secret check still applies to them; the file's path is still checked against the whole deny-list. Use it for an identifier that is meant to stand in a few named files, such as an author's name in a readme. An empty path, an empty list and an unknown field are refused. A deny-list without `allowIn` reads as it always did.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `root` | string | no | The tree to scan, absolute or relative to the repository root; default the repository root |
+| `engineOnly` | boolean | no | Scan only the files `product-classify` puts in the `engine` class (the engine paths before export) |
+| `format` | string | no | `json` (default) or `text`: one `file:line  pattern` line per finding, then the summary |
+
+Every text file under the root is read, except `.git`, `node_modules`, `dist`, files over 8 MB and binary files (a NUL in the first 8000 bytes; their names are still checked). A file's path is checked against the deny-list too (reported at line 0). The files `LICENSE` and `NOTICE` directly at the scanned root may name the owner, so the deny-list is not applied to their text and the secret checks are; a file of either name below the root is scanned like any other. Each finding is `file`, `line`, `column`, `pattern` and `kind` (`deny-list` or `secret`); **the matched text is never printed**, for a secret or an identifier, so the output is safe to keep in a log. A pattern is reported once per line.
+
+Returns `root`, `filesScanned`, `skipped` (`binary`, `large`), `findings`, `byPattern`, `ok` and `summary` (one line: files scanned, findings, files and patterns hit). **Exits 1 on any finding**, with the same JSON on stderr (in `text` format the lines and the summary go to stdout).
+
+```
+node mcp-server/dist/cli.js scan-personal '{"root":"codebases/duncan"}'
+node mcp-server/dist/cli.js scan-personal '{"engineOnly":true,"format":"text"}'
+```
+
+## export-product
+
+Build the product tree from this repository: the clean instance a new user gets. Takes the manifest's engine paths and leaves everything else behind. **It never runs git**; the operator or the orchestrator initialises and commits the result.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `target` | string | yes | Where the tree goes, absolute or relative to the repository root (for example `codebases/duncan`) |
+| `dryRun` | boolean | no | Default `true`: print the plan and write nothing. Pass `false` to write |
+| `overwrite` | boolean | no | Default `false`: refuse a target that already holds files. With `true` it writes over files of the same path and deletes nothing |
+
+What it does, in order: classifies the repository through `engine-manifest.yaml` and refuses while any path is unclassified; checks the target; copies every engine file (permissions kept); writes each neutralized file in its neutral form (a `template` from `mcp-server/templates/product/`, the parent's file with the `removeSection` sections dropped, or, for `regenerate: skills-map`, the playbook index rebuilt from the playbooks that were exported); creates each `shipsEmpty` folder that would otherwise be empty with a `.gitkeep`; writes `.ai/setup-state.yaml` marked incomplete, so the first-run gate sends a new user to `/start-here`; then runs the personal-data scan (`scan-personal`) on the written tree. **A finding fails the export** (exit 1, naming the files and listing file, line and pattern name of each finding); the tree stays on disk for inspection. Instance files, and the deny-list itself, are never copied.
+
+Refusals (exit 1, nothing written): a target that is the repository or contains it; a target inside the repository's own files (its tracked and untracked-not-ignored files; a folder under the ignored `codebases/` is fine); a target that already holds files without `overwrite`; an unclassified path; a template the manifest names that does not exist.
+
+A dry run returns the whole `plan` (one entry per file with `action` `copy`, `template`, `remove-section`, `regenerate`, `create-empty` or `generate`), `counts` per action, `overwrites` (plan paths that already exist in the target) and a **preview of the scan** over the text the plan would write, so a planted identifier shows before anything is written. A real run returns the same without `plan`, with `written` and the scan of the target on disk. The first export is built in the parent; once the product repository exists, later engine changes are made there and reach the parent by merge, not by this command.
+
+```
+node mcp-server/dist/cli.js export-product '{"target":"codebases/duncan"}'                 # the plan
+node mcp-server/dist/cli.js export-product '{"target":"codebases/duncan","dryRun":false}' # write it
+```
+
+## Workspaces: instance.yaml, workspace.yaml and legacy mode
+
+Data can be split into **workspaces**, each its own folder (and its own git repository) with a data boundary. An instance mounts several of them. Without an instance file the engine is in **legacy mode** and nothing about the layout changes.
+
+**`instance.yaml`** sits at the repository root. It is instance data: it describes this machine's mount and is not shipped.
+
+```yaml
+version: 1               # must be 1
+default: work            # the workspace new data goes to; must be one of the listed names
+workspaces:              # ordered; at least one
+  - name: work           # kebab-case, unique
+    path: workspaces/work    # a folder inside the root, relative to it; two workspaces may not share a path
+  - name: life
+    path: workspaces/life
+engine:                  # optional: written by upgrades
+  version: 1.0.0         # the engine version the instance last upgraded to
+  migrations: [m-one]    # ids of the migrations already applied
+```
+
+**`workspace.yaml`** sits in each workspace folder:
+
+```yaml
+name: work               # must equal the instance.yaml entry
+sphere: work             # a free label such as work or life
+boundary: never-leaves   # never-leaves (stays on this machine) or may-sync (may be copied to another machine)
+description: One line.   # optional, a single line
+```
+
+Unknown fields are refused by name, a duplicate workspace name, a `default` that names no listed workspace, a path that is absolute or leaves the root, a missing folder, and a missing or mismatched `workspace.yaml` are each an error that names the file and the field. An invalid `instance.yaml` stops every command (the configuration cannot load), because reading the legacy paths instead would put new data in the wrong tree; `workspaces` and the other three workspace commands print the errors. A root holding `instance.yaml` counts as a repository root, like one holding `CLAUDE.md`.
+
+A workspace folder holds `projects/`, `areas/`, `memory/` (a `MEMORY.md` index plus one file per fact, and `_archive/`, which holds the compaction state: `_archive/MAP.json` records what each compaction absorbed and a fingerprint of every kept file, so a memory folder copied without its `_archive/` reads as all new and a compaction is planned), `profile.md`, `decisions/`, `growth/goals.md`, `tasks.md`, `inbox/`, `journal/`, `reports/`, `conventions.md` (the conventions learned in it) and `skills/` (its own skills, one folder per skill). Codebases stay at the repository root in `codebases/`, cloned per machine; they never live in a workspace. Operational data (the activity log, metrics, the graph index, the dashboard) stays under `assistant/` and belongs to the instance, not to a workspace.
+
+**Projects across workspaces.** A project is a folder under a workspace's `projects/`. Names are unique across the mounted workspaces: every command that takes a `project` finds it in whichever workspace holds it, and a name held by two workspaces is an error naming both, never resolved by picking one. A project that does not exist yet is created in the default workspace, or in the one `init` is given. Commands that list projects tag each with its `workspace`.
+
+**Legacy mode** (no `instance.yaml`): one implicit workspace named `main` (sphere `main`, boundary `never-leaves`) whose projects are `domains/{domain}/projects/` and whose personal files are under `assistant/`. Command output is exactly what it was before workspaces existed: no `workspace` field appears anywhere. An existing install keeps working untouched until it is upgraded.
+
+**Commands that enumerate** cover every mounted workspace and tag each project with its `workspace` in structured output: `milestones` with `all:true`, `snapshot-metrics` (capture, backfill and the capture after `complete`), `usage-report`, `effort-month`, `refresh-graph` (project nodes carry the workspace), `knowledge-search` without a `project` (each hit carries the workspace), `gen-dashboard` and `serve` (cards, pages and live updates). `validate` and `housekeeping` name the workspace of the project they ran on. A project name held by two workspaces is reported as a conflict, never merged, by the enumerators that would merge it by name (`refresh-graph`, `knowledge-search` without a `project`, metrics capture and `effort-month`). Commands that take one `project` work in any workspace.
+
+**The personal layer is per workspace.** Memory, profile, decisions, growth, tasks, inbox, journal and reports live in each workspace (`workspaces/{ws}/memory/`, `profile.md`, `decisions/`, `growth/goals.md`, `tasks.md`, `inbox/`, `journal/`, `reports/`). `recall` and the session-start hook print every workspace's memory index under a heading naming the workspace and its boundary. `refresh-graph` indexes each workspace's memory and decisions with the workspace recorded. `apply-proposal` writes a memory or profile fact to the workspace of the project it is about, else the default workspace, and `scan-stale` scans one workspace or all. Fail closed: data with no clear workspace goes to the default workspace.
+
+**Layers: conventions and skills.** Both are read in layers: the engine's base first, then each mounted workspace in the order `instance.yaml` lists them. Learned conventions add up: the engine's `domains/it/conventions.md` (which, in the single-root layout, still holds the sections learned before workspaces) and every workspace's `conventions.md` are read by `quality-gate`, `scan-stale` (each workspace's file, and the engine's only where the engine is the root) and `refresh-graph` (a workspace's file carries its name). Skills replace by name: a workspace's `skills/<name>/SKILL.md` with an engine playbook's name replaces it, a new name is added, and a `RETIRED.yaml` marker in a workspace's `skills/<name>/` takes the name out. The same name in two workspaces is a clash: the later listed workspace wins until the operator settles it with `settle-clash`, creating it is refused without `replace:true` (the refusal names `settle-clash`), and `skills-map` and `sync-wrappers` report it, as settled with the chosen winner once recorded. Every command that lists skills (`skills-map`, `flag-similar`, `eval-mine`, `set-model-tier`, the night's compaction job) reads the same resolved set. A new convention or skill is written to the workspace of the project in hand, else the default; nothing is written into the engine folder. Legacy mode has one layer, the root's own, and writes where it always did.
+
+**Layers: personas, design systems and eval rows.** Personas replace by name: `workspaces/{ws}/personas/{name}.md` over the engine's `domains/it/personas/`; no command resolves one, a host reads it by path. Design systems are read from each workspace's `design-systems/` folder and from the old `domains/{domain}/design-systems/` while it holds any. Eval rows add up: the engine's `domains/it/evals/rows/` and each workspace's `evals/rows/` are all run by `eval-run`, a row's recorded log or fixture is looked up in its own layer's `evals/` folder and then the engine's, and a repeated row id is reported. Benchmark tasks and plans live in a workspace's `benchmarks/` folder; run records, task check records and calibration configurations are machine data under `assistant/benchmarks/`; the pillars file and the shipped configurations stay the engine's. The old locations are still read. The `layers` command lists all of it.
+
+**Operational data stays per instance.** The activity log, metrics, annotations, screenshots, the graph index, the night shift, self-improving telemetry, eval baselines and the dashboard stay under `assistant/` (the paths named in the sections of those commands). They are machine data, never synced and not part of any workspace.
+
+## workspace-init
+
+Create a workspace: the folder skeleton, its `workspace.yaml`, and its entry in `instance.yaml` (created, with this workspace as the default, when absent). **It never runs git**: it prints the command for you to run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | kebab-case workspace name |
+| `sphere` | string | yes | A free label, such as `work` or `life` |
+| `boundary` | string | yes | `never-leaves` or `may-sync` |
+| `path` | string | no | Folder relative to the root; default `workspaces/{name}` |
+| `description` | string | no | One line |
+
+The skeleton: `projects/`, `areas/` (with a `README.md` saying what an area file holds), `memory/` (with an empty `MEMORY.md` index), `profile.md` (headings only), `decisions/`, `growth/goals.md`, `tasks.md`, `inbox/` (with a `README.md`), `journal/`, `reports/`, and `workspace.yaml`. Folders that would otherwise be empty get a `.gitkeep`. No `.gitignore` is written; what stays out of the repository is your call.
+
+Returns `name`, `path`, `dir`, `default`, `instanceCreated`, `created` (every file and folder written), `gitInit` (for example `git -C workspaces/life init`) and `warnings`. A warning is given when this call created `instance.yaml` while projects exist under `domains/{domain}/projects`: they belong to no workspace and are not read until moved. **Refuses** a name already listed, a path already used by another workspace or that is not empty, a path outside the root, and an `instance.yaml` that is invalid. Everything is checked before anything is written, and `instance.yaml` is written last.
+
+When the call creates `instance.yaml`, it also records the engine state (the version in `mcp-server/package.json` and every migration up to it as applied), because a fresh instance has nothing to migrate: `upgrade` then reads `current`. It records nothing when projects still sit under `domains/{domain}/projects` (the upgrade has to move them), and it never touches the `engine` block of an existing `instance.yaml`.
+
+```
+node mcp-server/dist/cli.js workspace-init '{"name":"life","sphere":"life","boundary":"may-sync"}'
+```
+
+## workspaces
+
+**Read-only.** List the mounted workspaces. No input.
+
+Returns `mode` (`instance` or `legacy`), `default`, `workspaces` (per workspace: `name`, `sphere`, `boundary`, `path` relative to the root, `isDefault`, `projects` count, and `description` when set) `conflicts` (project names held by more than one workspace, each with the workspaces holding it; empty when names are unique) and `engine`: `dir` (the engine folder, absolute), `version` (the engine version `instance.yaml` records, when it records one) and `layout` (`root` when the engine sits at the root, `own-folder` when it sits in `engine/{version}/`) and, when the engine folder carries a `release.yaml`, `release` with the `version` and `commit` it names.
+
+```
+node mcp-server/dist/cli.js workspaces '{}'
+```
+
+## workspace-unmount
+
+Take a workspace out of `instance.yaml`. **The workspace folder is left byte for byte as it was**: no file in it is read for writing, moved or removed. The command writes only the entry in `instance.yaml` (and the default, when a new one is named) and takes away the generated wrappers of the workspace's skills. It never runs git, creates nothing and deletes nothing else, and it rewrites no file that names the folder.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The mounted workspace to take out |
+| `default` | string | no | The new default workspace; required when the unmounted one is the default, and it must stay mounted |
+
+Returns `name`, `path` (the folder as written in `instance.yaml`, left on disk), `default` (after the change), `projects` (how many projects of the folder no command reads any more), `removedWrappers` (the wrappers taken away, from the root), `stale` and `records`. `stale` lists the live files that still name a path under the folder: the memory folders and top files of the workspaces that stay, and the root's own top files and settings files, each as `file` with its `mentions` (`line` and `mention`). `records` counts the mentions in record folders (plans, specs, decisions, journal, reports and the like) per folder, as `folder`, `files` and `mentions`, without listing them. Nothing is rewritten: the list is what the operator corrects.
+
+**Refuses**, each answer starting with the reason: `unknown workspace`, `last mounted workspace`, `default workspace without a new default`, `new default not mounted`, and `no instance file` or `instance file invalid`. A refusal changes nothing, and `details.refusal` holds its name. Exit 1.
+
+```
+node mcp-server/dist/cli.js workspace-unmount '{"name":"home"}'
+```
+
+```json
+{"name":"home","path":"workspaces/home","default":"main","projects":2,"removedWrappers":[".claude/skills/garden/SKILL.md",".cursor/commands/garden.md",".gemini/commands/garden.toml"],"stale":[{"file":"workspaces/main/memory/note.md","mentions":[{"line":3,"mention":"workspaces/home/memory/MEMORY.md"}]}],"records":[{"folder":"workspaces/main/projects/billing/plans","files":1,"mentions":1}]}
+```
+
+## workspace-mount
+
+Add an existing workspace folder to `instance.yaml`, the way back for a workspace that `workspace-unmount` took out. It reads the folder's `workspace.yaml` with the validation `instance.yaml` already has, adds the entry at the end of the order, and writes the wrappers of the workspace's skills. It never runs git, creates no workspace skeleton and deletes nothing: `workspace-init` stays the only way to create a workspace.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | An existing workspace folder inside the root, relative to it or absolute |
+| `default` | boolean | no | `true` makes it the default workspace; otherwise the default stays as it was |
+
+Returns `name`, `path` (relative to the root), `boundary`, `default` (after the change), `projects` (how many the folder holds) and `writtenWrappers` (the wrappers of this workspace's skills).
+
+**Refuses**, each answer starting with the reason: `folder outside the root`, `folder missing`, `workspace.yaml missing`, `workspace.yaml invalid` (naming the field), `path already mounted`, `name already mounted`, `project name already held` (naming the project and the mounted workspace that holds it, because a name held by two is treated everywhere as no clear home), and `no instance file` or `instance file invalid`. A refusal changes nothing. Exit 1.
+
+```
+node mcp-server/dist/cli.js workspace-mount '{"path":"workspaces/home"}'
+```
+
+```json
+{"name":"home","path":"workspaces/home","boundary":"may-sync","default":"main","projects":2,"writtenWrappers":[".claude/skills/garden/SKILL.md",".cursor/commands/garden.md",".gemini/commands/garden.toml"]}
+```
+
+## project-move
+
+Move a project's folder to another workspace. Without `apply` it is a dry run: it reports what would move and what would be stale, and writes nothing. With `apply` it moves the folder from its workspace's `projects/` into the target's, inside the root, as one move, and writes nothing else. **It never runs git and deletes nothing**: the answer carries the lines to run in the two workspace repositories. It rewrites no mention of the old path.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | The project to move |
+| `to` | string | yes | The name of a mounted workspace |
+| `apply` | boolean | no | Default `false`; `true` moves the folder |
+
+Returns `project`, `from` and `to` (workspace names), `applied`, `files` (the files in the folder), `stale`, `records`, `git` and `warnings`. `stale` lists the live files that still name the project's old path: its own files, the memory folder and top files of every mounted workspace, and the root's own files, each as `file` with its `mentions` (`line`, `mention` and `now`, the path that resolves after the move). `records` counts the mentions in record folders per folder (`folder`, `files`, `mentions`) without listing them. `git` holds two lines, `git -C <source workspace> add -A projects/<project>` and the same for the target, for the operator to run and commit.
+
+**Refuses** before anything is written, each answer starting with the reason: `not found`, `held by two workspaces`, `target not mounted`, `same workspace`, `name taken in target` (the target already holds an entry of that name), and `never-leaves into may-sync`. The last has no override and no field that allows it: content of a never-leaves workspace is not copied into a may-sync one. A move the other way, or between workspaces of one boundary, is allowed. `details.refusal` holds the name. Exit 1.
+
+```
+node mcp-server/dist/cli.js project-move '{"project":"kitchen","to":"main","apply":true}'
+```
+
+```json
+{"project":"kitchen","from":"home","to":"main","applied":true,"files":2,"stale":[{"file":"workspaces/main/memory/note.md","mentions":[{"line":3,"mention":"workspaces/home/projects/kitchen/plans/p.md","now":"workspaces/main/projects/kitchen/plans/p.md"}]}],"records":[],"git":["git -C workspaces/home add -A projects/kitchen","git -C workspaces/main add -A projects/kitchen"],"warnings":["1 live file(s) still name workspaces/home/projects/kitchen; nothing was rewritten"]}
+```
+
+## install-init
+
+Make a folder an install from an unpacked release archive. Run it from the command inside the engine folder, `node engine/{version}/mcp-server/dist/cli.js install-init '{...}'`, in a folder that holds no `instance.yaml`. The install is the folder two levels above the engine folder, and the engine folder must be named for the version its `mcp-server/package.json` carries. The command reads no configuration: before it runs there is no instance. **It writes nothing inside the engine folder and runs no git**; its answer ends with the git command that would make the folder a repository, for you to run or not.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | kebab-case name of the first workspace |
+| `boundary` | string | yes | `never-leaves` or `may-sync` |
+| `sphere` | string | no | A free label such as `work` or `life`; default the name |
+| `description` | string | no | One line |
+
+What it writes at the root: the first workspace (the code of `workspace-init`); `instance.yaml` with the engine version and every shipped migration recorded; `config.json` from the engine's template; the folders the product ships empty, each with a `.gitkeep`, except the projects folder the workspaces replace; `.ai/setup-state.yaml` marked incomplete, so the first-run gate applies; a `.gitignore` made from the engine's own plus the lines an install needs (the engine folder and every generated host file ignored, `instance.yaml`, `config.json` and the night shift's records not); and the generated files of every supported host (the init files, the skill wrappers and `.claude/settings.json`, with their paths into the engine folder) with the launcher `duncan`. A `config.json` or `.gitignore` already at the root is kept as it is and listed in `kept`. `install-init` is not one of the commands the first-run gate holds back.
+
+Returns `root`, `engineDir`, `version`, `workspace`, `kept` and `gitInit`. **Refuses**, writing nothing: a folder that already holds an `instance.yaml` or an `mcp-server` folder (the message names which), a command that does not sit in `engine/{version}/`, and an input without a name or a boundary.
+
+```
+node engine/1.0.0/mcp-server/dist/cli.js install-init '{"name":"main","sphere":"main","boundary":"never-leaves"}'
+```
+
+## engine-verify
+
+**Read-only.** Compare an engine folder with the release record at its top, `release.yaml`. No input. The folder checked is the one the command sits in when that folder lies in the root's engine folder (`engine/{version}/`), so a later version can be checked before the upgrade; otherwise it is the folder in use, as for a command of a checkout pointed at an install. Through the launcher the command sits in the folder in use.
+
+Returns `engineDir`, `inUse` (whether the checked folder is the one `instance.yaml` records), `recorded` (the version `instance.yaml` records, in an install), `compared`, and when it compared: `version` and `commit` (as the record names them), `equal`, and the `missing`, `changed` and `added` files, each a path from the engine folder. Exit 0 when the folder equals the record and 1 when it does not; the report is then under `details` on stderr. Where the engine folder has no record (the engine is the root, or a checkout) it returns `compared: false` with a message that there is nothing to compare with, and exits 0. A record that does not fit its shape is an error that names the field. Writes nothing.
+
+```
+node mcp-server/dist/cli.js engine-verify '{}'
+```
+
+## migrate-instance
+
+Turn an instance with the engine at its root into an install in a new folder. Run it from the command inside `engine/{version}/` of the new folder, which holds an unpacked release archive and no `instance.yaml`: `node engine/{version}/mcp-server/dist/cli.js migrate-instance '{...}'`. The command reads no configuration, as `install-init`. **The old root is only read and never written, the engine folder is never written, and no git is run.** The default is a dry run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `from` | string | yes | The old root: a folder with `instance.yaml` and `engine-manifest.yaml` |
+| `dryRun` | boolean | no | Default `true`: print the plan and write nothing. `false` applies it |
+| `check` | boolean | no | Compare the old root with the new install and write nothing; cannot be combined with `dryRun` false |
+| `placements` | array | no | `{path, destination}`, `{path, leave}` (the value is the reason) or `{settingsEntry, leave}`; a placement on a folder covers what is under it. Give the same list to the apply and the check |
+| `report` | string | no | A file outside the old root that receives the full plan (or the full check) as JSON |
+
+**The plan.** Every file of the old root gets one answer: `engine` (the archive ships the same file), `changed-engine` (differs from the archive's or is not in it; listed by folder, kept only if placed), `left-by-release-rule` (the source and the build settings), `generated`, `copy` or `carried` with its destination, `placed`, or `left` with its reason. A workspace, `codebases/`, `assistant/`, `.ai/scratch` and `.claude/projects` are copied whole, one entry each with its file count and size; a workspace that is a link to a folder outside the old root stays where it is. Carried: the learned sections of `domains/it/conventions.md` (appended once to the default workspace's `conventions.md`), the keys of `mcp-server/config.json` that differ from the template (`config.json` at the root, without `rootDir`), the own entries of `.claude/settings.json` (joined into `.claude/settings.local.json`) and the standing night jobs (commands that start the engine rewritten to the launcher; a job that runs the engine's own test suite is left out and listed). The plan also lists the mentions of paths that no longer resolve (live files line by line, records counted by folder) and the conflicts, a conflict being a file of the new folder whose content differs from what the plan would write. Nothing is rewritten by the report.
+
+**The apply** (`dryRun` false) writes only inside the new folder: the copies, then the carried content, then the install (`instance.yaml`, `config.json` and `.gitignore` when absent, the launcher and the generated host files). It keeps `migration-receipt.yaml` in the new folder, unfinished until the run ends, so a stopped run can be started again and skips what is in place. Progress is printed on stderr, one line per tree. It prints the fingerprint of the old root before the first write and after the last, runs the check and ends with the switch: the exact commands for the operator, none of which it runs.
+
+**The check** says per file: same content at its destination, content carried into a named file (shown piece by piece), or left behind with its reason. Any other answer is a loss.
+
+**Refuses**, writing nothing: a new folder that already holds an `instance.yaml` unless the receipt of its own unfinished run lies in it; an old root that is not an instance with the engine at its root; a new folder inside the old root or the old root inside the new folder; an engine folder with no release record or not named for its version; a file that matches no rule (named); a placement that names a path not in the inventory, a destination inside the engine folder or outside the new folder, two placements for one path, a leave with no reason, or a destination in a `may-sync` workspace for a path from a `never-leaves` workspace; a report file inside the old root; a plan with a conflict.
+
+Exit 0 on success. Exit 1 on a refusal, a conflict, a loss found by the check, or an old root whose fingerprint changed during the run; the details are on stderr.
+
+```
+node engine/1.0.0/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/old","report":"/path/to/plan.json"}'          # the dry run
+node engine/1.0.0/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/old","dryRun":false}'                        # apply
+node engine/1.0.0/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/old","check":true}'                          # check
+```
+
+## release-build
+
+Build the release archive from a product tree into a target folder outside it. The default is a dry run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `target` | string | yes | The folder for the archive and its checksum file, outside the tree; absolute or relative to the root |
+| `tree` | string | no | The product tree, a git checkout; default the root. The deny list is `.ai/deny-list.yaml` of the root the command runs in |
+| `dryRun` | boolean | no | Default `true`: list the steps and what each would write, and whether the tree would be refused, and write nothing. Pass `false` to build |
+| `trial` | boolean | no | Default `false`. With `true` the checks of the clean tree and the tag are skipped, the archive is named `duncan-{version}-trial.tar.gz` and `release.yaml` says it is a trial |
+| `workDir` | string | no | The working folder; default a new folder in the system's temporary one, removed after a success and kept after a failure |
+
+The steps run in order and each is a gate that stops the build, naming itself with the working folder kept: **tree** (no uncommitted change, and the current commit carries the tag `v` plus the version of `mcp-server/package.json`), **export** and **scan** (`export-product` into the working folder, then the personal data scan: any finding fails the build at the `scan` step), **install** and **build** (`npm ci` and `npm run build` in the working folder), **suite** (the exported tree's tests as one heavy job through `heavy-run`, with capped workers), **stage** (the built command and the production packages, read from the lock file, go in; the source with its tests, the compiler and test settings and the development packages stay out), **archive** (`release.yaml` with the version, the commit, the lowest Node version of the production packages, the suite's figures, the scan's result and the SHA-256 of every other file, then the archive packed with the system's `tar` and its `.sha256` file), and **smoke** (the archive is unpacked into a temporary install and used from the command inside its own engine folder: `install-init`, `workspaces`, `setup`, a project, both generators, the launcher and a night dry run, with the network off where `unshare` allows it, and `engine-verify` must find the engine folder unchanged). Only a passing archive and its checksum file are copied into the target. Two builds of one commit give the same file list and checksums, because `release.yaml` holds no build time.
+
+It reads git and never writes it: no tag, no commit, no push, no upload. It needs the package registry; nothing it produces does. Returns `version`, `commit`, `archive`, `checksum`, `size`, `files`, `suite`, `scanFindings`, `smoke` (`network` `off` or `on`, and the commands that ran) and `publish`, the commands a person runs to publish the two files (empty for a trial). **Refuses**: a target inside the tree, a tree with an uncommitted change or without the tag (a trial skips both), a deny list that is missing, an archive that already exists in the target, a failing gate (exit 1, with `step` and `details` on stderr).
+
+```
+node mcp-server/dist/cli.js release-build '{"tree":"codebases/duncan","target":".ai/scratch/release"}'                  # the plan
+node mcp-server/dist/cli.js release-build '{"tree":"codebases/duncan","target":".ai/scratch/release","dryRun":false}'  # build it
+```
+
+## where
+
+**Read-only.** Print a project's folder and workspace.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+
+Returns `project`, `workspace`, `boundary`, `path` (the project folder relative to the root) and `dir` (absolute). Errors: the project is in no workspace, or in more than one (a conflict naming both).
+
+## layers
+
+**Read-only.** List what the instance is made of, per kind, and what still sits in an old location waiting for the migration.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | no | One kind only: `conventions`, `skills`, `personas`, `design-systems`, `eval-rows`, `benchmark-tasks`, `benchmark-plans`, `benchmark-configs`, `run-records`, `task-checks`, `launch-registry`, `settings` or `host-settings` |
+| `items` | boolean | no | `true` names every item with the file that wins; without it only counts and the names that differ from the base are printed |
+
+For each layered kind: the layers in reading order with their folders and counts, the names a layer replaces and from which layer, retired names, clashes with their settled state, the place a new item would be written with the reason, and `waiting` (the items in an old location, with `cannotTell` when the engine manifest cannot tell instance items from shipped ones). For benchmark data, run and check records, the launch registry and the settings: the places read with counts, where a new item goes and what waits. `host-settings` lists the entries of an existing host settings file that wait, asked of the generator without writing. Writes nothing.
+
+## boundary-check
+
+**Read-only.** Scan a workspace that may leave the machine for work data. It is the gate any copy of a workspace to another machine must pass.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | yes | A mounted workspace whose boundary is `may-sync` |
+| `format` | string | no | `json` (default) or `text`: one `file:line  pattern` line per finding, then the notes and a summary |
+
+What it looks for: the names of the projects in `never-leaves` workspaces, as whole words in any capitalisation (also in file names), and the patterns of the instance's deny-list at `.ai/deny-list.yaml`, read by the same code as `scan-personal`, so the pattern format is the one described there. The built-in secret checks of `scan-personal` are not applied; this command is about work data. Binary files are skipped (their names are still checked) as are `.git`, `node_modules` and `dist`.
+
+Each finding is `file` (relative to the workspace), `line` (0 when the pattern matched the file name), `pattern` (the deny-list pattern name, or `project:{name}`) and `kind` (`project-name` or `deny-list`). **The matched text is never printed.** Returns `workspace`, `projectNames` (what was looked for), `denyList` (`read` or `missing`), `filesScanned`, `findings`, `ok`, `summary` and `notes`. Without a deny-list only the project names are checked, and `notes` says so. A deny-list that cannot be read or is invalid is an error, not a pass. **Exits 1 on any finding**, with the same JSON on stderr. **Refuses** a `never-leaves` workspace (including the only workspace of a legacy root): it stays on this machine, so there is nothing to gate.
+
+```
+node mcp-server/dist/cli.js boundary-check '{"workspace":"life"}'
+```
+
+## upgrade
+
+Bring this instance up to the engine version of the working tree. The engine is the product (code, rules, playbooks, templates); the instance is your own data. A release reaches a root that carries the engine as a git merge from the product remote, and an install as a new folder `engine/{version}/`; `upgrade` then does what a merge or a copy cannot: the migrations that move or rewrite your own files. **It never runs git and never commits.**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean | no | Default `true`: report and write nothing. `false` applies the migrations and records the version |
+
+The engine version of the working tree is `version` in `mcp-server/package.json`. The instance records the version it last upgraded to, and the ids of the migrations it applied, in the `engine` block of `instance.yaml`. An instance with no `engine` block, and a legacy install with no `instance.yaml`, reads as `0.9.0` with nothing applied.
+
+- **Same version, nothing pending:** `status: "current"`, nothing to do.
+- **Working tree older than the record:** refused (`status: "refused"`, exit 1) with a message. An upgrade only moves forward: merge the newer product version, or switch to the branch that has it.
+- **Working tree newer:** `status: "pending"` on a dry run. The report lists each pending migration with the file operations it plans (`create`, `move`, `rewrite`, `remove`, and `conflict` for anything it would refuse to overwrite), the upgrade notes of every version after the recorded one up to the working tree's (the `## x.y.z` sections of `UPGRADE.md`), and `checkpoint`, the git command that keeps a checkpoint branch. Run it on a clean working tree before you apply.
+- **`dryRun: false`:** the migrations apply in order. Each id is recorded in `instance.yaml` when its migration finishes, and the new version is recorded once all of them did. `status: "applied"` lists `changed` and `needsOperator` (what only you can do, ending with the commit to make) and `commitMessage`. A migration that fails stops the run with its id unrecorded (`status: "failed"`, exit 1); the ones before it stay recorded, the version is not updated, and the next run continues at the failed one. Migrations are idempotent, so running again is safe.
+
+**In an install** (a root that holds no engine of its own) the upgrade is run with the command of the version being taken, from `engine/{version}/`, and the notes are read from that folder. It is refused (`status: "refused"`, exit 1, nothing written) when the command does not sit in the root's engine folder or sits in a folder not named after the version it carries; the message names the folder it would have to sit in. The dry run adds `willWrite` (the kinds of root file the apply writes), `stale` (live files of the root and the mounted workspaces that name the old engine folder, each with `file` and `mentions` of `line`, `mention` and `now`) and `records` (the mentions in record folders, counted per folder as `project-move` answers them); the upgrade rewrites none of them. The list takes from the root's top only the files the engine reads or writes there (`instance.yaml`, `config.json`, the migration receipt, the launcher and the init files) and the host's settings files, so a file a person left at the root is not listed. Where `stale` is not empty the answer, in the dry run and in the applied run, carries `correctWith`, the command line that runs `engine-paths` through the launcher (`./duncan engine-paths '{}'`), and `needsOperator` names it. The applied run records the version and then writes the init files, the launcher, the host settings and the command wrappers of the three hosts from the new folder, lists them under `changed` and the wrappers it removed for skills the new version lacks under `removedWrappers`; a failed migration writes none of them. It asks you to start a new agent session and says the old engine folder is left as it was. A `current` answer from an older version's command adds `newer`: each later version unpacked in the engine folder with `version` and the `command` line that runs its upgrade. Where the root has no git folder the answer has no `checkpoint`, no `commitMessage` and no line that names git. Where the engine is the root, none of this applies and nothing is written but `instance.yaml` and the migrations' files.
+
+Migration `001-legacy-to-main` (engine 1.0.0) turns a legacy install into one workspace: it creates workspace `main` (boundary `never-leaves`, the default) with the same skeleton as `workspace-init`, moves every project from `domains/{domain}/projects/` and the personal files (profile, memory, decisions, growth, tasks, inbox, journal, reports) from `assistant/` into it, and rewrites root-relative mentions of the old paths inside the moved markdown and YAML files. Operational data stays under `assistant/`. It does nothing in an instance that already has workspaces, and it refuses, before changing anything, when the move would overwrite something that is not an untouched skeleton file.
+
+The patch flow, in one paragraph: fetch the product remote (`git fetch product`), merge its `next` branch into your branch (`git merge product/next`) and settle any conflict, run `upgrade` as a dry run and read the plan and the notes, keep the checkpoint branch, run `upgrade` with `dryRun:false`, then review `git status` and commit the result yourself. The `/upgrade` skill walks an agent through the same steps and stops for you at each git command.
+
+```
+node mcp-server/dist/cli.js upgrade '{}'
+node mcp-server/dist/cli.js upgrade '{"dryRun":false}'
+```
+
+## engine-paths
+
+In an install, show or correct the pointers that the workspaces' memory and top files hold into an engine folder other than the one `instance.yaml` records. The upgrade lists them and writes none; this command is what corrects them, on your word.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dryRun` | boolean | no | Default `true`: show what would change and write nothing. `false` rewrites |
+
+Output: `{ status, dryRun, message, files, left, records }`. `status` is `nothing` (no pointer can be corrected), `pending` (a dry run with pointers to correct) or `applied`. `files` lists each file with `mentions` of `line`, `mention` and `now`, as the upgrade's `stale` does. `left` lists the mentions that stay because the path does not exist in the engine folder in use, each with `file`, `line`, `mention` and `reason`. `records` counts the mentions in record folders (plans, specs, decisions, state and the like) per folder and never rewrites them. An applied run writes only the listed files of the workspaces: no record, no file of the root and no file of an engine folder. A second run finds nothing to correct. Where the engine is the root the answer is `nothing`, exit 0.
+
+## engine-drift
+
+**Read-only.** List where this instance's engine files differ from the product version it last merged, so a personal edit to an engine file is visible and can become an override or an upstream change instead of a silent fork.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `ref` | string | no | Any ref git can resolve. Default: the product remote's `next` branch |
+| `remote` | string | no | Default `product` |
+| `branch` | string | no | Default `next` |
+
+Every path that `engine-manifest.yaml` classes as engine is compared with the same path in the product ref by git blob id, using read-only git (`rev-parse`, `ls-tree`, `hash-object` without `-w`). The working tree counts, committed or not. Returns `ref`, `status` (`known` or `unknown`), `commit`, and:
+
+- `engine.changed`: engine files present in both with different content, which is a personal edit.
+- `engine.missing`: engine files of the product that this instance does not have.
+- `engine.localOnly`: engine paths only this instance has. Listed, not counted as drift.
+- `expected`: every neutralized file (the product ships a neutral version, you keep your own) with its state: `differs`, `same`, `missing-here` or `absent-in-product`. A difference here is expected and never counts as drift.
+- `drift` (true when an engine file changed or is missing), `summary`, and for `unknown` a `reason`.
+
+A product ref that does not exist (no `product` remote yet, a branch not fetched, a name git cannot resolve) is reported as `status: "unknown"` with the git commands that would add it. It is not an error and the exit code is 0.
+
+```
+node mcp-server/dist/cli.js engine-drift '{}'
+```
+
+## gen-dashboard (web companion, tier 1)
+
+**Read-only.** Renders project state — context, active milestones with task tallies, the history ledger, decisions, and summaries — into self-contained HTML (a portfolio index plus one page per project) under `assistant/dashboard/` (gitignored, personal, regenerable; the generator ships, the rendered HTML doesn't). Optional `project` renders a single project. Never mutates project state; safe to regenerate. Pages are inline-styled with a neutral default theme (no org branding), openable over `file://` with no external requests — the feature-map precedent scaled to the whole portfolio.
+
+The render is two reusable layers the tier-2 live server (`serve`, M4) drives from live reads instead of a one-shot generation: a data-shaping layer (`dashboard/model.ts`, reusing `loadProjectModel` + `classifyMilestones`) and a template layer (`dashboard/templates.ts`, plain render-model in, HTML out) — the strict-superset seam between web tiers.
+
+## serve (web companion, tier 2)
+
+**Long-running, localhost-only.** `serve` (optional `port`, default 7317) starts the local companion server, distinct from the MCP stdio mode. It live-renders the substrate by driving the tier-1 templates from live reads on each request, and lets the operator act on it through the same validated command layer as the CLI. No web-owned state; the browser renders files and writes only through the shared cores.
+
+- **Pages**: `/` (portfolio), `/{slug}.html` (project), `/cards/{slug}/{milestone}` (card inbox) — routed by slug, not filesystem path.
+- **Knowledge**: `GET /knowledge/{slug}` (the index: paragraph, Stack line, a search box, and a Topics table of title, one-line answer, verified date and a status pill: Fresh, Stale, Untracked, Unverifiable, or Freshness unknown when drift cannot run), `GET /knowledge/{slug}/{topic}` (one page: aliases, verified stamps, the five sections, and when drift says stale a card naming each commit since verification with its date, subject and files), and `GET /knowledge/{slug}?q=` (search: the `knowledge-search` hits for that project at its default limit and budget; an empty `q` shows the form alone). Data comes from the knowledge parsers, `knowledge-search` and one `knowledge-drift` run per request. A project without `knowledge/` renders the index route's empty state (200); an unknown project is 404 `Project not found`, an unknown topic 404 `Topic not found`. Every page is reachable at its topic name, `search` included. The project page links `Knowledge base` when the project has `knowledge/INDEX.md` (the static `gen-dashboard` snapshot does not).
+- **Live read**: `/events` is a server-sent-events stream; a debounced recursive watcher over the projects tree pushes a coarse per-view invalidation on any change, so a terminal `claim-task` refreshes an open tab.
+- **Validated write**: `POST /api/{claim-task|update-status|complete|answer-card}` calls the same command core (`commands/core.ts`) the CLI calls — one write path. Invalid input returns the command-layer error (400); there is no raw web file write.
+- **Card UI**: the inbox page renders open cards (options, tradeoffs, recommendation, default, plus origin / premises / staleness state) as answerable prompts; answering `POST`s to `/api/answer-card`, which writes the answer and `answeredBy` to the inbox file through the card path and emits `card-answered` with the v2 meta conventions. The terminal agent picks up the answer by watching the file.
+- **Tier-3 non-preclusion** (hosted multi-user is a later deployment, not a redesign): no absolute-path assumptions in the card/event protocols, a transport-agnostic write boundary, slug-keyed routing, and an optional `answeredBy` field on the card schema.
+
+### loop-metrics posture section (control posture)
+
+Derived live from the activity event log (`assistant/activity/events.jsonl`), not from telemetry — the same derived-not-stored posture as the `activity` command; a missing store yields a zeroed section. Under `digest.posture`:
+
+- **`acceptance`** — `matchedRecommendation` and `matchedDefault` as `{ rate, matched, basis, unknown }` (basis = answered cards carrying the flag; `unknown` = flag-less, counted not guessed), plus `byClass[]` with the same rates per decision class (flag-less class → an `unknown` bucket).
+- **`timeToAnswer`** — `{ perCard: [{ ref, ms }], averageMs, basis }`, pairing `card-opened` to `card-answered` on the same `ref`.
+- **`steersPerSlice`** — `{ steers, slices, ratio }` (slices = distinct refs that saw a steering verb).
+- **`takeOverRate`** — `{ takeOvers, steeringEvents, rate }` over the steering-verb events (`slice-accepted` + `steer` + `take-over`).
+- **`rubberStamp`** — `{ raised, rate, threshold, basis, minBasis, signal }`. Raised when the matched-recommendation rate is at or above the field's instant-accept threshold (0.9) **and** the basis clears a minimum (3), so a single all-matched card can't cry wolf. Phrased as a signal, never a judgment.
+- **`blindSpot`** — `{ audit, total, rate, byMilestone[], signal }` (unsurfaced-decisions-audit). Audit-origin `card-opened` events over all opened cards — how many decisions the adversarial audit pass caught that filing missed. Origin-less events count as `filed`. Two honest readings, never a verdict: a rising rate flags the class taxonomy or filing discipline; a zero rate with real slices present is either good coverage or a lazy audit. Audit cards carry `origin: audit` in the `card-opened` meta (a filed card needs no origin — absence means `filed`); the retro-card protocol lives in agent-rules.md § Control Posture.
+
+---
+
+# Part 2 — MCP tools
+
+These are registered by `src/index.ts`, and only when a host registers the server, which is optional. Both give the answer of a command: `next-tasks` and `sync-conv` call the same logic, so nothing here is available only through MCP.
+
+## Registering the MCP server
+
+A host is told one line, once, with the absolute path of the root. In an install it names the launcher with the word `mcp` (for Claude Code, `claude mcp add duncan -- /absolute/path/to/root/duncan mcp`) and holds across upgrades. Where the engine is the root it names the server entry (`claude mcp add duncan -- node /absolute/path/to/root/mcp-server/dist/index.js`). Removal is the host's own (`claude mcp remove duncan`), and a new session is needed for either. The setup guide, `docs/guides/setup.md`, gives both cases, and the host pages in `mcp-server/configs/` give each host's own form.
+
+## get_next_tasks
+
+**Purpose**: return the next available tasks for a milestone — not done, not blocked, unclaimed (or claimed by current user) — plus parallelism hints.
+
+**Surfaces**: the command `next-tasks` gives the same answer. The tool suits a host that picks structured tools up on its own; the response is what an agent reasons over to decide whether to spawn parallel teammates and which task IDs to spawn against.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name (kebab-case directory under a workspace's `projects/`) |
+| `milestone` | string | yes | Milestone name (matches the YAML filename in `state/milestones/` without `.yaml`, or a plan name discoverable in `plans/`) |
+
+**Returns**:
+
+```jsonc
+{
+  "success": true,
+  "project": "my-app",
+  "milestone": "auth-v1",
+  "totalTasks": 12,
+  "doneTasks": 4,
+  "availableTasks": [
+    {
+      "taskId": "P2.1",
+      "name": "Add session middleware",
+      "files": ["src/auth/session.ts"],
+      "action": "...",
+      "verify": "npm run typecheck",
+      "blockedBy": [],
+      "status": "pending",
+      "contextHints": [...]   // matches from project.md context-hints, if any
+    }
+  ],
+  "hints": {
+    "parallelGroups": [["P2.1", "P2.2"], ["P2.3"]],
+    "suggestedApproach": "parallel",   // "parallel" | "sequential" | "mixed"
+    "taskCount": 2                       // how many parallel groups exist
+  },
+  "allComplete": false
+}
+```
+
+Errors: `NOT_FOUND` (no plan file or no tasks), `LEGACY_FORMAT`.
+
+## sync_conventions
+
+**Purpose**: gather codebase data so the agent can compare what's stored in `project.md`'s `## Conventions` section against what the codebase actually does.
+
+**Surfaces**: the command `sync-conv` gives the same answer. The agent is meant to diff stored vs detected conventions and surface what's drifted; a structured response makes that diff cheap.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name (kebab-case) |
+
+**Returns**:
+
+```jsonc
+{
+  "success": true,
+  "project": "my-app",
+  "currentConventions": "...",          // text from project.md ## Conventions section
+  "codebaseFingerprint": {
+    "root": {
+      "stack": { "dependencies": {...}, "devDependencies": {...}, "scripts": {...} },
+      "typescript": { "compilerOptions": {...} },
+      "configs": ["eslint.config.mjs", "tailwind.config.ts", ...]
+    },
+    "subprojects": {                     // populated when the codebase has multiple sub-repos
+      "frontend": { "stack": {...}, "typescript": {...}, "configs": [...] },
+      "backend":  { "stack": {...}, "typescript": {...}, "configs": [...] }
+    },
+    "folderStructure": ["frontend", "backend", "shared"]
+  }
+}
+```
+
+Detected config patterns: `angular.json`, `nest-cli.json`, `eslint.config.{js,mjs}`, `.eslintrc.{json,js,yaml,yml}`, `jest.config.{ts,js}`, `tailwind.config.{js,ts}`, `vite.config.{ts,js}`, `webpack.config.{ts,js}`, `nx.json`, `.prettierrc{,.json}`.
+
+Errors: `NOT_FOUND` (project or codebase missing).
+
+---
+
+## Choosing the right surface
+
+| You want to... | Use |
+|---|---|
+| Initialize a project | CLI `init` |
+| Create a spec | CLI `create-spec` |
+| Create a plan | CLI `create-plan` |
+| See what to work on next | CLI `next-tasks` (or the MCP tool `get_next_tasks`) |
+| See a project's milestones (incl. planned-but-unstarted) | CLI `milestones` |
+| Claim / mark a task done | CLI `claim-task` / `update-status` |
+| Close a milestone | CLI `complete` |
+| Scaffold a project's knowledge base | CLI `knowledge-scaffold` |
+| Search knowledge pages for a question | CLI `knowledge-search` (or ask through `/steward`) |
+| Find knowledge pages gone stale against the code | CLI `knowledge-drift` |
+| List the questions the knowledge base could not answer | CLI `knowledge-gaps` |
+| Capture / pause session/project state for resume | **`/wrap-up`** |
+| Audit codebase vs stored conventions | CLI `sync-conv` (or the MCP tool `sync_conventions`) |
+
+The CLI alone covers every step. If your client has no shell, fall back to the prompt files under `domains/it/prompts/archive/` for the legacy human-driven equivalents.

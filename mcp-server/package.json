@@ -1,0 +1,44 @@
+{
+  "name": "duncan-mcp",
+  "version": "1.0.4",
+  "description": "MCP server exposing Duncan workflow tools",
+  "author": {
+    "name": "Daniel Caetano",
+    "url": "https://github.com/dcae33"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dcae33/duncan.git",
+    "directory": "mcp-server"
+  },
+  "homepage": "https://github.com/dcae33/duncan#readme",
+  "bugs": {
+    "url": "https://github.com/dcae33/duncan/issues"
+  },
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "test": "jest --config jest.config.cjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "yaml": "^2.8.3",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.15.3",
+    "jest": "^30.3.0",
+    "playwright-core": "^1.59.1",
+    "ts-jest": "^29.4.9",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.3"
+  }
+}

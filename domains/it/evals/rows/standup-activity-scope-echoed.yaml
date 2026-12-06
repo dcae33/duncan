@@ -1,0 +1,17 @@
+id: standup-activity-scope-echoed
+surface: cli-command
+description: >-
+  A standup is always scoped, so the substrate echoes the scope it was asked for back with the
+  figures. Without the echo, a milestone-scoped zero and a whole-project zero read identically, and
+  a standup can report the wrong emptiness with complete confidence.
+skills:
+  - standup
+input:
+  command: activity
+  project: no-such-project
+  milestone: model-routing
+properties:
+  - kind: contains
+    text: '"milestone": "model-routing"'
+  - kind: contains
+    text: '"events": 0'

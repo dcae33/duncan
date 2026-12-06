@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/digest/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Generate a daily digest of work activity and priorities across all projects, including a cross-project priority signal that surfaces stalled/neglected projects. File-based (no database)."
+prompt = "Read domains/it/playbooks/digest/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/digest/ as the base directory. Arguments: {{args}}"

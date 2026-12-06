@@ -1,0 +1,83 @@
+---
+name: plan-review
+description: Pre-finalize review of a draft plan — runnable verifies, oversized-task decomposition, describe-not-prescribe (no code in actions), structural integrity (delegated to validate), and consistency with past plans in the project. Read-only; produces findings or a "ready" verdict.
+argument-hint: "[project] [plan-file]"
+classification: judgement
+classification-reason: Judges whether a draft plan's tasks are right-sized, its verifies runnable and its actions free of prescribed code.
+---
+
+# Plan Review
+
+You are reviewing a **draft plan** before it's finalized — the last check before a plan becomes the contract an implementing agent works from. Read-only: you produce findings or a `ready` verdict and write nothing.
+
+## Input
+
+`$ARGUMENTS`:
+- **Project** — project name under `workspaces/{ws}/projects/` (any mounted workspace; `where` finds it). Infer from context if omitted.
+- **Plan file** — the plan filename in `plans/` (e.g. `20260601-validate-engine.md`). If omitted, use the most recently created plan in the project, or ask which.
+
+The plan's referenced spec (its `## Spec` line) is part of the review context.
+
+## Pipeline
+
+Run these in order; collect findings.
+
+### 0. Substrate grounding (read the code the plan describes)
+
+Plans are drafted against the operator's and the agent's model of the codebase, not against the codebase. Claims drift. Before the CLI checks, verify the plan against what is actually there:
+
+- **Declared files resolve.** Every path in each task's `files` either exists, or its parent directory does (a task creating a new file in an existing folder is fine; a task creating a file in a folder that does not exist is a missing task).
+- **Claims about existing content hold.** Where an `action` asserts something about a file that already exists — 'the header says five stores', 'this constant is declared here', 'the module currently registers X' — open the file and confirm it. Quote the offending line in the finding when it does not.
+- **Counts and ordinals match reality.** 'Add the sixth store', 'the third interceptor', 'extend the four existing cases' are checkable and are exactly the kind of claim that rots between drafting and execution.
+- **Blast radius is declared.** When a task changes a shared type, signature or required field, grep for its consumers. Consumers that must change and are absent from any task's `files` are a finding: the implementing agent will have to edit them anyway, outside the plan's contract.
+
+Report these as `substrate-drift` findings with the file and the specific claim. They are advisory rather than blocking — a plan can be right about intent and wrong about a line number — but an unflagged wrong claim costs the implementing agent a detour, and a missing consumer costs it an unplanned edit.
+
+<!-- substrate-grounding step added 2026-08-05 (session-retrospective; evidence: shop auth-v1 plan 20260804-auth.md, tasks P1.1/P1.2/P2.1). Restored 2026-08-07 after the applied patch clobbered the playbook body. -->
+
+### 1. Deterministic draft-quality checks (CLI)
+Invoke the engine — don't eyeball these:
+```
+node mcp-server/dist/cli.js review-plan '{"project":"<project>","plan":"<plan-file>"}'
+```
+It returns `{ plan, findings: [{ rule, taskId?, message }], ready }` covering:
+- **`verify-runnable`** — a task `verify` reads as prose, not a runnable command.
+- **`describe-not-prescribe`** — a task `action` contains a fenced **code block** or language-specific syntax. Plans describe *intent* in prose; the implementing agent chooses the code. Flag and quote the offending task.
+- **`oversized-task`** — a task touches too many files / spans too many concerns / has a 3+-command verify. Offer the suggested decomposition into single-focus subtasks (descriptions only, one verify each — never code).
+- **`done-when-vague`** and **`ui-done-unrendered`** (advisories) — a Done When entry names nothing observable, or a `ui`/`explore` plan's Done When names nothing rendered.
+
+**Success criteria and Done When.** A new plan carries a Done When section whose entries meet the spec's success criteria (create-plan enforces presence and tracing). Check that the entries are what the operator will actually judge by; if the operator never said, propose a criterion and ask rather than accept the draft's guess.
+
+### 2. Structural integrity (delegated to validate)
+Don't re-derive graph integrity here — delegate it:
+```
+node mcp-server/dist/cli.js validate '{"project":"<project>"}'
+```
+Fold in any violations that name this plan — especially `implements-fr-resolves` (every task's `implements` resolves to a real FR in the referenced spec). This is the backward-coverage direction.
+
+> Forward FR-**coverage** ("every spec FR is implemented") is **not** a per-plan check: a spec is routinely covered by several plans, so requiring one plan to cover all of its spec's FRs is a false positive. Coverage across all of a spec's plans is a project-level concern, not a draft review.
+
+### 3. Consistency with past plans (judgment)
+Compare the draft against existing plans in the project's `plans/` directory:
+- Task-id scheme (`P{phase}.{task}`), owner roles, and file-path conventions match the project's norm.
+- `verify` style is consistent with how sibling plans verify similar work.
+Note deviations as findings; these are advisory.
+
+### 4. Verdict
+- If there are no findings: report **`ready`**.
+- Otherwise: list findings grouped by task, with the suggested fix for each, and end with the count. Do not write any changes — the operator edits the plan (or asks you to) and re-runs review.
+
+## Next step
+A `ready` verdict makes the plan the contract an implementing agent works from. From here, execution runs through the CLI — there is no skill for the doing-the-work middle; that is the CLI's surface by design:
+- `next-tasks` (command; the MCP tool `get_next_tasks` gives the same answer) — the next available task and any parallelism hints,
+- `claim-task` → implement → `update-status` as you go,
+- `complete` once the milestone's tasks are all done, then `/wrap-up` to capture the session.
+
+If the verdict listed findings, the plan isn't ready: the operator edits it (or asks you to) and re-runs `/plan-review` until it's `ready` — only then begin execution.
+
+## Rules
+
+- **Read-only.** This skill never edits the plan, never stages or commits.
+- Always drive the CLI for the deterministic checks; reserve your own judgment for consistency-with-past-plans.
+- Plans **describe, never prescribe code** — enforce `describe-not-prescribe` strictly; a task action with a fenced code block or code syntax is a finding, even if everything else is clean.
+- Oversized-task findings are suggestions to split, not hard failures — present the proposed subtasks and let the operator decide.

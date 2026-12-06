@@ -1,0 +1,194 @@
+# Engine manifest
+#
+# Says which paths of this repository are engine, instance or neutralized. The classifier
+# (product-classify) reads it, and so do the personal-data scan's engine check and the product
+# export. A path that matches no entry is reported as unclassified and is never guessed.
+#
+#   engine       Mechanism. Ships in the product and is replaced by engine patches.
+#   instance     Accreted data, personal configuration and generated output. Never ships.
+#   neutralized  A file that holds both kinds. The product ships a neutral version (a template under
+#                mcp-server/templates/product/, the same file with named sections removed, or a
+#                derived file rebuilt from the exported tree) and the personal instance keeps its own
+#                version, so a difference is expected, not drift.
+#   shipsEmpty   Folders the product creates empty (with a .gitkeep). The data that accretes there is
+#                instance; the folder and any README it carries are engine.
+#
+# Rules of reading:
+#   - Entries are globs: * and ? stay inside one path segment, ** spans folders, a trailing / means
+#     everything beneath the folder.
+#   - The most specific match wins: a file's own path beats its folder's entry, a deeper folder beats
+#     its parent. So a broad instance folder can hold an engine README, and the other way round.
+#   - An exact tie between classes goes to the class that ships less (instance first), and the
+#     classifier reports the tie.
+#
+# The decision behind the classes is decisions/2026-07-13-accreted-data-personal-mechanism-product.md
+# in the duncan project: the mechanism ships, the data it accretes does not.
+
+version: 1
+
+engine:
+  # The manifest itself: the product classifies its own tree with it.
+  - "engine-manifest.yaml"
+
+  # The workflow CLI and MCP server: source, tests, build and package files, templates, hook builds.
+  - "mcp-server/src/**"
+  - "mcp-server/templates/**"
+  - "mcp-server/dist-hooks/**"
+  - "mcp-server/configs/**"
+  - "mcp-server/README.md"
+  - "mcp-server/TOOLS.md"
+  - "mcp-server/package.json"
+  - "mcp-server/package-lock.json"
+  - "mcp-server/tsconfig.json"
+  - "mcp-server/jest.config.cjs"
+
+  # Scripts and shared entry-point templates the generators read.
+  - "scripts/**"
+  - "shared/**"
+
+  # Guides, the repo map, the feature-map pages and the presentation, as end results.
+  - "docs/**"
+
+  # Host hooks, the generated skill wrappers of the shipped playbooks, and the agent templates.
+  - ".claude/hooks/**"
+  - ".claude/skills/**"
+  - ".claude/agents/README.md"
+  - ".claude/agents/*.example.md"
+
+  # Other hosts' command wrappers and templates.
+  - ".cursor/**"
+  - ".gemini/**"
+  - ".github/**"
+
+  # The init files (generated from domains/it/init-source.md) and the repository's front pages.
+  - "CLAUDE.md"
+  - "AGENTS.md"
+  - "GEMINI.md"
+  - ".cursorrules"
+  - "README.md"
+  - "LICENSE"
+  - "NOTICE"
+  - "CHANGELOG.md"
+  - "UPGRADE.md"
+  - ".ai/README.md"
+
+  # The IT domain's mechanism: the rules, the init sources, personas, prompts and the playbooks the
+  # product ships, with the evals and benchmark contracts and the benchmark harness configuration.
+  - "domains/it/agent-rules.md"
+  - "domains/it/init-source.md"
+  - "domains/it/init-overrides/**"
+  - "domains/it/reading-project-state.md"
+  - "domains/it/personas/**"
+  - "domains/it/prompts/**"
+  - "domains/it/playbooks/**"
+  - "domains/it/evals/README.md"
+  # The shipped eval corpus (rows, their fixtures and the demonstration trace) is the product's own
+  # regression set: eval-rows and eval-trace tests assert it ships. Rows an instance adds later are
+  # still the instance's to keep or contribute. Ruling 2026-11-02 (product-export P3.3).
+  - "domains/it/evals/rows/**"
+  - "domains/it/evals/fixtures/**"
+  - "domains/it/evals/traces/**"
+  - "domains/it/benchmarks/README.md"
+  - "domains/it/benchmarks/configs/**"
+  - "domains/it/benchmarks/pillars.yaml"
+  - "domains/it/benchmarks/tasks/.gitkeep"
+  - "domains/it/projects/README.md"
+
+  # The example second domain.
+  - "domains/finance/**"
+
+  # The READMEs of the folders that ship empty, and the night shift's example standing jobs.
+  - "codebases/README.md"
+  - "assistant/README.md"
+  - "assistant/inbox/README.md"
+  - "assistant/night-shift/README.md"
+  - "assistant/night-shift/standing.example.yaml"
+
+instance:
+  # Every project's context, specs, plans, state, decisions and tools: the operator's work.
+  - "domains/it/projects/**"
+
+  # The personal assistant layer: profile, memory, decisions, growth, journal, reports, metrics, nights.
+  - "assistant/**"
+
+  # Memory, in the repository and at the root; personal files.
+  - "memory/**"
+  - "memory.tmp"
+  - "memory.tmp/**"
+  - "personal/**"
+  - "CLAUDE.local.md"
+
+  # The instance file (workspaces, default workspace, recorded engine version and migrations) is the
+  # operator's own. Each workspace is its own repository holding that operator's projects and personal
+  # files, so nothing under workspaces/ ships.
+  - "instance.yaml"
+  - "workspaces/**"
+
+  # The host's own project memory, written under the operator's home path.
+  - ".claude/projects/**"
+
+  # Benchmark tasks, plans and runs are derived from the operator's history and records.
+  - "domains/it/benchmarks/tasks/**"
+  - "domains/it/benchmarks/plans/**"
+  - "domains/it/benchmarks/runs/**"
+
+  # Calibration configurations exist for the pilot tasks above and mean nothing without them.
+  - "domains/it/benchmarks/configs/calibration-*.yaml"
+
+  # The employer's material: design systems, deck templates and tools. The product ships these
+  # folders without content; its own can be added with a more specific engine entry.
+  - "domains/it/design-systems/**"
+  - "domains/it/templates/**"
+  - "domains/it/tools/**"
+
+  # A playbook that never shipped, and the generated wrappers of it.
+  - "domains/it/playbooks/stage-test-guide/**"
+  - ".claude/skills/stage-test-guide/**"
+  - ".cursor/commands/stage-test-guide.md"
+  - ".gemini/commands/stage-test-guide.toml"
+
+  # The guide that describes how the operator made their own feature maps.
+  - "docs/guides/creating-a-feature-map.md"
+
+  # The scan's deny-list holds the operator's identifiers, so it never ships. Scratch is gitignored.
+  # The setup state belongs to one install: the export writes a fresh one, and the parent has none.
+  - ".ai/deny-list.yaml"
+  - ".ai/scratch/**"
+  - ".ai/setup-state.yaml"
+
+neutralized:
+  # Personal allow paths and WebFetch domains next to the hooks and the deny list every install needs.
+  - path: ".claude/settings.json"
+    template: "settings.json"
+
+  # Personal-branch annotations next to the ignore rules every install needs.
+  - path: ".gitignore"
+    template: "gitignore"
+
+  # A derived index of every playbook in the tree, including the ones that never ship. The export
+  # rebuilds it from the playbooks it exports, the same way the skills-map command does.
+  - path: "domains/it/playbooks/SKILLS.md"
+    regenerate: skills-map
+
+  # Operator choices (budget cap, warning audience) next to the defaults.
+  - path: "mcp-server/config.json"
+    template: "config.json"
+
+  # Human IT standards, plus what the operator's own work added: the section the self-improving loop
+  # accretes from their corrections, a learned block pasted after it (named by the start of its
+  # heading, which carries a project name), and two sections whose examples and rulings come from
+  # the employer's registration pages and a named lead. A heading matches by its start; a section
+  # runs to the next heading of the same or a higher level.
+  - path: "domains/it/conventions.md"
+    removeSection:
+      - "Learned Conventions"
+      - "Floating panels vs stacking contexts"
+      - "User-facing copy: the institutional register"
+      - "Forms built from an externally agreed template"
+
+shipsEmpty:
+  - "domains/it/projects"
+  - "domains/it/benchmarks/plans"
+  - "domains/it/benchmarks/runs"
+  - "assistant/memory"
+  - "assistant/inbox"

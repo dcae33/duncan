@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/reflect/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "On-demand self-improvement pass — surface improvement proposals, decay candidates, and the loop-health digest as one operator-reviewed batch"
+prompt = "Read domains/it/playbooks/reflect/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/reflect/ as the base directory. Arguments: {{args}}"

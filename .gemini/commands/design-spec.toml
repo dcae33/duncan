@@ -1,0 +1,3 @@
+# GENERATED — do not edit. Source of truth: domains/it/playbooks/design-spec/SKILL.md. Regenerate via `node mcp-server/dist/cli.js sync-wrappers`.
+description = "Create a design spec — the conceptual \"why and how\" before implementation specs"
+prompt = "Read domains/it/playbooks/design-spec/SKILL.md and follow it as the instructions for this command. Treat domains/it/playbooks/design-spec/ as the base directory. Arguments: {{args}}"
