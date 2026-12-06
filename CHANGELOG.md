@@ -2,6 +2,23 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.5 (2026-12-06)
+
+A workspace has a home for the packages its tools need, and a scriptable browser is a capability of Duncan.
+
+### New
+- **A workspace has a package file of its own, and `tools-install` installs what it declares.** The file is `workspaces/{ws}/package.json`, made when absent, and the packages go to `workspaces/{ws}/node_modules`, which survives every upgrade. The default is a dry run that shows the file, the packages, the package manager's command line and the ignore rule, and writes nothing. Applied, it runs the package manager once in the workspace, makes sure the workspace's `.gitignore` holds `node_modules/`, and lists the installed versions. A name that is an option, a path or an address is refused before anything runs.
+- **One supported browser driver, `playwright-core`, with `browser-check` and `browser-install`.** `browser-check` reads only: it says whether the driver is installed in the workspace and in which version, which browser builds that version needs and which are present, and the command lines that make it ready. `browser-install` fetches the driver's own matching browser by the driver's own installer; its default is a dry run, and it refuses with the `tools-install` line when the driver is absent.
+- **Nothing downloads on its own.** No hook, script, upgrade, migration or night job names `tools-install` or `browser-install`, and a test holds it.
+
+### Changes
+- **The engine no longer declares the browser driver.** `playwright-core` is gone from the engine's package file and its lock file; nothing in the engine used it.
+- **The rule on working tools says the new home.** A shared tool lives under `workspaces/{ws}/tools/`, a tool declares its packages in the workspace's package file and loads them by name, and a tool never names the engine folder or a version (`domains/it/agent-rules.md`).
+
+### Guides and reference
+- A guide, `docs/guides/workspace-tools.md`, says where a tool lives, how it gets a package, how a browser is made ready and checked, what to do behind a network that blocks the download, and how to change a tool written for the old rule. The documents index links it and the upgrading guide says an upgrade leaves installed tool packages alone.
+- The command reference has a section for each of `tools-install`, `browser-check` and `browser-install`, and the help lists them.
+
 ## 1.0.4 (2026-12-06)
 
 Duncan is under the Apache License 2.0 from this version, which is the first public release.

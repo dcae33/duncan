@@ -1226,6 +1226,61 @@ node mcp-server/dist/cli.js project-move '{"project":"kitchen","to":"main","appl
 {"project":"kitchen","from":"home","to":"main","applied":true,"files":2,"stale":[{"file":"workspaces/main/memory/note.md","mentions":[{"line":3,"mention":"workspaces/home/projects/kitchen/plans/p.md","now":"workspaces/main/projects/kitchen/plans/p.md"}]}],"records":[],"git":["git -C workspaces/home add -A projects/kitchen","git -C workspaces/main add -A projects/kitchen"],"warnings":["1 live file(s) still name workspaces/home/projects/kitchen; nothing was rewritten"]}
 ```
 
+## tools-install
+
+Declare and install the packages of a workspace's tools. A workspace keeps a package file of its own at its top, `workspaces/{ws}/package.json`, and its tools load what it declares by name from `workspaces/{ws}/node_modules`. **The default is a dry run, and nothing else starts this command**: no hook, schedule, upgrade, migration or night job runs it. The dry run writes nothing and runs nothing. With `dryRun` set to `false` it makes the package file when absent, makes sure the workspace's `.gitignore` holds the rule `node_modules/`, runs the package manager that ships with Node once in the workspace's folder, and reads back the version of each declared package. It reaches the package registry the machine is set up for.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | no | A mounted workspace; the default workspace when absent |
+| `add` | array of strings | no | Packages to add to the declared ones: a registry name (lower-case letters, digits, dots, hyphens and underscores, with an optional `@scope/`), with an optional `@` and a version or range |
+| `dryRun` | boolean | no | Default `true`; `false` applies |
+
+The package file is made, when absent, with exactly a `name` (`{workspace}-tools`), `private` set to `true` and an empty `dependencies`. An existing file is never rewritten by the command, only by the package manager.
+
+Returns, for the dry run, `status` (`dry-run`), `workspace`, `dir`, `packageFile` (`path` and `exists`), `declared` (the dependencies as they are), `adding` (the names given), `command` (the package manager's argument list), `cwd` and `ignore` (`present`, `would-add` or `would-create`). The applied run returns `status` `installed`, the same fields with `ignore` as `present`, `added` or `created`, and `installed`: each declared package with the `version` found in the workspace's `node_modules`, or `null` when it is not there.
+
+**Refuses**, each answer starting with the reason: an unknown workspace, a package name that is an option, a path or an address (checked before anything is written or run), a package file that is not valid JSON, a package manager that cannot be started, and a package manager that fails, whose last lines the answer carries. Exit 1.
+
+```
+node mcp-server/dist/cli.js tools-install '{"workspace":"main","add":["sample-kit@^1.2.0"]}'
+node mcp-server/dist/cli.js tools-install '{"workspace":"main","add":["sample-kit@^1.2.0"],"dryRun":false}'
+```
+
+## browser-check
+
+**Read-only.** Say whether the one supported browser driver, `playwright-core`, will start a browser in a workspace. The driver is ready when two things hold: the package is installed in the workspace, and the browser builds that exact version asks for are on the machine. The builds are learned from the driver's own installer run as a dry run, so the answer follows the installed version. The command writes nothing, downloads nothing and starts nothing but that dry run.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | no | A mounted workspace; the default workspace when absent |
+
+Returns `workspace`, `driver` (`name`, `installed` and, when installed, `version`), `builds` (each build the installer names, as `name`, `location` and `present`), `ready` (true when the driver is installed and every build is present; a dry run that names no build is never ready) and `next`: the command lines that make it ready, empty when ready. They are the `tools-install` line with the driver when it is not installed, and the `browser-install` line when a build is missing. Exit 0 in each of these cases.
+
+**Refuses** an unknown workspace. Exit 1.
+
+```
+node mcp-server/dist/cli.js browser-check '{"workspace":"main"}'
+```
+
+## browser-install
+
+Fetch the browser the driver in a workspace needs, by the driver's own installer, so that the driver and its browser cannot drift apart. **The default is a dry run, and nothing else starts this command**: no hook, schedule, upgrade, migration or night job runs it. The dry run lists the driver, the builds and the argument list that would start the installer, and starts no install. With `dryRun` set to `false` it starts that installer once, from the workspace's own copy of the driver, then answers as `browser-check` does. The download is the driver's own and goes to the user's cache, not into the workspace. It needs the network.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `workspace` | string | no | A mounted workspace; the default workspace when absent |
+| `dryRun` | boolean | no | Default `true`; `false` applies |
+
+Returns, for the dry run, `status` (`dry-run`), `workspace`, `driver`, `builds`, `command` and `cwd`. The applied run returns `status` `installed` and the fields of `browser-check`.
+
+**Refuses**, each answer starting with the reason: an unknown workspace, a workspace without the driver (the message gives the `tools-install` line), and an installer that fails or cannot be started, whose last lines the answer carries, as an organisation's network may make it. Exit 1.
+
+```
+node mcp-server/dist/cli.js browser-install '{"workspace":"main"}'
+node mcp-server/dist/cli.js browser-install '{"workspace":"main","dryRun":false}'
+```
+
 ## install-init
 
 Make a folder an install from an unpacked release archive. Run it from the command inside the engine folder, `node engine/{version}/mcp-server/dist/cli.js install-init '{...}'`, in a folder that holds no `instance.yaml`. The install is the folder two levels above the engine folder, and the engine folder must be named for the version its `mcp-server/package.json` carries. The command reads no configuration: before it runs there is no instance. **It writes nothing inside the engine folder and runs no git**; its answer ends with the git command that would make the folder a repository, for you to run or not.

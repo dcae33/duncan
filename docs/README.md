@@ -55,6 +55,7 @@ docs/
 │   ├── token-optimization-techniques.md
 │   ├── loading-strategies.md
 │   ├── mcp-code-review.md
+│   ├── workspace-tools.md              # where a tool lives, its packages, and its browser
 │   └── upgrading.md                    # take a product release: merge, migrations, drift
 └── presentations/                      # slide decks and visual guides
 ```

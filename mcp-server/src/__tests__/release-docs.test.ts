@@ -4,7 +4,7 @@ import { join } from "node:path";
 const repoRoot = join(__dirname, "..", "..", "..");
 const read = (...segments: string[]): string => readFileSync(join(repoRoot, ...segments), "utf-8");
 
-const COMMANDS = ["release-build", "engine-verify", "install-init"];
+const COMMANDS = ["release-build", "engine-verify", "install-init", "tools-install", "browser-check", "browser-install"];
 
 describe("the release commands' documentation", () => {
   const tools = read("mcp-server", "TOOLS.md");
@@ -41,6 +41,18 @@ describe("the release commands' documentation", () => {
     for (const gate of ["**tree**", "**export**", "**scan**", "**install**", "**build**", "**suite**", "**stage**", "**archive**", "**smoke**"]) expect(build).toContain(gate);
     for (const phrase of ["no tag, no commit, no push, no upload", "package registry", "`heavy-run`", "`publish`"]) expect(build).toContain(phrase);
     for (const phrase of ["never tags", "dry run", "trial", "package registry"]) expect(helpOf("release-build")).toContain(phrase);
+  });
+
+  it("documents the default dry run of the two installing commands, that nothing else starts them, and that browser-check only reads", () => {
+    for (const command of ["tools-install", "browser-install"]) {
+      expect(section(command)).toContain("The default is a dry run, and nothing else starts this command");
+      expect(helpOf(command)).toContain("nothing else ever starts it");
+    }
+    expect(section("browser-check")).toContain("**Read-only.**");
+    expect(helpOf("browser-check")).toContain("reads only");
+    for (const phrase of ["`workspace`", "`add`", "`dryRun`", "`packageFile`", "`installed`", "`ignore`"]) expect(section("tools-install")).toContain(phrase);
+    for (const phrase of ["`builds`", "`ready`", "`next`"]) expect(section("browser-check")).toContain(phrase);
+    expect(section("browser-install")).toContain("`tools-install` line");
   });
 
   it("documents allowIn and the two owner files in the section of scan-personal", () => {
@@ -453,5 +465,56 @@ describe("the agent rules on estimates", () => {
 
   it("records what a run that spends model usage consumed, with the work", () => {
     expect(section).toMatch(/read what it consumed \(tokens, tool uses, the model, the tasks done\) and record it with the work/);
+  });
+});
+
+describe("the agent rule on working tools", () => {
+  const rules = read("domains", "it", "agent-rules.md");
+  const rule = rules.split("\n").find((line) => line.startsWith("- **Working tools live in this workspace")) ?? "";
+
+  it("keeps its date and the codebase half, and names the workspace's tools folder, package file, install commands and driver", () => {
+    expect(rule).toContain("(operator-directed 2026-09-22)");
+    expect(rule).toContain("A codebase gains no npm script, dependency or `scripts/` file for such a tool.");
+    for (const phrase of ["`workspaces/{ws}/tools/`", "`workspaces/{ws}/package.json`", "`tools-install`", "`browser-install`", "`browser-check`", "`playwright-core`", "never names the engine folder or a version", "the operator's word"]) {
+      expect(rule).toContain(phrase);
+    }
+  });
+
+  it("no longer names the engine's package file or createRequire as the source of a tool's packages, nor a shared folder in the engine", () => {
+    expect(rule).not.toMatch(/createRequire|mcp-server\/package\.json|domains\/it\/tools/);
+  });
+});
+
+describe("the guide on workspace tools", () => {
+  const guide = read("docs", "guides", "workspace-tools.md");
+
+  it("has its five subjects under their own headings", () => {
+    const headings = guide.split("\n").filter((line) => line.startsWith("## "));
+    expect(headings).toEqual([
+      "## Where a tool lives",
+      "## How a tool gets a package",
+      "## A browser",
+      "## Behind a network that blocks the download",
+      "## A tool written for the old rule",
+    ]);
+  });
+
+  it("names the commands, the package file, the one driver and the old rule's change, and uses no em dash", () => {
+    for (const phrase of ["`workspaces/{ws}/tools/`", "`workspaces/{ws}/package.json`", "tools-install", "browser-install", "browser-check", "`playwright-core`", "Drop the engine path", "already installed on the machine"]) {
+      expect(guide).toContain(phrase);
+    }
+    expect(guide).not.toContain("—");
+  });
+
+  it("is linked from the documents index with a note on its line", () => {
+    expect(read("docs", "README.md")).toMatch(/workspace-tools\.md\s+# \S/);
+  });
+
+  it("is named in the upgrading guide's step that ends with a new session, with the sentence that an upgrade leaves tool packages alone", () => {
+    const step = read("docs", "guides", "upgrading.md")
+      .split("\n")
+      .find((line) => line.includes("Start a new agent session")) ?? "";
+    expect(step).toContain("Installed tool packages live in the workspace");
+    expect(step).toContain("an upgrade does not touch them");
   });
 });

@@ -2,6 +2,20 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.5 (2026-12-06)
+
+### What changed
+
+- **Nothing to migrate and nothing installed by the upgrade.** `upgrade` records 1.0.5 and has nothing else to apply. No package is installed and no browser is fetched.
+- **A workspace can declare the packages of its tools.** The new commands `tools-install`, `browser-check` and `browser-install` are described in [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md). The packages live in the workspace and an upgrade does not touch them.
+- **The engine no longer carries the browser driver.** `playwright-core` left the engine's own dependencies, where it was only declared for tools to borrow.
+
+### What you need to do
+
+- **If a tool took a package through the engine folder,** change it as [`docs/guides/workspace-tools.md`](docs/guides/workspace-tools.md) describes, under A tool written for the old rule: declare the package, install it, load it by name and drop the engine path.
+- **If your tools used the engine's copy of the browser driver,** install it in the workspace with `./duncan tools-install '{"workspace":"main","add":["playwright-core"],"dryRun":false}'` and fetch its browser with `./duncan browser-install '{"workspace":"main","dryRun":false}'`, naming your own workspace. Both default to a dry run, and `./duncan browser-check '{}'` says whether a browser will start.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.4 (2026-12-06)
 
 ### What changed

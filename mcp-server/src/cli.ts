@@ -162,6 +162,9 @@ Commands:
   project-move    Move a project's folder to another workspace (requires: project, to, a mounted workspace; optional apply, default false, which only reports): with apply the folder moves from its workspace's projects folder to the target's as one move inside the root and nothing else is written; refuses a project not found, one held by two workspaces, a target not mounted, the project's own workspace, a name the target already holds, and a never-leaves project into a may-sync workspace (no override); answers with the files, the live files that still name the old path with their lines and the path that resolves now, mentions in record folders counted per folder, and the git lines to run in the two workspace repositories; rewrites no mention, runs no git, deletes nothing
   workspace-unmount Take a workspace out of instance.yaml (requires: name; optional default, the new default, required when the unmounted one is the default): the folder and everything in it stay on disk untouched; refuses an unknown name, the last mounted workspace, the default without a new default and a new default that is not mounted; removes the generated wrappers of its skills and reports them (removedWrappers), the projects no longer reachable, and the live files of the workspaces that stay and of the root that still name a path under the folder, with their lines (mentions in record folders are counted, never listed); rewrites nothing, runs no git, deletes nothing but those wrappers
   workspace-mount Mount a workspace folder that exists inside the root (requires: path; optional default true to make it the default): validates its workspace.yaml, adds it at the end of the order; refuses a missing folder, a missing or invalid workspace.yaml, a name or path already mounted and a project name another mounted workspace holds; writes the wrappers of its skills and reports them (writtenWrappers); creates and deletes nothing, runs no git (workspace-init creates a workspace)
+  tools-install   Declare and install the packages of a workspace's tools (optional: workspace, default the default workspace; add, an array of registry package names each with an optional @version or range; dryRun, default true): the dry run answers the package file (workspaces/{ws}/package.json, made when absent with a name, private true and empty dependencies), what it declares, what would be added, the package manager's command line and folder, and whether the rule node_modules/ is in the workspace's .gitignore (present, would-add, would-create), and writes and runs nothing; with dryRun false it makes the file and the rule, runs the package manager once in the workspace and lists each declared package with its installed version; refuses an unknown workspace and a name that is an option, a path or an address before anything runs, exit 1 with the package manager's last lines when it fails; nothing else ever starts it, and it needs the package registry
+  browser-check   Say whether the one supported browser driver (playwright-core) will start a browser in a workspace (optional: workspace, default the default workspace): the driver's presence and version in the workspace's node_modules, each browser build the driver's own installer names in its dry run with its folder and whether the folder exists, ready (the driver is installed and every build is present) and next, the command lines that make it ready (the tools-install line when the driver is missing, the browser-install line when a build is missing); reads only, writes nothing and starts nothing but the driver's dry run; exit 1 for an unknown workspace
+  browser-install Fetch the browser builds of the workspace's copy of the driver, by the driver's own installer (optional: workspace, default the default workspace; dryRun, default true): the dry run answers the driver, the builds and the command line, and starts no install; with dryRun false it starts the installer once from the workspace's node_modules and answers as browser-check does; the download goes to the driver's own cache, never into the workspace; refuses an unknown workspace and a workspace without the driver (the message gives the tools-install line), exit 1 with the installer's last lines when it fails; nothing else ever starts it, and it needs the network
   workspaces      List the mounted workspaces (no input): mode instance|legacy, the default, and per workspace its sphere, boundary, path and project count, plus any project name held by two workspaces, and the engine in use (its folder, version and layout root|own-folder, and the release version and commit its release.yaml names when it has one); read-only
   release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and smoke (the archive is unpacked into a temporary install and used from the command inside its own engine folder: install-init, workspaces, setup, a project, both generators, the launcher and a night dry run, with the network off where the system allows, and engine-verify must find the engine folder unchanged); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer ends with the commands to publish the two files; needs the package registry, and nothing it produces does
   install-init    Make the folder that holds this engine an install (requires: name kebab-case, boundary never-leaves|may-sync; optional sphere, default the name, and description): run from the command inside engine/{version}/ of a folder with no instance.yaml, it writes instance.yaml with the engine version and every shipped migration recorded, the first workspace, config.json from the engine's template, the folders the product ships empty, a .gitignore for an install, a setup state marked incomplete so the first-run steps apply, and the generated files of every supported host; refuses a folder that holds an instance.yaml or an mcp-server folder and a command that does not sit in engine/{version}/; writes nothing inside the engine folder, runs no git and prints the git command that would make the folder a repository
@@ -2117,6 +2120,50 @@ async function cmdMigrateInstance(data: unknown): Promise<void> {
   }
 }
 
+/** Declare and install the packages of a workspace's tools; a dry run unless dryRun is false. */
+async function cmdToolsInstall(data: unknown): Promise<void> {
+  const input = onlyFields(data, "tools-install", ["workspace", "add", "dryRun"]);
+  if (input.workspace !== undefined && (typeof input.workspace !== "string" || input.workspace === "")) fail("Invalid tools-install input: workspace must be a non-empty string");
+  if (input.add !== undefined && (!Array.isArray(input.add) || input.add.some((name) => typeof name !== "string"))) fail("Invalid tools-install input: add must be an array of strings");
+  if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") fail("Invalid tools-install input: dryRun must be a boolean");
+  const config = await workspaceConfig();
+  const { applyToolPackages, planToolPackages, ToolPackagesError } = await import("./workspaces/tool-packages.js");
+  const request = { ...(input.workspace === undefined ? {} : { workspace: input.workspace as string }), ...(input.add === undefined ? {} : { add: input.add as string[] }) };
+  try {
+    succeed(input.dryRun === false ? await applyToolPackages(config.instance, request) : planToolPackages(config.instance, request));
+  } catch (error) {
+    fail((error as Error).message, error instanceof ToolPackagesError ? error.details : undefined);
+  }
+}
+
+/** Whether a browser will start in a workspace and what makes it ready; reads only. */
+async function cmdBrowserCheck(data: unknown): Promise<void> {
+  const input = onlyFields(data, "browser-check", ["workspace"]);
+  if (input.workspace !== undefined && (typeof input.workspace !== "string" || input.workspace === "")) fail("Invalid browser-check input: workspace must be a non-empty string");
+  const config = await workspaceConfig();
+  const { checkBrowser } = await import("./workspaces/browser-capability.js");
+  try {
+    succeed(checkBrowser(config.instance, input.workspace === undefined ? {} : { workspace: input.workspace as string }));
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+/** Fetch the browser builds of the workspace's copy of the driver; a dry run unless dryRun is false. */
+async function cmdBrowserInstall(data: unknown): Promise<void> {
+  const input = onlyFields(data, "browser-install", ["workspace", "dryRun"]);
+  if (input.workspace !== undefined && (typeof input.workspace !== "string" || input.workspace === "")) fail("Invalid browser-install input: workspace must be a non-empty string");
+  if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") fail("Invalid browser-install input: dryRun must be a boolean");
+  const config = await workspaceConfig();
+  const { applyBrowserInstall, planBrowserInstall } = await import("./workspaces/browser-capability.js");
+  const request = input.workspace === undefined ? {} : { workspace: input.workspace as string };
+  try {
+    succeed(input.dryRun === false ? applyBrowserInstall(config.instance, request) : planBrowserInstall(config.instance, request));
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
 /** The mounted workspaces with boundary, sphere and project counts, the mode and the engine in use; read-only. */
 async function cmdWorkspaces(data: unknown): Promise<void> {
   onlyFields(data, "workspaces", []);
@@ -3261,6 +3308,9 @@ async function main(): Promise<void> {
     "workspace-mount": cmdWorkspaceMount,
     "project-move": cmdProjectMove,
     "workspaces": cmdWorkspaces,
+    "tools-install": cmdToolsInstall,
+    "browser-check": cmdBrowserCheck,
+    "browser-install": cmdBrowserInstall,
     "engine-verify": cmdEngineVerify,
     "install-init": cmdInstallInit,
     "migrate-instance": cmdMigrateInstance,

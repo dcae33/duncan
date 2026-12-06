@@ -1,6 +1,6 @@
 {
   "name": "duncan-mcp",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "MCP server exposing Duncan workflow tools",
   "author": {
     "name": "Daniel Caetano",
@@ -36,7 +36,6 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^22.15.3",
     "jest": "^30.3.0",
-    "playwright-core": "^1.59.1",
     "ts-jest": "^29.4.9",
     "tsx": "^4.21.0",
     "typescript": "^5.8.3"
