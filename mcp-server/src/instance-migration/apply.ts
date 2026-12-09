@@ -8,6 +8,7 @@ import { stringify as stringifyYaml } from "yaml";
 import { layInstall } from "../workspaces/install-init.js";
 import { hashFile } from "./inventory.js";
 import { MigrationRefusal, RECEIPT_FILE, type MigrationPlan } from "./plan.js";
+import { pointerRewrites } from "./worktrees.js";
 
 /**
  * Carrying out a plan. Everything is written inside the new folder and nothing inside its engine
@@ -101,17 +102,28 @@ export async function applyMigration(plan: MigrationPlan, options: ApplyOptions 
   await mkdir(plan.newRoot, { recursive: true });
   await writeFile(target(RECEIPT_FILE), stringifyYaml({ status: "unfinished", from: plan.oldRoot }), "utf-8");
 
+  // A pointer file already rewritten by a run that stopped is left as it is, not copied over.
+  const rewrites = pointerRewrites(plan.worktrees, plan.newRoot);
+  const rewritten = new Set<string>();
+  for (const [path, rewrite] of rewrites) if (existsSync(target(path)) && (await readFile(target(path), "utf-8")) === rewrite.text) rewritten.add(path);
+
   for (const item of plan.table.filter((entry) => entry.kind !== "carried")) {
     await step(`copy:${item.from}`);
     const source = join(plan.oldRoot, item.from);
     const destination = target(item.to);
     const exclude = item.exclude ?? [];
-    const isSkipped = (path: string): boolean => exclude.some((left) => left === `${item.from}/${path}` || `${item.from}/${path}`.startsWith(`${left}/`));
+    const isSkipped = (path: string): boolean => rewritten.has(`${item.from}/${path}`) || exclude.some((left) => left === `${item.from}/${path}` || `${item.from}/${path}`.startsWith(`${left}/`));
     const before = result.copied + result.skipped;
     if ((await lstat(source)).isDirectory()) await copyTree(source, destination, isSkipped, "", result);
     else if (await copyOne(source, destination)) result.copied += 1;
     else result.skipped += 1;
     options.progress?.(`${item.from}: ${result.copied + result.skipped - before} files`);
+  }
+
+  for (const [path, rewrite] of rewrites) {
+    if (rewritten.has(path)) continue;
+    await step(`pointer:${path}`);
+    await writeFile(target(path), rewrite.text, "utf-8");
   }
 
   for (const write of plan.writes) {

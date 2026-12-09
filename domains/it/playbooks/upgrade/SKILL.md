@@ -159,7 +159,7 @@ Read `status`. `pending` shows the pending migrations with their planned operati
 
 ### I4. Walk the notes and the lists with the operator
 
-`notes` holds the section of every version between the recorded one and the new one: go through them one version at a time, as in step 7 above. `willWrite` says which root files the apply writes by itself: the init files and the launcher, the host settings and the command wrappers of each host. You run no `gen-init-files` and no `sync-wrappers`. `stale` lists the live files of the root and the workspaces that still name the old engine folder, each with its lines and the path that resolves now, and `records` counts the mentions in plans, decisions and the like. Read the `stale` list with the operator, file by file. The upgrade lists them and writes none; where the list is not empty its answer gives `correctWith`, the command line of `engine-paths`, which you run after the apply (I6). Leave `records` as they are.
+`notes` holds the section of every version between the recorded one and the new one: go through them one version at a time, as in step 7 above. `willWrite` says which root files the apply writes by itself: the init files and the launcher, the host settings and the command wrappers of each host. You run no `gen-init-files` and no `sync-wrappers`. `stale` lists the live files that still name the old engine folder: every file of the workspaces and the agent files of the operator's own, with the root's own files the engine reads, each with its lines and the path that resolves now, and `records` counts the mentions in plans, decisions and the like. Read the `stale` list with the operator, file by file. The upgrade lists them and writes none; where the list is not empty its answer gives `correctWith`, the command line of `engine-paths`, which you run after the apply (I6). Leave `records` as they are.
 
 ### I5. Apply on the operator's word
 
@@ -196,7 +196,7 @@ It changes no record, no file of the root and no file of an engine folder. A sec
 
 ### I7. Tell the operator to start a new agent session
 
-The host loads its hooks and init files when a session starts, so the current session still runs the old ones. Say that the old engine folder is left as it was and that removing it is theirs. Where the root is a repository, the report's git lines apply and the commit is theirs.
+The host loads its hooks and init files when a session starts, so the current session still runs the old ones. Say that the old engine folder is left as it was and may be removed once `./duncan engine-paths '{}'` reports it free: its `folders` list names each engine folder that is not in use, and `free` is true when no live file names it. No command removes the folder, so the removal is theirs. Where the root is a repository, the report's git lines apply and the commit is theirs.
 
 ## Output
 

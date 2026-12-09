@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 // The export regenerates the skills map, which loads the file helpers and so the configuration.
 jest.mock("../config.js", () => ({ config: {} }));
@@ -75,6 +75,24 @@ function stubbedRunner(calls: string[][] = []): Runner {
       return { status: 0, stdout: "", stderr: "" };
     }
     return runProgram(command, args, options);
+  };
+}
+
+/** The entries the release build and its smoke test name in the system's temporary folder. */
+const ownEntries = () => readdirSync(tmpdir()).filter((name) => /^duncan-(release|smoke)-/.test(name)).length;
+let entriesAtStart: number;
+beforeAll(() => {
+  entriesAtStart = ownEntries();
+});
+afterAll(() => {
+  expect(ownEntries()).toBe(entriesAtStart);
+});
+
+/** A runner that notes the working folder the build made, read from the folder of each step it runs. */
+function noting(folders: string[], inner: Runner = stubbedRunner()): Runner {
+  return (command, args, options) => {
+    if (options?.cwd !== undefined && options.cwd.includes(`${sep}export${sep}`)) folders.push(options.cwd.split(`${sep}export${sep}`)[0]);
+    return inner(command, args, options);
   };
 }
 
@@ -195,6 +213,41 @@ describe("release-build", () => {
     const error = await failure(build({}, { run: failing }));
     expect(error.step).toBe("install");
     expect(error.message).toContain("registry unreachable");
+  });
+
+  it("removes the folder it made when a step fails, and the failure keeps its own message", async () => {
+    const folders: string[] = [];
+    const failing: Runner = (command, args, options) => (command === "npm" && args[0] === "run" ? { status: 1, stdout: "", stderr: "compile error in a.ts" } : stubbedRunner()(command, args, options));
+    const installFailure = await failure(build({}, { run: noting(folders, failing) }));
+    expect(installFailure.step).toBe("build");
+    expect(installFailure.message).toContain("compile error in a.ts");
+    expect(installFailure.message).not.toContain("was kept");
+
+    const suiteFailure = await failure(build({}, { run: noting(folders), suite: async () => Promise.reject(new Error("2 tests failed")) }));
+    expect(suiteFailure.message).toContain("2 tests failed");
+
+    const smokeFailure = await failure(build({}, { run: noting(folders), smoke: async () => Promise.reject(new Error("workspaces failed with 1")) }));
+    expect(smokeFailure.message).toContain("workspaces failed");
+
+    expect(new Set(folders).size).toBe(3);
+    for (const folder of new Set(folders)) expect(existsSync(folder)).toBe(false);
+  });
+
+  it("removes the folder after a success too", async () => {
+    const folders: string[] = [];
+    await build({}, { run: noting(folders) });
+    expect(existsSync(folders[0])).toBe(false);
+  });
+
+  it("keeps a working folder the caller gave, after a failure and after a success", async () => {
+    const workDir = join(base, "work");
+    const error = await failure(build({ workDir }, { suite: async () => Promise.reject(new Error("2 tests failed")) }));
+    expect(error.message).toContain(`The working folder ${workDir} was kept.`);
+    expect(existsSync(join(workDir, "export"))).toBe(true);
+
+    const again = join(base, "work-again");
+    await build({ workDir: again });
+    expect(existsSync(join(again, "archive"))).toBe(true);
   });
 
   it("leaves the archive and its checksum file in the target and the source tree unchanged", async () => {

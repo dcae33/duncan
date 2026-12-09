@@ -4,7 +4,7 @@ A maintainer turns a tagged commit of the product into a release archive, publis
 
 ## 1. Set the version
 
-The version lives in one place, `mcp-server/package.json`, and in the two version fields at the top of `mcp-server/package-lock.json`. Set it in both. Add the version's section to `CHANGELOG.md` and, when an install must do something at that version, to `UPGRADE.md`. Commit.
+The version lives in one place, `mcp-server/package.json`, and in the two version fields at the top of `mcp-server/package-lock.json`. Set it in both. Add the version's section to `CHANGELOG.md` and, when an install must do something at that version, to `UPGRADE.md`. A release that ends a rule names in its upgrade note the kind of memory to review, because a memory file that still states the ended rule reads as current. Commit.
 
 ## 2. Tag the commit
 
@@ -32,7 +32,7 @@ The build needs the package registry. Nothing it produces does.
 
 ### What each gate checks
 
-Each step is a gate. A failure stops the build, names the step, and keeps the working folder for you to look at.
+Each step is a gate. A failure stops the build and names the step. The working folder the build made and the temporary install of the smoke step are removed however the run ends; a working folder you gave with `workDir` stays as it was.
 
 - **tree**: no uncommitted change, and the current commit carries the tag of the version.
 - **export**: the product tree is exported with `export-product`, which ends with the personal data scan. Any finding fails the build, naming the files and patterns.

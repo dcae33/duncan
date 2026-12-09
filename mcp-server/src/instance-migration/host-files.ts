@@ -6,6 +6,7 @@ import { parseStanding } from "../night/schema.js";
 import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, entriesOf, ownEntries, renderHostSettings, type SettingsEntry } from "../self-improving/host-settings.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
 import { LOCAL_SETTINGS_FILE } from "./inventory.js";
+import { findMovedMentions, type LivedRoot } from "./stale-paths.js";
 
 /**
  * The host settings and the night's standing jobs name the engine by paths an install does not have.
@@ -30,7 +31,7 @@ export interface HostSettingsCarry {
   conflicts: string[];
 }
 
-const readIfPresent = async (path: string): Promise<string | undefined> => {
+export const readIfPresent = async (path: string): Promise<string | undefined> => {
   try {
     return await readFile(path, "utf-8");
   } catch (error) {
@@ -91,6 +92,28 @@ export async function carryHostSettings(oldRoot: string, newRoot: string, engine
   }
   return { ...result, localText: `${JSON.stringify(local, null, 2)}\n` };
 }
+
+/** A kept own settings entry whose text names a path the plan moves, or the lived-at root with keepName. */
+export interface FlaggedEntry {
+  entry: string;
+  mention: string;
+  /** The path that resolves now. */
+  now: string;
+}
+
+export function flagSettingsEntries(kept: string[], moved: ReadonlyMap<string, string>, oldRoot: string, lived: LivedRoot): FlaggedEntry[] {
+  return kept.flatMap((entry) => findMovedMentions(entry, moved, { rootPrefix: oldRoot, lived }).map(({ mention, now }) => ({ entry, mention, now })));
+}
+
+const ignoreLinesOf = (text: string): string[] => text.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+
+/** The lines of the old ignore file that the install's ignore file does not hold, in the old file's order. */
+export function ownIgnoreLines(oldText: string | undefined, installText: string): string[] {
+  const held = new Set(ignoreLinesOf(installText));
+  return [...new Set(ignoreLinesOf(oldText ?? ""))].filter((line) => !held.has(line));
+}
+
+export const OLD_IGNORE_FILE = ".gitignore";
 
 export interface StandingJobsCarry {
   /** The whole standing jobs file as it will be. */

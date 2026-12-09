@@ -2,6 +2,34 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.6 (2026-12-09)
+
+Moving an older instance into an install, and taking a release in an install, no longer leave what a person has to find by hand.
+
+### New
+- **`migrate-instance` takes `livedAt` and `keepName`.** `livedAt` is the absolute path the instance lived at, for a move whose source is a staging copy; without it the source is that path, as before. `keepName` says the new folder keeps its own name instead of taking the old folder's name at the switch. The short answer and the report name both values, and a `livedAt` that is not absolute, that lies inside the new folder or that holds it is refused with nothing written.
+- **The switch fits the case.** With a copy as the source it renames the lived-at folder and never the copy, and names the copy as a folder you may remove once the check has passed. With `keepName` it renames nothing and every path in it lies under the new folder. A workspace that is no repository gets its `git init` before its add and commit. A step on the registration of the MCP server, in words and after the renames, names the folder the instance lived at.
+- **Worktrees under `codebases/` are counted, and their pointers are rewritten when the new folder keeps its name.** The report counts the worktrees and their two pointer files and names the root the pointers name. With `keepName` the apply rewrites them inside the new folder only and the check accounts for them as rewritten by rule; the source is never written.
+- **The stale list of a move holds what is stale.** Mentions of the lived-at root are found by the absolute path and by the path from the home folder. A mention that resolves from its own file's folder or its project's folder is left out, and so is one with no path that will exist; the answer counts those by reason under `notListed`. Scripts ending in `.js`, `.cjs`, `.ts` and `.py` are read, by the move and by the upgrade.
+- **A placement settles a file that matches no rule.** A placement that names the file or a folder above it, with a destination or with `leave` and a reason, lets the plan go on, and the refusal for an unsettled file names placements. `.env` and its local variants at the root are instance files and are copied.
+- **The report names what the move replaces, carries and leaves.** It lists the lines of the old ignore file that the install's does not hold, flags a carried settings entry that names a path the plan moves, leaves Python's compiled cache behind with its reason, and says when the report file lies inside the new folder where the first commit would take it.
+- **Notes kept per project under `assistant/projects/` move with their projects.** The workspace migration plans each such folder into the `.personal` folder of its project and rewrites the mentions of the old path. A folder with no project stays and is named, with the sentence that the moved notes lie inside the workspace's repository.
+- **The upgrade of an install lists every live file that names the old engine folder, and `engine-paths` corrects them.** That is every file of each mounted workspace, scripts and project descriptions among them, and the agent files of your own under `.claude/agents` and `.gemini/agents`. A pointer is corrected when its target exists in the engine folder in use. Records are counted and never changed.
+- **`engine-paths` says for each engine folder not in use whether it is free.** The answer gains `folders`: for each, its path, the live mentions that still name it, the ones the command cannot correct, and `free`. A record never holds a folder back.
+- **`tools-install` names the lock file.** The dry run and the applied answer carry `lockFile`, the path of the lock file beside the workspace's package file and whether it exists.
+
+### Changes
+- **The applied upgrade no longer calls the old engine folder free to remove.** It says the folder is left as it was and may be removed once `engine-paths` reports it free, and gives the command. No command removes an engine folder.
+- **An install's repository leaves the dated night records out.** The ignore file of a new install and of one laid down by the move holds `/assistant/night-shift/nights/`; the standing jobs file stays tracked. An ignore file that exists is not touched.
+- **The release build and its smoke test remove their temporary folders however the run ends.** A working folder given with `workDir` is still kept.
+- **The refusal of `migrate-instance` for a root with no `instance.yaml` names the section of the upgrading guide** for an instance from before workspaces.
+
+### Guides and reference
+- The upgrading guide has a section for moving an instance from before workspaces, says what the stale list of an install covers, that the checkpoint branch and the commit of an install's root cover one tracked line, that the apply never looks for the checkpoint branch, and when the old engine folder may be removed.
+- The installing guide says the night's dated records are ignored and the standing jobs file is tracked. The releasing guide says a release that ends a rule names in its upgrade note the kind of memory to review.
+- The guide on workspace tools names the lock file and why it is tracked, says any script in the workspace finds the workspace's packages, and covers a browser already on the machine, a tool with a package file of its own, tools on another driver, a page that fades in, and the further points for changing a tool written for the old rule.
+- The command reference describes the new inputs and answers, the folders of `engine-paths`, `lockFile`, and says a host can keep a registration of the MCP server for the folder it was made in, so an old one is removed from inside that folder by the operator.
+
 ## 1.0.5 (2026-12-06)
 
 A workspace has a home for the packages its tools need, and a scriptable browser is a capability of Duncan.

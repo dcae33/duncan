@@ -72,9 +72,25 @@ export function filesUnder(folder: string): string[] {
 const filesIn = (folder: string): string[] =>
   existsSync(folder) ? readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(folder, entry.name)) : [];
 
-/** A workspace's memory folder and top files, which the listing covers. */
+/** A workspace's memory folder and top files, which the project move and the mounting read. */
 export function memoryAndTopFiles(workspace: Pick<LoadedWorkspace, "dir">): string[] {
   return [...filesUnder(join(workspace.dir, "memory")), ...filesIn(workspace.dir)];
+}
+
+/** The agents folder of each host the product writes for, at the root. */
+const AGENT_FOLDERS = [".claude/agents", ".gemini/agents"];
+
+/** The files the product ships into an agents folder: its readme and the examples. */
+const SHIPPED_AGENT_FILE = /^(README|.+\.example)\.md$/;
+
+/** The agent files of the operator's own: those directly under the hosts' agents folders, without the ones the product ships. */
+export function operatorAgentFiles(rootDir: string): string[] {
+  return AGENT_FOLDERS.flatMap((folder) => filesIn(join(rootDir, folder))).filter((file) => !SHIPPED_AGENT_FILE.test(basename(file)));
+}
+
+/** Every file of each workspace and the operator's own agent files: the live files the upgrade and engine-paths read, records among them for the scan to count. */
+export function liveFiles(rootDir: string, workspaces: ReadonlyArray<Pick<LoadedWorkspace, "dir">>): string[] {
+  return [...workspaces.flatMap((workspace) => filesUnder(workspace.dir)), ...operatorAgentFiles(rootDir)];
 }
 
 const hostSettingsFiles = (rootDir: string): string[] => filesIn(join(rootDir, ".claude")).filter((file) => /settings[^/]*\.json$/.test(file));

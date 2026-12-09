@@ -29,6 +29,10 @@ export const WORKSPACE_PATH = "workspaces/main";
 /** The personal items of a legacy install, as names under assistant/. */
 export const LEGACY_PERSONAL_ITEMS = ["profile.md", "memory", "decisions", "growth", "tasks.md", "inbox", "journal", "reports"] as const;
 
+/** Per-project notes of a legacy install, and where they go inside the project's folder. */
+const NOTES_FOLDER = "projects";
+const NOTES_HOME = ".personal";
+
 /** What workspace-init creates, so a plan can tell what will already be there when the moves start. */
 const SKELETON_DIRECTORIES = ["projects", "areas", "memory", "decisions", "growth", "inbox", "journal", "reports"];
 const SKELETON_KEEP = ["projects", "decisions", "journal", "reports"];
@@ -103,6 +107,10 @@ interface ConflictStep {
 type Step = MoveStep | DropStep | ConflictStep;
 
 interface Analysis {
+  /** Projects with a folder of notes under assistant/projects, which moves into the project's .personal folder. */
+  notesOf: string[];
+  /** Entries of assistant/projects that are no project, which stay where they are. */
+  strays: string[];
   /** create: no instance.yaml yet. resume: instance.yaml lists exactly this workspace. skip: nothing to do. */
   mode: "create" | "resume" | "skip";
   /** For skip: why. */
@@ -170,10 +178,28 @@ async function projectNames(rootDir: string, domain: string): Promise<string[]> 
   }
 }
 
+/** The target with the projects that still lie under the legacy folder seen as already in place, so a notes folder can be planned into a project's own folders. */
+function withLegacyProjects(base: Target, rootDir: string, domain: string, names: string[]): Target {
+  return {
+    async inspect(relative) {
+      const present = await base.inspect(relative);
+      const match = /^projects\/([^/]+)(?:\/(.*))?$/.exec(relative);
+      if (present.type !== "none" || match === null || !names.includes(match[1])) return present;
+      const path = join(rootDir, "domains", domain, "projects", match[1], match[2] ?? "");
+      try {
+        const stats = await lstat(path);
+        return stats.isDirectory() ? { type: "dir", children: await readdir(path) } : { type: "file", content: await readFile(path) };
+      } catch {
+        return present;
+      }
+    },
+  };
+}
+
 /** Which mode applies, and what would move. Reads only. */
 async function analyze(context: MigrationContext): Promise<Analysis> {
   const { rootDir, domain } = context;
-  const analysis: Analysis = { mode: "create", steps: [], emptied: [] };
+  const analysis: Analysis = { mode: "create", steps: [], emptied: [], notesOf: [], strays: [] };
 
   const instancePath = join(rootDir, INSTANCE_FILE);
   if (existsSync(instancePath)) {
@@ -201,13 +227,25 @@ async function analyze(context: MigrationContext): Promise<Analysis> {
     target = diskTarget(rootDir);
   }
 
-  for (const name of await projectNames(rootDir, domain)) {
+  const projects = await projectNames(rootDir, domain);
+  for (const name of projects) {
     await planEntry(join(rootDir, "domains", domain, "projects", name), `projects/${name}`, target, analysis, { merge: false });
   }
   for (const item of LEGACY_PERSONAL_ITEMS) {
     const from = join(rootDir, "assistant", item);
     if (await exists(from)) await planEntry(from, item, target, analysis, { merge: true });
   }
+
+  const notesFolder = join(rootDir, "assistant", NOTES_FOLDER);
+  const projectTarget = withLegacyProjects(target, rootDir, domain, projects);
+  const notes = await readdir(notesFolder, { withFileTypes: true }).catch(() => []);
+  for (const entry of notes.sort((left, right) => (left.name < right.name ? -1 : 1))) {
+    if (entry.isDirectory() && (await projectTarget.inspect(`projects/${entry.name}`)).type === "dir") {
+      await planEntry(join(notesFolder, entry.name), `projects/${entry.name}/${NOTES_HOME}`, projectTarget, analysis, { merge: true });
+      analysis.notesOf.push(entry.name);
+    } else analysis.strays.push(`assistant/${NOTES_FOLDER}/${entry.name}`);
+  }
+  if (notes.length > 0) analysis.emptied.push(notesFolder);
 
   if (analysis.mode === "resume" && analysis.steps.length === 0) {
     return { ...analysis, mode: "skip", reason: `${WORKSPACE_PATH} is in place and nothing is left in the legacy locations` };
@@ -224,17 +262,22 @@ async function analyze(context: MigrationContext): Promise<Analysis> {
  * personal items, not part of a longer path (so an absolute path, or a path that continues, is left).
  * A leading ./ is kept.
  */
-function mentionPattern(domain: string): RegExp {
-  const escaped = domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const items = LEGACY_PERSONAL_ITEMS.map((item) => item.replace(/\./g, "\\.")).join("|");
-  return new RegExp(`(?<![\\w./~-])(\\./)?(?:domains/${escaped}/projects|assistant/(${items}))(?![\\w-]|\\.\\w)`, "g");
+function mentionPattern(domain: string, notesOf: readonly string[]): RegExp {
+  const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const items = LEGACY_PERSONAL_ITEMS.map(escape).join("|");
+  const notes = [...notesOf].sort((left, right) => right.length - left.length).map(escape).join("|");
+  const notesBranch = notes === "" ? "" : `|assistant/${NOTES_FOLDER}/(?<notes>${notes})`;
+  return new RegExp(`(?<![\\w./~-])(\\./)?(?:domains/${escape(domain)}/projects|assistant/(?<item>${items})${notesBranch})(?![\\w-]|\\.\\w)`, "g");
 }
 
-/** The text with every legacy mention pointing at the workspace instead, and how many were rewritten. */
-export function rewriteMentions(text: string, domain: string): { text: string; count: number } {
+/** The text with every legacy mention pointing at the workspace instead, and how many were rewritten. The notes of the named projects go to the projects' .personal folders. */
+export function rewriteMentions(text: string, domain: string, notesOf: readonly string[] = []): { text: string; count: number } {
   let count = 0;
-  const rewritten = text.replace(mentionPattern(domain), (_match, dotSlash: string | undefined, item: string | undefined) => {
+  const rewritten = text.replace(mentionPattern(domain, notesOf), (...found) => {
+    const { item, notes } = found[found.length - 1] as { item?: string; notes?: string };
+    const dotSlash = found[1] as string | undefined;
     count += 1;
+    if (notes !== undefined) return `${dotSlash ?? ""}${WORKSPACE_PATH}/projects/${notes}/${NOTES_HOME}`;
     return `${dotSlash ?? ""}${WORKSPACE_PATH}/${item === undefined ? "projects" : item}`;
   });
   return { text: rewritten, count };
@@ -294,7 +337,7 @@ async function plan(context: MigrationContext): Promise<FileOperation[]> {
       for (const file of await filesOfMove(step)) {
         const text = await readRewritable(file.from);
         if (text === null) continue;
-        const { count } = rewriteMentions(text, domain);
+        const { count } = rewriteMentions(text, domain, analysis.notesOf);
         if (count > 0) rewrites.push({ kind: "rewrite", path: `${WORKSPACE_PATH}/${file.to}`, detail: `${count} mention${count === 1 ? "" : "s"} of the old paths` });
       }
     }
@@ -357,7 +400,7 @@ async function apply(context: MigrationContext): Promise<MigrationOutcome> {
     for (const file of files) {
       const text = await readRewritable(file);
       if (text === null) continue;
-      const result = rewriteMentions(text, domain);
+      const result = rewriteMentions(text, domain, second.notesOf);
       if (result.count === 0) continue;
       await writeFile(file, result.text, "utf-8");
       rewritten += result.count;
@@ -373,6 +416,10 @@ async function apply(context: MigrationContext): Promise<MigrationOutcome> {
     rewritten > 0
       ? `Review the ${rewritten} rewritten mention${rewritten === 1 ? "" : "s"} of old paths in ${rewrittenFiles.length} moved file${rewrittenFiles.length === 1 ? "" : "s"} (listed in changed) before you commit.`
       : "No mention of the old paths was found in the moved files.",
+    ...(second.notesOf.length === 0
+      ? []
+      : [`The notes of ${second.notesOf.length === 1 ? "one project" : `${second.notesOf.length} projects`} now lie in the .personal folder of each project inside ${WORKSPACE_PATH}, which is a repository: it tracks them unless its ignore file holds a rule for .personal. Whether they are tracked is your choice.`]),
+    ...second.strays.map((stray) => `${stray} is no project of the workspace, so it stays where it is; move it by hand or leave it.`),
     `Files that were not moved can still name the old paths (scripts, hooks, notes under assistant/). Find them with: grep -rn "domains/${domain}/projects" .`,
   ];
   return { changed, needsOperator };

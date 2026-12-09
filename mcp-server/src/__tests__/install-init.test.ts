@@ -83,6 +83,13 @@ describe("install-init", () => {
     for (const line of ["/instance.yaml", "/config.json", "/assistant/night-shift/"]) expect(ignore).not.toContain(line);
   });
 
+  it("ignores the dated night records and no rule covers the standing jobs file, the readme or the example", () => {
+    const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+    expect(rules).toContain("/assistant/night-shift/nights/");
+    const coversFolderFiles = rules.filter((rule) => !rule.startsWith("!") && /^\/?assistant\/night-shift\/(\*|[^/]*(standing|README|example|\*)[^/]*)?$/.test(rule));
+    expect(coversFolderFiles).toEqual([]);
+  });
+
   it("writes the host files of every host into the root, naming the engine folder", () => {
     for (const file of ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"]) {
       expect(readFileSync(join(root, file), "utf-8")).toContain(`engine/${version}/`);
@@ -109,6 +116,17 @@ describe("install-init", () => {
     expect(JSON.parse(again.stderr).error).toContain("instance.yaml");
     expect(fingerprint(engineDir)).toEqual(before);
   });
+});
+
+describe("install-init with an ignore file already at the root", () => {
+  it("keeps it byte for byte and names it among the kept files", async () => {
+    const { root, engineDir } = await folderWithEngine();
+    const own = "# Jane Roe's own list\nscratch/\n";
+    await writeFile(join(root, ".gitignore"), own, "utf-8");
+    const answer = succeeded(engineDir, "install-init", { name: "main", boundary: "never-leaves" });
+    expect(answer.kept).toContain(".gitignore");
+    expect(readFileSync(join(root, ".gitignore"), "utf-8")).toBe(own);
+  }, 120_000);
 });
 
 describe("install-init refusals", () => {

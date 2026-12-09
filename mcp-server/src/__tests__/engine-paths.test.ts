@@ -128,6 +128,114 @@ describe("engine-paths on an install with two engine folders", () => {
   });
 });
 
+const LIVE_TEXT = "Load engine/1.0.0/domains/it/agent-rules.md first.\n";
+const LIVE_FILES = ["workspaces/main/projects/billing/project.md", "workspaces/main/tools/capture.mjs", "workspaces/main/tools/helper.js", "workspaces/main/skills/notes/SKILL.md", ".claude/agents/reviewer.md", ".gemini/agents/reviewer.md"];
+
+describe("engine-paths on the live files beyond memory", () => {
+  const corrected = LIVE_TEXT.replace("engine/1.0.0/", "engine/1.1.0/");
+
+  it("lists a project description, scripts, a skill and the operator's own agent files, and writes nothing in the dry run", async () => {
+    await install();
+    for (const file of LIVE_FILES) await put(file, LIVE_TEXT);
+    const before = await everyFile();
+
+    const report = await run();
+
+    expect(report.files.map((live) => live.file)).toEqual([...LIVE_FILES, "workspaces/main/memory/rule.md"].sort());
+    expect(await everyFile()).toEqual(before);
+  });
+
+  it("corrects them in the applied run and leaves the agent files the product ships, a record and the root files", async () => {
+    await install();
+    for (const file of LIVE_FILES) await put(file, LIVE_TEXT);
+    await put(".claude/agents/README.md", LIVE_TEXT);
+    await put(".claude/agents/reviewer.example.md", LIVE_TEXT);
+    await put(".claude/agents/nested/deep.md", LIVE_TEXT);
+
+    await run({ dryRun: false });
+
+    for (const file of LIVE_FILES) expect(await readFile(join(root, file), "utf-8")).toBe(corrected);
+    for (const file of [".claude/agents/README.md", ".claude/agents/reviewer.example.md", ".claude/agents/nested/deep.md"]) expect(await readFile(join(root, file), "utf-8")).toBe(LIVE_TEXT);
+    expect(await readFile(join(root, "workspaces/main/projects/billing/plans/20260101-plan.md"), "utf-8")).toBe(PLAN);
+    expect(await readFile(join(root, "CLAUDE.md"), "utf-8")).toBe(CLAUDE);
+  });
+
+  it("corrects an agent file that names the engine folder by an absolute path, from the root on", async () => {
+    await install();
+    await put(".claude/agents/reviewer.md", `Persona: ${root}/engine/1.0.0/domains/it/agent-rules.md\n`);
+
+    const report = await run({ dryRun: false });
+
+    expect(report.files.map((live) => live.file)).toContain(".claude/agents/reviewer.md");
+    expect(await readFile(join(root, ".claude/agents/reviewer.md"), "utf-8")).toBe(`Persona: ${root}/engine/1.1.0/domains/it/agent-rules.md\n`);
+  });
+
+  it("names an agent file's pointer whose target the folder in use lacks as left", async () => {
+    await install();
+    await put(".claude/agents/reviewer.md", "Persona: engine/1.0.0/domains/it/retired.md\n");
+
+    const report = await run({ dryRun: false });
+
+    expect(report.left).toContainEqual({ file: ".claude/agents/reviewer.md", line: 1, mention: "engine/1.0.0/domains/it/retired.md", reason: "engine/1.1.0/domains/it/retired.md does not exist in engine/1.1.0" });
+    expect(await readFile(join(root, ".claude/agents/reviewer.md"), "utf-8")).toBe("Persona: engine/1.0.0/domains/it/retired.md\n");
+  });
+});
+
+describe("engine-paths on whether an old engine folder is free", () => {
+  const onlyCorrectable = "- Read engine/1.0.0/domains/it/agent-rules.md before acting.\n";
+
+  it("holds the folder in the dry run while a live file names it and frees it after the applied correction", async () => {
+    await install();
+    await put("workspaces/main/memory/rule.md", onlyCorrectable);
+
+    const dry = await run();
+    expect(dry.folders).toEqual([{ path: "engine/1.0.0", mentions: 1, left: 0, free: false }]);
+
+    const applied = await run({ dryRun: false });
+    expect(applied.folders).toEqual([{ path: "engine/1.0.0", mentions: 0, left: 0, free: true }]);
+    expect(applied.message).toContain("engine/1.0.0 is named by no live file and is free");
+    expect((await run()).folders).toEqual([{ path: "engine/1.0.0", mentions: 0, left: 0, free: true }]);
+  });
+
+  it("leaves the folder free when only a record names it", async () => {
+    await install();
+    await put("workspaces/main/memory/rule.md", "Nothing here.\n");
+
+    const report = await run();
+
+    expect(report.records).toEqual([{ folder: "workspaces/main/projects/billing/plans", files: 1, mentions: 1 }]);
+    expect(report.folders).toEqual([{ path: "engine/1.0.0", mentions: 0, left: 0, free: true }]);
+  });
+
+  it("holds the folder by a pointer it cannot correct and counts it", async () => {
+    await install();
+
+    const applied = await run({ dryRun: false });
+
+    expect(applied.folders).toEqual([{ path: "engine/1.0.0", mentions: 1, left: 1, free: false }]);
+    expect(applied.message).toContain("engine/1.0.0 is still named by 1 live mention, 1 of them left as they are");
+  });
+
+  it("answers two old folders apart and leaves the one in use out", async () => {
+    await install();
+    await put("engine/0.9.0/domains/it/agent-rules.md", "Rules of 0.9.0\n");
+    await put("engine/not-a-version/readme.md", "x\n");
+    await put("workspaces/main/memory/rule.md", "- Read engine/0.9.0/domains/it/agent-rules.md before acting.\n- Also engine/1.0.0/domains/it/retired.md.\n");
+
+    const dry = await run();
+    expect(dry.folders).toEqual([
+      { path: "engine/0.9.0", mentions: 1, left: 0, free: false },
+      { path: "engine/1.0.0", mentions: 1, left: 1, free: false },
+    ]);
+
+    const applied = await run({ dryRun: false });
+    expect(applied.folders).toEqual([
+      { path: "engine/0.9.0", mentions: 0, left: 0, free: true },
+      { path: "engine/1.0.0", mentions: 1, left: 1, free: false },
+    ]);
+  });
+});
+
 describe("engine-paths where the engine is the root", () => {
   it("answers that there is nothing to correct and writes nothing", async () => {
     await install();

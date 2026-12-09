@@ -6,7 +6,7 @@ import { stringify } from "yaml";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { listTree } from "../instance-migration/inventory";
-import { MigrationRefusal, RECEIPT_FILE, assertReportOutside, fullReport, planMigration, summarizePlan } from "../instance-migration/plan";
+import { MigrationRefusal, RECEIPT_FILE, assertReportOutside, fullReport, planMigration, reportNote, summarizePlan } from "../instance-migration/plan";
 import { fingerprint } from "./helpers/install-fixture";
 import { makeOldInstance, type OldInstanceFixture } from "./helpers/old-instance-fixture";
 
@@ -80,6 +80,45 @@ describe("the plan of a migration", () => {
     expect(await refusal(planMigration({ oldRoot: fixture.oldRoot, engineDir: outer }))).toContain("lies inside the new folder");
   });
 
+  it("takes the lived-at folder from the source and keeps the name unless told otherwise", async () => {
+    const result = await plan();
+    expect(result).toMatchObject({ oldRoot: fixture.oldRoot, livedAt: fixture.oldRoot, keepName: false });
+    const given = await planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, livedAt: join(fixture.base, "lived-here"), keepName: true });
+    expect(given).toMatchObject({ oldRoot: fixture.oldRoot, livedAt: join(fixture.base, "lived-here"), keepName: true });
+  });
+
+  it("names the lived-at folder and keepName beside the source and the new folder, and keeps the fields of 1.0.5", async () => {
+    const livedAt = join(fixture.base, "lived-here");
+    const short = summarizePlan(await plan());
+    expect(Object.keys(short)).toEqual(
+      expect.arrayContaining(["from", "into", "engine", "resumes", "files", "trees", "written", "changedEngineFolders", "placements", "left", "stale", "standingJobsLeftOut", "settingsEntriesLeft", "conflicts"]),
+    );
+    expect(short).toMatchObject({ from: fixture.oldRoot, livedAt: fixture.oldRoot, into: fixture.newRoot, keepName: false });
+    const given = await planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, livedAt, keepName: true });
+    expect(summarizePlan(given)).toMatchObject({ from: fixture.oldRoot, livedAt, into: fixture.newRoot, keepName: true });
+    expect(fullReport(given)).toMatchObject({ livedAt, keepName: true, summary: { livedAt, keepName: true } });
+  });
+
+  it("refuses a lived-at folder that holds the new folder or lies inside it, with nothing written", async () => {
+    const before = [...fingerprint(fixture.oldRoot), ...fingerprint(fixture.newRoot)];
+    expect(await refusal(planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, livedAt: fixture.base }))).toContain("lies inside the folder the instance lived at");
+    expect(await refusal(planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, livedAt: fixture.newRoot }))).toContain("lies inside the folder the instance lived at");
+    expect(await refusal(planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, livedAt: join(fixture.engineDir, "inner") }))).toContain("lies inside the new folder");
+    expect([...fingerprint(fixture.oldRoot), ...fingerprint(fixture.newRoot)]).toEqual(before);
+  });
+
+  it("counts the worktrees of the source in the short answer, none when there is no worktree", async () => {
+    expect(summarizePlan(await plan())).toMatchObject({ worktrees: { count: 0, pointerFiles: 0, namedRoots: {}, namingNeither: [], rewritten: false } });
+    await fixture.put("codebases/orders-api-fix/.git", `gitdir: ${fixture.oldRoot}/codebases/orders-api/.git/worktrees/fix\n`);
+    await fixture.put("codebases/orders-api/.git/worktrees/fix/gitdir", `${fixture.oldRoot}/codebases/orders-api-fix/.git\n`);
+    const withKeepName = await planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, keepName: true });
+    expect(summarizePlan(withKeepName)).toMatchObject({ worktrees: { count: 1, pointerFiles: 2, namedRoots: { [fixture.oldRoot]: 2 }, rewritten: true } });
+  });
+
+  it("puts the ignore lines and the flagged settings entries, empty when there are none, in the short answer", async () => {
+    expect(summarizePlan(await plan())).toMatchObject({ ignoreLines: ["old ignore list"], settingsEntriesFlagged: [] });
+  });
+
   it("refuses an engine folder with no release record", async () => {
     const bare = join(fixture.base, "bare", "engine", "1.0.0");
     await mkdir(bare, { recursive: true });
@@ -101,6 +140,17 @@ describe("the plan of a migration", () => {
     expect(summarizePlan(result)).toMatchObject({ changedEngineFolders: [{ folder: ".claude/hooks", count: 1 }] });
     expect(summarizePlan(result)).not.toHaveProperty("changedEngine");
     expect(fullReport(result)).not.toHaveProperty("inventory");
+  });
+
+  it("has a note for a report inside the new folder and outside its scratch folder, and none for the other places", () => {
+    const { newRoot, base } = fixture;
+    expect(reportNote(newRoot, join(newRoot, "reports", "plan.json"))).toContain("first commit of the new folder would take it");
+    expect(reportNote(newRoot, join(newRoot, "plan.json"))).toBeDefined();
+    expect(reportNote(newRoot, join(newRoot, ".ai", "scratch", "plan.json"))).toBeUndefined();
+    expect(reportNote(newRoot, join(newRoot, ".ai", "scratch", "deeper", "plan.json"))).toBeUndefined();
+    expect(reportNote(newRoot, join(newRoot, ".ai", "other", "plan.json"))).toBeDefined();
+    expect(reportNote(newRoot, join(base, "plan.json"))).toBeUndefined();
+    expect(reportNote(newRoot, `${newRoot}-reports/plan.json`)).toBeUndefined();
   });
 
   it("refuses a report file inside the old root", () => {

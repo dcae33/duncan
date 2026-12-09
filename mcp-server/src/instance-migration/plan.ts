@@ -4,12 +4,14 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { ENGINE_FOLDER } from "../config-root.js";
 import { readRecord } from "../release/record.js";
+import { installIgnoreText } from "../workspaces/install-init.js";
 import { INSTANCE_FILE } from "../workspaces/instance.js";
 import { carryConventions, carrySettings, type ConventionsCarry, type SettingsCarry } from "./carry.js";
 import { destinationTable, homeRules, type Destination } from "./destinations.js";
-import { carryHostSettings, carryStandingJobs, type HostSettingsCarry, type StandingJobsCarry } from "./host-files.js";
-import { STANDING_JOBS_FILE, hashFile, listTree, takeInventory, type ChangedEngine, type Inventory, type InventoryFile, type TreeEntry } from "./inventory.js";
-import { findStalePaths, type StalePaths } from "./stale-paths.js";
+import { OLD_IGNORE_FILE, carryHostSettings, carryStandingJobs, flagSettingsEntries, ownIgnoreLines, readIfPresent, type FlaggedEntry, type HostSettingsCarry, type StandingJobsCarry } from "./host-files.js";
+import { InventoryError, STANDING_JOBS_FILE, hashFile, listTree, takeInventory, type ChangedEngine, type Inventory, type InventoryFile, type TreeEntry } from "./inventory.js";
+import { findStalePaths, livedRootOf, movedPaths, type StalePaths } from "./stale-paths.js";
+import { scanWorktrees, type WorktreeScan } from "./worktrees.js";
 import { applyPlacements, type AcceptedPlacement, type LeftByPlacement, PlacementError } from "./placements.js";
 
 /**
@@ -64,7 +66,12 @@ export interface PlannedWrite {
 }
 
 export interface MigrationPlan {
+  /** The folder the command reads: the old root, or a staging copy of it. */
   oldRoot: string;
+  /** Where the instance lived and what its files name; the source unless the run says otherwise. */
+  livedAt: string;
+  /** The new folder keeps its own name at the switch instead of taking the lived-at folder's. */
+  keepName: boolean;
   newRoot: string;
   engineDir: string;
   version: string;
@@ -79,8 +86,14 @@ export interface MigrationPlan {
   left: LeftByPlacement[];
   carried: { conventions: ConventionsCarry; settings: SettingsCarry; hostSettings: Omit<HostSettingsCarry, "generated" | "localText">; standingJobs: Omit<StandingJobsCarry, "text"> };
   conflicts: Conflict[];
+  /** The lines of the old root's ignore file that the install's ignore file does not hold. */
+  ignoreLines: string[];
+  /** Own settings entries carried unchanged that name a path the plan moves, or the lived-at root with keepName. */
+  settingsEntriesFlagged: FlaggedEntry[];
   /** Mentions of paths that no longer resolve, found in files that are copied unchanged. */
   stale: StalePaths;
+  /** The git worktrees under codebases, with the pointer files they hold. */
+  worktrees: WorktreeScan;
   /** A previous run of this command stopped halfway in the new folder. */
   resumes: boolean;
   inventory: Inventory;
@@ -90,6 +103,11 @@ export interface PlanInput {
   oldRoot: string;
   engineDir: string;
   placements?: unknown;
+  /** An absolute path; the source when absent. */
+  livedAt?: string;
+  keepName?: boolean;
+  /** The home folder the stale scan reads a path with a tilde against; the environment's when absent. */
+  homeFolder?: string;
   /** The new folder is already an install, as when the migration is checked: no refusal for its instance file and no conflict scan. */
   installed?: true;
 }
@@ -97,7 +115,7 @@ export interface PlanInput {
 const inside = (parent: string, child: string): boolean => child === parent || child.startsWith(parent + sep);
 
 /** The new folder of an engine folder that sits in engine/{version}/, with the checks every run makes. */
-export function checkFolders(oldRoot: string, engineDir: string, installed = false): { newRoot: string; version: string } {
+export function checkFolders(oldRoot: string, engineDir: string, installed = false, livedAt = oldRoot): { newRoot: string; version: string } {
   const record = readRecord(engineDir);
   if (record === null) throw new MigrationRefusal(`The engine folder ${engineDir} has no release record: unpack a release archive into it first.`);
   if (basename(dirname(engineDir)) !== ENGINE_FOLDER || basename(engineDir) !== record.version) {
@@ -106,6 +124,8 @@ export function checkFolders(oldRoot: string, engineDir: string, installed = fal
   const newRoot = dirname(dirname(engineDir));
   if (inside(oldRoot, newRoot)) throw new MigrationRefusal(`The new folder ${newRoot} lies inside the old root ${oldRoot}.`);
   if (inside(newRoot, oldRoot)) throw new MigrationRefusal(`The old root ${oldRoot} lies inside the new folder ${newRoot}.`);
+  if (inside(livedAt, newRoot)) throw new MigrationRefusal(`The new folder ${newRoot} lies inside the folder the instance lived at, ${livedAt}.`);
+  if (inside(newRoot, livedAt)) throw new MigrationRefusal(`The folder the instance lived at, ${livedAt}, lies inside the new folder ${newRoot}.`);
   if (!installed && existsSync(join(newRoot, INSTANCE_FILE))) {
     const receipt = readReceipt(newRoot);
     if (receipt?.status !== "unfinished" || receipt.from !== oldRoot) {
@@ -162,7 +182,8 @@ function answerFor(file: InventoryFile, table: Destination[], left: LeftByPlacem
 export async function planMigration(input: PlanInput): Promise<MigrationPlan> {
   const oldRoot = resolve(input.oldRoot);
   const engineDir = resolve(input.engineDir);
-  const { newRoot, version } = checkFolders(oldRoot, engineDir, input.installed === true);
+  const livedAt = input.livedAt === undefined ? oldRoot : resolve(input.livedAt);
+  const { newRoot, version } = checkFolders(oldRoot, engineDir, input.installed === true, livedAt);
   const inventory = await takeInventory(oldRoot, engineDir);
   let placed;
   try {
@@ -170,6 +191,11 @@ export async function planMigration(input: PlanInput): Promise<MigrationPlan> {
   } catch (error) {
     if (error instanceof PlacementError) throw new MigrationRefusal(error.message);
     throw error;
+  }
+
+  const unsettled = inventory.files.filter((file) => file.class === "unmatched" && !placed.accepted.some((placement) => placement.path !== undefined && (file.path === placement.path || file.path.startsWith(`${placement.path}/`)))).map((file) => file.path);
+  if (unsettled.length > 0) {
+    throw new InventoryError(`${unsettled.length} files of ${oldRoot} match no rule (for example ${unsettled.slice(0, 5).join(", ")}), so nothing is planned. A placement settles each: give the file, or a folder above it, a destination in the new folder or leave with a reason.`, unsettled.sort());
   }
 
   const rules = homeRules(inventory.instance, newRoot, engineDir);
@@ -189,10 +215,14 @@ export async function planMigration(input: PlanInput): Promise<MigrationPlan> {
   if (host.localText !== undefined) writes.push({ to: ".claude/settings.local.json", text: host.localText, from: [...carriedFrom("host-settings"), ...carriedFrom("local-settings")] });
   if (standingText !== undefined) writes.push({ to: STANDING_JOBS_FILE, text: standingText.text, from: [STANDING_JOBS_FILE] });
 
-  // A tree copy leaves out the files whose carried content is written instead.
+  // A tree copy leaves out the files whose carried content is written instead, and a workspace's compiled caches.
   const table = placed.table
     .filter((item) => item.kind !== "carried" || writes.some((write) => write.to === item.to))
-    .map((item) => (item.tree === true && writes.some((write) => write.to.startsWith(`${item.to}/`)) ? { ...item, exclude: [...(item.exclude ?? []), ...writes.filter((write) => write.to.startsWith(`${item.to}/`)).map((write) => write.to)] } : item));
+    .map((item) => {
+      const carriedInside = item.tree === true ? writes.filter((write) => write.to.startsWith(`${item.to}/`)).map((write) => write.to) : [];
+      const caches = inventory.trees.find((tree) => tree.path === item.from)?.compiledCache ?? [];
+      return carriedInside.length + caches.length === 0 ? item : { ...item, exclude: [...(item.exclude ?? []), ...carriedInside, ...caches] };
+    });
 
   for (const write of input.installed === true ? [] : writes) {
     if (await differs(join(newRoot, write.to), { text: write.text })) conflicts.push({ path: write.to, reason: "a file of the new folder differs from what the plan would write there" });
@@ -210,8 +240,11 @@ export async function planMigration(input: PlanInput): Promise<MigrationPlan> {
   const treeDestination = new Map(table.filter((item) => item.tree === true).map((item) => [item.from, item]));
   const trees = inventory.trees.map((tree) => ({ ...tree, ...(treeDestination.has(tree.path) ? { to: treeDestination.get(tree.path)!.to, exclude: treeDestination.get(tree.path)!.exclude } : {}) }));
   const files = inventory.files.map((file) => answerFor(file, table, placed.left));
+  const lived = livedRootOf({ livedAt, keepName: input.keepName === true, newRoot, homeFolder: input.homeFolder });
   return {
     oldRoot,
+    livedAt,
+    keepName: input.keepName === true,
     newRoot,
     engineDir,
     version,
@@ -229,7 +262,10 @@ export async function planMigration(input: PlanInput): Promise<MigrationPlan> {
       standingJobs: { rewritten: standingText?.rewritten ?? [], leftOut: standingText?.leftOut ?? [] },
     },
     conflicts,
-    stale: await findStalePaths({ oldRoot, table, files, trees, version }),
+    ignoreLines: ownIgnoreLines(await readIfPresent(join(oldRoot, OLD_IGNORE_FILE)), await installIgnoreText(engineDir)),
+    settingsEntriesFlagged: flagSettingsEntries(host.kept, movedPaths({ table, files, version }), oldRoot, lived),
+    stale: await findStalePaths({ oldRoot, livedAt, keepName: input.keepName === true, newRoot, table, files, trees, version, released: new Set(readRecord(engineDir)!.files.map((entry) => entry.path)), homeFolder: input.homeFolder }),
+    worktrees: await scanWorktrees(oldRoot, livedAt, input.keepName === true),
     resumes: readReceipt(newRoot)?.status === "unfinished",
     inventory,
   };
@@ -245,19 +281,31 @@ const countBy = <Item>(items: Item[], key: (item: Item) => string): Record<strin
 export function summarizePlan(plan: MigrationPlan): Record<string, unknown> {
   return {
     from: plan.oldRoot,
+    livedAt: plan.livedAt,
     into: plan.newRoot,
+    keepName: plan.keepName,
     engine: `${ENGINE_FOLDER}/${plan.version}`,
     resumes: plan.resumes,
     files: countBy(plan.files, (file) => file.answer),
-    trees: plan.trees.map((tree) => ({ path: tree.path, kind: tree.kind, files: tree.fileCount, bytes: tree.bytes, ...(tree.staysWhereItIs === undefined ? {} : { staysWhereItIs: tree.staysWhereItIs }), ...(tree.reason === undefined ? {} : { reason: tree.reason }) })),
+    trees: plan.trees.map((tree) => ({ path: tree.path, kind: tree.kind, files: tree.fileCount, bytes: tree.bytes, ...(tree.staysWhereItIs === undefined ? {} : { staysWhereItIs: tree.staysWhereItIs }), ...(tree.compiledCacheFiles === undefined ? {} : { compiledCacheLeftOut: tree.compiledCacheFiles }), ...(tree.reason === undefined ? {} : { reason: tree.reason }) })),
     written: plan.writes.map((write) => write.to),
     changedEngineFolders: plan.changedEngine.folders,
     placements: plan.placements,
     // The files left by the release's rule are counted above and listed in the report file; naming hundreds here hides the rest.
     left: plan.files.filter((file) => file.answer === "left").map((file) => ({ path: file.path, reason: file.reason })),
-    stale: { scanned: plan.stale.scanned, files: plan.stale.files.length, mentions: plan.stale.files.reduce((sum, file) => sum + file.mentions.length, 0), records: plan.stale.records },
+    stale: { scanned: plan.stale.scanned, files: plan.stale.files.length, mentions: plan.stale.files.reduce((sum, file) => sum + file.mentions.length, 0), records: plan.stale.records, notListed: plan.stale.notListed },
+    worktrees: {
+      count: plan.worktrees.worktrees.length,
+      pointerFiles: plan.worktrees.pointerFiles,
+      namedRoots: plan.worktrees.namedRoots,
+      namingNeither: plan.worktrees.namingNeither,
+      rewritten: plan.worktrees.rewritten,
+      sentence: plan.worktrees.sentence,
+    },
     standingJobsLeftOut: plan.carried.standingJobs.leftOut,
     settingsEntriesLeft: plan.carried.hostSettings.left,
+    ignoreLines: plan.ignoreLines,
+    settingsEntriesFlagged: plan.settingsEntriesFlagged,
     conflicts: plan.conflicts,
   };
 }
@@ -274,3 +322,9 @@ export function assertReportOutside(oldRoot: string, report: string): string {
   return path;
 }
 
+/** One sentence when the report lies where the first commit of the new folder takes it; nothing otherwise. */
+export function reportNote(newRoot: string, report: string): string | undefined {
+  const path = resolve(report);
+  if (!inside(newRoot, path) || inside(join(newRoot, ".ai", "scratch"), path)) return undefined;
+  return `The report file ${path} lies inside the new folder and outside its .ai/scratch folder, so the first commit of the new folder would take it: write it under .ai/scratch inside the new folder, or in a place outside the new folder.`;
+}

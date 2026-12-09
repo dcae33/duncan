@@ -72,7 +72,7 @@ An install keeps each engine version in its own folder, `engine/{version}/`, so 
    node engine/{version}/mcp-server/dist/cli.js upgrade '{}'
    ```
 
-   The dry run writes nothing. It lists the pending migrations, the upgrade notes of every version between the recorded one and the new one (`notes`), the kinds of root file the apply will write (`willWrite`), and the live files that still name the old engine folder (`stale`, each with its lines and the path that resolves now, and `records`, the mentions in plans, decisions and the like, counted). Read the notes. Where the root is no repository the answer names no checkpoint and no commit.
+   The dry run writes nothing. It lists the pending migrations, the upgrade notes of every version between the recorded one and the new one (`notes`), the kinds of root file the apply will write (`willWrite`), and the live files that still name the old engine folder (`stale`, each with its lines and the path that resolves now, and `records`, the mentions in plans, decisions and the like, counted). `stale` covers every live file of the workspaces, scripts and project descriptions among them, and the agent files of your own under `.claude/agents` and `.gemini/agents`; the files the product ships there are not read. Read the notes. Where the root is no repository the answer names no checkpoint and no commit.
 
 4. **Apply.**
 
@@ -80,11 +80,11 @@ An install keeps each engine version in its own folder, `engine/{version}/`, so 
    node engine/{version}/mcp-server/dist/cli.js upgrade '{"dryRun":false}'
    ```
 
-   The migrations run in order, the version is recorded in `instance.yaml`, and then the upgrade writes the root's files itself from the new folder: the five init files, the launcher, the host settings with their hooks and the command wrappers of the three hosts. `changed` lists them. A wrapper of a skill the new version no longer has is removed and listed under `removedWrappers`. A failed migration stops before any of these are written. `needsOperator` lists what is left to you, and `stale` is the list of live files that still name the old folder. The upgrade rewrites none of them. Where the list is not empty the answer carries `correctWith`, the command line of `engine-paths`, and `needsOperator` names it. A dry run of that command (`./duncan engine-paths '{}'`) shows each pointer with its file, line and the path it becomes, and writes nothing. Apply it on your word with `./duncan engine-paths '{"dryRun":false}'`: it rewrites the pointers in the workspaces' memory and top files whose target exists in the new folder, names the ones it leaves, and changes no record, no file of the root and no file of an engine folder. Records keep what they said. Where the root is a repository the answer also carries the checkpoint branch to keep before the apply and the commit message to use after it.
+   The migrations run in order, the version is recorded in `instance.yaml`, and then the upgrade writes the root's files itself from the new folder: the five init files, the launcher, the host settings with their hooks and the command wrappers of the three hosts. `changed` lists them. A wrapper of a skill the new version no longer has is removed and listed under `removedWrappers`. A failed migration stops before any of these are written. `needsOperator` lists what is left to you, and `stale` is the list of live files that still name the old folder. The upgrade rewrites none of them. Where the list is not empty the answer carries `correctWith`, the command line of `engine-paths`, and `needsOperator` names it. A dry run of that command (`./duncan engine-paths '{}'`) shows each pointer with its file, line and the path it becomes, and writes nothing. Apply it on your word with `./duncan engine-paths '{"dryRun":false}'`: it rewrites the pointers in those same live files whose target exists in the new folder, your own agent files included, names the ones it leaves, and changes no record, no file of the root and no file of an engine folder. Records keep what they said. Where the root is a repository the answer also carries the checkpoint branch to keep before the apply and the commit message to use after it. The checkpoint branch and the commit of an install's root cover one tracked line, the recorded version in `instance.yaml`, because the engine folder, the workspaces and the generated host files are ignored by the root's repository; each workspace is a repository of its own and is committed there. The apply never looks for the checkpoint branch, since the upgrade runs no git: keeping it is a step of yours.
 
 5. **Check through the launcher, and start a new session.** `./duncan engine-verify '{}'` now says `"inUse": true` and `"equal": true`, and `./duncan upgrade '{}'` says `current`. Start a new agent session, so the host loads the new hooks and init files. Installed tool packages live in the workspace, in `workspaces/{ws}/node_modules`, and an upgrade does not touch them.
 
-The old engine folder is left as it was and nothing reads it any more. Removing it is yours.
+The old engine folder is left as it was. It may be removed once `./duncan engine-paths '{}'` reports it free: its `folders` list names each engine folder that is not in use, with `free` true when no live file names it. A mention in a record never holds a folder back; a pointer that cannot be corrected does, and is listed. No command removes the folder, so the removal is yours.
 
 `gen-init-files` and `sync-wrappers` stay available. Run them yourself when you change a skill or an init override by hand, when a host file was deleted, or when the answer says the host settings were left as they are because they hold entries of your own; the upgrade does not write them again for any other reason.
 
@@ -101,7 +101,7 @@ The opposite mistake is to run the upgrade through the launcher or from the old 
 
 ## Moving an instance with the engine at its root into an install
 
-This is for an instance whose root is also the engine, as a checkout of the product is. Such an instance is not upgraded in place. `migrate-instance` turns it into an install in a new folder: the engine comes from a release archive, everything your instance built up is copied, and the old folder is read and never changed. It stays as the archive of your instance. An instance that is already an install (an `engine/` folder beside `instance.yaml`) does not need this.
+This is for an instance whose root is also the engine, as a checkout of the product is. Such an instance is not upgraded in place. `migrate-instance` turns it into an install in a new folder: the engine comes from a release archive, everything your instance built up is copied, and the old folder is read and never changed. It stays as the archive of your instance. An instance that is already an install (an `engine/` folder beside `instance.yaml`) does not need this. A root that has neither `instance.yaml` nor `engine-manifest.yaml` is older still: [Moving an instance from before workspaces](#moving-an-instance-from-before-workspaces) below has the route for it.
 
 What you need: the release archive and its checksum file, and the old folder's path. The command never runs git.
 
@@ -109,13 +109,17 @@ What you need: the release archive and its checksum file, and the old folder's p
 
 Make an empty folder and unpack the archive into `engine/{version}/` inside it, after checking the checksum (`sha256sum -c`). The folder holds no `instance.yaml` yet. The engine can instead come from an organisation's repository that mirrors the release: [`installing.md`](installing.md) has that route, in the section on installing from an organisation's repository, and it ends in the same engine folder. Do not run `install-init`: the migration lays the install down itself. The new folder must not lie inside the old one, and the old one must not lie inside the new one.
 
+Two inputs tell the command about the folders. `livedAt` is the absolute path the instance lived at, which its files name. Give it when `from` is a staging copy of the old folder and not the old folder itself; without it the lived-at folder is `from`. `keepName` is `true` when the new folder keeps its own name at the switch; without it, or with `false`, the new folder takes the lived-at folder's name. Give both inputs alike to the dry run, the apply and the check. The answer and the report name them beside `from` and `into`. A `livedAt` that is not an absolute path, that lies inside the new folder or that holds it is refused, and so is a `keepName` that is not `true` or `false`.
+
 ### 2. Read the dry run
 
 From the command inside the new folder's engine folder, run the dry run. It is the default and writes nothing in either folder:
 
 ```bash
-node engine/{version}/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/old","report":"/path/to/report.json"}'
+node engine/{version}/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/old","report":"/path/to/new/.ai/scratch/plan.json"}'
 ```
+
+Write the report under `.ai/scratch` of the new folder, as above, or outside the new folder. A report inside the new folder and outside its scratch folder is taken by the first commit of the new folder, which the switch prints as an add of everything, and the answer then carries a `reportNote` that says so. A report inside the old folder is refused.
 
 The short answer counts every file of the old folder by what happens to it:
 
@@ -124,7 +128,15 @@ The short answer counts every file of the old folder by what happens to it:
 - **left by the release's rule**: the source with its tests and the build settings, which the archive leaves out.
 - **generated**: host files and derived indexes that the install writes again.
 - **copy** and **carried**: instance files, with their destination. A workspace, the `codebases/` folder, `assistant/`, the scratch folder and the host's project memory are copied whole with their git folders and ignored files, and are one line each with their file count and size. A workspace that is a link to a folder outside the old folder is not copied: the link stays and the folder stays where it is.
-- **left**: the old folder's own git folder, the built command and the packages, each with its reason.
+- **left**: the old folder's own git folder, the built command and the packages, each with its reason. Python's compiled cache is left too: a folder named `__pycache__` and a file ending in `.pyc`, among the instance files of the engine tree and inside a workspace, because the interpreter writes it again. A workspace's entry says how many files were left for that reason. Under `codebases/`, `assistant/`, the scratch folder and the host's project memory it is copied like any other file.
+
+An environment file at the root, `.env` or that name followed by a dot and more (`.env.local`), is an instance file and is copied to the same path, because the install's ignore file keeps it out of the repository.
+
+The short answer also holds:
+
+- **worktrees**: the count of git worktrees under `codebases/` and of their pointer files, with the root the pointers name. A worktree holds two small files with absolute paths, the `.git` file at its top and the `gitdir` file in the repository's folder for it, and a copied worktree still names the folder the instance lived at. Pointers that name neither the lived-at folder nor the source are listed by path and left as they are. The answer adds one sentence. With `keepName` it says that the apply rewrites the pointers inside the new folder so that they name the new folder. Without it nothing is rewritten: the pointers resolve again after the new folder is renamed, and until then a git command in a copied worktree acts on the old folder, so run no git command in a worktree of the new folder before the rename.
+- **ignoreLines**: the lines of the old folder's `.gitignore` that the install's `.gitignore` does not hold, comments and blank lines left out. The install's file replaces the old one, so carry the lines you want by hand after the apply.
+- **settingsEntriesFlagged**: each own settings entry that is kept and names a path the plan moves, or the lived-at folder when `keepName` is true, with the path that resolves now. The entry is carried into `.claude/settings.local.json` unchanged, so correct it there if it should name the new path.
 
 Instance files that sat inside the engine tree and have no home of their own (templates, tools, guides you wrote) go to the default workspace under the same folder names. A playbook, a design system, benchmark tasks and plans go to the homes the layers listing names; benchmark runs, task check records, calibration configurations and the launch registry go under `assistant/`.
 
@@ -132,7 +144,7 @@ Two files hold both the engine's content and yours, and only yours moves. The se
 
 The report also lists the standing night jobs: each command that started the engine by its old path is rewritten to the launcher, and a job that ran the engine's own test suite is left out and listed, because an install has no suite. Replace it with a job you want, or run the suite from a checkout.
 
-A conflict is a file already in the new folder whose content differs from what the plan would write there. A plan with a conflict or with a file that matches no rule stops before the first write and names the file.
+A conflict is a file already in the new folder whose content differs from what the plan would write there. A plan with a conflict stops before the first write and names the file. So does a file that matches no rule and has no placement: the message names the first five files and the count, the report holds the full list, and the next step says how to settle each.
 
 ### 3. Place or leave a path by hand
 
@@ -146,7 +158,7 @@ Add `placements` to the input to overrule a rule for single paths. A placement i
 ]}
 ```
 
-A placement on a folder covers what is under it. This is how a changed engine file is kept and how an instance file gets another home. An own settings entry is left by its text, as the dry run prints it. A destination inside the engine folder or outside the new folder is refused, and so is a destination in a `may-sync` workspace for a file that comes from a `never-leaves` workspace. Each accepted placement is listed apart, and each one into a `may-sync` workspace is flagged. Give the same placements to the apply and to the check.
+A placement on a folder covers what is under it. This is how a changed engine file is kept and how an instance file gets another home. A placement also settles a file that matches no rule, such as a file in a folder of your own under the domain folder: name the file or a folder above it, with a destination or with `leave` and a reason, and the plan holds it as placed or as left. The apply and the check read the same placements, so a placed file is copied and checked and a left one is reported as left. An own settings entry is left by its text, as the dry run prints it. A destination inside the engine folder or outside the new folder is refused, and so is a destination in a `may-sync` workspace for a file that comes from a `never-leaves` workspace. Each accepted placement is listed apart, and each one into a `may-sync` workspace is flagged. Give the same placements to the apply and to the check.
 
 ### 4. Apply
 
@@ -172,15 +184,41 @@ The check writes nothing. For each file of the old folder it says that the same 
 
 Plans, decisions, todos, summaries and journals are copied unchanged, and nothing else is rewritten: only the standing night jobs are, because the night would not run otherwise. A copied file can still name a path that resolved from the old folder and does not from the new one, such as the engine's command, a design system, template or tool that moved into a workspace, or a guide that now sits in the engine folder. The report lists those mentions line by line for the live files (memory, project files, own skills, the profile, the local instruction file), each with the path that resolves now, and only counts them by folder for records. Use the list to correct the live files in a session. Leave the records as they are.
 
+The scan reads a mention of the old root in three spellings: its absolute path, its path from the home folder when the old root lies under it, and its path from the root. The absolute and home spellings are matched against the lived-at folder, so they are found also when `from` is a staging copy. When the new folder keeps its own name (`keepName`), every line of a live file that names the lived-at folder by its absolute or home path is listed, with the same path under the new folder or with the moved path when it moved, and the lines in records are counted with the others. Without `keepName` only paths that moved are listed. The scan reads files ending in `.md`, `.yaml`, `.yml`, `.json`, `.txt`, `.toml`, `.sh`, `.mjs`, `.cjs`, `.js`, `.ts`, `.py` and `.html`, so scripts are read too.
+
+A mention is listed only when a session can act on it. The answer counts the others under `stale.notListed`, with four reasons: `resolvesInPlace` (the path resolves from the folder of the file that holds it or from the folder of its project, so it is not stale), `engineFileNotReleased` (it names an engine file the release does not hold), `pattern` (it holds a placeholder such as a brace pair or a star, so it is no path) and `wouldNotExist` (the path proposed would not exist after the apply). Nothing is listed with a proposal that would not exist.
+
 ### 7. The switch, in one sitting
 
 The new folder is a copy taken at one moment. Run the apply and the switch in one sitting, with nothing written in the old folder in between. If the old folder did change, the check names the files, and the way forward is a new run into another empty folder, never an overwrite.
 
-The apply ends with the switch as exact commands in order, which you run yourself: make the new folder a repository and commit it for the first time (if you want its history), rename the old folder and give the new folder the old name, create the scheduled task again from the output of `night-shift-install`, which now names the launcher, and commit in each workspace the files the migration added there. The command runs none of them.
+The apply ends with the switch as exact commands in order, which you run yourself: make the new folder a repository and commit it for the first time (if you want its history), rename the lived-at folder and give the new folder its name, create the scheduled task again from the output of `night-shift-install`, which now names the launcher, and commit in each workspace the files the migration added there. A workspace that is no repository gets `git init` before its add and commit. The command runs none of them.
+
+The switch fits the two cases. When `from` is a staging copy, the renames and the later paths name the lived-at folder and never the copy, and the switch says that you may remove the copy once the check has passed. With `keepName` there is no rename: the scheduled task and the commits name the new folder, and the lines for going back say that nothing was renamed.
+
+After the renames the switch has a step in words about an old registration of the MCP server. A host can keep a registration for the folder it was made in. If a host registered the server for the folder the instance lived in, remove that registration from inside that folder, then register the launcher of the install as the command reference describes. Registering and removing change the host's own configuration, so you run them, not an agent session.
 
 ### 8. Going back
 
-Rename the two folders again, as the last lines of the switch say. The old folder was never changed, so it works as it did. It stays as the archive of your instance, and the migration never cleans it.
+Rename the two folders again, as the last lines of the switch say; with `keepName` nothing was renamed, so stop using the new folder. The old folder was never changed, so it works as it did. It stays as the archive of your instance, and the migration never cleans it.
+
+## Moving an instance from before workspaces
+
+An instance from before workspaces has neither `instance.yaml` nor `engine-manifest.yaml` at its root, and `migrate-instance` refuses such a root because it reads both files. The route is to bring the instance forward in a copy first and then move that copy. One command for the whole route does not exist yet, so each step is run by hand.
+
+The old folder is never written by any step. The copy is yours to remove once the check of the last step has passed. A build needs the package registry, so step 3 needs the network.
+
+1. **Copy the old folder in full, outside it.** `cp -a /path/to/old /path/to/copy` keeps the git folder and the files git ignores. Work only in the copy from here on.
+2. **Lay the product at the release tag over the copy.** From a checkout of the product, `git archive {tag} | tar -x -C /path/to/copy`, with one `--exclude` for each file the manifest calls neutralized, so that the copy keeps its own content in them: `.claude/settings.json`, `.gitignore`, `domains/it/playbooks/SKILLS.md`, `mcp-server/config.json` and `domains/it/conventions.md`. Add `--exclude=.ai/setup-state.yaml` too: the setup state belongs to one install and is not taken. The files you keep carry what you added, and the product's new entries in them are copied over by hand afterwards.
+3. **Install the packages and build the command in the copy.** `npm ci`, then `npm run build`, in `mcp-server/` of the copy. An agent runs both through `heavy-run`.
+4. **Run the upgrade in the copy.** From the copy, `node mcp-server/dist/cli.js upgrade '{}'` shows the plan, and `upgrade '{"dryRun":false}'` applies it on your word. The upgrade runs the workspace migration, which turns the projects and the personal files into the workspace `main` (see the section on the first migration below). It leaves a note of what is left to you.
+5. **Move the copy.** Prepare the new folder as step 1 of the section above says, then run `migrate-instance` from its engine folder with the copy as `from` and the old folder's path as `livedAt`:
+
+```bash
+node engine/{version}/mcp-server/dist/cli.js migrate-instance '{"from":"/path/to/copy","livedAt":"/path/to/old","report":"/path/to/report.json"}'
+```
+
+`livedAt` is the path the instance lived at, which is what its files name. The command reads the copy, never writes it, and uses `livedAt` to read mentions of the old folder in the files and to name the real folders in the switch. Read the dry run, place or leave paths, apply, check and switch as the steps of the section above say, giving `livedAt` to every run.
 
 ## The first migration: one workspace called main
 

@@ -141,14 +141,14 @@ export function freshEngineState(engineVersion: string, registry: readonly Migra
   };
 }
 
-/** The live files of the root and its mounted workspaces that name the engine folder of one version, as project-move reads them for a moved project. */
+/** The live files of the root, its mounted workspaces and the operator's own agent files that name the engine folder of one version. */
 async function staleEngineMentions(input: UpgradeInput, from: string, exclude: ReadonlySet<string>): Promise<{ stale: LiveMentions[]; records: StaleRecords[] }> {
   // Loaded here: the reader reaches the configuration through the generators, which the upgrade itself does not need.
-  const { memoryAndTopFiles, recordFiles, rootEngineFiles, scanForMovedPaths } = await import("../workspaces/mount.js");
+  const { liveFiles, rootEngineFiles, scanForMovedPaths } = await import("../workspaces/mount.js");
   const instance = loadInstance(input.rootDir, input.domain);
   const table = new Map([[`${ENGINE_FOLDER}/${from}`, `${ENGINE_FOLDER}/${input.engineVersion}`]]);
   const scan = await scanForMovedPaths(input.rootDir, table, [
-    ...instance.workspaces.flatMap((workspace) => [...memoryAndTopFiles(workspace), ...recordFiles(workspace, input.rootDir)]),
+    ...liveFiles(input.rootDir, instance.workspaces),
     ...rootEngineFiles(input.rootDir),
   ]);
   return { stale: scan.files.filter((live) => !exclude.has(live.file)), records: scan.records };
@@ -162,6 +162,12 @@ function correction(stale: LiveMentions[] | undefined): { correctWith?: string; 
     correctWith,
     needsOperator: [`The files in stale name the old engine folder. Show what would change with ${correctWith} (a dry run), and apply it on your word with ./${LAUNCHER_FILE} engine-paths '{"dryRun":false}'.`],
   };
+}
+
+/** What the operator is told of the old engine folder: it stays as it was, and the check that frees it is engine-paths. */
+function oldFolderSentence(version: string, stale: LiveMentions[] | undefined): string {
+  const nothingNames = stale !== undefined && stale.length === 0 ? " Nothing live names it now." : "";
+  return `The old engine folder ${ENGINE_FOLDER}/${version} is left as it was and may be removed once engine-paths reports it free: ./${LAUNCHER_FILE} engine-paths '{}'.${nothingNames}`;
 }
 
 /** Later versions unpacked in the root's engine folder that hold a command, oldest first. */
@@ -308,16 +314,14 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
       follow.push(`The root files could not be written: ${(error as Error).message} Run gen-init-files and sync-wrappers with the command of engine ${input.engineVersion}.`);
     }
   }
+  const mentions: { stale?: LiveMentions[]; records?: StaleRecords[] } = listsStale && recorded ? await staleEngineMentions(input, state.version, new Set(changed)) : {};
   if (notes.length > 0) follow.push(`Read the upgrade notes for ${notes.map((note) => note.version).join(", ")} (in this report, and in ${UPGRADE_NOTES_FILE}) and do what they ask.`);
   if (input.command) {
     follow.push("Start a new agent session, so that the host loads the new hooks and init files.");
-    if (order > 0 && existsSync(join(input.rootDir, ENGINE_FOLDER, state.version))) {
-      follow.push(`The old engine folder ${ENGINE_FOLDER}/${state.version} is left as it was and may be removed.`);
-    }
+    if (order > 0 && existsSync(join(input.rootDir, ENGINE_FOLDER, state.version))) follow.push(oldFolderSentence(state.version, mentions.stale));
   }
   if (commitMessage !== undefined) follow.push(`Review the changes with git status and git diff, then commit them yourself with a message such as: ${commitMessage}`);
 
-  const mentions: { stale?: LiveMentions[]; records?: StaleRecords[] } = listsStale && recorded ? await staleEngineMentions(input, state.version, new Set(changed)) : {};
   const { correctWith, needsOperator: correcting } = correction(mentions.stale);
   return {
     ...found,

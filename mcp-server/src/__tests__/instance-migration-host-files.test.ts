@@ -1,12 +1,13 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 // host-files -> host-settings -> utils/files -> config (import.meta).
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { planMigration, summarizePlan } from "../instance-migration/plan";
-import { SUITE_REASON, carryHostSettings, carryStandingJobs } from "../instance-migration/host-files";
+import { SUITE_REASON, carryHostSettings, carryStandingJobs, ownIgnoreLines } from "../instance-migration/host-files";
 import { parseStanding } from "../night/schema";
+import { installIgnoreText } from "../workspaces/install-init";
 import { HOST_SETTINGS_TEMPLATE, renderHostSettings } from "../self-improving/host-settings";
 import { OWN_ENTRIES, makeOldInstance, type OldInstanceFixture } from "./helpers/old-instance-fixture";
 
@@ -59,6 +60,64 @@ describe("the own host settings", () => {
     expect(carry.generated).toBe(renderHostSettings(await readFile(join(fixture.engineDir, HOST_SETTINGS_TEMPLATE), "utf-8"), fixture.newRoot, fixture.engineDir));
     expect(carry.generated).toContain("engine/1.0.0/.claude/hooks/");
     expect(carry.generated).not.toContain("Bash(own00:*)");
+  });
+});
+
+describe("what the old ignore file and the kept settings entries say that the install does not", () => {
+  let fixture: OldInstanceFixture;
+  beforeEach(async () => {
+    fixture = await makeOldInstance();
+  });
+  afterEach(() => fixture.cleanup());
+  const plan = (options: { keepName?: boolean; livedAt?: string; homeFolder?: string } = {}) => planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, ...options });
+  const withEntries = async (entries: string[]): Promise<void> => {
+    const template = JSON.parse(await readFile(join(fixture.engineDir, HOST_SETTINGS_TEMPLATE), "utf-8")) as { permissions: { allow: string[] } };
+    template.permissions.allow.push(...entries);
+    await fixture.put(".claude/settings.json", `${JSON.stringify(template, null, 2)}\n`);
+  };
+
+  it("lists the two lines of its own that an old ignore file holds, and none the install's file holds", async () => {
+    await fixture.put(".gitignore", "# mine\n\nnode_modules/\n.env\nsecrets-of-jane.txt\n/engine/\n  \nscratch-billing/\nsecrets-of-jane.txt\n");
+    const result = await plan();
+    expect(result.ignoreLines).toEqual(["secrets-of-jane.txt", "scratch-billing/"]);
+    expect(summarizePlan(result).ignoreLines).toEqual(["secrets-of-jane.txt", "scratch-billing/"]);
+  });
+
+  it("lists nothing for a root with no ignore file", async () => {
+    await rm(join(fixture.oldRoot, ".gitignore"));
+    expect((await plan()).ignoreLines).toEqual([]);
+  });
+
+  it("compares with the text the install is given and with nothing else", async () => {
+    const text = await installIgnoreText(fixture.engineDir);
+    await fixture.put(".gitignore", text);
+    expect((await plan()).ignoreLines).toEqual([]);
+    expect(ownIgnoreLines("a\n# b\n\nc\n", "c\n")).toEqual(["a"]);
+  });
+
+  it("flags a kept entry that names a moved path with the path that resolves now, and carries it unchanged", async () => {
+    await withEntries(["Bash(node domains/it/tools/convert.mjs:*)", "Bash(ls codebases/shop:*)", "Bash(own:*)"]);
+    const result = await plan();
+    expect(result.settingsEntriesFlagged).toEqual([{ entry: 'permissions.allow: "Bash(node domains/it/tools/convert.mjs:*)"', mention: "domains/it/tools/convert.mjs", now: "workspaces/work/tools/convert.mjs" }]);
+    expect(summarizePlan(result).settingsEntriesFlagged).toEqual(result.settingsEntriesFlagged);
+    const local = JSON.parse(result.writes.find((write) => write.to === ".claude/settings.local.json")!.text) as { permissions: { allow: string[] } };
+    expect(local.permissions.allow).toEqual(expect.arrayContaining(["Bash(node domains/it/tools/convert.mjs:*)", "Bash(ls codebases/shop:*)", "Bash(own:*)"]));
+  });
+
+  it("flags an entry that names the lived-at folder only with keepName, under the new folder", async () => {
+    const livedAt = "/home/jane/instances/billing-home";
+    await withEntries([`Bash(ls ${livedAt}/codebases/shop:*)`, "Bash(own:*)"]);
+    expect((await plan({ livedAt, homeFolder: "/home/jane" })).settingsEntriesFlagged).toEqual([]);
+    const keeping = await plan({ livedAt, homeFolder: "/home/jane", keepName: true });
+    expect(keeping.settingsEntriesFlagged).toEqual([{ entry: `permissions.allow: "Bash(ls ${livedAt}/codebases/shop:*)"`, mention: "codebases/shop", now: `${fixture.newRoot}/codebases/shop` }]);
+  });
+
+  it("does not flag an entry the operator left, or one that names neither", async () => {
+    await withEntries(["Bash(node domains/it/tools/convert.mjs:*)", "Bash(git status:*)"]);
+    expect((await plan()).settingsEntriesFlagged).toHaveLength(1);
+    const left = [{ settingsEntry: 'permissions.allow: "Bash(node domains/it/tools/convert.mjs:*)"', leave: "names the old tool" }];
+    const result = await planMigration({ oldRoot: fixture.oldRoot, engineDir: fixture.engineDir, placements: left });
+    expect(result.settingsEntriesFlagged).toEqual([]);
   });
 });
 

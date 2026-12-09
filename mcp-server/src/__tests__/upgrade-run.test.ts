@@ -425,7 +425,7 @@ describe("upgrade of an install, the root's files and an answer that fits the ro
     expect(applied.needsOperator).toEqual(
       expect.arrayContaining([
         "Start a new agent session, so that the host loads the new hooks and init files.",
-        "The old engine folder engine/1.0.0 is left as it was and may be removed.",
+        "The old engine folder engine/1.0.0 is left as it was and may be removed once engine-paths reports it free: ./duncan engine-paths '{}'. Nothing live names it now.",
       ]),
     );
   });
@@ -528,8 +528,10 @@ describe("upgrade of an install, the live files that name the old engine folder"
     for (const report of [dry, applied]) {
       expect(report.stale).toEqual([]);
       expect(report.correctWith).toBeUndefined();
-      expect(report.needsOperator.join("\n")).not.toContain("engine-paths");
     }
+    expect(dry.needsOperator.join("\n")).not.toContain("engine-paths");
+    expect(applied.needsOperator.join("\n")).not.toContain("Show what would change");
+    expect(applied.needsOperator.join("\n")).toContain("may be removed once engine-paths reports it free: ./duncan engine-paths '{}'. Nothing live names it now.");
   });
 
   it("leaves out a stray file at the root's top that names the old folder and lists a file the engine reads there", async () => {

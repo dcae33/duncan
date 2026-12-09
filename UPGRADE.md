@@ -2,6 +2,28 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.6 (2026-12-09)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.6 and has nothing else to apply.
+- **The dry run of the upgrade may list live files it did not list before.** It now reads every file of each mounted workspace and the agent files of your own under `.claude/agents` and `.gemini/agents`, not only memory. `engine-paths` corrects what it lists, on your word.
+- **The old engine folder is removed only after `engine-paths` reports it free.** Its answer lists each engine folder that is not in use with `free`; no command removes the folder.
+- **The lock file beside a workspace's package file is tracked.** `tools-install` names it, `workspaces/{ws}/package-lock.json`, and the package manager writes it.
+
+### What you need to do
+
+- **Show what `engine-paths` would correct, and apply it on your word:** `./duncan engine-paths '{}'` and then `./duncan engine-paths '{"dryRun":false}'`. A pointer it names under `left` has no target in the new folder and needs your hand. Remove the old engine folder only when its `free` is true.
+- **Track the lock file** of each workspace that has tool packages: add `package-lock.json` beside `package.json` in that workspace's repository.
+- **If the root of your install is a repository,** add this line to its `.gitignore` so the night shift's dated records are no longer tracked:
+
+  ```
+  /assistant/night-shift/nights/
+  ```
+
+  Nights tracked earlier stay tracked until you untrack them. The standing jobs file stays tracked.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.5 (2026-12-06)
 
 ### What changed
@@ -14,6 +36,8 @@ What to read and do when you take a release into an existing install. One sectio
 
 - **If a tool took a package through the engine folder,** change it as [`docs/guides/workspace-tools.md`](docs/guides/workspace-tools.md) describes, under A tool written for the old rule: declare the package, install it, load it by name and drop the engine path.
 - **If your tools used the engine's copy of the browser driver,** install it in the workspace with `./duncan tools-install '{"workspace":"main","add":["playwright-core"],"dryRun":false}'` and fetch its browser with `./duncan browser-install '{"workspace":"main","dryRun":false}'`, naming your own workspace. Both default to a dry run, and `./duncan browser-check '{}'` says whether a browser will start.
+- **Tools that took the browser driver from the engine stop until `tools-install` is applied.** The engine no longer carries the driver, so such a tool finds none until the workspace has its own.
+- **A memory rule that sends tools to the engine's package file is out of date.** `engine-paths` may correct the path inside it and make it look current; rewrite the rule by hand to name the workspace's package file.
 - **Otherwise nothing has to be done.**
 
 ## 1.0.4 (2026-12-06)

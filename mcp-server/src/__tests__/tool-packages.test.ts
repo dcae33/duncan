@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,7 @@ function standIn(options: { fail?: { status: number | null; stderr: string } } =
       manifest.dependencies[name] = at > 0 ? entry.slice(at + 1) : "^2.0.0";
     }
     writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeFileSync(join(cwd, "package-lock.json"), `${JSON.stringify({ lockfileVersion: 3, packages: {} })}\n`);
     for (const name of Object.keys(manifest.dependencies)) {
       mkdirSync(join(cwd, "node_modules", name), { recursive: true });
       writeFileSync(join(cwd, "node_modules", name, "package.json"), JSON.stringify({ name, version: "2.3.4" }));
@@ -63,6 +64,7 @@ describe("planToolPackages", () => {
       workspace: "main",
       dir: workspaceDir,
       packageFile: { path: join(workspaceDir, "package.json"), exists: false },
+      lockFile: { path: join(workspaceDir, "package-lock.json"), exists: false },
       declared: {},
       adding: [],
       command: ["npm", "install", "--no-audit", "--no-fund"],
@@ -111,6 +113,30 @@ describe("planToolPackages", () => {
 });
 
 describe("applyToolPackages", () => {
+  it("names the lock file as absent in the dry run, present after the apply and found by a second dry run, writing none itself", async () => {
+    expect(planToolPackages(instance(), { workspace: "main" }).lockFile).toEqual({ path: join(workspaceDir, "package-lock.json"), exists: false });
+
+    const throughout: boolean[] = [];
+    const { run } = standIn();
+    const watching: Runner = (command, args, options) => {
+      throughout.push(existsSync(join(workspaceDir, "package-lock.json")));
+      return run(command, args, options);
+    };
+    const answer = await applyToolPackages(instance(), { workspace: "main" }, { run: watching });
+
+    expect(throughout).toEqual([false]);
+    expect(answer.lockFile).toEqual({ path: join(workspaceDir, "package-lock.json"), exists: true });
+    expect(planToolPackages(instance(), { workspace: "main" }).lockFile.exists).toBe(true);
+  });
+
+  it("answers an applied run whose package manager wrote no lock file with exists false", async () => {
+    const run: Runner = (_command, _args, options) => {
+      writeFileSync(join(options?.cwd as string, "package.json"), `${JSON.stringify({ name: "main-tools", private: true, dependencies: {} })}\n`);
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    expect((await applyToolPackages(instance(), { workspace: "main" }, { run })).lockFile.exists).toBe(false);
+  });
+
   it("makes the package file and the ignore file, calls the package manager once in the workspace and reads back the versions", async () => {
     const { run, calls } = standIn();
     const answer = await applyToolPackages(instance(), { workspace: "main", add: ["sample-kit@^2.0.0"] }, { run });
@@ -120,6 +146,7 @@ describe("applyToolPackages", () => {
       status: "installed",
       workspace: "main",
       packageFile: { exists: true },
+      lockFile: { path: join(workspaceDir, "package-lock.json"), exists: true },
       declared: { "sample-kit": "^2.0.0" },
       adding: ["sample-kit@^2.0.0"],
       ignore: "created",

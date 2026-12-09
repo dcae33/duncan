@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { makeRecord, writeRecord } from "../release/record";
 import { hasBuiltCommand } from "./helpers/built-command";
 import { fingerprint, makeInstallFixture, version, type InstallFixture } from "./helpers/install-fixture";
@@ -25,6 +25,22 @@ const INIT_FILES = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", join(
 const WRAPPER_HOMES = [join(".claude", "skills"), join(".gemini", "commands"), join(".cursor", "commands")];
 const MEMORY_RULE = `- Read engine/${older}/domains/it/agent-rules.md before acting.\n`;
 const PLAN = `# Plan\n\nSee engine/${older}/domains/it/conventions.md first.\n`;
+const LIVE_TEXT = `Read engine/${older}/domains/it/agent-rules.md first.\n`;
+/** Live files of the install, by path from the root, that name the older folder. */
+const LIVE_FILES = [
+  join("workspaces", "main", "projects", "billing", "project.md"),
+  join("workspaces", "main", "tools", "README.md"),
+  join("workspaces", "main", "tools", "capture.mjs"),
+  join("workspaces", "main", "tools", "helper.js"),
+  join("workspaces", "main", "skills", "notes", "SKILL.md"),
+  join(".claude", "agents", "reviewer.md"),
+];
+/** The agent file the product ships names the folder too and is not read. */
+const SHIPPED_AGENT_FILE = join(".claude", "agents", "README.md");
+const mentionNow = (to: string) => ({ line: 1, mention: `engine/${older}/domains/it/agent-rules.md`, now: `engine/${to}/domains/it/agent-rules.md` });
+/** What the upgrade lists with a path that resolves in the given version, in the order it lists. */
+const listed = (to: string) =>
+  [...LIVE_FILES.map((file) => file.split(sep).join("/")), "workspaces/main/memory/rule.md"].sort().map((file) => ({ file, mentions: [mentionNow(to)] }));
 
 function filesUnder(folder: string): string[] {
   if (!existsSync(folder)) return [];
@@ -55,6 +71,11 @@ async function makeRoute(prefix: string): Promise<InstallFixture> {
   await writeFile(join(fixture.root, "workspaces", "main", "memory", "rule.md"), MEMORY_RULE, "utf-8");
   await mkdir(join(fixture.root, "workspaces", "main", "projects", "billing", "plans"), { recursive: true });
   await writeFile(join(fixture.root, "workspaces", "main", "projects", "billing", "plans", "20260101-plan.md"), PLAN, "utf-8");
+  for (const file of LIVE_FILES) {
+    await mkdir(dirname(join(fixture.root, file)), { recursive: true });
+    await writeFile(join(fixture.root, file), LIVE_TEXT, "utf-8");
+  }
+  await writeFile(join(fixture.root, SHIPPED_AGENT_FILE), LIVE_TEXT, "utf-8");
   writeRecord(fixture.engineDir, makeRecord(fixture.engineDir, details));
   return fixture;
 }
@@ -162,9 +183,7 @@ describeRoute("the route of an upgrade of an install with two engine folders", (
     expect(answer.checkpoint).toBeUndefined();
     expect(answer.commitMessage).toBeUndefined();
     expect(`${answer.message}${answer.needsOperator.join("")}`).not.toMatch(/git|checkpoint|commit/i);
-    expect(answer.stale).toEqual([
-      { file: "workspaces/main/memory/rule.md", mentions: [{ line: 1, mention: `engine/${older}/domains/it/agent-rules.md`, now: `engine/${version}/domains/it/agent-rules.md` }] },
-    ]);
+    expect(answer.stale).toEqual(listed(version));
     expect(answer.records).toEqual([{ folder: "workspaces/main/projects/billing/plans", files: 1, mentions: 1 }]);
     expect(answer.correctWith).toBe("./duncan engine-paths '{}'");
     expect(answer.needsOperator.join("\n")).toContain(answer.correctWith);
@@ -180,9 +199,12 @@ describeRoute("the route of an upgrade of an install with two engine folders", (
     expect(answer.changed).toEqual(expect.arrayContaining(["CLAUDE.md", ".claude/settings.json", ".claude/skills/standup/SKILL.md"]));
     expect(answer.removedWrappers).toEqual(expect.arrayContaining([".claude/skills/retired-skill/SKILL.md"]));
     expect(answer.needsOperator).toEqual(
-      expect.arrayContaining(["Start a new agent session, so that the host loads the new hooks and init files.", `The old engine folder engine/${older} is left as it was and may be removed.`]),
+      expect.arrayContaining(["Start a new agent session, so that the host loads the new hooks and init files.", `The old engine folder engine/${older} is left as it was and may be removed once engine-paths reports it free: ./duncan engine-paths '{}'.`]),
     );
-    expect(answer.stale.map((live: { file: string }) => live.file)).toEqual(["workspaces/main/memory/rule.md"]);
+    expect(answer.needsOperator.join("\n")).not.toMatch(/may be removed\./);
+    expect(answer.stale).toEqual(listed(version));
+    expect(answer.stale.map((live: { file: string }) => live.file)).not.toContain(SHIPPED_AGENT_FILE.split(sep).join("/"));
+    expect(answer.records).toEqual([{ folder: "workspaces/main/projects/billing/plans", files: 1, mentions: 1 }]);
     expect(answer.correctWith).toBe("./duncan engine-paths '{}'");
     expect(answer.needsOperator.join("\n")).toContain(answer.correctWith);
     expect(await readFile(join(fixture.root, "instance.yaml"), "utf-8")).toContain(`version: ${version}`);
@@ -224,14 +246,14 @@ describeRoute("the route of an upgrade of an install with two engine folders", (
     const before = fingerprint(fixture.root);
     const dry = JSON.parse(launcher(fixture, "engine-paths", "{}").stdout);
     expect(dry.status).toBe("pending");
-    expect(dry.files).toEqual([
-      { file: "workspaces/main/memory/rule.md", mentions: [{ line: 1, mention: `engine/${older}/domains/it/agent-rules.md`, now: `engine/${version}/domains/it/agent-rules.md` }] },
-    ]);
+    expect(dry.files).toEqual(listed(version));
     expect(fingerprint(fixture.root)).toEqual(before);
 
     const applied = JSON.parse(launcher(fixture, "engine-paths", '{"dryRun":false}').stdout);
     expect(applied.status).toBe("applied");
     expect(await readFile(join(fixture.root, "workspaces", "main", "memory", "rule.md"), "utf-8")).toBe(MEMORY_RULE.replace(`engine/${older}/`, `engine/${version}/`));
+    for (const file of LIVE_FILES) expect(await readFile(join(fixture.root, file), "utf-8")).toBe(LIVE_TEXT.replace(`engine/${older}/`, `engine/${version}/`));
+    expect(await readFile(join(fixture.root, SHIPPED_AGENT_FILE), "utf-8")).toBe(LIVE_TEXT);
     expect(await readFile(planPath, "utf-8")).toBe(PLAN);
     expect(generatedFiles(fixture.root).map((path) => readFileSync(path, "utf-8")).join("")).not.toContain(`engine/${older}`);
 

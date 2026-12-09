@@ -13,6 +13,7 @@ import { defaultWorkspace, workspaceByName, type MountedWorkspace } from "./reso
  */
 
 export const PACKAGE_FILE = "package.json";
+export const LOCK_FILE = "package-lock.json";
 export const IGNORE_FILE = ".gitignore";
 export const IGNORE_RULE = "node_modules/";
 
@@ -46,6 +47,8 @@ export interface ToolPackagesPlan {
   workspace: string;
   dir: string;
   packageFile: { path: string; exists: boolean };
+  /** The lock file the package manager keeps beside the package file; this command never writes or removes it. */
+  lockFile: { path: string; exists: boolean };
   declared: Record<string, string>;
   adding: string[];
   command: string[];
@@ -113,11 +116,13 @@ export function planToolPackages(instance: LoadedInstance, input: ToolPackagesIn
   const adding = (input.add ?? []).map(checkPackageName);
   const workspace = workspaceOf(instance, input.workspace);
   const packageFile = join(workspace.dir, PACKAGE_FILE);
+  const lockFile = join(workspace.dir, LOCK_FILE);
   return {
     status: "dry-run",
     workspace: workspace.name,
     dir: workspace.dir,
     packageFile: { path: packageFile, exists: existsSync(packageFile) },
+    lockFile: { path: lockFile, exists: existsSync(lockFile) },
     declared: readDeclared(packageFile),
     adding,
     command: ["npm", ...packageManagerArguments(adding)],
@@ -166,6 +171,7 @@ export async function applyToolPackages(instance: LoadedInstance, input: ToolPac
     ...plan,
     status: "installed",
     packageFile: { path: plan.packageFile.path, exists: true },
+    lockFile: { path: plan.lockFile.path, exists: existsSync(plan.lockFile.path) },
     declared,
     ignore,
     installed: Object.keys(declared).map((name) => ({ name, version: installedVersion(plan.dir, name) })),

@@ -253,6 +253,90 @@ describe("migration 001, apply on a legacy tree", () => {
   });
 });
 
+describe("migration 001, per-project notes", () => {
+  const TRACKING = "which is a repository: it tracks them unless its ignore file holds a rule for .personal";
+
+  async function notesTree(): Promise<void> {
+    await legacyTree();
+    await put("domains/it/projects/acme-portal/project.md", "# Acme portal\n\nNotes: assistant/projects/acme-portal/session.md and ./assistant/projects/acme-portal. Not assistant/projects/acme-portal-old, not /home/jane/repo/assistant/projects/acme-portal.\n");
+    await put("assistant/projects/acme-portal/session.md", "Session notes, see assistant/projects/acme-portal/other.md.\n");
+    await put("assistant/projects/acme-portal/other.md", "Other notes.\n");
+  }
+
+  it("plans each notes folder of a moved project into that project's .personal folder, and writes nothing in a dry run", async () => {
+    await notesTree();
+    const before = await listing();
+    const operations = await legacyToMain.plan(context());
+    expect(operations).toEqual(expect.arrayContaining([{ kind: "move", path: "assistant/projects/acme-portal", to: "workspaces/main/projects/acme-portal/.personal" }]));
+    expect(operations).toEqual(expect.arrayContaining([{ kind: "rewrite", path: "workspaces/main/projects/acme-portal/.personal/session.md", detail: "1 mention of the old paths" }]));
+    expect(await listing()).toEqual(before);
+  });
+
+  it("moves the notes, rewrites their mentions and removes the emptied folder", async () => {
+    await notesTree();
+    const outcome = await legacyToMain.apply(context());
+    expect(await read("workspaces/main/projects/acme-portal/.personal/other.md")).toBe("Other notes.\n");
+    expect(await read("workspaces/main/projects/acme-portal/.personal/session.md")).toBe("Session notes, see workspaces/main/projects/acme-portal/.personal/other.md.\n");
+    expect(await exists("assistant/projects")).toBe(false);
+    expect(outcome.changed).toEqual(expect.arrayContaining(["assistant/projects/acme-portal -> workspaces/main/projects/acme-portal/.personal"]));
+    expect(outcome.needsOperator.join("\n")).toContain(TRACKING);
+    expect(outcome.needsOperator.join("\n")).toContain("Whether they are tracked is your choice");
+  });
+
+  it("rewrites a mention of the notes in a moved file, and leaves one inside a longer path or an absolute one", async () => {
+    await notesTree();
+    await legacyToMain.apply(context());
+    expect(await read("workspaces/main/projects/acme-portal/project.md")).toBe(
+      "# Acme portal\n\nNotes: workspaces/main/projects/acme-portal/.personal/session.md and ./workspaces/main/projects/acme-portal/.personal. Not assistant/projects/acme-portal-old, not /home/jane/repo/assistant/projects/acme-portal.\n",
+    );
+  });
+
+  it("merges into a .personal folder the project already has, and drops a file that is the same on both sides", async () => {
+    await notesTree();
+    await put("domains/it/projects/garden/.personal/own.md", "Own notes.\n");
+    await put("domains/it/projects/garden/.personal/same.md", "Same.\n");
+    await put("assistant/projects/garden/extra.md", "Extra.\n");
+    await put("assistant/projects/garden/same.md", "Same.\n");
+    await legacyToMain.apply(context());
+    expect((await readdir(join(root, "workspaces/main/projects/garden/.personal"))).sort()).toEqual(["extra.md", "own.md", "same.md"]);
+    expect(await exists("assistant/projects")).toBe(false);
+  });
+
+  it("reports a file that exists on both sides with other content as a clash, and writes nothing", async () => {
+    await notesTree();
+    await put("domains/it/projects/garden/.personal/shared.md", "Mine.\n");
+    await put("assistant/projects/garden/shared.md", "Another.\n");
+    const before = await listing();
+    expect(await legacyToMain.plan(context())).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "conflict", path: "assistant/projects/garden/shared.md" })]));
+    await expect(legacyToMain.apply(context())).rejects.toThrow(/assistant\/projects\/garden\/shared\.md/);
+    expect(await listing()).toEqual(before);
+  });
+
+  it("leaves a folder for a name that is no project where it is and names it", async () => {
+    await notesTree();
+    await put("assistant/projects/old-experiment/x.md", "x\n");
+    const outcome = await legacyToMain.apply(context());
+    expect(await exists("assistant/projects/old-experiment/x.md")).toBe(true);
+    expect(await exists("assistant/projects/acme-portal")).toBe(false);
+    expect(outcome.needsOperator.join("\n")).toContain("assistant/projects/old-experiment is no project of the workspace, so it stays where it is");
+  });
+
+  it("gives the plan and the outcome of 1.0.5 for a tree with no assistant/projects", async () => {
+    await legacyTree();
+    const operations = await legacyToMain.plan(context());
+    expect(operations.some((operation) => JSON.stringify(operation).includes(".personal"))).toBe(false);
+    const outcome = await legacyToMain.apply(context());
+    expect(outcome.needsOperator.join("\n")).not.toContain(".personal");
+    expect(outcome.needsOperator).toHaveLength(4);
+  });
+
+  it("rewrites a mention of notes only for the projects it is given", () => {
+    const text = "assistant/projects/shop/a.md and assistant/projects/shop-v2 and assistant/projects/other";
+    expect(rewriteMentions(text, "it", ["shop", "shop-v2"])).toEqual({ text: "workspaces/main/projects/shop/.personal/a.md and workspaces/main/projects/shop-v2/.personal and assistant/projects/other", count: 2 });
+    expect(rewriteMentions(text, "it")).toEqual({ text, count: 0 });
+  });
+});
+
 describe("migration 001, an instance that already has workspaces", () => {
   it("does nothing, plans nothing and leaves the legacy folders alone", async () => {
     await initWorkspace(root, { name: "work", sphere: "work", boundary: "never-leaves" });

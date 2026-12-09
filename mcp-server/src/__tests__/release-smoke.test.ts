@@ -1,4 +1,6 @@
+import { existsSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runProgram, type Runner } from "../release/archive";
 import { SmokeError, smokeArchive } from "../release/smoke";
@@ -9,11 +11,19 @@ import { stageCheckout, type CheckoutArchive } from "./helpers/archive-fixture";
 
 let checkout: CheckoutArchive;
 
+/** The entries the release build and its smoke test name in the system's temporary folder. */
+const ownEntries = () => readdirSync(tmpdir()).filter((name) => /^duncan-(release|smoke)-/.test(name)).length;
+let entriesAtStart: number;
+
 beforeAll(async () => {
+  entriesAtStart = ownEntries();
   builtCommand();
   checkout = await stageCheckout("release-smoke-");
 }, 180_000);
-afterAll(() => checkout.cleanup());
+afterAll(async () => {
+  await checkout.cleanup();
+  expect(ownEntries()).toBe(entriesAtStart);
+});
 
 /** A stage of its own, so a test can change the content before packing it. */
 async function withFreshStage(body: (stage: CheckoutArchive) => Promise<void>): Promise<void> {
@@ -50,6 +60,22 @@ describe("the smoke step", () => {
     expect(report.networkNote === undefined).toBe(canSwitchOff);
     // No root override and no checkout: the command is the one inside the unpacked engine folder.
     expect(calls.some((call) => call.includes(`engine/${checkout.version}/mcp-server/dist/cli.js install-init`))).toBe(true);
+  }, 240_000);
+
+  it("removes its temporary install after a failure and keeps the failure's own message", async () => {
+    await withFreshStage(async (stage) => {
+      const folders: string[] = [];
+      const noting: Runner = (command, args, options) => {
+        if (options?.cwd !== undefined) folders.push(options.cwd);
+        return runProgram(command, args, options);
+      };
+      await rm(join(stage.stageDir, "mcp-server", "node_modules", "yaml"), { recursive: true });
+      const error = await failure(smokeArchive({ archivePath: await stage.pack(), version: stage.version, run: noting }));
+      expect(error.message).toContain("install-init failed");
+      expect(error.message).not.toContain("was kept");
+      expect(folders.length).toBeGreaterThan(0);
+      for (const folder of new Set(folders)) expect(existsSync(folder)).toBe(false);
+    });
   }, 240_000);
 
   it("fails and names the command when a package is missing from the unpacked archive", async () => {

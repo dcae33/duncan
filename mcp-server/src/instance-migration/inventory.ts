@@ -34,6 +34,19 @@ export const DOMAIN = "it";
 /** The host's own settings file, which the migration carries entries into. */
 export const LOCAL_SETTINGS_FILE = ".claude/settings.local.json";
 
+/** An environment file at the root: .env, and that name followed by a dot and more. */
+const ENVIRONMENT_FILE = /^\.env(?:\..+)?$/;
+
+export const COMPILED_CACHE_REASON = "a compiled cache the interpreter writes again";
+
+/** The folder named __pycache__ a path lies in, else the path itself when it is a .pyc file. */
+export function compiledCacheOf(path: string): string | undefined {
+  const segments = path.split("/");
+  const folder = segments.indexOf("__pycache__");
+  if (folder !== -1) return segments.slice(0, folder + 1).join("/");
+  return path.endsWith(".pyc") ? path : undefined;
+}
+
 const HOST_LOCK_FILE = ".claude/scheduled_tasks.lock";
 
 export const STANDING_JOBS_FILE = "assistant/night-shift/standing.yaml";
@@ -45,7 +58,8 @@ export type FileClass =
   | "generated"
   | "instance"
   | "carried"
-  | "left";
+  | "left"
+  | "unmatched";
 
 /** A file whose content is split or merged, and the kind of carry that handles it. */
 export type CarriedKind = "conventions" | "settings" | "host-settings" | "local-settings" | "standing-jobs";
@@ -66,6 +80,10 @@ export interface TreeEntry {
   bytes: number;
   workspace?: string;
   boundary?: Boundary;
+  /** A workspace's compiled caches left out of the copy: the folders named __pycache__ and loose .pyc files, from the root. */
+  compiledCache?: string[];
+  /** How many files of the tree those caches hold. */
+  compiledCacheFiles?: number;
   /** A workspace that is a link: the link is copied as it is and the folder it names stays where it is. */
   staysWhereItIs?: string;
   reason?: string;
@@ -185,14 +203,14 @@ function changedEngineOf(files: string[]): ChangedEngine {
 /** Whether the folder is an instance with the engine at its root, as the old layout was. */
 export function readOldInstance(oldRoot: string): LoadedInstance {
   if (!existsSync(join(oldRoot, INSTANCE_FILE)) || !existsSync(join(oldRoot, MANIFEST_FILE))) {
-    throw new InventoryError(`${oldRoot} is not an instance with the engine at its root: it needs ${INSTANCE_FILE} and ${MANIFEST_FILE}.`);
+    throw new InventoryError(`${oldRoot} is not an instance with the engine at its root: it needs ${INSTANCE_FILE} and ${MANIFEST_FILE}. A root from before workspaces has neither: the section "Moving an instance from before workspaces" of docs/guides/upgrading.md gives the route.`);
   }
   return loadInstance(oldRoot, DOMAIN);
 }
 
 /**
- * Give every file of the old root one answer. A file that matches no rule stops the inventory and
- * is named. The release record of the engine folder says what the archive ships.
+ * Give every file of the old root one answer. A file that matches no rule is returned as unmatched,
+ * for the placements to settle or the plan to refuse. The release record of the engine folder says what the archive ships.
  */
 export async function takeInventory(oldRoot: string, engineDir: string): Promise<Inventory> {
   const instance = readOldInstance(oldRoot);
@@ -203,7 +221,6 @@ export async function takeInventory(oldRoot: string, engineDir: string): Promise
 
   const trees: TreeEntry[] = [];
   const files: InventoryFile[] = [];
-  const unclassified: string[] = [];
   const changed: string[] = [];
 
   const wholeTrees = new Map<string, { kind: TreeKind; reason?: string; workspace?: string; boundary?: Boundary }>([
@@ -220,7 +237,9 @@ export async function takeInventory(oldRoot: string, engineDir: string): Promise
       return;
     }
     const listed = await listTree(absolute, (inside) => `${path}/${inside}` === STANDING_JOBS_FILE);
-    trees.push({ ...base, fileCount: listed.length, bytes: listed.reduce((sum, file) => sum + file.size, 0) });
+    const caches = description.kind === "workspace" ? listed.filter((file) => compiledCacheOf(file.path) !== undefined) : [];
+    const cacheFolders = [...new Set(caches.map((file) => `${path}/${compiledCacheOf(file.path)}`))].sort();
+    trees.push({ ...base, fileCount: listed.length, bytes: listed.reduce((sum, file) => sum + file.size, 0), ...(caches.length === 0 ? {} : { compiledCache: cacheFolders, compiledCacheFiles: caches.length }) });
   };
 
   const classifyFile = async (path: string): Promise<void> => {
@@ -235,13 +254,14 @@ export async function takeInventory(oldRoot: string, engineDir: string): Promise
     }
     if (classification.class === "neutralized") {
       const answer = neutralizedAnswer(classification);
-      if (answer === undefined) return void unclassified.push(path);
+      if (answer === undefined) return void files.push({ path, class: "unmatched", reason: "matches no rule: a placement settles it" });
       return void files.push({ path, ...answer });
     }
-    if (classification.class === "instance") return void files.push({ path, class: "instance" });
+    if (classification.class === "instance") return void files.push(compiledCacheOf(path) === undefined ? { path, class: "instance" } : { path, class: "left", reason: COMPILED_CACHE_REASON });
     if (path === HOST_LOCK_FILE) return void files.push({ path, class: "left", reason: "the host's lock for scheduled tasks, made again by the host" });
+    if (ENVIRONMENT_FILE.test(path)) return void files.push({ path, class: "instance", reason: "an environment file, which an install ignores" });
     const own = hostOwnReason(path);
-    if (own === undefined) return void unclassified.push(path);
+    if (own === undefined) return void files.push({ path, class: "unmatched", reason: "matches no rule: a placement settles it" });
     if (path === LOCAL_SETTINGS_FILE) return void files.push({ path, class: "carried", carried: "local-settings", reason: own });
     return void files.push({ path, class: "instance", reason: own });
   };
@@ -262,10 +282,6 @@ export async function takeInventory(oldRoot: string, engineDir: string): Promise
 
   if (existsSync(join(oldRoot, STANDING_JOBS_FILE))) files.push({ path: STANDING_JOBS_FILE, class: "carried", carried: "standing-jobs", reason: "the commands that start the engine are rewritten to the launcher" });
 
-  if (unclassified.length > 0) {
-    const shown = unclassified.slice(0, 5).join(", ");
-    throw new InventoryError(`${unclassified.length} files of ${oldRoot} match no rule (for example ${shown}), so nothing is planned.`, unclassified.sort());
-  }
   const byPath = (left: { path: string }, right: { path: string }): number => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
   return { oldRoot, instance, files: files.sort(byPath), trees: trees.sort(byPath), changedEngine: changedEngineOf(changed.sort()) };
 }

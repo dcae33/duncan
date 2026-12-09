@@ -98,7 +98,7 @@ describe("the reference and the help of the 1.0.3 commands", () => {
 
   it("holds the entry of engine-paths and names its command line in the entry of the upgrade", () => {
     const paths = section("engine-paths");
-    for (const phrase of ["`dryRun`", "`status`", "`files`", "`left`", "`records`", "no record", "no file of the root", "no file of an engine folder", "A second run finds nothing"]) expect(paths).toContain(phrase);
+    for (const phrase of ["`dryRun`", "`status`", "`files`", "`left`", "`records`", "no record", "no generated file of the root", "no file of an engine folder", "A second run finds nothing"]) expect(paths).toContain(phrase);
     const upgrade = section("upgrade");
     for (const phrase of ["`correctWith`", "./duncan engine-paths '{}'"]) expect(upgrade).toContain(phrase);
   });
@@ -506,6 +506,50 @@ describe("the guide on workspace tools", () => {
     expect(guide).not.toContain("—");
   });
 
+  it("says any script in the workspace resolves its packages and that the two tools folders are the convention", () => {
+    expect(guide).toContain("any script in the workspace finds `sample-kit` by its name alone");
+    expect(guide).toContain("The two tools folders are the convention");
+  });
+
+  it("shows the lock file in the picture of a workspace and says it is tracked and why", () => {
+    expect(guide).toContain("package-lock.json       the versions installed, tracked");
+    expect(guide).toContain("Track it with the package file");
+    expect(guide).toContain("bring back the same versions on another machine");
+    expect(guide).toContain("the browser builds follow the driver's exact version");
+  });
+
+  it("says a tool may start a browser already on the machine on purpose and that browser-check speaks only for the driver's own builds", () => {
+    expect(guide).toContain("start a browser already on the machine on purpose");
+    expect(guide).toContain("`browser-check` speaks only for the driver's own builds");
+  });
+
+  it("says a tool built to be handed over alone may keep a package file of its own and what follows", () => {
+    expect(guide).toContain("built to be handed over alone may keep a package file of its own");
+    expect(guide).toContain("Node takes the nearest installed copy");
+    expect(guide).toContain("`tools-install` does not manage that file");
+  });
+
+  it("says what the one supported driver means for a tool on another driver and for loading from a codebase's packages", () => {
+    expect(guide).toContain("The one supported driver is the one these commands manage");
+    expect(guide).toContain("A tool on another driver keeps working and is not managed");
+    expect(guide).toContain("by a path from the tool to that codebase's packages and never by an absolute path");
+    expect(guide).toContain("moves to the supported driver when it is next changed");
+  });
+
+  it("says a page that fades its content in is captured half transparent unless the capture waits or switches animations off", () => {
+    expect(guide).toContain("A page that fades its content in is captured half transparent");
+    expect(guide).toContain("wait for the fade to end, or switch the page's animations off");
+  });
+
+  it("gives the points for a tool written for the old rule: the package's name, the second load, comments and notes, the closing step and kept scripts", () => {
+    expect(guide).toContain("Search for the package's name as well as for the engine's path");
+    expect(guide).toContain("used the engine's loader for a second load");
+    expect(guide).toContain("needs a loader of its own");
+    expect(guide).toContain("Comments and notes for tool authors that describe the old rule are corrected too");
+    expect(guide).toContain("Finish with a search for readers of whatever the old rule needed, and remove it");
+    expect(guide).toContain("A script kept as a record beside milestone notes is left as it is");
+  });
+
   it("is linked from the documents index with a note on its line", () => {
     expect(read("docs", "README.md")).toMatch(/workspace-tools\.md\s+# \S/);
   });
@@ -516,5 +560,155 @@ describe("the guide on workspace tools", () => {
       .find((line) => line.includes("Start a new agent session")) ?? "";
     expect(step).toContain("Installed tool packages live in the workspace");
     expect(step).toContain("an upgrade does not touch them");
+  });
+});
+
+describe("the reference on the upgrade of an install, engine-paths, tools-install and the registration", () => {
+  const tools = read("mcp-server", "TOOLS.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const section = (name: string): string => {
+    const start = tools.indexOf(`## ${name}\n`);
+    return start === -1 ? "" : tools.slice(start, tools.indexOf("\n## ", start + 1));
+  };
+
+  it("says in the upgrade which live files the stale list covers and that the old engine folder is removed once engine-paths reports it free", () => {
+    const upgrade = section("upgrade");
+    for (const phrase of ["every file of each mounted workspace", "agent files of your own", "`.claude/agents`", "`.gemini/agents`", "may be removed once `engine-paths` reports it free", "No command removes an engine folder"]) {
+      expect(upgrade).toContain(phrase);
+    }
+  });
+
+  it("says in engine-paths what it reads and corrects, the folders part of its answer and what free means", () => {
+    const paths = section("engine-paths");
+    for (const phrase of ["every file of each mounted workspace", "agent files of your own", "`folders`", "`free`", "A record never holds a folder", "no command removes an engine folder", "no generated file of the root"]) {
+      expect(paths).toContain(phrase);
+    }
+    expect(paths).not.toContain("memory and top files");
+  });
+
+  it("says in the help line of engine-paths what it reads now", () => {
+    const help = cli.match(/^ {2}engine-paths .*$/m)?.[0] ?? "";
+    expect(help).toContain("every file of each workspace");
+    expect(help).toContain("agent files");
+    expect(help).not.toContain("memory and top files");
+  });
+
+  it("names the lock file in the two answers of tools-install and says the command never writes it", () => {
+    const install = section("tools-install");
+    expect(install).toContain("`lockFile`");
+    expect(install).toContain("never writes or removes");
+  });
+
+  it("says in the registration section where an old registration lives and that the operator runs the commands", () => {
+    const registering = section("Registering the MCP server");
+    for (const phrase of ["keep a registration for the folder it was made in", "private to one user and one project", "under the project's absolute folder", "removed from inside that folder", "the operator runs them and an agent session does not"]) {
+      expect(registering).toContain(phrase);
+    }
+  });
+
+  it("says the release build removes its working folder however the run ends and keeps one it was given", () => {
+    const build = section("release-build");
+    expect(build).toContain("removed however the run ends");
+    expect(build).toContain("a folder you give is never removed");
+  });
+
+  it("carries no em dash in the sections it touches", () => {
+    for (const name of ["upgrade", "engine-paths", "tools-install", "Registering the MCP server"]) expect(section(name)).not.toContain("—");
+  });
+});
+
+describe("the upgrading, installing and releasing guides and the upgrade playbook on what an upgrade covers", () => {
+  const upgrading = read("docs", "guides", "upgrading.md");
+  const installingGuide = read("docs", "guides", "installing.md");
+  const releasing = read("docs", "guides", "releasing.md");
+  const playbook = read("domains", "it", "playbooks", "upgrade", "SKILL.md");
+  const route = upgrading.slice(upgrading.indexOf("## Taking a release in an install"), upgrading.indexOf("## Moving an instance with the engine at its root"));
+
+  it("says the stale list is every live file of the workspaces and the operator's own agent files", () => {
+    expect(route).toContain("`stale` covers every live file of the workspaces");
+    expect(route).toContain("the agent files of your own under `.claude/agents` and `.gemini/agents`");
+    expect(route).toContain("those same live files");
+    expect(route).not.toContain("memory and top files");
+  });
+
+  it("says the checkpoint and the commit of an install's root cover one tracked line and that the apply never looks for the branch", () => {
+    expect(route).toContain("cover one tracked line, the recorded version");
+    expect(route).toContain("the engine folder, the workspaces and the generated host files are ignored by the root's repository");
+    expect(route).toContain("The apply never looks for the checkpoint branch, since the upgrade runs no git");
+  });
+
+  it("says the old engine folder may be removed once engine-paths reports it free, in place of a sentence that nothing reads it", () => {
+    expect(route).toContain("may be removed once `./duncan engine-paths '{}'` reports it free");
+    expect(route).toContain("No command removes the folder");
+    expect(route).not.toContain("nothing reads it any more");
+  });
+
+  it("says in the installing guide, in both places, that the night's dated records are ignored and the standing jobs file is tracked", () => {
+    expect(installingGuide).toContain("the night shift's standing jobs file are not ignored");
+    expect(installingGuide).toContain("`assistant/night-shift/nights/`, are ignored");
+    expect(installingGuide).toContain("A repository keeps the history of `instance.yaml`, `config.json` and the night shift's standing jobs file");
+    expect(installingGuide).toContain("The night's dated records are ignored and are not part of it");
+    expect(installingGuide).not.toContain("and the night shift's records");
+  });
+
+  it("says in the releasing guide that a release which ends a rule names the kind of memory to review in its upgrade note", () => {
+    expect(releasing).toContain("A release that ends a rule names in its upgrade note the kind of memory to review");
+    expect(releasing).toContain("are removed however the run ends");
+    expect(releasing).not.toContain("keeps the working folder");
+  });
+
+  it("gives the upgrade playbook the same condition on the old engine folder with the command's line, and the wider list", () => {
+    expect(playbook).toContain("may be removed once `./duncan engine-paths '{}'` reports it free");
+    expect(playbook).toContain("No command removes the folder, so the removal is theirs");
+    expect(playbook).toContain("every file of the workspaces and the agent files of the operator's own");
+    expect(playbook).not.toContain("removing it is theirs");
+  });
+
+  it("uses no em dash in the four documents", () => {
+    for (const text of [upgrading, installingGuide, releasing, playbook]) expect(text).not.toContain("—");
+  });
+});
+
+describe("version 1.0.6 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("reads 1.0.6 in the package file and in the two version fields of the lock file", () => {
+    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
+    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.6");
+    expect(lock.version).toBe("1.0.6");
+    expect(lock.packages[""].version).toBe("1.0.6");
+  });
+
+  it("has a changelog entry that names livedAt, keepName and engine-paths and says what the release gives", () => {
+    const section = entry(changelog, "1.0.6");
+    for (const phrase of ["`livedAt`", "`keepName`", "`engine-paths`", "`lockFile`", "`/assistant/night-shift/nights/`", "may be removed once `engine-paths` reports it free", "however the run ends", "`.personal`"]) {
+      expect(section).toContain(phrase);
+    }
+    expect(changelog.indexOf("## 1.0.6 (")).toBeLessThan(changelog.indexOf("## 1.0.5 ("));
+    expect(section).not.toContain("—");
+  });
+
+  it("has an upgrade section that says nothing migrates, names the lock file and gives the ignore line for the nights in full", () => {
+    const section = entry(upgrade, "1.0.6");
+    for (const phrase of ["**Nothing to migrate.**", "may list live files it did not list before", "on your word", "removed only after `engine-paths` reports it free", "`package-lock.json`", "is tracked", "/assistant/night-shift/nights/", "Nights tracked earlier stay tracked until you untrack them"]) {
+      expect(section).toContain(phrase);
+    }
+    expect(section).not.toContain("—");
+  });
+
+  it("adds to the 1.0.5 section that tools on the engine's driver stop until tools-install is applied and that a memory rule on the engine's package file is rewritten by hand", () => {
+    const section = entry(upgrade, "1.0.5");
+    expect(section).toContain("Tools that took the browser driver from the engine stop until `tools-install` is applied");
+    expect(section).toContain("A memory rule that sends tools to the engine's package file is out of date");
+    expect(section).toContain("rewrite the rule by hand");
+  });
+
+  it("holds no email address in the two notes", () => {
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
   });
 });

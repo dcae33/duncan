@@ -176,70 +176,74 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
   const workDir = options.workDir === undefined ? await mkdtemp(join(tmpdir(), "duncan-release-")) : resolve(options.workDir);
   const exportDir = join(workDir, "export");
   const stop = (step: string, message: string, details?: unknown): never => {
-    throw new ReleaseBuildError(step, `${message}\nThe working folder ${workDir} was kept.`, details);
+    throw new ReleaseBuildError(step, options.workDir === undefined ? message : `${message}\nThe working folder ${workDir} was kept.`, details);
   };
 
-  let scanFindings = 0;
   try {
-    const exported = await exportProduct({ sourceRoot: tree, target: exportDir, dryRun: false, denyList: options.denyList });
-    scanFindings = exported.scan.findings.length;
-  } catch (error) {
-    if (error instanceof ExportError) stop(error.findings.length > 0 ? "scan" : "export", error.message, { findings: error.findings });
-    throw error;
-  }
+    let scanFindings = 0;
+    try {
+      const exported = await exportProduct({ sourceRoot: tree, target: exportDir, dryRun: false, denyList: options.denyList });
+      scanFindings = exported.scan.findings.length;
+    } catch (error) {
+      if (error instanceof ExportError) stop(error.findings.length > 0 ? "scan" : "export", error.message, { findings: error.findings });
+      throw error;
+    }
 
-  // The tree's own packages are installed from the lock file, so what is built is what was locked.
-  const environment = { ...process.env };
-  delete environment.DUNCAN_ROOT;
-  const mcpDir = join(exportDir, "mcp-server");
-  for (const [step, args] of [["install", ["ci", "--no-audit", "--no-fund"]], ["build", ["run", "build"]]] as const) {
-    const result = run("npm", [...args], { cwd: mcpDir, env: environment });
-    if (result.status !== 0) stop(step, `npm ${args.join(" ")} failed.\n${lastLines(result.stderr || result.stdout)}`);
-  }
+    // The tree's own packages are installed from the lock file, so what is built is what was locked.
+    const environment = { ...process.env };
+    delete environment.DUNCAN_ROOT;
+    const mcpDir = join(exportDir, "mcp-server");
+    for (const [step, args] of [["install", ["ci", "--no-audit", "--no-fund"]], ["build", ["run", "build"]]] as const) {
+      const result = run("npm", [...args], { cwd: mcpDir, env: environment });
+      if (result.status !== 0) stop(step, `npm ${args.join(" ")} failed.\n${lastLines(result.stderr || result.stdout)}`);
+    }
 
-  let suite!: SuiteFigures;
-  try {
-    suite = await (deps.suite ?? ((dir) => suiteThroughHeavyRun(run, options.cliPath, dir)))(exportDir);
-  } catch (error) {
-    stop("suite", (error as Error).message);
-  }
+    let suite!: SuiteFigures;
+    try {
+      suite = await (deps.suite ?? ((dir) => suiteThroughHeavyRun(run, options.cliPath, dir)))(exportDir);
+    } catch (error) {
+      stop("suite", (error as Error).message);
+    }
 
-  const stageDir = join(workDir, "stage");
-  try {
-    await stageTree(exportDir, stageDir);
-  } catch (error) {
-    stop("stage", (error as Error).message);
-  }
-  const node = lowestNode(readFileSync(join(mcpDir, "package-lock.json"), "utf-8"));
-  const packed = await packArchive(stageDir, join(workDir, "archive"), { version, commit, node, trial, suite, scan: { findings: scanFindings } }, run);
+    const stageDir = join(workDir, "stage");
+    try {
+      await stageTree(exportDir, stageDir);
+    } catch (error) {
+      stop("stage", (error as Error).message);
+    }
+    const node = lowestNode(readFileSync(join(mcpDir, "package-lock.json"), "utf-8"));
+    const packed = await packArchive(stageDir, join(workDir, "archive"), { version, commit, node, trial, suite, scan: { findings: scanFindings } }, run);
 
-  let smoke!: SmokeReport;
-  try {
-    smoke = await (deps.smoke ?? ((archive, smokeVersion) => smokeArchive({ archivePath: archive, version: smokeVersion, run })))(packed.archivePath, version);
-  } catch (error) {
-    stop("smoke", (error as Error).message);
-  }
+    let smoke!: SmokeReport;
+    try {
+      smoke = await (deps.smoke ?? ((archive, smokeVersion) => smokeArchive({ archivePath: archive, version: smokeVersion, run })))(packed.archivePath, version);
+    } catch (error) {
+      stop("smoke", (error as Error).message);
+    }
 
-  await mkdir(target, { recursive: true });
-  await copyFile(packed.archivePath, archivePath);
-  await copyFile(packed.checksumPath, `${archivePath}.sha256`);
-  if (options.workDir === undefined) await rm(workDir, { recursive: true, force: true });
-  const { size } = await stat(archivePath);
-  return {
-    dryRun,
-    trial,
-    version,
-    commit,
-    steps: STEPS,
-    archive: archivePath,
-    checksum: `${archivePath}.sha256`,
-    size,
-    files: packed.record.files.length + 1,
-    suite,
-    scanFindings,
-    smoke,
-    publish: trial ? [] : publishCommands(version, archivePath, `${archivePath}.sha256`),
-  };
+    await mkdir(target, { recursive: true });
+    await copyFile(packed.archivePath, archivePath);
+    await copyFile(packed.checksumPath, `${archivePath}.sha256`);
+    const { size } = await stat(archivePath);
+    return {
+      dryRun,
+      trial,
+      version,
+      commit,
+      steps: STEPS,
+      archive: archivePath,
+      checksum: `${archivePath}.sha256`,
+      size,
+      files: packed.record.files.length + 1,
+      suite,
+      scanFindings,
+      smoke,
+      publish: trial ? [] : publishCommands(version, archivePath, `${archivePath}.sha256`),
+    };
+  } finally {
+    // The folder is removed however the run ends, so a failed run leaves nothing in the temporary folder; a folder the caller gave is theirs.
+    if (options.workDir === undefined) await rm(workDir, { recursive: true, force: true });
+  }
 }
 
 /** What a person runs to publish the two files. The build runs none of it. */

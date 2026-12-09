@@ -81,13 +81,55 @@ describe("the inventory of an old instance", () => {
   });
 });
 
+describe("Python's compiled cache", () => {
+  it("is answered as left in the engine tree, left out of a workspace's tree with its count, and copied in codebases", async () => {
+    const fixture = await makeOldInstance();
+    try {
+      await fixture.put("domains/it/templates/__pycache__/render.cpython-311.pyc", "binary");
+      await fixture.put("domains/it/templates/__pycache__/other.cpython-311.pyc", "binary");
+      await fixture.put("domains/it/tools/helper.pyc", "binary");
+      await fixture.put("workspaces/work/projects/shop/tools/__pycache__/build.cpython-311.pyc", "binary");
+      await fixture.put("workspaces/work/projects/shop/tools/__pycache__/more.cpython-311.pyc", "binary");
+      await fixture.put("workspaces/work/projects/shop/deck/old.pyc", "binary");
+      await fixture.put("codebases/shop/__pycache__/app.cpython-311.pyc", "binary");
+      const found = await takeInventory(fixture.oldRoot, fixture.engineDir);
+      for (const path of ["domains/it/templates/__pycache__/render.cpython-311.pyc", "domains/it/templates/__pycache__/other.cpython-311.pyc", "domains/it/tools/helper.pyc"]) {
+        expect(found.files.find((file) => file.path === path)).toMatchObject({ class: "left", reason: "a compiled cache the interpreter writes again" });
+      }
+      const work = found.trees.find((tree) => tree.path === "workspaces/work")!;
+      expect(work.compiledCache).toEqual(["workspaces/work/projects/shop/deck/old.pyc", "workspaces/work/projects/shop/tools/__pycache__"]);
+      expect(work.compiledCacheFiles).toBe(3);
+      expect(found.trees.find((tree) => tree.path === "codebases")).not.toHaveProperty("compiledCache");
+      expect(found.trees.find((tree) => tree.path === "workspaces/pub")).not.toHaveProperty("compiledCache");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+});
+
+describe("an environment file at the root", () => {
+  it("is an instance file with the reason that an install ignores it, and a look-alike is not", async () => {
+    const fixture = await makeOldInstance();
+    try {
+      for (const name of [".env", ".env.local", ".env.production.eu"]) await fixture.put(name, "BILLING_KEY=invented\n");
+      for (const name of [".envrc", "env.local", "stray/.env"]) await fixture.put(name, "x\n");
+      const found = await takeInventory(fixture.oldRoot, fixture.engineDir);
+      for (const name of [".env", ".env.local", ".env.production.eu"]) expect(found.files.find((file) => file.path === name)).toMatchObject({ class: "instance", reason: expect.stringContaining("an install ignores") });
+      expect(found.files.filter((file) => file.class === "unmatched").map((file) => file.path)).toEqual([".envrc", "env.local", "stray/.env"]);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+});
+
 describe("a file that matches no rule", () => {
-  it("stops the inventory and is named", async () => {
+  it("is returned as unmatched, for the placements to settle, and no longer stops the inventory", async () => {
     const fixture = await makeOldInstance();
     try {
       await fixture.put("stray/unknown.dat", "x");
-      await expect(takeInventory(fixture.oldRoot, fixture.engineDir)).rejects.toMatchObject({ name: "InventoryError", unclassified: ["stray/unknown.dat"] });
-      await expect(takeInventory(fixture.oldRoot, fixture.engineDir)).rejects.toThrow(/stray\/unknown\.dat/);
+      await fixture.put("domains/it/mystuff/notes.txt", "own folder\n");
+      const found = await takeInventory(fixture.oldRoot, fixture.engineDir);
+      expect(found.files.filter((file) => file.class === "unmatched").map((file) => file.path)).toEqual(["domains/it/mystuff/notes.txt", "stray/unknown.dat"]);
     } finally {
       await fixture.cleanup();
     }
@@ -107,6 +149,8 @@ describe("a file that matches no rule", () => {
     const fixture = await makeOldInstance();
     try {
       await expect(takeInventory(fixture.base, fixture.engineDir)).rejects.toBeInstanceOf(InventoryError);
+      await expect(takeInventory(fixture.base, fixture.engineDir)).rejects.toThrow(/docs\/guides\/upgrading\.md gives the route/);
+      await expect(takeInventory(fixture.base, fixture.engineDir)).rejects.toThrow(/"Moving an instance from before workspaces"/);
       await rm(join(fixture.engineDir, "release.yaml"));
       await expect(takeInventory(fixture.oldRoot, fixture.engineDir)).rejects.toThrow(/no release record/);
     } finally {

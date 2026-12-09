@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, readFile, readdir, readlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -6,7 +6,7 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { applyMigration } from "../instance-migration/apply";
-import { MigrationRefusal, planMigration, readReceipt } from "../instance-migration/plan";
+import { MigrationRefusal, planMigration, readReceipt, summarizePlan } from "../instance-migration/plan";
 import { compareFolder, readRecord } from "../release/record";
 import { makeArchiveInstall, type ArchiveInstall } from "./helpers/archive-fixture";
 import { fingerprint } from "./helpers/install-fixture";
@@ -60,6 +60,12 @@ describe("applying a migration", () => {
     expect(existsSync(join(fixture.newRoot, ".ai/setup-state.yaml"))).toBe(false);
   });
 
+  it("lays down an ignore file that leaves out the dated night records and keeps the standing jobs file tracked", async () => {
+    const rules = (await readFile(join(fixture.newRoot, ".gitignore"), "utf-8")).split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+    expect(rules).toContain("/assistant/night-shift/nights/");
+    expect(rules.filter((rule) => /^\/?assistant\/night-shift\/(\*|[^/]*(standing|README|example|\*)[^/]*)?$/.test(rule))).toEqual([]);
+  });
+
   it("does not copy the engine's files, the source or the old root's own git folder", async () => {
     for (const path of ["mcp-server/src", "mcp-server/node_modules", ".git", "README.md", "engine-manifest.yaml"]) expect(existsSync(join(fixture.newRoot, path))).toBe(false);
   });
@@ -102,6 +108,80 @@ describe("applying a migration", () => {
     await writeFile(join(fourth, "codebases", "shop", "index.js"), "planted\n");
     await expect(applyMigration(await plan(engineDir))).rejects.toBeInstanceOf(MigrationRefusal);
     expect((await readdir(fourth)).sort()).toEqual(["codebases", "engine"]);
+  });
+
+  describe("with a worktree under codebases", () => {
+    const pointerFiles = ["codebases/orders-api-fix/.git", "codebases/orders-api/.git/worktrees/fix/gitdir"];
+    const folderFor = async (name: string): Promise<{ root: string; engineDir: string }> => {
+      const root = join(fixture.base, name);
+      const engineDir = join(root, "engine", archive.version);
+      await mkdir(join(root, "engine"), { recursive: true });
+      await cp(fixture.engineDir, engineDir, { recursive: true });
+      return { root, engineDir };
+    };
+    const texts = (root: string): Promise<string[]> => Promise.all(pointerFiles.map((path) => readFile(join(root, path), "utf-8")));
+
+    beforeAll(async () => {
+      await fixture.put("codebases/orders-api-fix/.git", `gitdir: ${fixture.oldRoot}/codebases/orders-api/.git/worktrees/fix\n`);
+      await fixture.put("codebases/orders-api/.git/worktrees/fix/gitdir", `${fixture.oldRoot}/codebases/orders-api-fix/.git\n`);
+    });
+
+    it("rewrites both pointer files inside the new folder with keepName, leaves the source's byte for byte and its fingerprint equal", async () => {
+      const { root, engineDir } = await folderFor("keeps-its-name");
+      const sourceTexts = await texts(fixture.oldRoot);
+      const oldBefore = fingerprint(fixture.oldRoot);
+      await applyMigration(await planMigration({ oldRoot: fixture.oldRoot, engineDir, keepName: true }));
+      expect(await texts(root)).toEqual([`gitdir: ${root}/codebases/orders-api/.git/worktrees/fix\n`, `${root}/codebases/orders-api-fix/.git\n`]);
+      expect(await texts(fixture.oldRoot)).toEqual(sourceTexts);
+      expect(fingerprint(fixture.oldRoot)).toEqual(oldBefore);
+    });
+
+    it("rewrites also the pointers that name a copy used as the source, and leaves one that names neither", async () => {
+      const { root, engineDir } = await folderFor("from-a-copy");
+      const livedAt = "/home/jane/instances/billing-home";
+      await fixture.put("codebases/crm/.git", "gitdir: /elsewhere/crm/.git/worktrees/other\n");
+      try {
+        await applyMigration(await planMigration({ oldRoot: fixture.oldRoot, engineDir, livedAt, keepName: true }));
+        expect(await texts(root)).toEqual([`gitdir: ${root}/codebases/orders-api/.git/worktrees/fix\n`, `${root}/codebases/orders-api-fix/.git\n`]);
+        expect(await readFile(join(root, "codebases/crm/.git"), "utf-8")).toBe("gitdir: /elsewhere/crm/.git/worktrees/other\n");
+      } finally {
+        await rm(join(fixture.oldRoot, "codebases/crm"), { recursive: true });
+      }
+    });
+
+    it("rewrites nothing without keepName", async () => {
+      const { root, engineDir } = await folderFor("takes-the-name");
+      await applyMigration(await planMigration({ oldRoot: fixture.oldRoot, engineDir }));
+      expect(await texts(root)).toEqual(await texts(fixture.oldRoot));
+    });
+
+    it("leaves the pointers alone when the same plan is applied again over a finished run", async () => {
+      const { root, engineDir } = await folderFor("applied-twice");
+      const plan = await planMigration({ oldRoot: fixture.oldRoot, engineDir, keepName: true });
+      await applyMigration(plan);
+      const before = await Promise.all(pointerFiles.map(async (path) => (await lstat(join(root, path))).mtimeMs));
+      await applyMigration(plan);
+      expect(await Promise.all(pointerFiles.map(async (path) => (await lstat(join(root, path))).mtimeMs))).toEqual(before);
+      expect(await texts(root)).toEqual([`gitdir: ${root}/codebases/orders-api/.git/worktrees/fix\n`, `${root}/codebases/orders-api-fix/.git\n`]);
+    });
+  });
+
+  it("leaves Python's compiled cache out of the new folder, in the engine tree and a workspace, and copies one under codebases", async () => {
+    await fixture.put("domains/it/templates/__pycache__/render.cpython-311.pyc", "binary");
+    await fixture.put("workspaces/work/projects/shop/tools/__pycache__/build.cpython-311.pyc", "binary");
+    await fixture.put("workspaces/work/projects/shop/tools/build.py", "print('built')\n");
+    await fixture.put("codebases/shop/__pycache__/app.cpython-311.pyc", "binary");
+    const root = join(fixture.base, "caches");
+    const engineDir = join(root, "engine", archive.version);
+    await mkdir(join(root, "engine"), { recursive: true });
+    await cp(fixture.engineDir, engineDir, { recursive: true });
+    const made = await planMigration({ oldRoot: fixture.oldRoot, engineDir });
+    expect(summarizePlan(made).trees).toEqual(expect.arrayContaining([expect.objectContaining({ path: "workspaces/work", compiledCacheLeftOut: 1 })]));
+    await applyMigration(made);
+    expect(existsSync(join(root, "workspaces/work/projects/shop/tools/__pycache__"))).toBe(false);
+    expect(existsSync(join(root, "workspaces/work/projects/shop/tools/build.py"))).toBe(true);
+    expect(existsSync(join(root, "workspaces/work/templates/__pycache__"))).toBe(false);
+    expect(existsSync(join(root, "codebases/shop/__pycache__/app.cpython-311.pyc"))).toBe(true);
   });
 
   it("refuses a destination inside the engine folder", async () => {

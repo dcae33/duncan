@@ -48,6 +48,8 @@ export interface InstallInitResult {
   gitInit: string;
 }
 
+const NIGHT_RECORDS_IGNORE = "/assistant/night-shift/nights/";
+
 /** The ignore lines an install adds to the engine's list: the engine folder and every file the generators write. */
 function installIgnoreLines(): string[] {
   const generated = [
@@ -58,6 +60,12 @@ function installIgnoreLines(): string[] {
     `${CURSOR_COMMANDS_HOME}/`,
   ];
   return [`/${ENGINE_FOLDER}/`, ...generated.map((path) => `/${path}`)];
+}
+
+/** The text of the ignore file an install gets: the engine's list and the install's own lines. */
+export async function installIgnoreText(engineDir: string): Promise<string> {
+  const ignore = await readFile(join(engineDir, GITIGNORE_TEMPLATE), "utf-8");
+  return `${ignore.trimEnd()}\n\n# An install: the engine folder and what the generators write are rebuilt, never tracked.\n${installIgnoreLines().join("\n")}\n\n# The night shift's dated records are machine data like the other operational records; the standing jobs file beside them stays tracked.\n${NIGHT_RECORDS_IGNORE}\n`;
 }
 
 async function writeIfAbsent(path: string, text: string): Promise<boolean> {
@@ -83,8 +91,7 @@ export async function layInstall(rootDir: string, engineDir: string, version: st
     if (!(await writeIfAbsent(join(rootDir, name), text))) kept.push(name);
   };
   await keepOrWrite("config.json", await readFile(join(engineDir, CONFIG_TEMPLATE), "utf-8"));
-  const ignore = await readFile(join(engineDir, GITIGNORE_TEMPLATE), "utf-8");
-  await keepOrWrite(".gitignore", `${ignore.trimEnd()}\n\n# An install: the engine folder and what the generators write are rebuilt, never tracked.\n${installIgnoreLines().join("\n")}\n`);
+  await keepOrWrite(".gitignore", await installIgnoreText(engineDir));
 
   // The projects folder of the domain is the one a workspace's own projects folder replaces.
   const replaced = `domains/${DOMAIN}/projects`;

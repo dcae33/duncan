@@ -8,8 +8,9 @@ import { loadManifest } from "../product/manifest.js";
 import { CONVENTIONS_FILE } from "../self-improving/paths.js";
 import { entriesOf } from "../self-improving/host-settings.js";
 import { applyMigration, type ApplyOptions, type ApplyResult } from "./apply.js";
-import { LOCAL_SETTINGS_FILE, STANDING_JOBS_FILE, hashFile, listTree } from "./inventory.js";
+import { COMPILED_CACHE_REASON, LOCAL_SETTINGS_FILE, STANDING_JOBS_FILE, hashFile, listTree } from "./inventory.js";
 import { planMigration, type MigrationPlan, type PlanInput } from "./plan.js";
+import { pointerRewrites } from "./worktrees.js";
 
 /**
  * The check that nothing was lost, and the fingerprint of the old root. For each file of the old root
@@ -36,6 +37,8 @@ export interface CheckReport {
   same: number;
   carried: Carried[];
   left: { path: string; reason: string }[];
+  /** Files whose new content is the source's with one root replaced by the new folder, by the plan's rule. */
+  rewritten: { path: string; replaced: string }[];
   losses: Loss[];
 }
 
@@ -89,8 +92,9 @@ async function carriedPieces(plan: MigrationPlan, kind: string, into: string): P
 
 /** Compare the old root with the new install for the plan's table. Writes nothing. */
 export async function checkPlan(plan: MigrationPlan): Promise<CheckReport> {
-  const report: CheckReport = { ok: true, same: 0, carried: [], left: [], losses: [] };
+  const report: CheckReport = { ok: true, same: 0, carried: [], left: [], rewritten: [], losses: [] };
   const lose = (path: string, missing: string): void => void report.losses.push({ path, missing });
+  const rewrites = pointerRewrites(plan.worktrees, plan.newRoot);
   const kinds = new Map(plan.inventory.files.map((file) => [file.path, file.carried]));
 
   for (const file of plan.files) {
@@ -122,11 +126,17 @@ export async function checkPlan(plan: MigrationPlan): Promise<CheckReport> {
       continue;
     }
     for (const entry of await listTree(source, skipped)) {
+      const rewrite = rewrites.get(`${tree.path}/${entry.path}`);
+      if (rewrite !== undefined && (await readText(join(plan.newRoot, tree.to!, entry.path))) === rewrite.text) {
+        report.rewritten.push({ path: `${tree.path}/${entry.path}`, replaced: rewrite.replaced });
+        continue;
+      }
       const problem = await sameAt(join(source, entry.path), join(plan.newRoot, tree.to!, entry.path));
       if (problem === undefined) report.same += 1;
       else lose(`${tree.path}/${entry.path}`, `its copy ${tree.to}/${entry.path} ${problem}`);
     }
   }
+  for (const tree of plan.trees) for (const path of tree.compiledCache ?? []) report.left.push({ path, reason: COMPILED_CACHE_REASON });
   for (const tree of plan.trees.filter((entry) => entry.kind === "left")) report.left.push({ path: tree.path, reason: tree.reason! });
   report.ok = report.losses.length === 0;
   return report;
@@ -136,7 +146,7 @@ export async function checkPlan(plan: MigrationPlan): Promise<CheckReport> {
 export function summarizeCheck(report: CheckReport): Record<string, unknown> {
   const reasons: Record<string, number> = {};
   for (const item of report.left) reasons[item.reason] = (reasons[item.reason] ?? 0) + 1;
-  return { ok: report.ok, sameContent: report.same, carried: report.carried.map((item) => ({ path: item.path, into: item.into, pieces: item.pieces.length })), leftBehind: reasons, losses: report.losses.length };
+  return { ok: report.ok, sameContent: report.same, carried: report.carried.map((item) => ({ path: item.path, into: item.into, pieces: item.pieces.length })), leftBehind: reasons, rewrittenByRule: report.rewritten.length, losses: report.losses.length };
 }
 
 /** The new folder is already an install: plan again from the old root and compare. */

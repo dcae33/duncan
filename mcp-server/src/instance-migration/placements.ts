@@ -53,7 +53,7 @@ export interface PlacementResult {
 type Covered = { kind: "files"; files: InventoryFile[] } | { kind: "inside-tree"; tree: TreeEntry; isFolder: boolean };
 
 const covers = (placed: string, path: string): boolean => path === placed || path.startsWith(`${placed}/`);
-const PLACEABLE = new Set(["changed-engine", "instance"]);
+const PLACEABLE = new Set(["changed-engine", "instance", "unmatched"]);
 
 async function coveredBy(inventory: Inventory, path: string): Promise<Covered | string> {
   const tree = inventory.trees.find((entry) => entry.kind !== "left" && covers(entry.path, path));

@@ -46,6 +46,7 @@ describe("tools-install", () => {
     const answer = JSON.parse(result.stdout);
     expect(answer).toMatchObject({ status: "dry-run", workspace: "main", adding: [], ignore: "would-create", command: ["npm", "install", "--no-audit", "--no-fund"] });
     expect(answer.packageFile.exists).toBe(false);
+    expect(answer.lockFile).toEqual({ path: join(root, "workspaces", "main", "package-lock.json"), exists: false });
     expect(await readdir(join(root, "workspaces", "main"))).not.toContain("package.json");
     expect(await readdir(join(root, "workspaces", "main"))).not.toContain("node_modules");
   });

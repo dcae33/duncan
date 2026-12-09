@@ -4,7 +4,7 @@ import { join } from "node:path";
 // check -> apply -> install-init -> host-settings -> utils/files -> config (import.meta).
 jest.mock("../config.js", () => ({ config: {} }));
 
-import { checkMigration, fingerprintRoot, runMigration, type MigrationRun } from "../instance-migration/check";
+import { checkMigration, fingerprintRoot, runMigration, summarizeCheck, type MigrationRun } from "../instance-migration/check";
 import { planMigration } from "../instance-migration/plan";
 import { makeArchiveInstall, type ArchiveInstall } from "./helpers/archive-fixture";
 import { OWN_ENTRIES, makeOldInstance, type OldInstanceFixture } from "./helpers/old-instance-fixture";
@@ -62,6 +62,75 @@ describe("the check that nothing was lost", () => {
       ]),
     );
     expect(report.losses).toHaveLength(4);
+  });
+
+  describe("with a worktree under codebases", () => {
+    const pointerFiles = ["codebases/orders-api-fix/.git", "codebases/orders-api/.git/worktrees/fix/gitdir"];
+    let keepEngineDir: string;
+    let keepRoot: string;
+    let keptRun: MigrationRun;
+    const keepInput = () => ({ oldRoot: fixture.oldRoot, engineDir: keepEngineDir, keepName: true });
+
+    beforeAll(async () => {
+      await fixture.put("codebases/orders-api-fix/.git", `gitdir: ${fixture.oldRoot}/codebases/orders-api/.git/worktrees/fix\n`);
+      await fixture.put("codebases/orders-api/.git/worktrees/fix/gitdir", `${fixture.oldRoot}/codebases/orders-api-fix/.git\n`);
+      keepRoot = join(fixture.base, "keeps-its-name");
+      keepEngineDir = join(keepRoot, "engine", archive.version);
+      await mkdir(join(keepRoot, "engine"), { recursive: true });
+      await cp(fixture.engineDir, keepEngineDir, { recursive: true });
+      keptRun = await runMigration(await planMigration(keepInput()));
+    });
+
+    it("accounts for each rewritten pointer by rule, with what was replaced, and finds no loss", async () => {
+      expect(keptRun.fingerprint.equal).toBe(true);
+      expect(keptRun.check).toMatchObject({ ok: true, losses: [] });
+      expect([...keptRun.check.rewritten].sort((left, right) => (left.path < right.path ? -1 : 1))).toEqual([...pointerFiles].sort().map((path) => ({ path, replaced: `${fixture.oldRoot} became ${keepRoot}` })));
+      expect(summarizeCheck(keptRun.check)).toMatchObject({ ok: true, rewrittenByRule: 2, losses: 0 });
+      const again = await checkMigration(keepInput());
+      expect(again.ok).toBe(true);
+      expect(again.rewritten).toHaveLength(2);
+    });
+
+    it("names a pointer that was changed to something else, and accepts one that still equals the source's", async () => {
+      const pointer = join(keepRoot, pointerFiles[0]);
+      const rewrittenText = await readFile(pointer, "utf-8");
+      await writeFile(pointer, "gitdir: /somewhere/else/.git/worktrees/fix\n");
+      const changed = await checkMigration(keepInput());
+      expect(changed.losses).toEqual([{ path: pointerFiles[0], missing: `its copy ${pointerFiles[0]} differs in the new install` }]);
+      await writeFile(pointer, await readFile(join(fixture.oldRoot, pointerFiles[0]), "utf-8"));
+      expect((await checkMigration(keepInput())).losses).toEqual([]);
+      await writeFile(pointer, rewrittenText);
+    });
+
+    it("finds no rewritten pointer without keepName, where the new folder holds the source's files", async () => {
+      const plain = join(fixture.base, "takes-the-name");
+      const engineDir = join(plain, "engine", archive.version);
+      await mkdir(join(plain, "engine"), { recursive: true });
+      await cp(fixture.engineDir, engineDir, { recursive: true });
+      const run = await runMigration(await planMigration({ oldRoot: fixture.oldRoot, engineDir }));
+      expect(run.check).toMatchObject({ ok: true, rewritten: [] });
+      expect(await readFile(join(plain, pointerFiles[0]), "utf-8")).toBe(await readFile(join(fixture.oldRoot, pointerFiles[0]), "utf-8"));
+    });
+  });
+
+  it("counts none of Python's compiled cache as a loss and names it as left", async () => {
+    await fixture.put("domains/it/templates/__pycache__/render.cpython-311.pyc", "binary");
+    await fixture.put("workspaces/work/projects/shop/tools/__pycache__/build.cpython-311.pyc", "binary");
+    await fixture.put("codebases/shop/__pycache__/app.cpython-311.pyc", "binary");
+    const root = join(fixture.base, "caches");
+    const engineDir = join(root, "engine", archive.version);
+    await mkdir(join(root, "engine"), { recursive: true });
+    await cp(fixture.engineDir, engineDir, { recursive: true });
+    const cached = await runMigration(await planMigration({ oldRoot: fixture.oldRoot, engineDir }));
+    expect(cached.check).toMatchObject({ ok: true, losses: [] });
+    expect(cached.check.left).toEqual(
+      expect.arrayContaining([
+        { path: "domains/it/templates/__pycache__/render.cpython-311.pyc", reason: "a compiled cache the interpreter writes again" },
+        { path: "workspaces/work/projects/shop/tools/__pycache__", reason: "a compiled cache the interpreter writes again" },
+      ]),
+    );
+    expect(cached.check.left.some((item) => item.path.startsWith("codebases/"))).toBe(false);
+    expect((await checkMigration({ oldRoot: fixture.oldRoot, engineDir })).ok).toBe(true);
   });
 
   it("has the fingerprints differ when a step writes into the old root", async () => {

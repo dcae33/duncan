@@ -77,11 +77,10 @@ export async function smokeArchive(options: SmokeOptions): Promise<SmokeReport> 
     }
     const verified = start(process.execPath, [cli, "engine-verify", "{}"]);
     if (verified.status !== 0) throw new SmokeError("engine-verify", `engine-verify found the engine folder changed by the commands: ${(verified.stderr || verified.stdout).trim().slice(-1500)}`);
-  } catch (error) {
-    if (error instanceof SmokeError) throw new SmokeError(error.command, `${error.message}\nThe temporary install ${base} was kept.`);
-    throw error;
+  } finally {
+    // Removed however the run ends, so a failed run leaves nothing in the temporary folder and its error stays its own.
+    await rm(base, { recursive: true, force: true });
   }
-  await rm(base, { recursive: true, force: true });
   return {
     network: offline ? "off" : "on",
     ...(offline ? {} : { networkNote: "unshare is not available here, so the commands ran with the machine's network, though none of them uses it" }),

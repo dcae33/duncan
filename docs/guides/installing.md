@@ -44,7 +44,7 @@ The command refuses a folder that already holds an `instance.yaml` or an `mcp-se
 - `instance.yaml`: the engine version and every migration of that version, recorded.
 - `workspaces/main/`: your first workspace, with its projects, memory, decisions, journal and reports folders.
 - `config.json`: your settings. An install keeps them here, at its root. The `mcp-server/config.json` file counts only where the engine is the root.
-- `.gitignore`: it ignores the engine folder, the workspaces, the codebases, the generated host files and the scratch folder. `instance.yaml`, `config.json` and the night shift's records are not ignored.
+- `.gitignore`: it ignores the engine folder, the workspaces, the codebases, the generated host files and the scratch folder. `instance.yaml`, `config.json` and the night shift's standing jobs file are not ignored. The night shift's dated records, the folder `assistant/night-shift/nights/`, are ignored, so a night leaves the root clean.
 - `.ai/setup-state.yaml`: marked incomplete, so the first-run steps apply.
 - `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md`, `.claude/settings.json`, and the skill wrappers for each host. They are generated, with their paths into the engine folder.
 - `duncan`: the launcher, described below.
@@ -78,7 +78,7 @@ It compares the engine folder with `release.yaml` and names every missing, chang
 
 ## Make the folder a repository, or not
 
-That choice is yours. `install-init` prints the git command and does not run it. A repository keeps the history of `instance.yaml`, `config.json` and the night shift's records:
+That choice is yours. `install-init` prints the git command and does not run it. A repository keeps the history of `instance.yaml`, `config.json` and the night shift's standing jobs file. The night's dated records are ignored and are not part of it:
 
 ```bash
 git init

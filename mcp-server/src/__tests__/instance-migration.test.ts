@@ -19,6 +19,7 @@ describe("migrating a whole instance from an archive", () => {
   let archive: ArchiveInstall;
   let fixture: OldInstanceFixture;
   let oldBefore: string[];
+  const SAME_FOLDERS = { livedAt: "/the/place/the/instance/lived", keepName: false };
   const reportFile = (): string => join(archive.base, "reports", "plan.json");
 
   beforeAll(async () => {
@@ -57,11 +58,45 @@ describe("migrating a whole instance from an archive", () => {
     expect(full.changedEngine.files).toEqual([".claude/hooks/turn-marker.sh"]);
   });
 
+  it("adds the note only when the report lies inside the new folder and outside its scratch folder, in the dry run", () => {
+    const note = (report: string) => archive.run("migrate-instance", { from: fixture.oldRoot, report }).reportNote;
+    expect(note(join(fixture.newRoot, "reports", "plan.json"))).toContain("first commit of the new folder would take it");
+    expect(note(join(fixture.newRoot, "reports", "plan.json"))).toContain(".ai/scratch");
+    expect(note(join(fixture.newRoot, ".ai", "scratch", "plan.json"))).toBeUndefined();
+    expect(note(join(archive.base, "reports", "plan.json"))).toBeUndefined();
+    expect(archive.run("migrate-instance", { from: fixture.oldRoot }).reportNote).toBeUndefined();
+  });
+
+  it("names livedAt and keepName in the short answer and the report", async () => {
+    const livedAt = join(archive.base, "lived-here");
+    const answer = archive.run("migrate-instance", { from: fixture.oldRoot, livedAt, keepName: true, report: reportFile() });
+    expect(answer).toMatchObject({ dryRun: true, from: fixture.oldRoot, livedAt, into: fixture.newRoot, keepName: true });
+    expect(JSON.parse(await readFile(reportFile(), "utf-8"))).toMatchObject({ livedAt, keepName: true });
+    expect(archive.run("migrate-instance", { from: fixture.oldRoot })).toMatchObject({ livedAt: fixture.oldRoot, keepName: false });
+  });
+
+  it("refuses a livedAt that is not absolute or that nests with the new folder, and a keepName that is not a boolean, with nothing written", () => {
+    const newBefore = fingerprint(fixture.newRoot);
+    const refused = (input: Record<string, unknown>): string => {
+      const result = archive.runRaw("migrate-instance", { from: fixture.oldRoot, dryRun: false, ...input });
+      expect(result.status).toBe(1);
+      return result.stderr;
+    };
+    expect(refused({ livedAt: "relative/folder" })).toContain("livedAt must be an absolute path");
+    expect(refused({ livedAt: 3 })).toContain("livedAt must be an absolute path");
+    expect(refused({ livedAt: fixture.newRoot })).toContain("lies inside the folder the instance lived at");
+    expect(refused({ livedAt: join(fixture.newRoot, "inner") })).toContain("lies inside the new folder");
+    expect(refused({ keepName: "yes" })).toContain("keepName must be true or false");
+    expect(fingerprint(fixture.newRoot)).toEqual(newBefore);
+    expect(fingerprint(fixture.oldRoot)).toEqual(oldBefore);
+  });
+
   it("applies, leaves the old root's fingerprint unchanged and ends with a check that finds no loss", () => {
-    const result = archive.runRaw("migrate-instance", { from: fixture.oldRoot, dryRun: false });
+    const result = archive.runRaw("migrate-instance", { from: fixture.oldRoot, dryRun: false, report: join(fixture.newRoot, "reports", "apply.json"), ...SAME_FOLDERS });
     expect(result.status).toBe(0);
     expect(result.stderr).toContain("codebases: 5 files");
     const answer = JSON.parse(result.stdout);
+    expect(answer).toMatchObject({ livedAt: SAME_FOLDERS.livedAt, keepName: false, reportNote: expect.stringContaining("inside the new folder") });
     expect(answer.fingerprint.equal).toBe(true);
     expect(answer.fingerprint.before.digest).toBe(answer.fingerprint.after.digest);
     expect(answer.check).toMatchObject({ ok: true, losses: 0 });
@@ -70,7 +105,7 @@ describe("migrating a whole instance from an archive", () => {
   });
 
   it("passes the check run again from the new folder", () => {
-    expect(archive.run("migrate-instance", { from: fixture.oldRoot, check: true })).toMatchObject({ check: true, ok: true, losses: 0 });
+    expect(archive.run("migrate-instance", { from: fixture.oldRoot, check: true, ...SAME_FOLDERS })).toMatchObject({ check: true, ok: true, losses: 0 });
   });
 
   it("leaves nothing waiting in the layers listing and the engine folder equal to its record", () => {
