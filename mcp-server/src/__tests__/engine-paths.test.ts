@@ -197,6 +197,21 @@ describe("engine-paths on whether an old engine folder is free", () => {
     expect((await run()).folders).toEqual([{ path: "engine/1.0.0", mentions: 0, left: 0, free: true }]);
   });
 
+  it("holds the folder by an agent file that imports from it behind an at sign, and frees it after the correction", async () => {
+    await install();
+    await put("workspaces/main/memory/rule.md", "Nothing here.\n");
+    const imports = (version: string): string => `@${root}/engine/${version}/domains/it/agent-rules.md\nAlso @engine/${version}/domains/it/agent-rules.md, not jane@engine/1.0.0/domains/it/agent-rules.md\n`;
+    await put(".claude/agents/reviewer.md", imports("1.0.0"));
+
+    const dry = await run();
+    expect(dry.files.map((live) => live.file)).toEqual([".claude/agents/reviewer.md"]);
+    expect(dry.folders).toEqual([{ path: "engine/1.0.0", mentions: 2, left: 0, free: false }]);
+
+    const applied = await run({ dryRun: false });
+    expect(applied.folders).toEqual([{ path: "engine/1.0.0", mentions: 0, left: 0, free: true }]);
+    expect(await readFile(join(root, ".claude/agents/reviewer.md"), "utf-8")).toBe(imports("1.1.0"));
+  });
+
   it("leaves the folder free when only a record names it", async () => {
     await install();
     await put("workspaces/main/memory/rule.md", "Nothing here.\n");

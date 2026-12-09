@@ -677,13 +677,6 @@ describe("version 1.0.6 and its notes", () => {
     return text.slice(start, text.indexOf("\n## ", start + 1));
   };
 
-  it("reads 1.0.6 in the package file and in the two version fields of the lock file", () => {
-    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
-    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.6");
-    expect(lock.version).toBe("1.0.6");
-    expect(lock.packages[""].version).toBe("1.0.6");
-  });
-
   it("has a changelog entry that names livedAt, keepName and engine-paths and says what the release gives", () => {
     const section = entry(changelog, "1.0.6");
     for (const phrase of ["`livedAt`", "`keepName`", "`engine-paths`", "`lockFile`", "`/assistant/night-shift/nights/`", "may be removed once `engine-paths` reports it free", "however the run ends", "`.personal`"]) {
@@ -710,5 +703,34 @@ describe("version 1.0.6 and its notes", () => {
 
   it("holds no email address in the two notes", () => {
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});
+
+describe("version 1.0.7 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("reads 1.0.7 in the package file and in the two version fields of the lock file", () => {
+    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
+    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.7");
+    expect(lock.version).toBe("1.0.7");
+    expect(lock.packages[""].version).toBe("1.0.7");
+  });
+
+  it("has a changelog entry above 1.0.6 that names the at sign, the shared scope and the two ignore lines", () => {
+    const section = entry(changelog, "1.0.7");
+    for (const phrase of ["behind an at sign", "`engine-paths`", "every engine folder other than the one being taken", "`/assistant/metrics/snapshots.jsonl`", "`/assistant/self-improving/reminder-uses.jsonl`"]) expect(section).toContain(phrase);
+    expect(changelog.indexOf("## 1.0.7 (")).toBeLessThan(changelog.indexOf("## 1.0.6 ("));
+    expect(section).not.toContain("—");
+  });
+
+  it("has an upgrade section that says nothing migrates and gives both ignore lines in full", () => {
+    const section = entry(upgrade, "1.0.7");
+    for (const phrase of ["**Nothing to migrate.**", "on your word", "behind an `@`", "/assistant/metrics/snapshots.jsonl", "/assistant/self-improving/reminder-uses.jsonl", "git rm --cached"]) expect(section).toContain(phrase);
+    expect(section).not.toContain("—");
   });
 });

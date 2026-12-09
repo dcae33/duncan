@@ -74,6 +74,7 @@ node_modules/
 # mcp-server/src/self-improving/ and ships with the product.
 /assistant/self-improving/*.db
 /assistant/self-improving/*.db-*
+/assistant/self-improving/reminder-uses.jsonl
 
 # Legacy SQLite STATE db (v0.5.2-discarded; state is file-based YAML now, under
 # domains/it/projects/*/state/). The root state/ dir held only this dead artifact

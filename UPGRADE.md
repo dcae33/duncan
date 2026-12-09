@@ -2,6 +2,28 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.7 (2026-12-09)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.7 and has nothing else to apply.
+- **The dry run of the upgrade may list more than before.** It now lists every live file that names an engine folder other than the one being taken, as `engine-paths` does, and a path a host imports behind an at sign, such as an agent file that loads a persona from the engine folder.
+- **An agent file that loads from the old engine folder holds that folder.** Until 1.0.7, `engine-paths` could call the old folder free while such a file still named it.
+
+### What you need to do
+
+- **Show what `engine-paths` would correct, and apply it on your word:** `./duncan engine-paths '{}'` and then `./duncan engine-paths '{"dryRun":false}'`. Remove an old engine folder only when its `free` is true.
+- **If you removed an engine folder after taking 1.0.6,** check that no agent file of your own under `.claude/agents` or `.gemini/agents` names it behind an `@`: the dry run of `engine-paths` lists any such pointer under `left`, since its target is gone. Point it at the engine folder in use by hand.
+- **If the root of your install is a repository,** add these lines to its `.gitignore`, so the files written each day are no longer shown:
+
+  ```
+  /assistant/metrics/snapshots.jsonl
+  /assistant/self-improving/reminder-uses.jsonl
+  ```
+
+  A metrics series tracked earlier stays tracked until you untrack it with `git rm --cached assistant/metrics/snapshots.jsonl`, which keeps the file on disk.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.6 (2026-12-09)
 
 ### What changed

@@ -2,6 +2,15 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.7 (2026-12-09)
+
+What taking 1.0.6 on two installs showed: an old engine folder could be called free while an agent file still loaded from it, and the root of an install still changed every day.
+
+### Fixes
+- **A path a host imports behind an at sign is read.** An agent file that loads a persona as `@engine/{version}/...` or by its absolute path behind `@` was read by neither the upgrade nor `engine-paths`, so the old engine folder was called free while that file still named it. Both now read and correct such a path and keep the sign. A path after an at sign inside a longer word, such as an address, is still not read.
+- **The upgrade lists what `engine-paths` reads.** The upgrade's `stale` and `records` now cover every engine folder other than the one being taken, the old one and any older one a file still names. Before, they covered the folder being left only, and the two answers differed under the same field names.
+- **An install's root no longer changes with daily use.** Its ignore file leaves out the metrics series (`/assistant/metrics/snapshots.jsonl`), which is written on that machine each day, and the shipped ignore file leaves out the record of the memory reminders used (`/assistant/self-improving/reminder-uses.jsonl`), as the product's own ignore file already did. An ignore file that exists is not touched.
+
 ## 1.0.6 (2026-12-09)
 
 Moving an older instance into an install, and taking a release in an install, no longer leave what a person has to find by hand.

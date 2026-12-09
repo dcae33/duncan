@@ -55,6 +55,10 @@ const RECORD_FOLDERS = new Set(["plans", "decisions", "journal", "reports", "spe
 const RECORD_FILES = new Set(["todos.md", "summary.md", "roadmap.md"]);
 const ENGINE_COMMAND = /(?:node\s+)?(?:\S*\/)?mcp-server\/dist\/cli\.js/g;
 const PATH_TOKEN = /(?:\.{0,2}\/)?[\w.@-]+(?:\/[\w.@-]+)+/g;
+/** The sign a host puts in front of the path of a file it imports. */
+export const IMPORT_MARK = "@";
+/** Where a path may start: after nothing that belongs to a longer path, an import mark of its own aside. */
+export const PATH_START = "(?<![\\w.-])(?<![\\w.@-]@)";
 
 /** The folder a record file is counted under: up to its record folder, else its own folder. */
 export function recordFolder(file: string): string | undefined {
@@ -154,20 +158,24 @@ function findMentionsInLine(line: string, moved: ReadonlyMap<string, string>, op
     const start = match.index!;
     if ((options.reserved ?? []).some((range) => range.start <= start && start < range.end)) continue;
     const pattern = isPattern(line, start, match[0]);
-    const written = match[0].replace(/^\.\//, "");
-    // The pattern does not take a tilde, so a path from the home folder starts at its slash.
-    const spelled = (line[start - 1] === "~" && written.startsWith("/") ? "~" : "") + written;
-    const below = options.lived === undefined ? undefined : belowLivedRoot(spelled.replace(/[.]+$/, ""), options.lived);
-    if (below !== undefined) {
-      const now = below === "" ? undefined : resolveMoved(below, moved);
-      const newRoot = options.lived!.newRoot;
-      if (newRoot !== undefined) found.push({ mention: below === "" ? options.lived!.root : below, now: below === "" ? newRoot : join(newRoot, now ?? below), absolute: true, pattern, proposed: now ?? below });
-      else if (now !== undefined) found.push({ mention: below, now, absolute: true, pattern, proposed: now });
-      continue;
-    }
-    const token = (options.rootPrefix === undefined ? written : written.replace(`${options.rootPrefix}/`, "")).replace(/[.]+$/, "");
-    const now = resolveMoved(token, moved);
-    if (now !== undefined) found.push({ mention: token, now, absolute: token !== written.replace(/[.]+$/, ""), pattern, proposed: now });
+    const whole = match[0].replace(/^\.\//, "");
+    const read = (written: string): FoundMention | undefined => {
+      // The pattern does not take a tilde, so a path from the home folder starts at its slash.
+      const spelled = (line[start - 1] === "~" && written.startsWith("/") ? "~" : "") + written;
+      const below = options.lived === undefined ? undefined : belowLivedRoot(spelled.replace(/[.]+$/, ""), options.lived);
+      if (below !== undefined) {
+        const now = below === "" ? undefined : resolveMoved(below, moved);
+        const newRoot = options.lived!.newRoot;
+        if (newRoot !== undefined) return { mention: below === "" ? options.lived!.root : below, now: below === "" ? newRoot : join(newRoot, now ?? below), absolute: true, pattern, proposed: now ?? below };
+        return now === undefined ? undefined : { mention: below, now, absolute: true, pattern, proposed: now };
+      }
+      const token = (options.rootPrefix === undefined ? written : written.replace(`${options.rootPrefix}/`, "")).replace(/[.]+$/, "");
+      const now = resolveMoved(token, moved);
+      return now === undefined ? undefined : { mention: token, now, absolute: token !== written.replace(/[.]+$/, ""), pattern, proposed: now };
+    };
+    // A host imports a file by its path behind an at sign, which the pattern takes as part of the path.
+    const mention = read(whole) ?? (whole.startsWith(IMPORT_MARK) ? read(whole.slice(IMPORT_MARK.length)) : undefined);
+    if (mention !== undefined) found.push(mention);
   }
   return found;
 }

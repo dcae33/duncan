@@ -49,6 +49,7 @@ export interface InstallInitResult {
 }
 
 const NIGHT_RECORDS_IGNORE = "/assistant/night-shift/nights/";
+const METRICS_SERIES_IGNORE = "/assistant/metrics/snapshots.jsonl";
 
 /** The ignore lines an install adds to the engine's list: the engine folder and every file the generators write. */
 function installIgnoreLines(): string[] {
@@ -65,7 +66,7 @@ function installIgnoreLines(): string[] {
 /** The text of the ignore file an install gets: the engine's list and the install's own lines. */
 export async function installIgnoreText(engineDir: string): Promise<string> {
   const ignore = await readFile(join(engineDir, GITIGNORE_TEMPLATE), "utf-8");
-  return `${ignore.trimEnd()}\n\n# An install: the engine folder and what the generators write are rebuilt, never tracked.\n${installIgnoreLines().join("\n")}\n\n# The night shift's dated records are machine data like the other operational records; the standing jobs file beside them stays tracked.\n${NIGHT_RECORDS_IGNORE}\n`;
+  return `${ignore.trimEnd()}\n\n# An install: the engine folder and what the generators write are rebuilt, never tracked.\n${installIgnoreLines().join("\n")}\n\n# The night shift's dated records are machine data like the other operational records; the standing jobs file beside them stays tracked.\n${NIGHT_RECORDS_IGNORE}\n\n# The metrics series is written each day on this machine, and an install's root keeps no history worth sharing.\n${METRICS_SERIES_IGNORE}\n`;
 }
 
 async function writeIfAbsent(path: string, text: string): Promise<boolean> {

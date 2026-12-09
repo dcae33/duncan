@@ -86,6 +86,7 @@ describe("install-init", () => {
   it("ignores the dated night records and no rule covers the standing jobs file, the readme or the example", () => {
     const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
     expect(rules).toContain("/assistant/night-shift/nights/");
+    expect(rules).toContain("/assistant/metrics/snapshots.jsonl");
     const coversFolderFiles = rules.filter((rule) => !rule.startsWith("!") && /^\/?assistant\/night-shift\/(\*|[^/]*(standing|README|example|\*)[^/]*)?$/.test(rule));
     expect(coversFolderFiles).toEqual([]);
   });

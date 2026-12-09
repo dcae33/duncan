@@ -37,10 +37,17 @@ const LIVE_FILES = [
 ];
 /** The agent file the product ships names the folder too and is not read. */
 const SHIPPED_AGENT_FILE = join(".claude", "agents", "README.md");
-const mentionNow = (to: string) => ({ line: 1, mention: `engine/${older}/domains/it/agent-rules.md`, now: `engine/${to}/domains/it/agent-rules.md` });
-/** What the upgrade lists with a path that resolves in the given version, in the order it lists. */
+const mentionNow = (to: string, from = older) => ({ line: 1, mention: `engine/${from}/domains/it/agent-rules.md`, now: `engine/${to}/domains/it/agent-rules.md` });
+/** A memory rule that names an engine folder older than the one being left, which is no longer on disk. */
+const OLDEST = "0.9.0";
+const OLDEST_RULE_FILE = "workspaces/main/memory/oldest-rule.md";
+const OLDEST_RULE = `- Read engine/${OLDEST}/domains/it/agent-rules.md as well.\n`;
+/** What the upgrade lists with a path that resolves in the given version, in the order it lists: the same files engine-paths corrects. */
 const listed = (to: string) =>
-  [...LIVE_FILES.map((file) => file.split(sep).join("/")), "workspaces/main/memory/rule.md"].sort().map((file) => ({ file, mentions: [mentionNow(to)] }));
+  [
+    ...[...LIVE_FILES.map((file) => file.split(sep).join("/")), "workspaces/main/memory/rule.md"].map((file) => ({ file, mentions: [mentionNow(to)] })),
+    { file: OLDEST_RULE_FILE, mentions: [mentionNow(to, OLDEST)] },
+  ].sort((left, right) => (left.file < right.file ? -1 : 1));
 
 function filesUnder(folder: string): string[] {
   if (!existsSync(folder)) return [];
@@ -69,6 +76,7 @@ async function makeRoute(prefix: string): Promise<InstallFixture> {
     expect({ command, status: result.status, stderr: result.stderr }).toEqual({ command, status: 0, stderr: "" });
   }
   await writeFile(join(fixture.root, "workspaces", "main", "memory", "rule.md"), MEMORY_RULE, "utf-8");
+  await writeFile(join(fixture.root, OLDEST_RULE_FILE), OLDEST_RULE, "utf-8");
   await mkdir(join(fixture.root, "workspaces", "main", "projects", "billing", "plans"), { recursive: true });
   await writeFile(join(fixture.root, "workspaces", "main", "projects", "billing", "plans", "20260101-plan.md"), PLAN, "utf-8");
   for (const file of LIVE_FILES) {
@@ -172,7 +180,7 @@ describeRoute("the route of an upgrade of an install with two engine folders", (
     expect(answer.newer).toEqual([{ version, command: `node engine/${version}/mcp-server/dist/cli.js upgrade '{}'` }]);
   }, 120_000);
 
-  it("shows the notes of the new version, what the apply writes and the live files of the older folder, and writes nothing", () => {
+  it("shows the notes of the new version, what the apply writes and the live files of every older folder, and writes nothing", () => {
     const before = fingerprint(fixture.root);
     const result = fixture.runBuiltRaw(newDir, "upgrade");
     expect(result.status).toBe(0);
@@ -252,6 +260,7 @@ describeRoute("the route of an upgrade of an install with two engine folders", (
     const applied = JSON.parse(launcher(fixture, "engine-paths", '{"dryRun":false}').stdout);
     expect(applied.status).toBe("applied");
     expect(await readFile(join(fixture.root, "workspaces", "main", "memory", "rule.md"), "utf-8")).toBe(MEMORY_RULE.replace(`engine/${older}/`, `engine/${version}/`));
+    expect(await readFile(join(fixture.root, OLDEST_RULE_FILE), "utf-8")).toBe(OLDEST_RULE.replace(`engine/${OLDEST}/`, `engine/${version}/`));
     for (const file of LIVE_FILES) expect(await readFile(join(fixture.root, file), "utf-8")).toBe(LIVE_TEXT.replace(`engine/${older}/`, `engine/${version}/`));
     expect(await readFile(join(fixture.root, SHIPPED_AGENT_FILE), "utf-8")).toBe(LIVE_TEXT);
     expect(await readFile(planPath, "utf-8")).toBe(PLAN);

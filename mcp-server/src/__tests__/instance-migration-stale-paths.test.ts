@@ -220,6 +220,18 @@ describe("matching a text against a table of moved paths", () => {
     ]);
   });
 
+  it("reads a path a host imports behind an at sign, from the root and by its absolute path", () => {
+    const options = { rootPrefix: "/srv/install" };
+    expect(findMovedMentions("@workspaces/home/projects/orders-api/project.md\n@/srv/install/tools/convert.mjs", moved, options)).toEqual([
+      { line: 1, mention: "workspaces/home/projects/orders-api/project.md", now: "workspaces/main/projects/orders-api/project.md" },
+      { line: 2, mention: "tools/convert.mjs", now: "workspaces/main/tools/convert.mjs" },
+    ]);
+  });
+
+  it("does not read a path that follows an at sign inside a longer word", () => {
+    expect(findMovedMentions("jane@tools/convert.mjs and @scope/tools/convert.mjs", moved)).toEqual([]);
+  });
+
   it("takes the longest moved prefix", () => {
     expect(findMovedMentions("workspaces/home/projects/billing/state/meta.yaml", moved)[0].now).toBe("workspaces/crm/projects/billing/state/meta.yaml");
   });

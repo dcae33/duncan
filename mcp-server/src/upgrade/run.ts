@@ -141,16 +141,16 @@ export function freshEngineState(engineVersion: string, registry: readonly Migra
   };
 }
 
-/** The live files of the root, its mounted workspaces and the operator's own agent files that name the engine folder of one version. */
-async function staleEngineMentions(input: UpgradeInput, from: string, exclude: ReadonlySet<string>): Promise<{ stale: LiveMentions[]; records: StaleRecords[] }> {
+/** The live files of the root, its mounted workspaces and the operator's own agent files that name an engine folder other than the one taken: the scope engine-paths reads, so the two lists agree. */
+async function staleEngineMentions(input: UpgradeInput, exclude: ReadonlySet<string>): Promise<{ stale: LiveMentions[]; records: StaleRecords[] }> {
   // Loaded here: the reader reaches the configuration through the generators, which the upgrade itself does not need.
   const { liveFiles, rootEngineFiles, scanForMovedPaths } = await import("../workspaces/mount.js");
+  const { versionsMentioned } = await import("./engine-paths.js");
   const instance = loadInstance(input.rootDir, input.domain);
-  const table = new Map([[`${ENGINE_FOLDER}/${from}`, `${ENGINE_FOLDER}/${input.engineVersion}`]]);
-  const scan = await scanForMovedPaths(input.rootDir, table, [
-    ...liveFiles(input.rootDir, instance.workspaces),
-    ...rootEngineFiles(input.rootDir),
-  ]);
+  const files = [...liveFiles(input.rootDir, instance.workspaces), ...rootEngineFiles(input.rootDir)];
+  const others = await versionsMentioned(files, input.engineVersion);
+  const table = new Map([...others].map((version) => [`${ENGINE_FOLDER}/${version}`, `${ENGINE_FOLDER}/${input.engineVersion}`]));
+  const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files);
   return { stale: scan.files.filter((live) => !exclude.has(live.file)), records: scan.records };
 }
 
@@ -250,7 +250,7 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
   const moving = order > 0 ? `from ${state.version} to ${input.engineVersion}` : `to finish engine ${input.engineVersion}`;
 
   if (dryRun) {
-    const mentions: { stale?: LiveMentions[]; records?: StaleRecords[] } = listsStale ? await staleEngineMentions(input, state.version, new Set(input.rootFiles?.files ?? [])) : {};
+    const mentions: { stale?: LiveMentions[]; records?: StaleRecords[] } = listsStale ? await staleEngineMentions(input, new Set(input.rootFiles?.files ?? [])) : {};
     const next = hasGit
       ? "keep a checkpoint branch with the checkpoint command (run it on a clean working tree), then run upgrade again with dryRun false."
       : "then run upgrade again with dryRun false.";
@@ -314,7 +314,7 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
       follow.push(`The root files could not be written: ${(error as Error).message} Run gen-init-files and sync-wrappers with the command of engine ${input.engineVersion}.`);
     }
   }
-  const mentions: { stale?: LiveMentions[]; records?: StaleRecords[] } = listsStale && recorded ? await staleEngineMentions(input, state.version, new Set(changed)) : {};
+  const mentions: { stale?: LiveMentions[]; records?: StaleRecords[] } = listsStale && recorded ? await staleEngineMentions(input, new Set(changed)) : {};
   if (notes.length > 0) follow.push(`Read the upgrade notes for ${notes.map((note) => note.version).join(", ")} (in this report, and in ${UPGRADE_NOTES_FILE}) and do what they ask.`);
   if (input.command) {
     follow.push("Start a new agent session, so that the host loads the new hooks and init files.");

@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ENGINE_FOLDER } from "../config-root.js";
-import { LARGEST_FILE, TEXT_FILE, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
+import { LARGEST_FILE, PATH_START, TEXT_FILE, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
 import { loadInstance } from "../workspaces/instance.js";
 import type { LiveMentions } from "../workspaces/mount.js";
 import { compareVersions, isVersion } from "./registry.js";
@@ -56,12 +56,12 @@ export interface EnginePathsReport {
   folders: EngineFolderState[];
 }
 
-const ENGINE_VERSION_MENTION = new RegExp(`(?<![\\w.@-])${ENGINE_FOLDER}/([\\w.+-]+)`, "g");
+const ENGINE_VERSION_MENTION = new RegExp(`${PATH_START}${ENGINE_FOLDER}/([\\w.+-]+)`, "g");
 
 const escapeForPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The versions of the engine folders other than the one in use that the files name by a path. */
-async function versionsMentioned(files: readonly string[], inUse: string): Promise<Set<string>> {
+export async function versionsMentioned(files: readonly string[], inUse: string): Promise<Set<string>> {
   const versions = new Set<string>();
   for (const path of files) {
     if (!TEXT_FILE.test(path) || (await lstat(path)).size > LARGEST_FILE) continue;
@@ -75,7 +75,7 @@ async function versionsMentioned(files: readonly string[], inUse: string): Promi
 
 /** One line with the mention replaced where it stands as a whole path, never inside a longer one. */
 function replaceMention(line: string, mention: string, now: string): string {
-  return line.replace(new RegExp(`(?<![\\w.@-])${escapeForPattern(mention)}(?![\\w@-]|/[\\w.@-]|\\.[\\w@-])`, "g"), now);
+  return line.replace(new RegExp(`${PATH_START}${escapeForPattern(mention)}(?![\\w@-]|/[\\w.@-]|\\.[\\w@-])`, "g"), now);
 }
 
 const emptyReport = (dryRun: boolean, message: string): EnginePathsReport => ({ status: "nothing", dryRun, message, files: [], left: [], records: [], folders: [] });
