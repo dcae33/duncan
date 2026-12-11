@@ -1,0 +1,81 @@
+# Testing what you changed
+
+`tests-for` runs the tests that exercise a change and not the whole suite. It picks them, says why, runs them through the heavy-job runner and remembers what passed, so a second call with nothing changed runs none. This guide says what it does, how to read its answer, how to write the map of a project, when the whole suite runs anyway, what a miss is and what the command does not do.
+
+## What it does
+
+One command, for one project of a workspace:
+
+```
+node mcp-server/dist/cli.js tests-for '{"project":"shop"}'
+```
+
+It reads git in the project's codebase and changes nothing there. For each package of the codebase it works out which files changed, picks the tests that call for, and answers. With `"run":true` it then runs them. The tests are Jest's: a package that runs another test runner is named in the answer and nothing is picked, so name its tests by hand.
+
+The change is what differs from the files as they were when their tests last passed through this command: staged, unstaged and new files, whatever commits lie in between. The first time, it is what differs from the last commit. Files that git ignores do not count. A call may name the files instead (`"files":["api/src/orders.ts"]`, from the project's codebases folder) or a commit (`"since":"<commit>"`, the files that differ from it now).
+
+## How a test is picked
+
+Each pick has its reasons, and a test picked for several is listed once:
+
+| Reason | Meaning |
+|---|---|
+| `changed` | The test file itself changed. |
+| `imports <file>` | The test reaches a changed file through imports, as Jest's own listing of related tests tells. |
+| `names <file>` | The test's text names a changed file that nothing imports, such as a document or a template, by its path or by its file name. A name as common as `index` or `README` counts only with its folder. |
+| `map line <n>` | A line of the project's map says so (below). |
+
+A removed file is looked for as it was, by name.
+
+## Reading an answer
+
+```
+{ "package": "shop/api", "status": "picked", "message": "3 of 120 test files",
+  "picks": [ { "test": "src/__tests__/orders.test.ts", "reasons": ["imports src/orders.ts"] }, ... ],
+  "noTestFound": ["docs/orders.md"],
+  "command": "node .../cli.js heavy-run '{...}'" }
+```
+
+- `message` is how many of how many test files were picked.
+- `noTestFound` lists the changed files no test was found for. They are named and never passed over, so look at each: a document may need no test, a source file may.
+- `command` is the heavy-run line that runs the picks, which is what `run` does for you.
+- `status` is `picked`, `whole` (the whole suite, with its cause), `nothing-to-run` (a change no test was found for), `nothing-changed` (it says when the tests last passed), `unsupported` (another runner) or `again`.
+
+With `run` the output of the runner passes through as heavy-run prints it, and the exit code is the tests'. A pass keeps the state of the files as they were read before the run, so a file you changed while the tests ran is tested the next time. A failure keeps the earlier state, so the same tests stay picked until they pass. `"again":true` runs the picks of the last change once more. A call that names files or a commit never says that the change passed, because it did not test all of it.
+
+## Writing a map
+
+Imports are not all that connects a change to a test: a test may run a built command, read a document, or read a fixture by path. What no import shows is said once, in `test-map.yaml` in the project's folder of its workspace, which adds nothing to the project's own repository. Without a map the other sources still work.
+
+An invented example for a project `shop` whose package is `codebases/shop/api`:
+
+```yaml
+repositories:
+  - path: shop/api            # the package, below the codebases folder
+    build: [npm, run, build]  # the command that builds, as a list of words
+    from: ["src/**"]          # the files it builds from; the build runs before the tests when one is newer than the last build made here
+    shared: ["src/config.ts"] # a change here calls for the whole suite
+    lines:                    # when files like these change, run tests like those
+      - changed: ["src/cli.ts"]
+        tests: ["src/__tests__/*-cli.test.ts"]
+      - changed: ["../docs/**", "templates/**"]
+        tests: ["src/__tests__/docs.test.ts"]
+```
+
+Patterns are written from the package's folder, with `*` inside a folder, `**` across folders and `?` for one character. A file of the same repository outside the package is written with its path climbing out of it, as `../docs/**`. A wrong line is refused with its line number and field, and so is a package that does not exist or a `tests` pattern that matches no test file. Keep the map short and by folder, since test files are usually named after their area.
+
+## When the whole suite runs
+
+The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once before a release and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Picking never replaces that run.
+
+## A miss
+
+A miss is a test that fails in a whole run and that no pick since the last whole run that passed had chosen. The command names it in its answer with the files that had changed, and the night's morning report shows it under the tests job. Read it as a missing line: add one to the map for what changed, where the line is right in general and not only for that day, and the next change of that kind picks the test.
+
+## What it does not do
+
+- It does not start a model, and does not change a file of the project.
+- It does not replace the whole suite before a release or at night.
+- It does not know a test that only a runtime fact connects to a change, such as a test that depends on the date or on another test's data: a miss shows those.
+- It does not run another runner than Jest.
+- It does not decide that a document or a template needs a test; it says that none was found.

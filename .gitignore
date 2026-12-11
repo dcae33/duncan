@@ -103,6 +103,9 @@ Thumbs.db
 # What each model session was set aside and what it cost, counted for the spending limit: machine data
 /assistant/models/
 
+# What passed the tests of each project, for the tests-for command: machine data
+/assistant/tests/
+
 # Benchmark run and check records, calibration configurations and the launch registry: machine data
 /assistant/benchmarks/
 /assistant/launch-registry.yaml

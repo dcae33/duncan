@@ -151,9 +151,10 @@ Commands:
   night-shift-run Run the night shift (optional dryRun) — refuses outside 00:50 to 07:30 local time unless dryRun, and on the subscription with ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX set; in order: skip check, snapshot before, on the subscription a one-line probe on the cheapest model for a usage reading (only when a benchmark plan is queued), queued benchmark plans (every run checked by the budget gate first), the standing free jobs, snapshot after, report — one job at a time, each recorded once under assistant/night-shift/nights/<date>/; dryRun plans and reports every job as would-run or would-skip and starts nothing; spends model tokens when a plan is queued — started by the scheduler entry, or by the operator
   night-status    List the live night (no input) — its date, the runner's pid and process group, minutes elapsed and its current job, found from the runner.pid each night keeps in its directory and verified by working directory; read-only, and benchmark runs started by hand are not listed
   night-stop      Stop the live night — SIGTERMs the runner, which ends the current job's whole process group, records the job as interrupted and writes its report; a runner still alive after 30 seconds is killed with its job's group; only a runner confirmed as the night's own is signalled, and benchmark runs started by hand are left alone
-  night-report   Print a night's morning report (optional date YYYY-MM-DD, default the latest night; format text|json, default text) — first any change outside the night's own files from the before-and-after snapshots, then the usage at the start and the end, each job with kind, start and end, outcome, tokens, notional cost and the change in five-hour and weekly use, the skips with their rules, and the queue left; recomputed from the records, read-only (the runner writes the same into report.md and report.json); exit 1 only for a night with no record
+  night-report   Print a night's morning report (optional date YYYY-MM-DD, default the latest night; format text|json, default text) — first any change outside the night's own files from the before-and-after snapshots, then the usage at the start and the end, each job with kind, start and end, outcome, tokens, cost (notional only on the subscription) and the change in five-hour and weekly use, the skips with their rules, and the queue left; recomputed from the records, read-only (the runner writes the same into report.md and report.json); exit 1 only for a night with no record
   night-shift-install Print the Windows Task Scheduler commands for the night shift (no input) — create: a daily task named "duncan night shift" at 00:55 that runs wsl.exe -d <WSL_DISTRO_NAME> -- bash -l '<root>/scripts/night-shift.sh', the script that runs night-shift-run and appends its output to nights/runner-launch.log (in an install the action names the launcher at the root instead: bash -l '<root>/duncan' night, and the launcher hands night over to the script of the engine version in use), and delete: the matching remove; the action is kept under the scheduler's 261-character cap or the command refuses; paste into cmd, not PowerShell; runs nothing and creates no task; exit 1 when WSL_DISTRO_NAME is not set
   heavy-run      Run a heavy job (test suite, build, type-check, lint) sized to the memory left (requires: command as an argv array; optional cwd, kind test|build|typecheck|lint|other, timeoutMinutes default 30, format text|json): a Jest or Vitest run is split into shards that fit and run one at a time, any other job waits until its estimated peak fits and runs whole; every running job is entered in the machine-wide registry; the job's output passes through and a summary follows; exit is the job's own code, 75 when the wait timed out or the job can never fit
+  tests-for      Pick the tests of a project's change, each with its reason, and with run run them (requires: project; optional files as paths from the project's codebases folder, since a commit, all, run, again): per package, the test files that changed, that reach a changed file through imports as the package's own Jest tells, that name a changed file nothing imports, or that a line of the project's test-map.yaml picks, how many of how many test files that is, the changed files no test was found for, and the heavy-run command line that runs them; the whole suite is picked when the map marks a changed file as shared, the configuration of the tests or the packages changed, more than half of the test files are picked, or all is given; the change is what differs from the files as they were when their tests last passed through this command, or from the last commit the first time; with run the picks go through heavy-run's own function, after the build the map names when a file it builds from is newer than the last build made here, and the exit code is the tests'; a pass keeps the state of the files, so the next call says what passed and when and runs nothing, unless again is given, which runs the last picks once more; a failure keeps the earlier state; a runner other than Jest is named and nothing is picked; a wrong map, an unknown project or one with no codebase is refused by name; the project's repository is only read
   what-changed   Make the page that shows what changed in a project's code (requires: project, name kebab-case, title that states the outcome, lead of one to three sentences, repositories as a list of {folder, from, optional to} where folder is the codebases folder or one below it and from is the commit the change starts from, stops as one to seven of {title, before, now, code: a list of {file, from, to, optional repository, notes as a list of {line, say}, leftOut}}): the change is read from git, from the starting commit up to the ending one or, with none, up to the files as they are now (staged, unstaged and new files that are not ignored); any problem with the input (a file or lines that are not in the change, a note on a line the piece does not show, a stop without its before or now, words that name a task, requirement, criterion or milestone by its identifier) is reported at once and nothing is written; on success writes index.html and record.json under assistant/what-changed/{project}/{name}/ (replacing a page of that name) and answers with their paths, the counts of files and lines and of stops; reads git and never writes it, starts no model run, needs no network
   housekeeping   Inventory a project's leftovers for cleanup (requires: project; optional fetch default false, defaultBranch the branch to judge worktrees against before the usual candidates, format json|text default json): every worktree of every repository under codebases/<project> with a verdict (removable, contained, in-use, unmerged-work, unknown) and the exact git commands for the operator, merged local branches with no worktree, listening ports and Docker containers working from the project with their stop commands, and the Test data entries of the active milestones' notes; format text gives the cleanup list the wrap-up shows; read-only, runs none of the commands, and fetches only with fetch true
   product-classify Classify every file of a root (default the repo root) as engine, instance, neutralized or unclassified through engine-manifest.yaml: the tracked and untracked-not-ignored files (a plain walk when the root is not a git repository), counts per class, every unclassified path and any tie between classes (optional root, show[] of classes whose paths to list) — read-only, git ls-files only; exit 1 while any path is unclassified
@@ -1794,6 +1795,33 @@ async function cmdHeavyRun(data: unknown): Promise<void> {
   process.exit(summary.exitCode);
 }
 
+/** Pick the tests of a project's change; with run, run them through the heavy-job runner and remember what passed. */
+async function cmdTestsFor(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  const { testsForListing, TestsForRefusal } = await import("./tests-for/command.js");
+  const { heavyJobRunner, testsForRun } = await import("./tests-for/run.js");
+  const context = {
+    rootDir: config.rootDir,
+    codebasesDir: config.codebasesDir,
+    projectDir: (project: string) => findProject(config.instance, project)?.dir ?? null,
+    cliPath: fileURLToPath(import.meta.url),
+  };
+  try {
+    if ((data as { run?: unknown } | null)?.run !== true) succeed(await testsForListing(data ?? {}, context));
+    const runJob = heavyJobRunner(
+      { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates },
+      (text) => void process.stdout.write(text),
+    );
+    const answer = await testsForRun(data ?? {}, context, { runJob, say: (line) => console.log(line) });
+    process.stdout.write(`${JSON.stringify(answer, null, 2)}\n`);
+    process.exit(answer.exitCode);
+  } catch (error) {
+    if (error instanceof TestsForRefusal) fail(error.message, error.problems.length > 0 ? { problems: error.problems } : undefined);
+    fail((error as Error).message);
+  }
+}
+
 /** Make the page of what changed in a project's code: the change is read from git, the page and its record written under assistant/what-changed/. */
 async function cmdWhatChanged(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
@@ -2299,7 +2327,7 @@ async function cmdBoundaryCheck(data: unknown): Promise<void> {
 async function rootFilesOf(config: { instance: import("./workspaces/instance.js").LoadedInstance; rootDir: string }, engineDir: string): Promise<import("./upgrade/run.js").RootFiles> {
   const { relative } = await import("node:path");
   const { SUPPORTED_TOOLS } = await import("./self-improving/init-files.js");
-  const { HOST_SETTINGS_FILE } = await import("./self-improving/host-settings.js");
+  const { HOST_SETTINGS_FILE, generateHostSettings, settingsNotes } = await import("./self-improving/host-settings.js");
   const { SKILLS_WRAPPER_HOME, GEMINI_COMMANDS_HOME, CURSOR_COMMANDS_HOME } = await import("./self-improving/skill-wrappers.js");
   const { LAUNCHER_FILE } = await import("./self-improving/launcher.js");
   const fromRoot = (paths: string[]): string[] => paths.map((path) => relative(config.rootDir, path));
@@ -2307,6 +2335,7 @@ async function rootFilesOf(config: { instance: import("./workspaces/instance.js"
     kinds: [
       `the init files (${SUPPORTED_TOOLS.map((tool) => tool.outputFile).join(", ")}) and the launcher ${LAUNCHER_FILE}`,
       `the host settings (${HOST_SETTINGS_FILE})`,
+      ...settingsNotes(await generateHostSettings(config.rootDir, engineDir, { dryRun: true })),
       `the command wrappers of each host (${[SKILLS_WRAPPER_HOME, GEMINI_COMMANDS_HOME, CURSOR_COMMANDS_HOME].join(", ")})`,
     ],
     files: [...SUPPORTED_TOOLS.map((tool) => tool.outputFile), HOST_SETTINGS_FILE],
@@ -2317,10 +2346,12 @@ async function rootFilesOf(config: { instance: import("./workspaces/instance.js"
       return {
         written: [...fromRoot(initFiles.written), ...(settings.written ? fromRoot([settings.file]) : []), ...fromRoot(wrappers.written)],
         removedWrappers: fromRoot(wrappers.removed),
-        needsOperator:
-          settings.waitingForMigration === undefined
+        needsOperator: [
+          ...(settings.waitingForMigration === undefined
             ? []
-            : [`${HOST_SETTINGS_FILE} holds entries of your own, so it was left as it is and still names the old engine folder: ${settings.waitingForMigration.join("; ")}`],
+            : [`${HOST_SETTINGS_FILE} holds entries of your own, so it was left as it is and still names the old engine folder: ${settings.waitingForMigration.join("; ")}`]),
+          ...initFiles.notes,
+        ],
       };
     },
   };
@@ -2710,15 +2741,18 @@ async function cmdSettleClash(data: any): Promise<void> {
 /** The init files and the host settings under the root, read from the given engine folder; the upgrade of an install writes them through the same call. */
 async function writeInitFiles(rootDir: string, engineDir: string) {
   const { generateInitFiles } = await import("./self-improving/init-files.js");
-  const { generateHostSettings } = await import("./self-improving/host-settings.js");
+  const { generateHostSettings, settingsNotes } = await import("./self-improving/host-settings.js");
 
   const written = await generateInitFiles(rootDir, engineDir);
-  return { files: written.length, written, hostSettings: await generateHostSettings(rootDir, engineDir) };
+  const hostSettings = await generateHostSettings(rootDir, engineDir);
+  const notes = settingsNotes(hostSettings);
+  return { files: written.length, written, hostSettings, notes };
 }
 
 async function cmdGenInitFiles(_data: any): Promise<void> {
   const { config } = await import("./config.js");
-  succeed(await writeInitFiles(config.rootDir, config.engineDir));
+  const { notes, ...answer } = await writeInitFiles(config.rootDir, config.engineDir);
+  succeed(notes.length > 0 ? { ...answer, notes } : answer);
 }
 
 async function cmdGenStats(_data: any): Promise<void> {
@@ -3387,6 +3421,7 @@ async function main(): Promise<void> {
     "night-report": cmdNightReport,
     "night-shift-install": cmdNightShiftInstall,
     "heavy-run": cmdHeavyRun,
+    "tests-for": cmdTestsFor,
     "what-changed": cmdWhatChanged,
     "housekeeping": cmdHousekeeping,
     "product-classify": cmdProductClassify,

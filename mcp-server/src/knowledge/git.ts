@@ -29,7 +29,7 @@ function childEnv(): NodeJS.ProcessEnv {
   return { ...rest, GIT_OPTIONAL_LOCKS: "0", GIT_PAGER: "cat" };
 }
 
-async function git(dir: string, args: string[]): Promise<string | null> {
+export async function git(dir: string, args: string[]): Promise<string | null> {
   try {
     const { stdout } = await run("git", ["-c", "core.quotepath=off", ...args], {
       cwd: dir,

@@ -95,6 +95,13 @@ describe("install-init", () => {
     expect(rules).toContain("/assistant/what-changed/");
   });
 
+  it("ignores what passed the tests of each project, beside the count of what the model sessions spent", () => {
+    const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+    expect(rules).toContain("/assistant/tests/");
+    expect(rules.indexOf("/assistant/tests/")).toBe(rules.indexOf("/assistant/models/") + 1);
+    expect(readFileSync(join(__dirname, "..", "..", "..", ".gitignore"), "utf-8").split("\n")).toContain("/assistant/tests/");
+  });
+
   it("ignores the dated night records and no rule covers the standing jobs file, the readme or the example", () => {
     const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
     expect(rules).toContain("/assistant/night-shift/nights/");

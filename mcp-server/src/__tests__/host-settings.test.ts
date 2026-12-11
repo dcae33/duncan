@@ -7,7 +7,9 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { LIMIT_DENIALS } from "../models/limit";
-import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, generateHostSettings } from "../self-improving/host-settings";
+import { hasBuiltCommand } from "./helpers/built-command";
+import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
+import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, generateHostSettings, settingsNotes } from "../self-improving/host-settings";
 
 /** The host's settings file generated from the engine's template, on a single root and on an install. */
 
@@ -246,4 +248,146 @@ describe("the denials of the spending limit", () => {
       expect(await readFile(settingsFile(), "utf-8")).toBe(before);
     });
   });
+});
+
+describe("shipped entries a person leaves out", () => {
+  const ALLOWED = 'permissions.allow: "Bash(ls:*)"';
+  const DENIAL = 'permissions.deny: "Bash(git push:*)"';
+  const setWithout = (value: unknown): Promise<void> => writeFile(join(root, "config.json"), `${JSON.stringify({ withoutShipped: value })}\n`, "utf-8");
+  const read = async (): Promise<{ permissions: { allow: string[]; deny: string[] } }> => JSON.parse(await readFile(settingsFile(), "utf-8"));
+
+  it("leaves an allowed entry and a denial out of a generation, and says which denial", async () => {
+    await engineWithTemplate(engineDir);
+    await setWithout([ALLOWED, DENIAL]);
+    const result = await generateHostSettings(root, engineDir);
+    expect(result).toEqual({ file: settingsFile(), written: true, leftOut: [ALLOWED, DENIAL], denialsLeftOut: [DENIAL] });
+    const settings = await read();
+    expect(settings.permissions.allow).toEqual(["Read(../**)"]);
+    expect(settings.permissions.deny).toEqual([]);
+    expect(settingsNotes(result)).toEqual([expect.stringContaining(`${DENIAL} is left out of ${HOST_SETTINGS_FILE}`)]);
+    expect(settingsNotes(result)[0]).toContain("stays off");
+  });
+
+  it("changes nothing else in what it generates", async () => {
+    await engineWithTemplate(engineDir);
+    await generateHostSettings(root, engineDir);
+    const whole = JSON.parse(await readFile(settingsFile(), "utf-8"));
+    await rm(settingsFile());
+    await setWithout([ALLOWED, DENIAL]);
+    await generateHostSettings(root, engineDir);
+    const left = await read();
+    expect(left).toEqual({ ...whole, permissions: { allow: ["Read(../**)"], deny: [] } });
+  });
+
+  it("leaves a shipped leaf value out too", async () => {
+    await engineWithTemplate(engineDir);
+    await setWithout(['env.FLAG: "1"']);
+    await generateHostSettings(root, engineDir);
+    expect(JSON.parse(await readFile(settingsFile(), "utf-8")).env).toEqual({});
+  });
+
+  it("keeps them out through an upgrade from the release before, in a dry run and for real, and again at the next", async () => {
+    const before = join(root, "engine", "1.0.9");
+    await engineWithTemplate(before);
+    await generateHostSettings(root, before);
+    expect((await read()).permissions.allow).toContain("Bash(ls:*)");
+    await engineWithTemplate(engineDir);
+    await setWithout([ALLOWED, DENIAL]);
+
+    const dry = await generateHostSettings(root, engineDir, { dryRun: true });
+    expect(dry).toEqual({ file: settingsFile(), written: false, wouldWrite: true, leftOut: [ALLOWED, DENIAL], denialsLeftOut: [DENIAL] });
+    expect((await read()).permissions.allow).toContain("Bash(ls:*)");
+
+    expect(await generateHostSettings(root, engineDir)).toMatchObject({ written: true, denialsLeftOut: [DENIAL] });
+    expect((await read()).permissions).toEqual({ allow: ["Read(../**)"], deny: [] });
+    expect(await readFile(settingsFile(), "utf-8")).toContain("/engine/1.0.0/");
+
+    const next = join(root, "engine", "1.0.1");
+    await engineWithTemplate(next);
+    expect(await generateHostSettings(root, next)).toMatchObject({ written: true });
+    expect((await read()).permissions).toEqual({ allow: ["Read(../**)"], deny: [] });
+    expect(await generateHostSettings(root, next)).toMatchObject({ written: false });
+  });
+
+  it("still leaves a file with an entry of the person's own as it is, and does not count a left-out entry as theirs", async () => {
+    const before = join(root, "engine", "1.0.9");
+    await engineWithTemplate(before);
+    await generateHostSettings(root, before);
+    const generated = await read();
+    generated.permissions.allow.push("Bash(mine:*)");
+    await writeFile(settingsFile(), text(generated), "utf-8");
+    await engineWithTemplate(engineDir);
+    await setWithout([ALLOWED]);
+    const result = await generateHostSettings(root, engineDir);
+    expect(result).toMatchObject({ written: false, waitingForMigration: ['permissions.allow: "Bash(mine:*)"'], leftOut: [ALLOWED] });
+  });
+
+  it("reports an entry that is not shipped by name, and changes nothing else", async () => {
+    await engineWithTemplate(engineDir);
+    await setWithout(['permissions.allow: "Bash(nothing:*)"', DENIAL]);
+    const result = await generateHostSettings(root, engineDir);
+    expect(result).toEqual({ file: settingsFile(), written: true, leftOut: [DENIAL], denialsLeftOut: [DENIAL], notShipped: ['permissions.allow: "Bash(nothing:*)"'] });
+    expect((await read()).permissions.allow).toEqual(["Read(../**)", "Bash(ls:*)"]);
+    expect(settingsNotes(result)).toEqual([expect.stringContaining("is left out"), 'withoutShipped in config.json names permissions.allow: "Bash(nothing:*)", which Duncan does not ship: nothing was left out for it.']);
+  });
+
+  it.each([["a string", "permissions.allow"], ["an object", { a: 1 }], ["a list holding a number", [ALLOWED, 3]], ["a list holding an empty entry", [""]]])("leaves out nothing for %s, and says so", async (_name, value) => {
+    await engineWithTemplate(engineDir);
+    await setWithout(value);
+    const result = await generateHostSettings(root, engineDir);
+    expect(result.withoutShippedProblem).toContain("withoutShipped in config.json must be a list of entries");
+    expect(result.leftOut).toBeUndefined();
+    expect((await read()).permissions.allow).toEqual(["Read(../**)", "Bash(ls:*)"]);
+    expect(settingsNotes(result)).toEqual([result.withoutShippedProblem]);
+  });
+
+  it("adds nothing to a result when no list is set", async () => {
+    await engineWithTemplate(engineDir);
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+  });
+});
+
+// A checkout with no build has no built command to run; a stale one is named by the way in.
+const describeBuilt = hasBuiltCommand() ? describe : describe.skip;
+
+describeBuilt("the answers of the command line", () => {
+  const DENIAL_LEFT_OUT = 'permissions.deny: "Bash(git push:*)"';
+  let fixture: InstallFixture;
+
+  beforeAll(async () => {
+    fixture = await makeInstallFixture("host-settings-answers-", [{ name: "main" }], { older: "1.0.0" });
+    await fixture.addBuiltCommand();
+    const first = fixture.runBuiltRaw(fixture.olderDir as string, "gen-init-files");
+    expect({ status: first.status, stderr: first.stderr }).toEqual({ status: 0, stderr: "" });
+    await writeFile(join(fixture.root, "config.json"), `${JSON.stringify({ withoutShipped: [DENIAL_LEFT_OUT, 'permissions.allow: "Bash(nothing:*)"'] })}\n`, "utf-8");
+  }, 240_000);
+  afterAll(() => fixture.cleanup());
+
+  const settingsOfRoot = async (): Promise<{ permissions: { deny: string[] } }> => JSON.parse(await readFile(join(fixture.root, ".claude", "settings.json"), "utf-8"));
+
+  it("names the denial left out, and the entry that is not shipped, in an upgrade's dry run, which writes nothing", async () => {
+    const result = fixture.runBuiltRaw(fixture.engineDir, "upgrade");
+    expect(result.status).toBe(0);
+    const answer = JSON.parse(result.stdout);
+    expect(answer.willWrite.join("\n")).toContain(`${DENIAL_LEFT_OUT} is left out of ${HOST_SETTINGS_FILE}`);
+    expect(answer.willWrite.join("\n")).toContain('names permissions.allow: "Bash(nothing:*)", which Duncan does not ship');
+    expect((await settingsOfRoot()).permissions.deny).toContain("Bash(git push:*)");
+  }, 120_000);
+
+  it("names them in the answer of a real upgrade, which leaves the denial out of the file", async () => {
+    const result = fixture.runBuiltRaw(fixture.engineDir, "upgrade", { dryRun: false });
+    expect(result.status).toBe(0);
+    const answer = JSON.parse(result.stdout);
+    expect(answer.needsOperator.join("\n")).toContain(`${DENIAL_LEFT_OUT} is left out of ${HOST_SETTINGS_FILE}`);
+    expect((await settingsOfRoot()).permissions.deny).not.toContain("Bash(git push:*)");
+  }, 120_000);
+
+  it("names them in the answer of gen-init-files, and leaves the file as it is the second time", async () => {
+    const result = fixture.runBuiltRaw(fixture.engineDir, "gen-init-files");
+    expect(result.status).toBe(0);
+    const answer = JSON.parse(result.stdout);
+    expect(answer.hostSettings).toMatchObject({ written: false, denialsLeftOut: [DENIAL_LEFT_OUT], notShipped: ['permissions.allow: "Bash(nothing:*)"'] });
+    expect(answer.notes).toHaveLength(2);
+    expect(answer.notes[0]).toContain(`${DENIAL_LEFT_OUT} is left out`);
+  }, 120_000);
 });

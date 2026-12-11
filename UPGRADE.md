@@ -2,6 +2,28 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.10 (2026-12-11)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.10 and has nothing else to apply.
+- **Nothing has to be done.** A new session picks up the command `tests-for`, and the rule in the agent rules, as soon as the version is in use.
+- **A new command, `tests-for`,** picks, runs and remembers the tests of a change, with a map per project in `workspaces/{ws}/projects/{project}/test-map.yaml`. See [`docs/guides/targeted-tests.md`](docs/guides/targeted-tests.md) and [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md).
+- **Sessions on the subscription are held to the vendor's address** in settings of their own; their environment and arguments are as before.
+- **The console and the annotation proxy refuse changes sent by a page of another site.** Restart them after the upgrade. A script of your own that posts to them has to send `content-type: application/json`.
+- **A new setting, `withoutShipped`,** lists entries of the generated host settings you do not want. The upgrade names each denial left out.
+
+### What you need to do
+
+- **If the root of your install is a repository,** add this line to its `.gitignore`, since what passed the tests is machine data:
+
+  ```
+  /assistant/tests/
+  ```
+
+- **If you want the night to run the whole suite through the command,** change the `tests` job of `assistant/night-shift/standing.yaml` to the line shown in [`assistant/night-shift/README.md`](assistant/night-shift/README.md). That file is yours and the upgrade does not touch it.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.9 (2026-12-11)
 
 ### What changed

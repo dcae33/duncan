@@ -328,6 +328,7 @@ describe("posting a mark to the proxy", () => {
     try {
       const response = await fetch(`http://127.0.0.1:${homeless.port}${MARK_ROUTE}`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify(payload()),
       });
       expect(response.status).toBe(500);

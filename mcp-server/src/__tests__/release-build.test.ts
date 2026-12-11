@@ -11,6 +11,7 @@ import { ReleaseBuildError, lowestNode, releaseBuild, type ReleaseBuildDeps, typ
 import { RELEASE_FILE, readRecord } from "../release/record";
 import { parseDenyList } from "../product/scan";
 import { fingerprint } from "./helpers/install-fixture";
+import { watchReleaseFolders } from "./helpers/temporary-folders";
 
 const MANIFEST = `
 version: 1
@@ -78,14 +79,12 @@ function stubbedRunner(calls: string[][] = []): Runner {
   };
 }
 
-/** The entries the release build and its smoke test name in the system's temporary folder. */
-const ownEntries = () => readdirSync(tmpdir()).filter((name) => /^duncan-(release|smoke)-/.test(name)).length;
-let entriesAtStart: number;
+let foldersLeft: () => string[];
 beforeAll(() => {
-  entriesAtStart = ownEntries();
+  foldersLeft = watchReleaseFolders();
 });
 afterAll(() => {
-  expect(ownEntries()).toBe(entriesAtStart);
+  expect(foldersLeft()).toEqual([]);
 });
 
 /** A runner that notes the working folder the build made, read from the folder of each step it runs. */

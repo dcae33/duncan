@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { loadSettings } from "../config-root.js";
 import { ensureDir, fileExists, readMarkdown, writeMarkdown } from "../utils/files.js";
 import { enginePathFromRoot } from "./paths.js";
 
@@ -26,6 +27,14 @@ export interface HostSettingsResult {
   wouldWrite?: true;
   /** Why nothing was generated, when the engine ships no template. */
   skipped?: string;
+  /** Shipped entries the install's settings file lists under withoutShipped, which the generated file leaves out. */
+  leftOut?: string[];
+  /** Of those, the denials: kept off the file, and so named in the answers. */
+  denialsLeftOut?: string[];
+  /** Entries under withoutShipped that the engine does not ship. */
+  notShipped?: string[];
+  /** Set when withoutShipped is not a list of entries, so that nothing was left out. */
+  withoutShippedProblem?: string;
 }
 
 type Json = Record<string, unknown>;
@@ -61,13 +70,70 @@ export function entriesOf(value: unknown, path: string[] = []): SettingsEntry[] 
   return [{ text: text(value), path, value, item: false }];
 }
 
-/** The template's text for an install: the template with each hook path read from the engine folder. */
-export function renderHostSettings(templateText: string, rootDir: string, engineDir: string): string {
-  return `${JSON.stringify(pointIntoEngine(JSON.parse(templateText), rootDir, engineDir), null, 2)}\n`;
+/** The settings without the entries named, each as the reports print it. */
+function withoutEntries(settings: Json, without: ReadonlySet<string>): Json {
+  if (without.size === 0) return settings;
+  const drop = (value: unknown, path: string[]): unknown => {
+    const entryText = (child: unknown): string => `${path.join(".")}: ${JSON.stringify(child)}`;
+    if (Array.isArray(value)) return value.filter((item) => !without.has(entryText(item)));
+    if (typeof value === "object" && value !== null) {
+      return Object.fromEntries(
+        Object.entries(value)
+          .filter(([key, child]) => Array.isArray(child) || (typeof child === "object" && child !== null) || !without.has(`${[...path, key].join(".")}: ${JSON.stringify(child)}`))
+          .map(([key, child]) => [key, drop(child, [...path, key])]),
+      );
+    }
+    return value;
+  };
+  return drop(settings, []) as Json;
 }
 
-/** The entries of an existing settings file that the generated text does not hold; null when the file is not valid JSON. */
-export function ownEntries(existing: string, generated: string): SettingsEntry[] | null {
+/** The template's text for an install: the template with each hook path read from the engine folder, less the entries the install leaves out. */
+export function renderHostSettings(templateText: string, rootDir: string, engineDir: string, without: ReadonlySet<string> = new Set()): string {
+  return `${JSON.stringify(withoutEntries(pointIntoEngine(JSON.parse(templateText), rootDir, engineDir), without), null, 2)}\n`;
+}
+
+export const WITHOUT_SHIPPED_KEY = "withoutShipped";
+
+/** The entries the install's settings file lists as shipped ones it does not want; a list that is not one of entries leaves out nothing. */
+export function readWithoutShipped(rootDir: string): { entries: string[]; problem?: string } {
+  const listed = loadSettings(rootDir)[WITHOUT_SHIPPED_KEY];
+  if (listed === undefined) return { entries: [] };
+  if (!Array.isArray(listed) || listed.some((entry) => typeof entry !== "string" || entry.trim() === "")) {
+    return { entries: [], problem: `${WITHOUT_SHIPPED_KEY} in config.json must be a list of entries as the generator prints them, such as permissions.allow: "Bash(ls:*)"; nothing was left out` };
+  }
+  return { entries: [...new Set(listed as string[])] };
+}
+
+/** What the list leaves out of this template's settings, and what it names that is not shipped. */
+function applyWithoutShipped(rendered: string, rootDir: string): { without: Set<string>; notes: Pick<HostSettingsResult, "leftOut" | "denialsLeftOut" | "notShipped" | "withoutShippedProblem"> } {
+  const { entries, problem } = readWithoutShipped(rootDir);
+  const shipped = entriesOf(JSON.parse(rendered));
+  const left = shipped.filter((entry) => entries.includes(entry.text));
+  const notShipped = entries.filter((text) => !left.some((entry) => entry.text === text));
+  const denials = left.filter((entry) => entry.path.join(".") === "permissions.deny").map((entry) => entry.text);
+  return {
+    without: new Set(left.map((entry) => entry.text)),
+    notes: {
+      ...(left.length > 0 ? { leftOut: left.map((entry) => entry.text) } : {}),
+      ...(denials.length > 0 ? { denialsLeftOut: denials } : {}),
+      ...(notShipped.length > 0 ? { notShipped } : {}),
+      ...(problem === undefined ? {} : { withoutShippedProblem: problem }),
+    },
+  };
+}
+
+/** The plain lines for what the list did, for the answers of the generator and of the upgrade. */
+export function settingsNotes(result: HostSettingsResult): string[] {
+  return [
+    ...(result.denialsLeftOut ?? []).map((entry) => `${entry} is left out of ${HOST_SETTINGS_FILE}, as withoutShipped in config.json says: Duncan ships that denial and it stays off until it is taken from the list.`),
+    ...(result.notShipped ?? []).map((entry) => `withoutShipped in config.json names ${entry}, which Duncan does not ship: nothing was left out for it.`),
+    ...(result.withoutShippedProblem === undefined ? [] : [result.withoutShippedProblem]),
+  ];
+}
+
+/** The entries of an existing settings file that the generated text does not hold; null when the file is not valid JSON. Entries the install leaves out are not its own. */
+export function ownEntries(existing: string, generated: string, leftOut: ReadonlySet<string> = new Set()): SettingsEntry[] | null {
   let existingEntries: SettingsEntry[];
   try {
     existingEntries = entriesOf(JSON.parse(existing));
@@ -75,7 +141,7 @@ export function ownEntries(existing: string, generated: string): SettingsEntry[]
     return null;
   }
   const template = new Set(entriesOf(JSON.parse(generated)).map((entry) => entry.text));
-  return existingEntries.filter((entry) => !template.has(entry.text) && !isGeneratedHook(entry.text) && !RETIRED_ENTRIES.has(entry.text));
+  return existingEntries.filter((entry) => !template.has(entry.text) && !isGeneratedHook(entry.text) && !RETIRED_ENTRIES.has(entry.text) && !leftOut.has(entry.text));
 }
 
 /** With dryRun the same comparison is made and the answer says what a real run would write, and nothing is written. */
@@ -84,16 +150,18 @@ export async function generateHostSettings(rootDir: string, engineDir: string = 
   const templatePath = join(engineDir, HOST_SETTINGS_TEMPLATE);
   if (!(await fileExists(templatePath))) return { file, written: false, skipped: `the engine ships no ${HOST_SETTINGS_TEMPLATE}` };
 
-  const generated = renderHostSettings(await readMarkdown(templatePath), rootDir, engineDir);
+  const template = await readMarkdown(templatePath);
+  const { without, notes } = applyWithoutShipped(renderHostSettings(template, rootDir, engineDir), rootDir);
+  const generated = renderHostSettings(template, rootDir, engineDir, without);
   if (await fileExists(file)) {
     const existing = await readMarkdown(file);
-    if (existing === generated) return { file, written: false };
-    const own = ownEntries(existing, generated);
-    if (own === null) return { file, written: false, waitingForMigration: ["the file is not valid JSON"] };
-    if (own.length > 0) return { file, written: false, waitingForMigration: own.map((entry) => entry.text) };
+    if (existing === generated) return { file, written: false, ...notes };
+    const own = ownEntries(existing, generated, without);
+    if (own === null) return { file, written: false, waitingForMigration: ["the file is not valid JSON"], ...notes };
+    if (own.length > 0) return { file, written: false, waitingForMigration: own.map((entry) => entry.text), ...notes };
   }
-  if (options.dryRun === true) return { file, written: false, wouldWrite: true };
+  if (options.dryRun === true) return { file, written: false, wouldWrite: true, ...notes };
   await ensureDir(dirname(file));
   await writeMarkdown(file, generated);
-  return { file, written: true };
+  return { file, written: true, ...notes };
 }

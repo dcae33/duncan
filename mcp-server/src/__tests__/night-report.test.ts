@@ -268,6 +268,54 @@ describe("the findings of the 2026-10-27 night", () => {
   });
 });
 
+describe("the tests the picks had missed, in the morning report", () => {
+  const fixture = join(__dirname, "fixtures", "night");
+  let root: string;
+  const missedLine = `tests-for missed: ${JSON.stringify({ package: "duncan/mcp-server", tests: ["src/__tests__/cli-x.test.ts"], changed: ["src/cli.ts", "docs/a.md"] })}`;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "night-missed-"));
+    await cp(join(fixture, "2026-10-27"), join(root, "nights", "2026-10-27"), { recursive: true });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function addToTestsOutput(extra: string): Promise<void> {
+    const file = join(root, "nights", "2026-10-27", "jobs", "free-tests.json");
+    const record = JSON.parse(await readFile(file, "utf-8")) as JobRecord;
+    await writeFile(file, JSON.stringify({ ...record, outputTail: `${extra}\n${record.outputTail}` }));
+  }
+
+  it("shows a test the picks had missed under the tests job, with the files that had changed", async () => {
+    await addToTestsOutput(missedLine);
+    const report = await buildNightReport(nightPaths(root), "2026-10-27");
+    const text = renderNightReportText(report);
+    expect(report.findings.find((job) => job.jobId === "free-tests")?.missed).toEqual([
+      { package: "duncan/mcp-server", tests: ["src/__tests__/cli-x.test.ts"], changed: ["src/cli.ts", "docs/a.md"] },
+    ]);
+    expect(text).toContain("missed by the picks, in duncan/mcp-server: 1 test file failed that no pick since the last whole run that passed had chosen.");
+    expect(text).toContain("- missed: src/__tests__/cli-x.test.ts");
+    expect(text).toContain("- changed since that run: src/cli.ts, docs/a.md");
+    expect(text.indexOf("tests: 2430 passed")).toBeLessThan(text.indexOf("- missed:"));
+  });
+
+  it("says nothing of a miss when the run named none", async () => {
+    const report = await buildNightReport(nightPaths(root), "2026-10-27");
+    const text = renderNightReportText(report);
+    expect(report.findings.find((job) => job.jobId === "free-tests")?.missed).toBeUndefined();
+    expect(text).not.toContain("missed");
+  });
+
+  it("lists at most ten missed tests and counts the rest", () => {
+    const tests = Array.from({ length: 12 }, (_, index) => `t${index}.test.ts`);
+    const output = `tests-for missed: ${JSON.stringify({ package: "p", tests, changed: [] })}`;
+    const lines = renderFindings([findingsOf({ jobId: "free-x", kind: "free", source: "x", startedAt: "", endedAt: "", outcome: "completed", exitCode: 0 }, output)]);
+    expect(lines.filter((line) => line.startsWith("- missed:"))).toHaveLength(10);
+    expect(lines).toContain("- and 2 more; see the record.");
+  });
+});
+
 describe("findings of one job", () => {
   const record = (extra: Partial<JobRecord>): JobRecord => ({
     jobId: "free-x",

@@ -57,6 +57,7 @@ docs/
 │   ├── mcp-code-review.md
 │   ├── workspace-tools.md              # where a tool lives, its packages, and its browser
 │   ├── model-setting.md                # where model sessions sign in, the spending limit, the key keeper
+│   ├── targeted-tests.md               # test what you changed: the tests-for command, its map, its misses
 │   └── upgrading.md                    # take a product release: merge, migrations, drift
 └── presentations/                      # slide decks and visual guides
 ```

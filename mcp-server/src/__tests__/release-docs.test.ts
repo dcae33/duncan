@@ -771,13 +771,6 @@ describe("version 1.0.9 and its notes", () => {
     return text.slice(start, text.indexOf("\n## ", start + 1));
   };
 
-  it("reads 1.0.9 in the package file and in the two version fields of the lock file", () => {
-    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
-    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.9");
-    expect(lock.version).toBe("1.0.9");
-    expect(lock.packages[""].version).toBe("1.0.9");
-  });
-
   it("has a changelog entry above 1.0.8 that names the three places, the limit, the keeper, the night and the ignore line", () => {
     const section = entry(changelog, "1.0.9");
     for (const phrase of ["`models-setup`", "`models-status`", "`models-limit`", "`spending-limit.yaml`", "key keeper", "hold", "night shift under each sign-in", "notional only on the subscription", "`/assistant/models/`", "`docs/guides/model-setting.md`", "denials"]) expect(section).toContain(phrase);
@@ -795,5 +788,56 @@ describe("version 1.0.9 and its notes", () => {
   it("dates both entries the day of the build", () => {
     expect(entry(changelog, "1.0.9")).toMatch(/^## 1\.0\.9 \(\d{4}-\d{2}-\d{2}\)/);
     expect(upgrade).toMatch(/^## 1\.0\.9 \(\d{4}-\d{2}-\d{2}\)$/m);
+  });
+});
+
+describe("the version of the release", () => {
+  const newest = (text: string): string => /^## (\d+\.\d+\.\d+) \(/m.exec(text)?.[1] ?? "";
+
+  it("is the same in the package file, the two version fields of the lock file and the newest entries of the changelog and the upgrade notes", () => {
+    const { version } = JSON.parse(read("mcp-server", "package.json")) as { version: string };
+    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(lock.version).toBe(version);
+    expect(lock.packages[""].version).toBe(version);
+    expect(newest(read("CHANGELOG.md"))).toBe(version);
+    expect(newest(read("UPGRADE.md"))).toBe(version);
+  });
+
+  it("dates the newest entries the same day", () => {
+    const dated = (text: string): string => /^## \d+\.\d+\.\d+ \((\d{4}-\d{2}-\d{2})\)/m.exec(text)?.[1] ?? "";
+    expect(dated(read("CHANGELOG.md"))).toBe(dated(read("UPGRADE.md")));
+    expect(dated(read("CHANGELOG.md"))).not.toBe("");
+  });
+});
+
+describe("version 1.0.10 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.9 that names the command, the map, the guide, what is remembered, the misses, the rule, the setting, the subscription and the ignore line", () => {
+    const section = entry(changelog, "1.0.10");
+    for (const phrase of ["`tests-for`", "`test-map.yaml`", "`docs/guides/targeted-tests.md`", "remembers what passed", "missed", "agent rules", "`withoutShipped`", "subscription keeps to its address", "page of another site", "`/assistant/tests/`", "`night-report`"]) expect(section).toContain(phrase);
+    expect(changelog.indexOf("## 1.0.10 (")).toBeLessThan(changelog.indexOf("## 1.0.9 ("));
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("has an upgrade section that says nothing migrates and nothing has to be done, with the ignore line and the standing job", () => {
+    const section = entry(upgrade, "1.0.10");
+    for (const phrase of ["**Nothing to migrate.**", "**Nothing has to be done.**", "/assistant/tests/", "standing.yaml", "`withoutShipped`"]) expect(section).toContain(phrase);
+    expect(upgrade.indexOf("## 1.0.10 (")).toBeLessThan(upgrade.indexOf("## 1.0.9 ("));
+    expect(section).not.toContain("\u2014");
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+
+  it("calls a cost notional in the help of night-report only on the subscription", () => {
+    const line = cli.match(/^ {2}night-report .*$/m)?.[0] ?? "";
+    expect(line).toContain("notional only on the subscription");
+    expect(line).not.toContain("notional cost");
   });
 });

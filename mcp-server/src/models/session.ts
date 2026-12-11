@@ -171,7 +171,17 @@ async function fencedSettings(settingsPath: string | undefined, denials: string[
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Refused("model-settings-file", `the session's settings file ${settingsPath} cannot be read`);
   }
-  return `${JSON.stringify({ ...settings, env: { ...settings.env, ...variables }, permissions: { ...settings.permissions, deny: [...(settings.permissions?.deny ?? []), ...denials] } }, null, 2)}\n`;
+  // A session with nothing to deny keeps the denials it was given, and gains no list of them.
+  const permissions = denials.length === 0 ? settings.permissions : { ...settings.permissions, deny: [...(settings.permissions?.deny ?? []), ...denials] };
+  return `${JSON.stringify({ ...settings, env: { ...settings.env, ...variables }, ...(permissions === undefined ? {} : { permissions }) }, null, 2)}\n`;
+}
+
+/** The session's settings as a file of its own, outside its folder, so that the session cannot edit the settings that fence it. */
+async function writeSessionSettings(text: string): Promise<{ dir: string; path: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "duncan-session-"));
+  const path = join(dir, "settings.json");
+  await writeFile(path, text);
+  return { dir, path };
 }
 
 const KEEPER_HOST = "127.0.0.1";
@@ -224,10 +234,11 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       const service = adapter.keptService({ ...setting, address: setting.address ?? install?.vendorAddress }, credential.value);
       keeper = await startKeyKeeper({ ...service, onCredentialRefused: () => ((credentialRefused = true), stop.abort(`the session was ended: ${service.address} refused the credential`)) });
       const text = await fencedSettings(request.settingsPath, denials, adapter.settingsVariables(keeper));
-      // Outside the session's folder, so the session cannot edit the settings that fence it.
-      settingsDir = await mkdtemp(join(tmpdir(), "duncan-session-"));
-      settingsPath = join(settingsDir, "settings.json");
-      await writeFile(settingsPath, text);
+      ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text));
+    } else if (setting.signIn === "subscription") {
+      // A settings file in the session's folder can name another address, and a file given with the command wins over the folder's.
+      const text = await fencedSettings(request.settingsPath, [], adapter.vendorSettingsVariables(install?.vendorAddress));
+      ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text));
     }
 
     // Asked last: from here on nothing refuses, and what the answer set aside is given back or counted.

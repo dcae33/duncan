@@ -2,6 +2,31 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.10 (2026-12-11)
+
+The tests of a change, picked, run and remembered by one command, and three small things the last two releases left open.
+
+### New
+- **`tests-for` runs the tests of what you changed.** Given a project, it picks the test files that exercise the change, says why each was picked (the test changed, it reaches a changed file through imports as Jest itself tells, it names a changed file that nothing imports, or a line of the project's map says so), says how many of how many that is and which changed files no test was found for, and gives the `heavy-run` line that runs them. With `run` it runs them through the heavy-job runner, builds first where the map names a build that is due, and exits with the tests' code. It reads git in the project's codebase and changes nothing there, and starts no model.
+- **It remembers what passed.** A pass keeps the state of the files, so the next call tests only what differs from it, however many commits lie between, and a call with nothing changed says what passed and when and runs none. A failure keeps the earlier state, so the same tests stay picked until they pass. A call may name files or a commit instead, and `again` runs the last picks once more. The state is machine data under `assistant/tests/{project}/` and is never tracked.
+- **A map says what no import shows.** `test-map.yaml` in the project's folder of its workspace holds lines of the form: when files like these change, run tests like those; patterns that call for the whole suite; and the command that builds and the files it builds from. It adds nothing to the project's repository, a wrong line is refused with its line number and field, and without a map the other sources still work. The guide is [`docs/guides/targeted-tests.md`](docs/guides/targeted-tests.md).
+- **The whole suite runs when it is due.** When the map marks a changed file as shared, when the configuration of the tests or the packages changed, when more than half of the test files are picked, or when asked, and the answer says which. The whole suite also runs before a release and every night; a whole run is not repeated on files that have not changed since it passed.
+- **What the picks missed is found.** When a whole run fails a test that no pick since the last whole run that passed had chosen, the answer names it as missed with the files that had changed, so a line can be added to the map, and the night's morning report shows it under the tests job.
+- **Agents follow the rule.** The agent rules say a change is tested with the command while work goes on, and the plan review flags a task whose check is the whole suite unless it is the plan's last.
+- **A shipped permission can be taken away.** The key `withoutShipped` of `config.json` lists entries of the generated host settings you do not want, written as the generator's own reports print them, such as `permissions.allow: "Bash(npm:*)"`. They are left out at every generation and upgrade, an entry that is not shipped is reported by name, and a denial left out is named in the answers of `gen-init-files` and `upgrade`, since it is kept and not endorsed.
+
+### Changes
+- **A session on the subscription keeps to its address.** Sessions the night, memory compaction and the benchmark start on the subscription get the vendor's address in settings of their own, so a settings file in the session's folder cannot send them elsewhere. Sessions on a key or a gateway were safe from it since 1.0.9. Everything else about the subscription stays as it was.
+- **The ignore file leaves out `/assistant/tests/`,** where what passed is kept, beside the line of `/assistant/models/`.
+- **The version's test no longer moves at each release.** It compares the package file, the lock file and the newest entries of the changelog and the upgrade notes with each other.
+- **The help line of `night-report` no longer calls every cost notional.** It does so only on the subscription.
+
+### Fixes
+- **A web page of another site can no longer change anything through the console or the annotation proxy.** While `serve` or the annotation proxy ran, a page open in the same browser could send it a change, such as a task's status or a mark for an agent to read. Both now refuse a change that comes from another site's page or is not sent as JSON, and the console answers only under this machine's own name.
+
+### Guides and reference
+- The command reference describes `tests-for`, the map, the files it keeps and the list of shipped entries a person leaves out; the night's guide shows the standing job that runs the whole suite through the command.
+
 ## 1.0.9 (2026-12-11)
 
 Where model sessions get their models, a limit on what they may cost that only you raise, and the night shift under each of the three places.

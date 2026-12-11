@@ -1,28 +1,26 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runProgram, type Runner } from "../release/archive";
 import { SmokeError, smokeArchive } from "../release/smoke";
 import { builtCommand } from "./helpers/built-command";
 import { stageCheckout, type CheckoutArchive } from "./helpers/archive-fixture";
+import { watchReleaseFolders } from "./helpers/temporary-folders";
 
 /** The smoke step on archives made of this checkout, which has to be built. */
 
 let checkout: CheckoutArchive;
 
-/** The entries the release build and its smoke test name in the system's temporary folder. */
-const ownEntries = () => readdirSync(tmpdir()).filter((name) => /^duncan-(release|smoke)-/.test(name)).length;
-let entriesAtStart: number;
+let foldersLeft: () => string[];
 
 beforeAll(async () => {
-  entriesAtStart = ownEntries();
+  foldersLeft = watchReleaseFolders();
   builtCommand();
   checkout = await stageCheckout("release-smoke-");
 }, 180_000);
 afterAll(async () => {
   await checkout.cleanup();
-  expect(ownEntries()).toBe(entriesAtStart);
+  expect(foldersLeft()).toEqual([]);
 });
 
 /** A stage of its own, so a test can change the content before packing it. */

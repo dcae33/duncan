@@ -41,6 +41,16 @@ jobs:
     days: [monday, friday]
 ```
 
+The whole suite can run through `tests-for` instead, which does not repeat a run on files that have not changed since it passed, and names a test the day's picks had left out in the morning report:
+
+```yaml
+jobs:
+  - id: tests
+    command: [node, mcp-server/dist/cli.js, tests-for, '{"project":"my-project","all":true,"run":true}']
+    cwd: .
+    timeoutMinutes: 45
+```
+
 - `command` is an argv list, never a shell string. A command that starts `claude` or names the benchmark runner is refused: a standing job is free.
 - `cwd` is relative to the config root. `timeoutMinutes` defaults to 30 and is at most 120; a job's timeout is cut so it ends by 07:55. `days` is optional; without it the job runs every night.
 - A heavy job (a test suite, a build, a type-check, lint) runs through `heavy-run`, which splits a test suite into shards that fit the memory left and makes a build wait for a session's heavy job to finish. Write it as above, or write the bare command: the runner passes any heavy command it recognises through the harness's own `heavy-run` (the dry run shows the wrapped form), so the job record keeps the job's exit code and ends with heavy-run's summary. A night runs one job at a time.

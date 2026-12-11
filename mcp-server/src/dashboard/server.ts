@@ -15,6 +15,7 @@ import { createBroadcaster, createProjectWatcher, type ProjectWatcher } from "./
 import { CommandError, claimTaskCore, updateStatusCore, completeCore, answerCardCore } from "../commands/core.js";
 import { renderCardsPage } from "./cards-view.js";
 import { DEFAULT_SERVE_PORT } from "./port.js";
+import { isNamedLocally, writeRefusal } from "../utils/local-request.js";
 
 /** Best-effort card-answered emission — never lets a broken store break the response. */
 async function emitCardAnswered(result: any): Promise<void> {
@@ -239,12 +240,21 @@ export async function handleRequest(
   ctx: ServeContext = {},
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
+  if (!isNamedLocally(req)) {
+    send(res, 403, "This server answers only to this machine's own name", "text/plain");
+    return;
+  }
 
   // Validated-write endpoints: POST /api/{command} → the shared command core.
   const apiMatch = url.pathname.match(/^\/api\/([a-z-]+)$/);
   if (apiMatch) {
     if (req.method !== "POST") {
       send(res, 405, JSON.stringify({ error: "Use POST for write endpoints" }), "application/json");
+      return;
+    }
+    const refusal = writeRefusal(req);
+    if (refusal !== null) {
+      send(res, 403, JSON.stringify({ error: refusal }), "application/json");
       return;
     }
     await handleWrite(req, res, apiMatch[1], ctx);

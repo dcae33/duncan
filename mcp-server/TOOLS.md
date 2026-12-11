@@ -1021,6 +1021,35 @@ With `format` `json`, stdout carries only the summary (`command`, `cwd`, `kind`,
 
 **Exit codes.** The job's own (the first failing shard's for a split run); 75 when a wait timed out, or at once when the job's estimate is more than the machine's memory less the headroom (`never-fits`: run its parts separately); 130 or 143 when interrupted; 1 for invalid input.
 
+## tests-for
+
+Pick the tests of a project's change, each with the reason it was picked, and with `run` run them through `heavy-run`'s own function and remember what passed. It reads git in the project's codebase and changes nothing there. The guide is `docs/guides/targeted-tests.md`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | A project of a mounted workspace with a folder under `codebases/` |
+| `files` | string[] | no | The changed files, as paths from the project's codebases folder or absolute, instead of the change read from git; not with `since` |
+| `since` | string | no | A commit: the change is the files that differ from it now, working files included; not with `files` |
+| `all` | boolean | no | Pick the whole suite; not with `files` or `since` |
+| `run` | boolean | no | Run what was picked: the build first where the map names one and is due, then the tests, one package after the other |
+| `again` | boolean | no | Run the picks of the last change once more; with `all`, run the whole suite although it passed on these files |
+
+**The change.** What differs from the files as they were when their tests last passed through this command: staged, unstaged and new files, whatever commits lie between, ignored files left out. With none kept, what differs from the last commit. Nothing changed since a pass is an answer of its own, with when, and runs nothing.
+
+**How a test is picked.** Four sources, each named in the answer with its reason: `changed` (the test file itself), `imports <file>` (Jest's own listing of the tests related to a changed file; one call per changed file while there are twelve or fewer, one call for all above that), `names <file>` (the test's text names a changed file that nothing imports, by its path or its file name, a common name such as `index` or `README` counting with its folder) and `map line <n>` (a line of the project's map). A changed file no test was found for is listed under `noTestFound`. The whole suite is picked, with its cause, when the map marks a changed file `shared`, when a Jest configuration, `package.json`, a lock file or `tsconfig` of the package changed, when more than half of the test files are picked, or with `all`. A package whose runner is not Jest is named and nothing is picked.
+
+**The answer.** `{ project, packages: [{ package, runner, status, message, basis, changed, count: { picked, of }, picks: [{ test, reasons }], whole, noTestFound, passedAt, command }] }`. `status` is `picked`, `whole`, `nothing-to-run`, `nothing-changed`, `unsupported` or `again`; `command` is the heavy-run line that runs the picks. With `run` the runner's output passes through as heavy-run prints it, each package is announced by a `tests-for:` line, the answer ends the output with `exitCode` and each package's `outcome` (`ran`, `build`, `exitCode`, `passed`, and `missed` after a miss), and the exit code is the tests' (the build's when the build failed, 75 when the runner could not start).
+
+**Keeping what passed.** A pass keeps the state of the files as it was read before the run; a failure keeps the earlier one. A call that names `files` or `since`, or runs `again`, keeps only its picks and never says the change passed. A whole run that passes keeps the state as the last whole run and starts the list of picks since afresh. A whole run that fails after an earlier whole run passed names the failing test files that no pick since had chosen as missed, with the files that differ from that run, in one line, `tests-for missed: {json}`, which the night's findings read.
+
+**The map.** `workspaces/{ws}/projects/{project}/test-map.yaml`, a list `repositories`; each entry has `path` (a package below `codebases/`) and, all optional, `lines` (each with `changed` and `tests`, both patterns from the package's folder), `shared` (patterns whose change calls for the whole suite), `build` (a command as a list of words) and `from` (the patterns the build reads, default every file). A file of the same git repository outside the package is written with its path climbing out of the package, as `../docs/**`. A wrong map is refused with its line number and field, and so is a package that does not exist or a `tests` pattern that matches no test file; no map is no error.
+
+**Refusals.** `Invalid tests-for input` (a missing or unknown field, `files` with `since`, `all` with `files` or `since`), `Unknown project "x"` (in no mounted workspace), `Project "x" has no codebase` and `The map of x is wrong` (the problems are under `details.problems`), and a commit that is not one.
+
+**Files.** The map above, and machine data that is never tracked under `assistant/tests/{project}/passed.json`: for each package the state of its repository's files when its tests last passed, the same for the last whole run that passed, the test files picked since that run, the last picks and when this command last built.
+
+**Leaving out what the install ships.** The key `withoutShipped` of the install's settings file, `config.json` at the root, is a list of entries of the host's generated settings that a person does not want, written as the generator's own reports print them, such as `permissions.allow: "Bash(npm test:*)"`. The generated settings leave them out at every generation and upgrade; an entry that is not shipped is reported by name, and a denial left out is named in the answers of `gen-init-files` and `upgrade`, since it is kept and not endorsed.
+
 ## what-changed
 
 Make the page that shows what changed in a project's code: the outcome, the map of the changed files, at most seven stops with before, now and the code, and every file in full on request. The change is read from git; the words are the agent's, written from what the session knows (the `what-changed` skill says how). The command reads git and never writes it, starts no model run and needs no network.

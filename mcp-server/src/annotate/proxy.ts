@@ -38,6 +38,7 @@ import { rewriteHeaders } from "./headers.js";
 import { MARK_ROUTE, OVERLAY_ROUTE, OVERLAY_SNIPPET, RESERVED_PREFIX, overlayScript } from "./overlay.js";
 import { MARK_CAPTURE_SOURCE, MarkError, parseMark } from "./mark.js";
 import { writeMark } from "./store.js";
+import { writeRefusal } from "../utils/local-request.js";
 
 /**
  * Where the dev server is and where the proxy listens.
@@ -280,6 +281,12 @@ async function handleReserved(req: IncomingMessage, res: ServerResponse, options
   }
 
   if (pathname === MARK_ROUTE && req.method === "POST") {
+    // A mark is read by an agent as the operator's wish, so a page of another site must not leave one.
+    const refusal = writeRefusal(req);
+    if (refusal !== null) {
+      sendJson(res, 403, { error: refusal });
+      return true;
+    }
     if (!options.marksDir) {
       sendJson(res, 500, { error: "the proxy was started without a marks directory, so it has nowhere to write" });
       return true;

@@ -108,6 +108,11 @@ describe("what is asked of the CLI and the service", () => {
     expect(claudeAdapter.settingsVariables(GIVEN)).toEqual({ ANTHROPIC_BASE_URL: GIVEN.address });
   });
 
+  it("repeats the vendor's address for a subscription session, or the address it is given in its place", () => {
+    expect(claudeAdapter.vendorSettingsVariables()).toEqual({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" });
+    expect(claudeAdapter.vendorSettingsVariables(GIVEN.address)).toEqual({ ANTHROPIC_BASE_URL: GIVEN.address });
+  });
+
   it.each<[string, SignInSetting, string, Record<string, string>]>([
     ["a key", key, "https://api.anthropic.com", { "x-api-key": CREDENTIAL }],
     ["a gateway with a key", apiKey, ADDRESS, { "x-api-key": CREDENTIAL }],

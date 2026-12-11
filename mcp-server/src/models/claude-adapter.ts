@@ -22,6 +22,8 @@ export interface HostAdapter {
   settingsArguments: (settingsPath: string) => string[];
   /** The variables the session's own settings repeat, since those of its folder can set them anew. */
   settingsVariables: (given: SessionPass) => Record<string, string>;
+  /** The variables the settings of a session on the subscription repeat, which hold it to the vendor's address. */
+  vendorSettingsVariables: (address?: string) => Record<string, string>;
   /** The permission rules that keep a file from being read. */
   readDenials: (path: string) => string[];
   /** The credential source a line of output names: null for a first event that names none, undefined for any other line. */
@@ -104,6 +106,8 @@ export const claudeAdapter: HostAdapter = {
   settingsArguments: (settingsPath) => ["--settings", settingsPath],
 
   settingsVariables: (given) => ({ [ADDRESS_VARIABLE]: given.address }),
+
+  vendorSettingsVariables: (address) => ({ [ADDRESS_VARIABLE]: address ?? VENDOR_ADDRESS }),
 
   // A Read rule also covers the host's file search; the Bash rule covers a command that names the file.
   readDenials: (path) => [`Read(/${resolve(path)})`, `Bash(*${resolve(path)}*)`],

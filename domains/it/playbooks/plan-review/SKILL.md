@@ -62,6 +62,7 @@ Compare the draft against existing plans in the project's `plans/` directory:
 - Task-id scheme (`P{phase}.{task}`), owner roles, and file-path conventions match the project's norm.
 - `verify` style is consistent with how sibling plans verify similar work.
 Note deviations as findings; these are advisory.
+- A task whose `verify` runs the whole suite is a finding unless it is the plan's last task: the whole suite runs once, in the last task, and every task before it names the tests that prove it.
 
 ### 4. Verdict
 - If there are no findings: report **`ready`**.

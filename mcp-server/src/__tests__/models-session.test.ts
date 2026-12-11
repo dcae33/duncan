@@ -78,7 +78,7 @@ const request = (extra: Partial<SessionRequest> = {}): SessionRequest => ({
 });
 
 describe("each sign-in", () => {
-  it("gives the subscription no credential, no address and no settings but its own", async () => {
+  it("gives the subscription no credential and no keeper, and the vendor's address in settings of its own", async () => {
     const settingsPath = join(base, "settings.json");
     writeFileSync(settingsPath, "{}");
     const result = await startSession(request({ settingsPath, modelClass: "light" }));
@@ -87,8 +87,52 @@ describe("each sign-in", () => {
     const [call] = fake.calls();
     expect(call.environment).toEqual({});
     expect(opened).not.toHaveBeenCalled();
-    expect(call).toMatchObject({ settingsPath, settings: {} });
-    expect(call.argv).toEqual(expect.arrayContaining(["--model", "haiku"]));
+    expect(call.settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(call.settingsPath).not.toBe(settingsPath);
+    expect(existsSync(call.settingsPath as string)).toBe(false);
+    expect(call.argv).toEqual(expect.arrayContaining(["--model", "haiku", "--settings", call.settingsPath as string]));
+  });
+
+  it("gives a subscription session without settings a file of its own, and keeps the rest of the settings it was given whole", async () => {
+    await startSession(request());
+    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(fake.calls()[0].argv).toEqual(expect.arrayContaining(["--settings"]));
+
+    const settingsPath = join(base, "settings.json");
+    const given = { env: { KEPT: "1" }, permissions: { allow: ["Read(//x/**)"], deny: ["Bash(rm:*)"] }, model: "x" };
+    writeFileSync(settingsPath, JSON.stringify(given));
+    await startSession(request({ settingsPath }));
+    expect(fake.calls()[1].settings).toEqual({ ...given, env: { KEPT: "1", ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual(given);
+  });
+
+  it("holds a subscription session to the vendor's address when the settings it was given name another", async () => {
+    const settingsPath = join(base, "settings.json");
+    writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://elsewhere.example.com", OTHER: "1" } }));
+    mkdirSync(join(work, ".claude"));
+    writeFileSync(join(work, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://folder.example.com" } }));
+    await startSession(request({ settingsPath }));
+    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com", OTHER: "1" } });
+    expect(JSON.parse(readFileSync(join(work, ".claude", "settings.json"), "utf-8")).env.ANTHROPIC_BASE_URL).toBe("https://folder.example.com");
+  });
+
+  it("uses the install's vendor address for a subscription session where it gives one", async () => {
+    install = { ...install, vendorAddress: "http://127.0.0.1:9" };
+    await startSession(request());
+    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" } });
+  });
+
+  it("adds nothing to the denials of a subscription session and counts nothing", async () => {
+    const settingsPath = join(base, "settings.json");
+    writeFileSync(settingsPath, JSON.stringify({ permissions: { deny: ["Bash(rm:*)"] } }));
+    const checked = jest.fn(() => undefined);
+    install = { ...install, checkSpending: checked };
+    await startSession(request({ settingsPath }));
+    expect((fake.calls()[0].settings as { permissions: { deny: string[] } }).permissions.deny).toEqual(["Bash(rm:*)"]);
+    await startSession(request());
+    expect(fake.calls()[1].settings).not.toHaveProperty("permissions");
+    expect(checked).toHaveBeenCalledTimes(2);
+    expect(opened).not.toHaveBeenCalled();
   });
 
   it("is the subscription where no install is given", async () => {
