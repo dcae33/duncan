@@ -714,13 +714,6 @@ describe("version 1.0.7 and its notes", () => {
     return text.slice(start, text.indexOf("\n## ", start + 1));
   };
 
-  it("reads 1.0.7 in the package file and in the two version fields of the lock file", () => {
-    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
-    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.7");
-    expect(lock.version).toBe("1.0.7");
-    expect(lock.packages[""].version).toBe("1.0.7");
-  });
-
   it("has a changelog entry above 1.0.6 that names the at sign, the shared scope and the two ignore lines", () => {
     const section = entry(changelog, "1.0.7");
     for (const phrase of ["behind an at sign", "`engine-paths`", "every engine folder other than the one being taken", "`/assistant/metrics/snapshots.jsonl`", "`/assistant/self-improving/reminder-uses.jsonl`"]) expect(section).toContain(phrase);
@@ -732,5 +725,47 @@ describe("version 1.0.7 and its notes", () => {
     const section = entry(upgrade, "1.0.7");
     for (const phrase of ["**Nothing to migrate.**", "on your word", "behind an `@`", "/assistant/metrics/snapshots.jsonl", "/assistant/self-improving/reminder-uses.jsonl", "git rm --cached"]) expect(section).toContain(phrase);
     expect(section).not.toContain("—");
+  });
+});
+
+describe("version 1.0.8 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const tools = read("mcp-server", "TOOLS.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("reads 1.0.8 in the package file and in the two version fields of the lock file", () => {
+    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
+    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.8");
+    expect(lock.version).toBe("1.0.8");
+    expect(lock.packages[""].version).toBe("1.0.8");
+  });
+
+  it("has a changelog entry above 1.0.7 that names the command, the page, the setting, serve and the two rules", () => {
+    const section = entry(changelog, "1.0.8");
+    for (const phrase of ["`what-changed`", "`assistant/what-changed/{project}/{name}/`", "`whatChangedEditor`", "`serve`", "`curl` and `wget`", "`/wrap-up`", "`/assistant/what-changed/`"]) expect(section).toContain(phrase);
+    expect(changelog.indexOf("## 1.0.8 (")).toBeLessThan(changelog.indexOf("## 1.0.7 ("));
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("has an upgrade section that says nothing migrates, how to allow the two back and the ignore line", () => {
+    const section = entry(upgrade, "1.0.8");
+    for (const phrase of ["**Nothing to migrate.**", "`curl` and `wget` are no longer allowed unchecked", ".claude/settings.local.json", '"Bash(curl:*)"', '"Bash(wget:*)"', "/assistant/what-changed/"]) expect(section).toContain(phrase);
+    expect(section).not.toContain("\u2014");
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+
+  it("finds the command in the help, the handler table and the reference", () => {
+    expect(cli.match(/^ {2}what-changed .*$/m)?.[0]).toContain("assistant/what-changed/{project}/{name}/");
+    expect(cli).toContain('"what-changed": cmdWhatChanged');
+    const start = tools.indexOf("## what-changed\n");
+    const section = tools.slice(start, tools.indexOf("\n## ", start + 1));
+    for (const phrase of ["`project`", "`name`", "`title`", "`lead`", "`repositories`", "`stops`", "`leftOut`", "`details.problems`", "`record.json`", "`whatChangedEditor`", "`warnings`", "never tracked"]) expect(section).toContain(phrase);
+    expect(tools).toContain("`whatChangedEditor`, `domain`");
+    expect(tools).toContain("GET /what-changed/{project}/{name}");
   });
 });

@@ -49,6 +49,37 @@ describe("the wrap-up cleanup step", () => {
   });
 });
 
+describe("the what-changed step", () => {
+  const stepStart = playbook.indexOf("### 4a. Make the Page of What Changed");
+  const step = playbook.slice(stepStart, playbook.indexOf("### 5. Log Decisions"));
+
+  it("sits after the context files and before the decisions, without renumbering", () => {
+    expect(stepStart).toBeGreaterThan(playbook.indexOf("### 4. Update Context Files"));
+    expect(stepStart).toBeGreaterThan(0);
+    for (const heading of ["### 5. Log Decisions", "### 6. Log Questions Asked", "### 9. Clean Up What the Session Left", "### 10. Output Summary"]) {
+      expect(playbook).toContain(heading);
+    }
+  });
+
+  it("makes the page through the playbook when code changed, for the whole milestone when one was closed", () => {
+    expect(step).toContain("`what-changed` playbook (`domains/it/playbooks/what-changed/SKILL.md`)");
+    expect(step).toContain("When the session changed code in a project's repositories");
+    expect(step).toContain("When a milestone was closed in this wrap-up, the page covers the whole milestone");
+    expect(step).toContain("starts no agent and no model run");
+  });
+
+  it("gives the page's path in the output summary, and says so when no code changed", () => {
+    expect(step).toContain("Give the page's path from the root in the output summary");
+    expect(step).toContain("No code changed, no page made");
+    const summary = playbook.slice(playbook.indexOf("### 10. Output Summary"), playbook.indexOf("## Rules"));
+    expect(summary).toContain("### What Changed");
+  });
+
+  it("uses no em dash", () => {
+    expect(step).not.toContain("\u2014");
+  });
+});
+
 describe("the test data convention", () => {
   it("is a hard rule beside the worktree convention, with the line format the inventory reads", () => {
     const hardRules = rules.slice(rules.indexOf("## Hard Rules"), rules.indexOf("## Permission Modes"));

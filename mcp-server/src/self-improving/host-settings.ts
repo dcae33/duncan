@@ -41,6 +41,9 @@ function pointIntoEngine(settings: Json, rootDir: string, engineDir: string): Js
 // A hook group naming a script of the hooks folder is the template's, whichever engine folder it points into.
 const isGeneratedHook = (entry: string): boolean => entry.includes(HOOKS_FOLDER);
 
+// Entries an earlier release shipped and this one does not: the file of an install still holds them, and they are the engine's, not the person's.
+const RETIRED_ENTRIES = new Set(['permissions.allow: "Bash(curl:*)"', 'permissions.allow: "Bash(wget:*)"']);
+
 export interface SettingsEntry {
   /** One line: the dotted path and the JSON of the value, as the reports print it and a placement names it. */
   text: string;
@@ -72,7 +75,7 @@ export function ownEntries(existing: string, generated: string): SettingsEntry[]
     return null;
   }
   const template = new Set(entriesOf(JSON.parse(generated)).map((entry) => entry.text));
-  return existingEntries.filter((entry) => !template.has(entry.text) && !isGeneratedHook(entry.text));
+  return existingEntries.filter((entry) => !template.has(entry.text) && !isGeneratedHook(entry.text) && !RETIRED_ENTRIES.has(entry.text));
 }
 
 /** With dryRun the same comparison is made and the answer says what a real run would write, and nothing is written. */

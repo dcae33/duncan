@@ -203,7 +203,10 @@ describe("an upgrade the upstream will not perform", () => {
     const { response, client } = await handshake("/refuse-upgrade");
 
     expect(response).toContain("HTTP/1.1 400 Bad Request");
-    expect(response).toContain("no socks");
+    // The body may arrive in a chunk of its own, after the head.
+    let received = response;
+    while (!received.includes("no socks")) received += (await client.next()).toString("utf-8");
+    expect(received).toContain("no socks");
 
     client.destroy();
   });

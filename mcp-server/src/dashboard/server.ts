@@ -1,6 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
-import { buildDashboardModel, loadKnowledgeIndexView, loadKnowledgePageView, loadKnowledgeSearchView } from "./model.js";
+import { buildDashboardModel, whatChangedFolder, loadKnowledgeIndexView, loadKnowledgePageView, loadKnowledgeSearchView } from "./model.js";
 import { loadBenchmarkIndexView, loadBenchmarkRoundView, renderBenchmarkIndexPage, renderBenchmarkRoundPage } from "./benchmark-view.js";
 import { renderKnowledgeIndexPage, renderKnowledgePage, renderKnowledgeSearchPage } from "./knowledge-view.js";
 import { renderPortfolioPage, renderProjectPage } from "./templates.js";
@@ -103,6 +104,25 @@ function send(res: ServerResponse, status: number, body: string, contentType = "
   res.end(body);
 }
 
+/** One page of what changed, as written, with the policy it carries sent as a header too. */
+async function sendWhatChanged(res: ServerResponse, slug: string, name: string): Promise<void> {
+  let html: string;
+  try {
+    html = await readFile(join(whatChangedFolder(slug), name, "index.html"), "utf-8");
+  } catch {
+    send(res, 404, "Page not found", "text/plain");
+    return;
+  }
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1];
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    ...(policy === undefined ? {} : { "content-security-policy": policy }),
+  });
+  res.end(html);
+}
+
 /** Resolve a project slug from a `/{slug}.html` path, or null for the portfolio / non-page paths. */
 export function routeForPath(pathname: string):
   | { kind: "portfolio" }
@@ -111,6 +131,7 @@ export function routeForPath(pathname: string):
   | { kind: "timeline"; slug: string; milestone: string }
   | { kind: "knowledge-index"; slug: string }
   | { kind: "knowledge-page"; slug: string; topic: string }
+  | { kind: "what-changed"; slug: string; name: string }
   | { kind: "benchmarks" }
   | { kind: "benchmark-round"; round: string }
   | { kind: "none" } {
@@ -121,6 +142,8 @@ export function routeForPath(pathname: string):
     const [, slug, topic] = knowledgeMatch;
     return topic === undefined ? { kind: "knowledge-index", slug } : { kind: "knowledge-page", slug, topic };
   }
+  const whatChangedMatch = pathname.match(/^\/what-changed\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
+  if (whatChangedMatch) return { kind: "what-changed", slug: whatChangedMatch[1], name: whatChangedMatch[2] };
   const benchmarksMatch = pathname.match(/^\/benchmarks(?:\/([A-Za-z0-9._-]+))?$/);
   if (benchmarksMatch) {
     return benchmarksMatch[1] === undefined ? { kind: "benchmarks" } : { kind: "benchmark-round", round: benchmarksMatch[1] };
@@ -254,6 +277,10 @@ export async function handleRequest(
         return;
       }
       send(res, 200, renderProjectPage(project));
+      return;
+    }
+    if (route.kind === "what-changed") {
+      await sendWhatChanged(res, route.slug, route.name);
       return;
     }
     if (route.kind === "cards") {

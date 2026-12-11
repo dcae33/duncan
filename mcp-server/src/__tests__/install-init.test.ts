@@ -83,6 +83,12 @@ describe("install-init", () => {
     for (const line of ["/instance.yaml", "/config.json", "/assistant/night-shift/"]) expect(ignore).not.toContain(line);
   });
 
+  it("ignores the pages of what changed, beside the dashboard's line", () => {
+    const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+    expect(rules).toContain("/assistant/what-changed/");
+    expect(rules).toContain("/assistant/dashboard/");
+  });
+
   it("ignores the dated night records and no rule covers the standing jobs file, the readme or the example", () => {
     const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
     expect(rules).toContain("/assistant/night-shift/nights/");

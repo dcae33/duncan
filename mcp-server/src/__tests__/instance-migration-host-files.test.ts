@@ -55,6 +55,18 @@ describe("the own host settings", () => {
     expect(carry.carried).toEqual([]);
   });
 
+  it("carries only the person's own entry from a file that also holds the retired curl and wget rules", async () => {
+    const template = JSON.parse(await readFile(join(fixture.engineDir, HOST_SETTINGS_TEMPLATE), "utf-8")) as { permissions: { allow: string[] } };
+    template.permissions.allow.push("Bash(curl:*)", "Bash(wget:*)", "Bash(mine:*)");
+    await fixture.put(".claude/settings.json", `${JSON.stringify(template, null, 2)}\n`);
+    const carry = await carryHostSettings(fixture.oldRoot, fixture.newRoot, fixture.engineDir);
+    expect(carry.kept).toEqual([entryText("Bash(mine:*)")]);
+    expect(carry.carried).toEqual([entryText("Bash(mine:*)")]);
+    expect(carry.localText).toContain("Bash(mine:*)");
+    expect(carry.localText).not.toContain("curl");
+    expect(carry.localText).not.toContain("wget");
+  });
+
   it("generates the template's file with its paths into the engine folder", async () => {
     const carry = await carryHostSettings(fixture.oldRoot, fixture.newRoot, fixture.engineDir);
     expect(carry.generated).toBe(renderHostSettings(await readFile(join(fixture.engineDir, HOST_SETTINGS_TEMPLATE), "utf-8"), fixture.newRoot, fixture.engineDir));

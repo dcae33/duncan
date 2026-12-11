@@ -99,6 +99,63 @@ describe("in an install", () => {
   });
 });
 
+describe("a file as the release before generated it", () => {
+  const RETIRED = ["Bash(curl:*)", "Bash(wget:*)"];
+  const shipped = { ...TEMPLATE, permissions: { ...TEMPLATE.permissions, allow: [...TEMPLATE.permissions.allow, ...RETIRED] } };
+  const oldEngine = (): string => join(root, "engine", "1.0.7");
+
+  async function writeOldFile(extraAllow: string[] = []): Promise<void> {
+    await mkdir(join(oldEngine(), "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine(), HOST_SETTINGS_TEMPLATE), text(shipped), "utf-8");
+    await generateHostSettings(root, oldEngine());
+    if (extraAllow.length > 0) {
+      const generated = JSON.parse(await readFile(settingsFile(), "utf-8"));
+      generated.permissions.allow.push(...extraAllow);
+      await writeFile(settingsFile(), text(generated), "utf-8");
+    }
+    await engineWithTemplate(engineDir);
+  }
+
+  it("is rewritten for the new version, in a dry run and for real, and the retired entries go", async () => {
+    await writeOldFile();
+    expect(await readFile(settingsFile(), "utf-8")).toContain("/engine/1.0.7/.claude/hooks/");
+    expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+    expect(await readFile(settingsFile(), "utf-8")).toContain("/engine/1.0.7/");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    const rewritten = await readFile(settingsFile(), "utf-8");
+    expect(rewritten).toContain("/engine/1.0.0/.claude/hooks/");
+    expect(rewritten).not.toContain("1.0.7");
+    expect(rewritten).not.toContain("curl");
+    expect(rewritten).not.toContain("wget");
+  });
+
+  it("is left as it is when it holds an entry of the person's own, and only that entry is reported", async () => {
+    await writeOldFile(["Bash(mine:*)"]);
+    const before = await readFile(settingsFile(), "utf-8");
+    const result = await generateHostSettings(root, engineDir);
+    expect(result).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.allow: "Bash(mine:*)"'] });
+    expect(await readFile(settingsFile(), "utf-8")).toBe(before);
+  });
+
+  it("still counts a person's own curl rule with another address as their own", async () => {
+    await writeOldFile(["Bash(curl https://example.org:*)"]);
+    const result = await generateHostSettings(root, engineDir);
+    expect(result.waitingForMigration).toEqual(['permissions.allow: "Bash(curl https://example.org:*)"']);
+  });
+});
+
+describe("the shipped settings", () => {
+  it("allow neither curl nor wget unchecked", async () => {
+    const shippedText = await readFile(join(__dirname, "..", "..", "templates", "product", "settings.json"), "utf-8");
+    const allow = JSON.parse(shippedText).permissions.allow as string[];
+    expect(allow).not.toContain("Bash(curl:*)");
+    expect(allow).not.toContain("Bash(wget:*)");
+    const own = await readFile(join(__dirname, "..", "..", "..", ".claude", "settings.json"), "utf-8");
+    expect(JSON.parse(own).permissions.allow).not.toContain("Bash(curl:*)");
+    expect(JSON.parse(own).permissions.allow).not.toContain("Bash(wget:*)");
+  });
+});
+
 describe("in the single-root layout", () => {
   it("gets the template's paths unchanged when the file holds nothing of its own", async () => {
     await engineWithTemplate(root);

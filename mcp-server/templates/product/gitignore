@@ -97,6 +97,9 @@ Thumbs.db
 # Generated static dashboard (gen-dashboard) — personal, regenerable render
 /assistant/dashboard/
 
+# Pages of what changed in a project's code (what-changed): they hold that code, machine data
+/assistant/what-changed/
+
 # Benchmark run and check records, calibration configurations and the launch registry: machine data
 /assistant/benchmarks/
 /assistant/launch-registry.yaml

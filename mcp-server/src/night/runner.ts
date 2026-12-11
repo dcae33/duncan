@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runProcess } from "../benchmark/agent.js";
 import { inferHeavyJob } from "../heavy/infer.js";
@@ -427,7 +427,10 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
     },
     setCurrent: async (job) => {
       const base = { pid: process.pid, group: await ownGroup(), root: context.rootDir, date, startedAt: start.toISOString() };
-      await writeFile(join(nightDir, RUNNER_PID_FILE), `${JSON.stringify(job === null ? base : { ...base, current: job }, null, 2)}\n`);
+      const file = join(nightDir, RUNNER_PID_FILE);
+      // Swapped in whole: a reader that met it half written would take it for no night running.
+      await writeFile(`${file}.tmp`, `${JSON.stringify(job === null ? base : { ...base, current: job }, null, 2)}\n`);
+      await rename(`${file}.tmp`, file);
     },
     currentGroupFile: join(nightDir, CURRENT_GROUP_FILE),
   };

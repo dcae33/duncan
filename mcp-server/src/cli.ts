@@ -154,6 +154,7 @@ Commands:
   night-report   Print a night's morning report (optional date YYYY-MM-DD, default the latest night; format text|json, default text) — first any change outside the night's own files from the before-and-after snapshots, then the usage at the start and the end, each job with kind, start and end, outcome, tokens, notional cost and the change in five-hour and weekly use, the skips with their rules, and the queue left; recomputed from the records, read-only (the runner writes the same into report.md and report.json); exit 1 only for a night with no record
   night-shift-install Print the Windows Task Scheduler commands for the night shift (no input) — create: a daily task named "duncan night shift" at 00:55 that runs wsl.exe -d <WSL_DISTRO_NAME> -- bash -l '<root>/scripts/night-shift.sh', the script that runs night-shift-run and appends its output to nights/runner-launch.log (in an install the action names the launcher at the root instead: bash -l '<root>/duncan' night, and the launcher hands night over to the script of the engine version in use), and delete: the matching remove; the action is kept under the scheduler's 261-character cap or the command refuses; paste into cmd, not PowerShell; runs nothing and creates no task; exit 1 when WSL_DISTRO_NAME is not set
   heavy-run      Run a heavy job (test suite, build, type-check, lint) sized to the memory left (requires: command as an argv array; optional cwd, kind test|build|typecheck|lint|other, timeoutMinutes default 30, format text|json): a Jest or Vitest run is split into shards that fit and run one at a time, any other job waits until its estimated peak fits and runs whole; every running job is entered in the machine-wide registry; the job's output passes through and a summary follows; exit is the job's own code, 75 when the wait timed out or the job can never fit
+  what-changed   Make the page that shows what changed in a project's code (requires: project, name kebab-case, title that states the outcome, lead of one to three sentences, repositories as a list of {folder, from, optional to} where folder is the codebases folder or one below it and from is the commit the change starts from, stops as one to seven of {title, before, now, code: a list of {file, from, to, optional repository, notes as a list of {line, say}, leftOut}}): the change is read from git, from the starting commit up to the ending one or, with none, up to the files as they are now (staged, unstaged and new files that are not ignored); any problem with the input (a file or lines that are not in the change, a note on a line the piece does not show, a stop without its before or now, words that name a task, requirement, criterion or milestone by its identifier) is reported at once and nothing is written; on success writes index.html and record.json under assistant/what-changed/{project}/{name}/ (replacing a page of that name) and answers with their paths, the counts of files and lines and of stops; reads git and never writes it, starts no model run, needs no network
   housekeeping   Inventory a project's leftovers for cleanup (requires: project; optional fetch default false, defaultBranch the branch to judge worktrees against before the usual candidates, format json|text default json): every worktree of every repository under codebases/<project> with a verdict (removable, contained, in-use, unmerged-work, unknown) and the exact git commands for the operator, merged local branches with no worktree, listening ports and Docker containers working from the project with their stop commands, and the Test data entries of the active milestones' notes; format text gives the cleanup list the wrap-up shows; read-only, runs none of the commands, and fetches only with fetch true
   product-classify Classify every file of a root (default the repo root) as engine, instance, neutralized or unclassified through engine-manifest.yaml: the tracked and untracked-not-ignored files (a plain walk when the root is not a git repository), counts per class, every unclassified path and any tie between classes (optional root, show[] of classes whose paths to list) — read-only, git ls-files only; exit 1 while any path is unclassified
   scan-personal   Scan a tree for personal and organisational identifiers and for secrets (optional root, default the repo root; engineOnly:true scans only the files the manifest classes as engine; format json|text, default json): the deny-list in .ai/deny-list.yaml of this instance (named patterns, caseSensitive and wholeWord options) plus built-in checks for private key blocks, token-shaped strings and password assignments; each finding is file, line and pattern name, never the matched text; exit 1 on any finding — read-only
@@ -1788,6 +1789,29 @@ async function cmdHeavyRun(data: unknown): Promise<void> {
   process.exit(summary.exitCode);
 }
 
+/** Make the page of what changed in a project's code: the change is read from git, the page and its record written under assistant/what-changed/. */
+async function cmdWhatChanged(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { loadSettings } = await import("./config-root.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  const { listMilestones } = await import("./tools/list-milestones.js");
+  const { writeWhatChanged, WhatChangedRefusal } = await import("./what-changed/write.js");
+  try {
+    succeed(
+      await writeWhatChanged(data ?? {}, {
+        rootDir: config.rootDir,
+        codebasesDir: config.codebasesDir,
+        projectExists: (project) => findProject(config.instance, project) !== null,
+        milestoneNames: async (project) => Object.values(await listMilestones(project)).flat(),
+        editorSetting: loadSettings(config.rootDir).whatChangedEditor,
+      }),
+    );
+  } catch (error) {
+    if (error instanceof WhatChangedRefusal) fail(error.message, { problems: error.problems });
+    fail((error as Error).message);
+  }
+}
+
 /** Inventory a project's worktrees, branches, servers, containers and test data; read-only, fetches only when asked. */
 async function cmdHousekeeping(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
@@ -3303,6 +3327,7 @@ async function main(): Promise<void> {
     "night-report": cmdNightReport,
     "night-shift-install": cmdNightShiftInstall,
     "heavy-run": cmdHeavyRun,
+    "what-changed": cmdWhatChanged,
     "housekeeping": cmdHousekeeping,
     "product-classify": cmdProductClassify,
     "scan-personal": cmdScanPersonal,

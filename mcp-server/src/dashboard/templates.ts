@@ -11,17 +11,23 @@ import type { DashboardModel, ProjectView, MilestoneView, TaskTally } from "./mo
  */
 
 /** Neutral default tokens + layout. Light and dark aware; no org branding. */
-const THEME = `
+export const THEME = `
 :root {
   --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;
   --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;
   --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;
+  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;
+  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;
+  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;
     --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;
     --pending: #868e96; --blocked: #ff6b6b;
+    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;
+    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;
+    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;
   }
 }
 * { box-sizing: border-box; }
@@ -60,14 +66,14 @@ export function esc(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** The page shell every console page shares. `style` adds rules for one view's own elements, on the same tokens. */
-export function page(title: string, body: string, style = ""): string {
+/** The page shell every console page shares. `style` adds rules for one view's own elements, on the same tokens; `head` adds elements to the head, such as a policy. */
+export function page(title: string, body: string, style = "", head = ""): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>
+<title>${esc(title)}</title>${head}
 <style>${THEME}${style}</style>
 </head>
 <body><div class="wrap">${body}</div></body>
@@ -109,7 +115,10 @@ export function renderProjectPage(project: ProjectView): string {
     <h1>${esc(project.title)}</h1>${project.workspace !== undefined ? `
     <p class="muted">Workspace: ${esc(project.workspace)}</p>` : ""}
     <p>${esc(project.context)}</p>${project.hasKnowledge ? `
-    <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}
+    <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}${(project.whatChanged ?? []).length > 0 ? `
+    <h2>What changed</h2><table><tbody>${(project.whatChanged ?? [])
+      .map((entry) => `<tr><td class="muted">${esc(entry.date)}</td><td><a href="/what-changed/${esc(project.slug)}/${esc(entry.name)}">${esc(entry.title)}</a></td><td class="muted">${entry.files} ${entry.files === 1 ? "file" : "files"}</td></tr>`)
+      .join("")}</tbody></table>` : ""}
 
     <h2>Milestones${project.completedCount > 0 ? ` <span class="muted">(${project.completedCount} completed)</span>` : ""}</h2>
     ${milestones.length > 0 ? milestones.map(milestoneCard).join("") : '<p class="muted">No active milestones.</p>'}
@@ -165,7 +174,7 @@ export function renderDashboard(model: DashboardModel): Record<string, string> {
   const pages: Record<string, string> = { "index.html": renderPortfolioPage(model) };
   // The static snapshot has no knowledge routes to link to; only the companion server serves them.
   for (const project of model.projects) {
-    pages[`${project.slug}.html`] = renderProjectPage({ ...project, hasKnowledge: false });
+    pages[`${project.slug}.html`] = renderProjectPage({ ...project, hasKnowledge: false, whatChanged: [] });
   }
   return pages;
 }

@@ -45,8 +45,6 @@
       "Bash(chmod:*)",
       "Bash(tar:*)",
       "Bash(unzip:*)",
-      "Bash(curl:*)",
-      "Bash(wget:*)",
       "Bash(npm:*)",
       "Bash(npx:*)",
       "Bash(pnpm:*)",

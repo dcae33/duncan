@@ -95,6 +95,12 @@ wrap-up and milestone completion; completions capture automatically):
 node mcp-server/dist/cli.js snapshot-metrics '{"trigger":"wrap-up"}'
 ```
 
+### 4a. Make the Page of What Changed
+
+When the session changed code in a project's repositories (`codebases/`), make a page that shows it, by following the `what-changed` playbook (`domains/it/playbooks/what-changed/SKILL.md`) with what the session already knows. It starts no agent and no model run. When a milestone was closed in this wrap-up, the page covers the whole milestone: its change starts at the commit before the milestone's first change, as that playbook says. Give the page's path from the root in the output summary, as the command answers it.
+
+When the session changed no code, say "No code changed, no page made" in the output summary and make none. The page is machine data under `assistant/what-changed/` and never goes into a repository.
+
 ### 5. Log Decisions
 
 **Route by layer.** A **project-specific** decision — an ADR about how *one app* is built (e.g. a CSS theming approach, a Radix scroll-lock fix, a schema or contract choice) — belongs in that project's own context at `workspaces/{ws}/projects/{project}/decisions/YYYY-MM-DD-{slug}.md`, not in the personal brain. Only a **personal or cross-project** decision (one that shapes how *you* work across projects, or a choice with no single owning project) goes to `workspaces/{ws}/decisions/`. **Which workspace:** the workspace of the project in hand, else the default workspace; a decision about a never-leaves workspace's projects never goes into a may-sync workspace. This mirrors the self-improving loop's product-vs-personal routing: project-specific learning stays with the project; personal learning stays personal. When unsure, ask which project owns it — if one does, it is project-specific.
@@ -277,6 +283,9 @@ Display what was captured:
 - {project}: {N} safe to clean up, {M} need a decision, {K} servers or containers, {T} test data lines → todos.md, Cleanup (housekeeping, {date})
   {the commands for the safe items, exactly as the inventory printed them}
 
+### What Changed
+- {path of the page, or: No code changed, no page made}
+
 ### Flags
 - {flag} → persisted to {path} (stale items, ambiguous work, potential new milestones)
 ```
@@ -292,6 +301,7 @@ Display what was captured:
 - If a milestone is clearly done after this wrap-up, suggest running `complete` via the CLI — don't do it automatically
 - When in doubt, err on the side of capturing more detail rather than less — this is the external memory the operator asked for
 - **Flags are persisted, never chat-only**: every flag in the Output Summary must already live in a durable home written during this wrap-up — the owning project's `todos.md`, `commitments.md`, the relevant context file — or be fixed on the spot when trivial. The Flags section renders pointers to what was persisted; chat output is never the only copy, because the operator clears the session after wrap-up and does not re-read it. Persisting into `todos.md` also closes the carry-over loop for free: `/catchup` and `/digest` already read it.
+- **The page of what changed is made, not offered**: step 4a runs when code changed, without asking, and says so plainly when it did not
 - **Cleanup commands are the operator's**: step 9 lists and persists them; the agent runs none, and test data leaves a local database only with the operator's OK
 - **Propose, never self-apply**: every substrate change (skill/profile/memory) goes through `propose` → operator approval → `apply-proposal`. Never write to skills/profile/memory without an explicit per-item decision
 - **Learn only from operator signal** — corrections and repeated choices, never your own assertions. Show the destination layer before the operator approves; personal facts never route to the product branch

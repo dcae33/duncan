@@ -2,6 +2,30 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.8 (2026-12-11)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.8 and has nothing else to apply.
+- **`curl` and `wget` are no longer allowed unchecked.** The shipped settings file drops the two rules, so the host asks before it runs either. The upgrade rewrites `.claude/settings.json` for the new version when it holds only what a release shipped; a file with an entry of your own is left as it is and the report names that entry.
+- **New command `what-changed` and a step of `/wrap-up` that makes a page.** The pages are written under `assistant/what-changed/` and listed by `serve`; see [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md).
+
+### What you need to do
+
+- **If you want `curl` or `wget` allowed unchecked again,** add the rule to your local settings file, `.claude/settings.local.json`, which the host merges itself and no release touches:
+
+  ```json
+  { "permissions": { "allow": ["Bash(curl:*)", "Bash(wget:*)"] } }
+  ```
+
+- **If the root of your install is a repository,** add this line to its `.gitignore`, since the pages hold your projects' code:
+
+  ```
+  /assistant/what-changed/
+  ```
+
+- **Otherwise nothing has to be done.** A new session picks up the skill and the settings.
+
 ## 1.0.7 (2026-12-09)
 
 ### What changed

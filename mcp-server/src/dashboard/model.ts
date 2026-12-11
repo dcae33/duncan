@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { config } from "../config.js";
 import { knowledgeDrift, type DriftReport } from "../knowledge/drift.js";
 import {
@@ -91,8 +92,19 @@ export interface ProjectView {
   summary: string;
   /** Whether the project has knowledge/INDEX.md, which the project page then links. */
   hasKnowledge?: boolean;
+  /** The pages of what changed in the project's code, newest first. Left empty in the static dashboard, which has no route to them. */
+  whatChanged?: WhatChangedEntry[];
   /** The workspace that holds the project. Present only in workspace mode; legacy output has no such field. */
   workspace?: string;
+}
+
+export interface WhatChangedEntry {
+  name: string;
+  title: string;
+  /** YYYY-MM-DD the page was made. */
+  date: string;
+  files: number;
+  madeAt: string;
 }
 
 export interface DashboardTotals {
@@ -179,6 +191,7 @@ export interface ProjectExtras {
   /** Keyed by milestone name → its recorded task statuses. */
   milestoneExtras: Record<string, MilestoneExtras>;
   hasKnowledge?: boolean;
+  whatChanged?: WhatChangedEntry[];
 }
 
 /** Assemble a ProjectView from a loaded model + read prose. Pure — no IO. */
@@ -212,6 +225,7 @@ export function shapeProject(model: ProjectModel, extras: ProjectExtras): Projec
     decisions: extras.decisions,
     summary: extras.summary,
     hasKnowledge: extras.hasKnowledge === true,
+    whatChanged: extras.whatChanged ?? [],
   };
 }
 
@@ -232,6 +246,31 @@ export function rollUp(projects: ProjectView[]): DashboardTotals {
 
 async function readIfPresent(path: string): Promise<string> {
   return (await fileExists(path)) ? readMarkdown(path) : "";
+}
+
+/** Where the pages of what changed for a project are kept, under the install's root and not the engine's. */
+export const whatChangedFolder = (project: string): string => join(config.rootDir, "assistant", "what-changed", project);
+
+/** The pages of a project, newest first, read from their record files; a record that cannot be read is left out. */
+export async function listWhatChanged(project: string): Promise<WhatChangedEntry[]> {
+  let names: string[];
+  try {
+    names = (await readdir(whatChangedFolder(project), { withFileTypes: true })).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  const entries: WhatChangedEntry[] = [];
+  for (const name of names) {
+    try {
+      const record = JSON.parse(await readFile(join(whatChangedFolder(project), name, "record.json"), "utf-8"));
+      const madeAt = new Date(record.madeAt);
+      if (typeof record.given?.title !== "string" || !Array.isArray(record.files) || Number.isNaN(madeAt.getTime())) continue;
+      entries.push({ name, title: record.given.title, date: madeAt.toISOString().slice(0, 10), files: record.files.length, madeAt: madeAt.toISOString() });
+    } catch {
+      continue;
+    }
+  }
+  return entries.sort((left, right) => (left.madeAt < right.madeAt ? 1 : left.madeAt > right.madeAt ? -1 : left.name < right.name ? -1 : 1));
 }
 
 /** Read the per-project prose + per-milestone statuses the shaper needs. Config-based IO. */
@@ -279,7 +318,7 @@ async function loadExtras(model: ProjectModel): Promise<ProjectExtras> {
 
   const hasKnowledge = await fileExists(projectPath(project, "knowledge", INDEX_FILE));
 
-  return { projectMd, summary, ledger, decisions, milestoneExtras, hasKnowledge };
+  return { projectMd, summary, ledger, decisions, milestoneExtras, hasKnowledge, whatChanged: await listWhatChanged(project) };
 }
 
 /** List project slugs = directory names under the projects dir. Config-based IO. */

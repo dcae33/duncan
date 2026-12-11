@@ -2,6 +2,31 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.8 (2026-12-11)
+
+What changed in the code, shown on one page when a session or a milestone ends, and curl and wget checked by the host again.
+
+### New
+- **`what-changed` makes the page of a change.** Given a project, a name, a title that states the outcome, a lead, the repositories with the commit the change starts from, and one to seven stops, it reads the change from git and writes `index.html` and `record.json` under `assistant/what-changed/{project}/{name}/`. The page opens with the outcome, then a map of the changed files in groups (code, tests, docs, the rest) with their sizes and the stops that show them, then the stops with before, now and the code, then every file in full, folded. Changed words are marked inside a changed line and the code is coloured for TypeScript, JavaScript, JSON, HTML, CSS, SCSS, Python, shell, YAML and Markdown.
+- **The command reads any change git can see.** A range of commits, or everything since a commit up to the files as they are now, with staged, unstaged and new files that are not ignored; several repositories and worktrees on one page. The repositories are only read.
+- **It refuses what is not there and says every problem at once.** A file or lines that are not part of the change, a note on a line the piece does not show, more than seven stops, a stop without its before or now, and words that name a task, requirement, criterion or milestone by its identifier are reported together, each naming its stop, and nothing is written.
+- **Nothing is hidden in silence.** Each piece says how many changed lines of its file it leaves out and links to the file in full. Lock files, generated and minified files, binary files and files with more than 2,000 changed lines are listed with their counts and not drawn. Environment files and private keys are listed and never shown.
+- **The page is safe to open and does not change.** All text from the change is escaped, the page loads nothing from outside and its policy allows its own style and script by hash. It holds everything it shows, so it reads the same after the work is committed or its branch deleted.
+- **The page is easy to move through.** The stop numbers stay in view, J and K and taps move between stops, the stop reached is briefly marked and the ones seen are remembered on that machine. It reads on a phone, in light and dark, and respects reduced motion.
+- **Each piece opens in VS Code,** also from WSL. The setting `whatChangedEditor` in `config.json` turns the links off with `off`.
+- **`serve` lists the pages.** A project's page lists its pages newest first, with the title, the date and the count of files, and opens them at `/what-changed/{project}/{name}`.
+- **The `what-changed` skill and a step of `/wrap-up`.** The skill says how to choose the stops and write for a reader who was not there. `/wrap-up` makes a page when the session changed code, for the whole milestone when one was closed, and says so when there was no code change.
+
+### Changes
+- **`curl` and `wget` are no longer allowed unchecked.** The shipped settings file drops the two rules, so the host's own check sees them. A settings file that holds only what a release shipped, including these two rules, is rewritten by the upgrade for the new version; one with an entry of your own is still left as it is, and the report names that entry only.
+- **The ignore file leaves out `/assistant/what-changed/`,** beside the dashboard's line.
+
+### Fixes
+- **A running night is never missed.** The file that says a night is running was rewritten in place, so a command that read it at that moment took it for no night at all, and could have started a second one. It is now swapped in whole.
+
+### Guides and reference
+- The command reference describes `what-changed` with its fields, refusals, files and setting, the line on settings names `whatChangedEditor`, and the entry of `serve` describes the pages.
+
 ## 1.0.7 (2026-12-09)
 
 What taking 1.0.6 on two installs showed: an old engine folder could be called free while an agent file still loaded from it, and the root of an install still changed every day.
