@@ -2,6 +2,36 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.9 (2026-12-11)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.9 and has nothing else to apply.
+- **An install that keeps the subscription has nothing to do.** With no model setting, sessions sign in as they always did and the night shift works as before.
+- **The shipped settings file gains denials.** It denies agents the command `models-limit`, edits to `spending-limit.yaml` and edits under `assistant/models/`. The upgrade rewrites `.claude/settings.json` for the new version when it holds only what a release shipped. A file with an entry of your own is left as it is, and the report names that entry; add the lines below.
+- **New commands `models-setup`, `models-status` and `models-limit`,** and a guide to the model setting, [`docs/guides/model-setting.md`](docs/guides/model-setting.md). See [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md).
+
+### What you need to do
+
+- **If your settings file is your own,** add these lines to the `deny` list of `.claude/settings.json`:
+
+  ```json
+  "Bash(*models-limit*)",
+  "Edit(**/spending-limit.yaml)",
+  "Write(**/spending-limit.yaml)",
+  "Edit(**/assistant/models/**)",
+  "Write(**/assistant/models/**)"
+  ```
+
+- **If the root of your install is a repository,** add this line to its `.gitignore`, since the count of what sessions cost is machine data:
+
+  ```
+  /assistant/models/
+  ```
+
+- **If you move to a key or a gateway,** follow the guide: set the limit at the vendor first, then run `models-setup`, then set the amounts with `models-limit` in a terminal. No session starts on a key until the amounts are set.
+- **Otherwise nothing has to be done.** A new session picks up the settings.
+
 ## 1.0.8 (2026-12-11)
 
 ### What changed

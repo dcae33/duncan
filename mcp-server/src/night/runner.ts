@@ -6,9 +6,10 @@ import { installInterruptHandlers, interruption } from "../benchmark/process-gro
 import { placesOf } from "../benchmark/places.js";
 import type { BenchmarkRunContext } from "../benchmark/runner.js";
 import type { UsageReading } from "../benchmark/usage.js";
+import type { ServiceRefusal } from "../models/session.js";
 import { atClock, clockMinutes, localDateOf, minutesOfDay } from "./clock.js";
 import { apiKeyVariablesSet, estimateFor, type GateDecision } from "./gate.js";
-import { gateFor } from "./gating.js";
+import { MONEY_FILE, gateFor, nightMoney, signInOf } from "./gating.js";
 import { compactionJobId, dueCompactions, dueFolds, foldJobId, foldSource, type CompactionContext, type DueFold } from "./compaction.js";
 import { foldUses } from "../memory/fold.js";
 import { describeEntry, runModelJobs } from "./model-jobs.js";
@@ -42,7 +43,7 @@ export const WINDOW_CLOSES_MINUTES = clockMinutes(7, 30);
 export const FREE_JOB_DEADLINE = { hours: 7, minutes: 55 };
 
 export interface NightContext
-  extends Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "codebasesDir" | "runsRoot" | "transcriptRoot"> {
+  extends Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "codebasesDir" | "runsRoot" | "transcriptRoot" | "install"> {
   /** The config root: standing jobs' directories are relative to it, and it is the first repository snapshotted. */
   rootDir: string;
   /** The engine folder, whose built command wraps a heavy free job; the root when absent. */
@@ -78,6 +79,8 @@ export interface NightRun {
   reading?: UsageReading;
   /** Set when model work must not start again tonight, and why. */
   modelWorkStopped?: string;
+  /** The first session of tonight that the service refused over money, or by refusing its credential. */
+  serviceRefusal?: { kind: ServiceRefusal; at: string };
   records: JobRecord[];
   log: (message: string) => Promise<void>;
   /** Write a job's record and keep it for the night's account. */
@@ -278,7 +281,8 @@ async function planJobs(context: NightContext, date: string): Promise<{ plan: Ni
   const described = await Promise.all(pending.map(async (entry) => ({ entry, description: await describeEntry(context, entry) })));
   const compactions = await dueCompactions(context.compaction, context.paths, context.now());
   const jobs: PlannedJob[] = [];
-  if (described.some(({ description }) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined)) {
+  // The probe's one purpose is to read the subscription's usage, so a key and a gateway have none.
+  if (signInOf(context) === "subscription" && (described.some(({ description }) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined))) {
     jobs.push({ jobId: probeJobId, kind: "probe", source: probeJobId, detail: "one line on the cheapest model, for a usage reading", estimate: probeEstimate ?? "unknown" });
   }
   for (const { entry, description } of described) {
@@ -314,7 +318,7 @@ async function planJobs(context: NightContext, date: string): Promise<{ plan: Ni
   }
 
   return {
-    plan: { date, dryRun: false, plannedAt: context.now().toISOString(), jobs, excluded, problems: [...queue.problems, ...standing.problems] },
+    plan: { date, dryRun: false, plannedAt: context.now().toISOString(), signIn: signInOf(context), jobs, excluded, problems: [...queue.problems, ...standing.problems] },
     standing: today,
     folds,
   };
@@ -369,7 +373,7 @@ async function dryRun(context: NightContext, date: string, skipReason: { reason?
 }
 
 async function emptyPlan(context: NightContext, date: string, skipped: { reason?: string }): Promise<NightPlan> {
-  return { date, dryRun: false, plannedAt: context.now().toISOString(), skipped, jobs: [], excluded: [], problems: [] };
+  return { date, dryRun: false, plannedAt: context.now().toISOString(), signIn: signInOf(context), skipped, jobs: [], excluded: [], problems: [] };
 }
 
 async function readSkip(paths: NightPaths, date: string): Promise<{ reason?: string } | null> {
@@ -392,7 +396,8 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
   if (!isDryRun && (minutes < WINDOW_OPENS_MINUTES || minutes >= WINDOW_CLOSES_MINUTES)) {
     throw new NightError(`Refusing to start at ${start.toTimeString().slice(0, 5)}: a night runs only between 00:50 and 07:30 local time. Use dryRun to plan without starting anything.`);
   }
-  const keys = apiKeyVariablesSet(context.environment);
+  // Only the subscription turns a key in the environment into money: the starter takes it from the others.
+  const keys = signInOf(context) === "subscription" ? apiKeyVariablesSet(context.environment) : [];
   if (keys.length > 0) {
     throw new NightError(`Refusing to start: ${keys.join(", ")} is set, and an API key would turn the night's usage into money. Unset it.`);
   }
@@ -472,6 +477,9 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
     await run.log(changes.length === 0 ? "snapshot: clean" : `snapshot: ${changes.length} repositor${changes.length === 1 ? "y" : "ies"} changed`);
 
     await run.log(`night ${date} ended`);
+    // What is left to spend, so the morning report can say it; the subscription has none.
+    const money = await nightMoney(context, context.now()).catch(() => undefined);
+    if (money !== undefined) await writeFile(join(nightDir, MONEY_FILE), `${JSON.stringify(money, null, 2)}\n`);
     const reportPath = await writeNightReport(context.paths, date);
     reported = true;
     return { date, dryRun: false, plan, records, changes, reportPath };

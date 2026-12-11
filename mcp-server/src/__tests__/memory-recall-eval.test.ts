@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { planRecallEval, runRecallEval } from "../memory/recall-eval";
+import { planRecallEval, runRecallEval, type RecallEvalContext } from "../memory/recall-eval";
+import type { ModelInstall } from "../models/session";
 import { parseStanding } from "../night/schema";
 import { buildCompactionSettings, buildNightSettings } from "../night/settings";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
+import { makeFakeClaude } from "./helpers/fake-claude";
 
 let root: string;
 let workspace: LoadedWorkspace;
@@ -46,13 +48,17 @@ mkdirSync(dir, { recursive: true });
 writeFileSync(join(dir, session + ".jsonl"), "{}");
 appendFileSync(process.env.STUB_CALLS, session + "\\n");
 const result = prompt.includes("Tidy") ? "rm scratch.txt" : "one line per repo";
-console.log(JSON.stringify({ result, session_id: session, usage: { input_tokens: 100, output_tokens: 10 } }));
+appendFileSync(process.env.STUB_CALLS + ".argv", JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.argv[process.argv.indexOf("--output-format") + 1] !== "stream-json" || !process.argv.includes("--verbose")) throw new Error("the stub prints a stream");
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: session, apiKeySource: process.env.STUB_SOURCE ?? "none" }));
+console.log(JSON.stringify({ type: "result", result, session_id: session, usage: { input_tokens: 100, output_tokens: 10 } }));
 `,
   );
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+const argvLog = (): string[][] => readFileSync(`${calls}.argv`, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
 const transcriptRoot = (): string => join(root, "home", ".claude", "projects");
 const transcripts = (): string => join(transcriptRoot(), root.replace(/[^A-Za-z0-9]/g, "-"));
 const context = (environment: NodeJS.ProcessEnv = {}) => ({
@@ -110,6 +116,72 @@ describe("memory-recall-eval", () => {
     const result = await runRecallEval(instance, workspace, {}, next.confirm, context());
     expect(result.file).toBe("reports/recall-eval-2026-11-20-2.json");
     expect(result.previous).toEqual({ file: "reports/recall-eval-2026-11-20.json", passed: 2, total: 4 });
+  });
+
+  it("starts its sessions with no tools, its prompt and the light model in the install's root", async () => {
+    await runRecallEval(instance, workspace, { repeat: 1 }, planRecallEval(workspace, { repeat: 1 }).confirm, context());
+    const [argv] = argvLog();
+    expect(argv[argv.indexOf("-p") + 1]).toContain("What do you give me?");
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("");
+    expect(argv[argv.indexOf("--model") + 1]).toBe("haiku");
+  });
+
+  describe("with a model setting", () => {
+    const set = (models: unknown): ModelInstall => {
+      writeFileSync(join(root, "config.json"), JSON.stringify({ models }));
+      return { rootDir: root, workspaces: [workspace], checkSpending: () => undefined };
+    };
+    const run = (install: ModelInstall, extra: Partial<RecallEvalContext> = {}) =>
+      runRecallEval(instance, workspace, {}, planRecallEval(workspace, {}, install).confirm, { ...context(), install, ...extra });
+    const nothingWritten = (): void => expect(existsSync(join(workspace.dir, "reports"))).toBe(false);
+
+    it("defaults to the name of the light class, and keeps a model the operator names", () => {
+      const install = set({ signIn: "subscription", names: { light: "small" } });
+      expect(planRecallEval(workspace, {}, install).model).toBe("small");
+      expect(planRecallEval(workspace, { model: "exactly-this" }, install).model).toBe("exactly-this");
+    });
+
+    it("refuses a key in the environment on the subscription alone, and gives a key sign-in a pass of its own", async () => {
+      const environment = { ...context().environment, ANTHROPIC_API_KEY: "another" };
+      await expect(run(set({ signIn: "subscription" }), { environment })).rejects.toThrow("API key");
+
+      const folder = mkdtempSync(join(tmpdir(), "duncan-eval-key-"));
+      try {
+        const credentialFile = join(folder, "credential");
+        writeFileSync(credentialFile, "invented-credential", { mode: 0o600 });
+        const fake = makeFakeClaude(folder);
+        await run(set({ signIn: "key", credentialFile }), { environment, agentCommand: [fake.program] });
+        expect(fake.calls()).toHaveLength(4);
+        const passes = fake.calls().map((call) => call.environment.ANTHROPIC_API_KEY);
+        expect(new Set(passes).size).toBe(4);
+        for (const pass of passes) expect(["another", "invented-credential"]).not.toContain(pass);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+
+    it("ends with the reason and no scores when a session is not started", async () => {
+      await expect(run({ ...set({ signIn: "subscription" }), checkSpending: () => "nothing is left" })).rejects.toThrow("nothing is left");
+      expect(existsSync(calls)).toBe(false);
+      nothingWritten();
+      const install = set({ signIn: "subscription" });
+      const { confirm } = planRecallEval(workspace, {}, install);
+      set({ signIn: "other" });
+      await expect(runRecallEval(instance, workspace, {}, confirm, { ...context(), install })).rejects.toThrow("models.signIn");
+      nothingWritten();
+    });
+
+    it("ends with no scores when a session signs in with something else", async () => {
+      const folder = mkdtempSync(join(tmpdir(), "duncan-eval-wrong-"));
+      try {
+        const fake = makeFakeClaude(folder);
+        await expect(run(set({ signIn: "subscription" }), { agentCommand: [fake.program], environment: { FAKE_SOURCE: "apiKeyHelper" } })).rejects.toThrow("apiKeyHelper");
+        expect(fake.calls()).toHaveLength(1);
+        nothingWritten();
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
   });
 
   it("names the missing set", () => {

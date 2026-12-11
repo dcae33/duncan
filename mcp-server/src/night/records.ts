@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { UsageReading } from "../benchmark/usage.js";
+import type { SignIn } from "../models/setting.js";
 import { NightError, type NightPaths } from "./paths.js";
 
 /**
@@ -37,6 +38,9 @@ export interface CompactionFigures {
   report?: string;
 }
 
+/** Whether a cost figure is what was counted against the limit or the subscription's notional price. */
+export type CostBasis = "counted" | "notional";
+
 export interface JobRecord {
   jobId: string;
   kind: JobKind;
@@ -52,7 +56,11 @@ export interface JobRecord {
   usageBefore?: UsageReading;
   usageAfter?: UsageReading;
   tokens?: number;
+  /** What the CLI reported as cost; counted against the limit on a key or a gateway and notional on the subscription (see costBasis). */
   notionalCostUsd?: number;
+  /** Where the job's models came from. Absent from the records of nights before it was recorded, which were the subscription's. */
+  signIn?: SignIn;
+  costBasis?: CostBasis;
   roundId?: string;
   runIds?: string[];
   /** The figures of each run of a benchmark job, from which later nights estimate a run's cost. */
@@ -87,6 +95,8 @@ export interface NightPlan {
   date: string;
   dryRun: boolean;
   plannedAt: string;
+  /** Where the night's models come from; absent in a plan written before it was recorded. */
+  signIn?: SignIn;
   /** Set when a skip file for the date planned nothing. */
   skipped?: { reason?: string };
   jobs: PlannedJob[];

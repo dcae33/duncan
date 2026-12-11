@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ModelInstall, SpendingCheck } from "../models/session";
 import { nightQueue } from "../night/queue";
 import { runNight, type NightContext } from "../night/runner";
 import type { JobRecord } from "../night/records";
@@ -259,5 +260,48 @@ describe("a dry run with a queued plan", () => {
     git(fx.benchmark.harnessDir, ["commit", "-q", "--allow-empty", "-m", "the harness moved"]);
     const result = await runNight({ dryRun: true }, fx.context("09:00:00"));
     expect(result.plan.jobs).toMatchObject([{ kind: "benchmark", decision: "would-skip", skipRule: "stale-plan" }]);
+  });
+});
+
+/** An install of its own, with the names or none, whose check on spending the test gives. */
+function installWith(names?: Record<string, string>, checkSpending?: SpendingCheck): ModelInstall {
+  const rootDir = join(fx.benchmark.base, "install");
+  mkdirSync(rootDir, { recursive: true });
+  if (names !== undefined) writeFileSync(join(rootDir, "config.json"), JSON.stringify({ models: { signIn: "subscription", names } }));
+  return { rootDir, workspaces: [], ...(checkSpending === undefined ? {} : { checkSpending }) };
+}
+
+describe("the install's model setting", () => {
+  const modelsAsked = (): string[] => readFileSync(argvLog, "utf-8").trim().split("\n").map((line) => (JSON.parse(line) as string[])[0]);
+
+  it.each<[string, Record<string, string> | undefined, string]>([
+    ["today's model", undefined, "haiku"],
+    ["the name set for its class", { light: "small", standard: "medium" }, "small"],
+  ])("gives the probe %s", async (_name, names, expected) => {
+    await queuePlan(fx, ["find-port"], 1);
+    await night([{}, {}], "01:00:00", { probeAgentCommand: ["node", STUB_AGENT, "{model}"], install: installWith(names) });
+    expect(modelsAsked()[0]).toBe(expected);
+  });
+
+  it("ends the night's model work when the probe is refused, and the free jobs go on", async () => {
+    const planId = await queuePlan(fx, ["find-port"], 1);
+    await fx.writeStanding([nodeJob("after", "0")]);
+    const result = await night([{}], "01:00:00", { install: installWith(undefined, () => "nothing is left") });
+    expect(byId(result.records, "probe")).toMatchObject({ outcome: "skipped", skipRule: "model-spending", detail: "nothing is left" });
+    expect(byId(result.records, `benchmark-${planId.toLowerCase()}`)).toMatchObject({ outcome: "skipped", skipRule: "model-spending" });
+    expect(byId(result.records, "free-after").outcome).toBe("completed");
+    expect(agentCalls()).toBe(0);
+  });
+
+  it("ends the night's model work when a run of a round is refused, keeping the runs before it", async () => {
+    const first = await queuePlan(fx, ["find-port"], 2);
+    const second = await queuePlan(fx, ["find-port"], 1, 10);
+    await fx.writeStanding([nodeJob("after", "0")]);
+    let asked = 0;
+    const result = await night([{}, {}, {}], "01:00:00", { install: installWith(undefined, () => (++asked > 2 ? "nothing is left" : undefined)) });
+    expect(byId(result.records, `benchmark-${first.toLowerCase()}`)).toMatchObject({ outcome: "skipped", skipRule: "model-spending", runIds: ["find-port--stub--r1"], detail: "nothing is left; 1 of 2 runs done" });
+    expect(byId(result.records, `benchmark-${second.toLowerCase()}`)).toMatchObject({ outcome: "skipped", skipRule: "model-spending" });
+    expect(byId(result.records, "free-after").outcome).toBe("completed");
+    expect(agentCalls()).toBe(2);
   });
 });

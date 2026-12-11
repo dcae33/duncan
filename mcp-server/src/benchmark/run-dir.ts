@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { LIMIT_DENIALS } from "../models/limit.js";
+import { SETTINGS_FILE } from "../workspaces/settings.js";
 import type { Configuration, TaskSource } from "./schema.js";
 import type { PillarId, Pillars, StripLines } from "./pillars.js";
 
@@ -287,12 +289,24 @@ function filterHooks(hooks: unknown, removedHooks: string[]): JsonObject {
 /** A permission rule's path for everything under a directory. A leading double slash marks an absolute filesystem path; a single one is relative to the settings file. */
 export const absolutePathRule = (directory: string): string => `/${resolve(directory)}/**`;
 
+/**
+ * What a session with nobody watching may not do to the install's money: change the spending limit, or
+ * the install's settings file, which holds the address the next session's credential goes to. The file
+ * is named by its path, so a repository's own config.json stays editable.
+ */
+export function moneyDenials(installRoot?: string): string[] {
+  const settingsFiles = installRoot === undefined ? [] : [join(installRoot, SETTINGS_FILE), join(installRoot, "mcp-server", SETTINGS_FILE)];
+  const resolved = settingsFiles.flatMap((file) => (existsSync(file) ? [file, realpathSync(file)] : [file]));
+  return [...LIMIT_DENIALS, ...[...new Set(resolved)].flatMap((file) => [`Edit(/${resolve(file)})`, `Write(/${resolve(file)})`])];
+}
+
 export function buildRunSettings(
   baseSettings: JsonObject,
   runDir: string,
   removedHooks: string[],
   appliedSettings: Record<string, unknown>,
   allowCommands: string[] = [],
+  installRoot?: string,
 ): JsonObject {
   const statusLine = baseSettings.statusLine as { command?: string } | undefined;
   const harnessAllow = (baseSettings.permissions as { allow?: unknown } | undefined)?.allow;
@@ -314,7 +328,7 @@ export function buildRunSettings(
         "Bash(node mcp-server/dist/cli.js:*)",
         ...allowCommands,
       ])],
-      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)"],
+      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)", ...moneyDenials(installRoot)],
     },
   };
 }
@@ -336,6 +350,8 @@ export interface RunDirectoryRequest {
   keepMedia?: KeepMedia;
   /** A code task's Bash permission patterns, added to the run's allow list. */
   allowCommands?: string[];
+  /** The install the round runs for, whose limit and settings file the run's settings deny. */
+  installRoot?: string;
   /** Paths inside a source, such as mcp-server/node_modules, symlinked from the repository into the run directory. */
   linkDependencies?: { repo: string; paths: string[] };
 }
@@ -459,7 +475,7 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     off.flatMap((pillar) => (pillar.setting === undefined ? [] : [[pillar.setting.key, pillar.setting.off] as const])),
   );
   await mkdir(dirname(settingsPath), { recursive: true });
-  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, request.allowCommands), null, 2)}\n`);
+  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, request.allowCommands, request.installRoot), null, 2)}\n`);
 
   const author = {
     GIT_AUTHOR_NAME: "benchmark",

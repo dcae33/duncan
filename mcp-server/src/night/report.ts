@@ -2,10 +2,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageReading } from "../benchmark/usage.js";
 import { consoleAddress } from "../dashboard/port.js";
+import type { SignIn } from "../models/setting.js";
 import { type JobFindings, nightFindings, recordPath, renderFindings } from "./findings.js";
+import { MONEY_FILE, type NightMoney } from "./gating.js";
 import { NightError, type NightPaths } from "./paths.js";
 import { pendingEntries } from "./queue.js";
-import { nightDates, readNightRecords, type CompactionFigures, type JobKind, type JobOutcome, type JobRecord, type NightPlan } from "./records.js";
+import { nightDates, readNightRecords, type CompactionFigures, type CostBasis, type JobKind, type JobOutcome, type JobRecord, type NightPlan } from "./records.js";
 import { compareSnapshots, type RepositoryChange, type Snapshot } from "./snapshot.js";
 
 /**
@@ -31,7 +33,9 @@ export interface JobFigures {
   endedAt: string;
   outcome: JobOutcome;
   tokens?: number;
+  /** The CLI's figure for the job: counted against the limit or notional, as costBasis says. */
   notionalCostUsd?: number;
+  costBasis?: CostBasis;
   fiveHourChange?: number;
   sevenDayChange?: number;
   roundId?: string;
@@ -49,12 +53,32 @@ export interface SkipFigures {
   detail?: string;
 }
 
+/** What the night spent and what is left, on a key or a gateway. */
+export interface MoneyFigures {
+  /** What the night's jobs were counted at, from their records. */
+  countedUsd: number;
+  limit: "none" | "wrong" | "set" | "not-recorded";
+  problem?: string;
+  amounts?: { month: number; day: number; session: number; warnShare: number };
+  day?: { amountUsd: number; spentUsd: number; heldUsd: number; leftUsd: number };
+  month?: { amountUsd: number; spentUsd: number; heldUsd: number; leftUsd: number };
+  /** Sessions with no end, counted as their caps. */
+  running?: number;
+  warning?: string;
+  /** A gateway's key budget where it was known at the end of the night. */
+  budget?: { known: true; maxUsd: number; spentUsd: number; leftUsd: number } | { known: false; reason: string };
+}
+
 export interface NightReport {
   date: string;
+  /** Where the night's models came from; absent in the report of a night before it was recorded. */
+  signIn?: SignIn;
   /** Set when a skip file planned nothing. */
   skipped?: { reason?: string };
   /** What changed outside the night's own files, from the two snapshots; null when they were not both taken. */
   changes: RepositoryChange[] | null;
+  /** Set on a key and a gateway, which have no usage windows. */
+  money?: MoneyFigures;
   usage: { start: UsageFigures | null; end: UsageFigures | null; fiveHourChange?: number; sevenDayChange?: number };
   /** What the plan held, so a short night reads as one that had little to do. */
   planned: { jobs: number; freeOnly: boolean; leftOut: { source: string; reason: string }[] };
@@ -102,6 +126,7 @@ function jobFigures(record: JobRecord): JobFigures {
     outcome: record.outcome,
     ...(record.tokens === undefined ? {} : { tokens: record.tokens }),
     ...(record.notionalCostUsd === undefined ? {} : { notionalCostUsd: record.notionalCostUsd }),
+    ...(record.costBasis === undefined ? {} : { costBasis: record.costBasis }),
     ...(fiveHourChange === undefined ? {} : { fiveHourChange }),
     ...(sevenDayChange === undefined ? {} : { sevenDayChange }),
     ...(record.roundId === undefined ? {} : { roundId: record.roundId, roundPage: consoleAddress(`/benchmarks/${record.roundId}`) }),
@@ -128,6 +153,26 @@ function compactionLines(jobs: JobFigures[]): string[] {
   return lines;
 }
 
+function moneyFigures(night: NightMoney | null, jobs: JobFigures[]): MoneyFigures {
+  const countedUsd = jobs.filter((job) => job.costBasis === "counted").reduce((total, job) => total + (job.notionalCostUsd ?? 0), 0);
+  if (night === null) return { countedUsd, limit: "not-recorded" };
+  const budget = night.budget === undefined ? {} : { budget: night.budget };
+  if (night.limit.state !== "set") {
+    return { countedUsd, limit: night.limit.state, ...(night.limit.state === "wrong" ? { problem: night.limit.reason } : {}), ...budget };
+  }
+  const { standing, warning } = night.limit;
+  return {
+    countedUsd,
+    limit: "set",
+    amounts: standing.amounts,
+    day: { amountUsd: standing.day.amountUsd, spentUsd: standing.day.spentUsd, heldUsd: standing.day.heldUsd, leftUsd: standing.day.leftUsd },
+    month: { amountUsd: standing.month.amountUsd, spentUsd: standing.month.spentUsd, heldUsd: standing.month.heldUsd, leftUsd: standing.month.leftUsd },
+    running: standing.running,
+    ...(warning === undefined ? {} : { warning }),
+    ...budget,
+  };
+}
+
 /** The night's report from its records. Read-only. */
 export async function buildNightReport(paths: NightPaths, date: string): Promise<NightReport> {
   const directory = paths.nightDir(date);
@@ -148,11 +193,15 @@ export async function buildNightReport(paths: NightPaths, date: string): Promise
 
   const jobs = records.map(jobFigures);
   const pending = await pendingEntries(paths);
+  const signIn = plan.signIn ?? records.find((record) => record.signIn !== undefined)?.signIn;
+  const money = signIn === undefined || signIn === "subscription" ? undefined : moneyFigures(await readJson<NightMoney>(join(directory, MONEY_FILE)), jobs);
 
   return {
     date,
+    ...(signIn === undefined ? {} : { signIn }),
     ...(plan.skipped === undefined ? {} : { skipped: plan.skipped }),
     changes: before === null || after === null ? null : compareSnapshots(before, after),
+    ...(money === undefined ? {} : { money }),
     usage: {
       start: start === undefined ? null : usageFigures(start),
       end: end === undefined ? null : usageFigures(end),
@@ -233,6 +282,31 @@ function planLines(report: NightReport): string[] {
   return lines.length === 0 ? lines : [...lines, ""];
 }
 
+const SIGN_IN_NAMES: Record<SignIn, string> = { subscription: "the subscription", key: "an API key", gateway: "a gateway" };
+
+/** The usage section of a night on a key or a gateway: what was counted, what is spent and what is left. */
+function moneyLines(report: NightReport, money: MoneyFigures): string[] {
+  const lines = [`Sign-in: ${SIGN_IN_NAMES[report.signIn ?? "key"]}`, `Counted tonight: ${dollars(money.countedUsd)}, the cost the CLI reported for the night's model jobs, counted against the limit.`];
+  if (money.limit === "set" && money.day !== undefined && money.month !== undefined) {
+    const held = (period: { heldUsd: number }): string => (period.heldUsd > 0 ? `, ${dollars(period.heldUsd)} of it set aside by sessions with no end` : "");
+    lines.push(
+      `Today: ${dollars(money.day.spentUsd + money.day.heldUsd)} of ${dollars(money.day.amountUsd)} counted${held(money.day)}, ${dollars(money.day.leftUsd)} left.`,
+      `This month: ${dollars(money.month.spentUsd + money.month.heldUsd)} of ${dollars(money.month.amountUsd)} counted${held(money.month)}, ${dollars(money.month.leftUsd)} left.`,
+    );
+    if (money.warning !== undefined) lines.push(`WARNING: ${money.warning}.`);
+  } else if (money.limit === "none") lines.push("No amounts are set, so no limit applies here.");
+  else if (money.limit === "wrong") lines.push(`The spending limit could not be read: ${money.problem ?? "its file is wrong"}.`);
+  else lines.push("What is left was not recorded for this night.");
+  if (money.budget !== undefined) {
+    lines.push(
+      money.budget.known
+        ? `The key's budget at the gateway: ${dollars(money.budget.spentUsd)} spent of ${dollars(money.budget.maxUsd)}, ${dollars(money.budget.leftUsd)} left.`
+        : `The key's budget at the gateway is not known: ${money.budget.reason}.`,
+    );
+  }
+  return lines;
+}
+
 export function renderNightReportText(report: NightReport): string {
   const lines = [`# Night report ${report.date}`, ""];
 
@@ -248,8 +322,9 @@ export function renderNightReportText(report: NightReport): string {
 
   lines.push(...compactionLines(report.jobs));
 
-  lines.push("## Usage", usageLine("Start", report.usage.start), usageLine("End", report.usage.end));
-  if (report.usage.fiveHourChange !== undefined) {
+  if (report.money !== undefined) lines.push("## Usage", ...moneyLines(report, report.money));
+  else lines.push("## Usage", ...(report.signIn === undefined ? [] : [`Sign-in: ${SIGN_IN_NAMES[report.signIn]}`]), usageLine("Start", report.usage.start), usageLine("End", report.usage.end));
+  if (report.money === undefined && report.usage.fiveHourChange !== undefined) {
     lines.push(`Change over the night: five-hour ${points(report.usage.fiveHourChange)}${report.usage.sevenDayChange === undefined ? "" : `, weekly ${points(report.usage.sevenDayChange)}`}`);
   }
   lines.push("");
@@ -257,7 +332,8 @@ export function renderNightReportText(report: NightReport): string {
   lines.push("## Jobs", ...planLines(report));
   if (report.jobs.length === 0) lines.push("No jobs ran.");
   else {
-    lines.push("| job | kind | start | end | outcome | tokens | cost (notional) | five-hour | weekly |", "|---|---|---|---|---|---|---|---|---|");
+    const costHeading = report.money === undefined ? "cost (notional)" : "cost (counted)";
+    lines.push(`| job | kind | start | end | outcome | tokens | ${costHeading} | five-hour | weekly |`, "|---|---|---|---|---|---|---|---|---|");
     for (const job of report.jobs) {
       lines.push(
         `| [${job.jobId}](${recordPath(job.jobId)})${job.roundPage === undefined ? "" : ` ([round page](${job.roundPage}))`} | ${job.kind} | ${clock(job.startedAt)} | ${clock(job.endedAt)} | ${job.outcome} | ` +
@@ -265,7 +341,12 @@ export function renderNightReportText(report: NightReport): string {
           `${job.fiveHourChange === undefined ? "-" : points(job.fiveHourChange)} | ${job.sevenDayChange === undefined ? "-" : points(job.sevenDayChange)} |`,
       );
     }
-    lines.push("", `Total: ${report.totals.tokens} tokens, ${dollars(report.totals.notionalCostUsd)} notional (what the same tokens would cost at API prices; nothing was billed).`);
+    lines.push(
+      "",
+      report.money === undefined
+        ? `Total: ${report.totals.tokens} tokens, ${dollars(report.totals.notionalCostUsd)} notional (what the same tokens would cost at API prices; nothing was billed).`
+        : `Total: ${report.totals.tokens} tokens, ${dollars(report.money.countedUsd)} counted against the limit.`,
+    );
     for (const job of report.jobs.filter((entry) => entry.detail !== undefined && entry.outcome !== "skipped")) lines.push(`- ${job.jobId}: ${job.detail}`);
     if (report.jobs.some((job) => job.roundPage !== undefined)) {
       lines.push(

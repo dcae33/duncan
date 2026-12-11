@@ -6,6 +6,7 @@ import { join } from "node:path";
 // host-settings -> utils/files -> config (import.meta).
 jest.mock("../config.js", () => ({ config: {} }));
 
+import { LIMIT_DENIALS } from "../models/limit";
 import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, generateHostSettings } from "../self-improving/host-settings";
 
 /** The host's settings file generated from the engine's template, on a single root and on an install. */
@@ -197,5 +198,52 @@ describe("asked without writing", () => {
     const before = await readFile(settingsFile(), "utf-8");
     expect(await generateHostSettings(root, next, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
     expect(await readFile(settingsFile(), "utf-8")).toBe(before);
+  });
+});
+
+describe("the denials of the spending limit", () => {
+  const read = async (path: string): Promise<{ permissions: { deny: string[]; allow: string[] } }> => JSON.parse(await readFile(path, "utf-8"));
+
+  it("are in the shipped settings and in the checkout's own, whole, with no rule that allows the command", async () => {
+    for (const path of [join(__dirname, "..", "..", "templates", "product", "settings.json"), join(__dirname, "..", "..", "..", ".claude", "settings.json")]) {
+      const settings = await read(path);
+      expect(settings.permissions.deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS]));
+      expect(settings.permissions.allow.filter((rule) => rule.includes("models-limit") || rule.includes("spending-limit"))).toEqual([]);
+    }
+  });
+
+  it("deny the command wherever it appears in a command line, and edits and writes to the file", () => {
+    expect(LIMIT_DENIALS).toEqual(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Write(**/spending-limit.yaml)", "Edit(**/assistant/models/**)", "Write(**/assistant/models/**)"]);
+  });
+
+  describe("reach an install", () => {
+    const withDenials = { ...TEMPLATE, permissions: { ...TEMPLATE.permissions, deny: [...TEMPLATE.permissions.deny, ...LIMIT_DENIALS] } };
+    const oldEngine = (): string => join(root, "engine", "1.0.8");
+
+    async function writeOldFile(extraDeny: string[] = []): Promise<void> {
+      await engineWithTemplate(oldEngine());
+      await generateHostSettings(root, oldEngine());
+      if (extraDeny.length > 0) {
+        const generated = JSON.parse(await readFile(settingsFile(), "utf-8"));
+        generated.permissions.deny.push(...extraDeny);
+        await writeFile(settingsFile(), text(generated), "utf-8");
+      }
+      await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+      await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), text(withDenials), "utf-8");
+    }
+
+    it("by rewriting a file as the release before generated it, in a dry run and for real", async () => {
+      await writeOldFile();
+      expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+      expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+      expect((await read(settingsFile())).permissions.deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS]));
+    });
+
+    it("by leaving a file with an entry of the person's own as it is, and reporting only that entry", async () => {
+      await writeOldFile(["Bash(mine:*)"]);
+      const before = await readFile(settingsFile(), "utf-8");
+      expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.deny: "Bash(mine:*)"'] });
+      expect(await readFile(settingsFile(), "utf-8")).toBe(before);
+    });
   });
 });

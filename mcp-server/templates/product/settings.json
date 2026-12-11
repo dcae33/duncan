@@ -131,7 +131,12 @@
       "Bash(git switch --force:*)",
       "Bash(git switch --discard-changes:*)",
       "Bash(git switch -C:*)",
-      "Bash(git am:*)"
+      "Bash(git am:*)",
+      "Bash(*models-limit*)",
+      "Edit(**/spending-limit.yaml)",
+      "Write(**/spending-limit.yaml)",
+      "Edit(**/assistant/models/**)",
+      "Write(**/assistant/models/**)"
     ],
     "additionalDirectories": [
       ".."

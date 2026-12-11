@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import type { UsageReading } from "../benchmark/usage";
-import { UNKNOWN_ESTIMATE, decideGate, estimateFor, windowFor, type GateRequest } from "../night/gate";
+import { UNKNOWN_ESTIMATE, decideGate, estimateFor, windowFor, type GateDecision, type GateRequest } from "../night/gate";
 import { nightPaths } from "../night/paths";
 import type { JobRecord } from "../night/records";
 import { readOverrideCeiling, weeklyUse } from "../night/weekly";
@@ -227,5 +227,88 @@ describe("weekly use", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the gate by sign-in", () => {
+  const roomy = { state: "set", amountUsd: 8, spentUsd: 1, leftUsd: 7, boundBy: "day" } as const;
+  const spent = { state: "set", amountUsd: 8, spentUsd: 7.98, leftUsd: 0.02, boundBy: "day" } as const;
+  const budget = { known: true, maxUsd: 5, spentUsd: 1, leftUsd: 4 } as const;
+  const spentBudget = { known: true, maxUsd: 5, spentUsd: 5.01, leftUsd: 0 } as const;
+  const unknownBudget = { known: false, reason: "the gateway did not answer" } as const;
+  const on = (signIn: GateRequest["signIn"], overrides: Partial<GateRequest> = {}): GateDecision => decideGate(request({ signIn, ...overrides }));
+  const rule = (decision: GateDecision): string | undefined => (decision.decision === "skip" ? decision.rule : undefined);
+
+  describe("the subscription", () => {
+    it("is what a request that names no sign-in is, with every rule it has", () => {
+      expect(rule(on(undefined, { environment: { ANTHROPIC_API_KEY: "x" } }))).toBe("api-key");
+      expect(rule(on("subscription", { environment: { ANTHROPIC_API_KEY: "x" } }))).toBe("api-key");
+      expect(rule(on("subscription", { reading: reading({ five: 0.55 }), estimate: 0.2 }))).toBe("morning-free");
+      expect(rule(on("subscription", { spending: spent }))).toBeUndefined();
+    });
+  });
+
+  describe("a key", () => {
+    it("starts a model job with room in the limit, and names the amount left and the one that bound", () => {
+      expect(on("key", { spending: roomy })).toMatchObject({ decision: "start", figures: { signIn: "key", leftUsd: 7, boundBy: "day" } });
+    });
+
+    it("skips by spending-limit with no amounts, with a file that is wrong, and with less than a session needs", () => {
+      expect(on("key", {})).toMatchObject({ decision: "skip", rule: "spending-limit", figures: { amounts: "none" } });
+      expect(on("key", { spending: { state: "none" } })).toMatchObject({ rule: "spending-limit" });
+      expect(on("key", { spending: { state: "wrong", reason: "day: must be above zero" } })).toMatchObject({ rule: "spending-limit", figures: { amounts: "wrong", reason: "day: must be above zero" } });
+      expect(on("key", { spending: spent })).toMatchObject({ rule: "spending-limit", figures: { leftUsd: 0.02, boundBy: "day", amountUsd: 8, spentUsd: 7.98 } });
+    });
+
+    it("lets the usage windows, the weekly share and the variables of the environment decide nothing", () => {
+      const refusing = { reading: reading({ status: "rejected", overage: true, five: 0.99 }), weeklyUse: 0.9, environment: { ANTHROPIC_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "y" }, spending: roomy };
+      expect(on("key", refusing).decision).toBe("start");
+    });
+
+    it("keeps the cutoff, for a model job and a free job, and starts a free job without amounts", () => {
+      const late = { now: local("07:30:00"), spending: roomy };
+      expect(rule(on("key", late))).toBe("cutoff");
+      expect(rule(on("key", { ...late, kind: "free" }))).toBe("cutoff");
+      expect(on("key", { kind: "free" }).decision).toBe("start");
+    });
+  });
+
+  describe("a gateway", () => {
+    it("skips by gateway-budget when the budget is known and spent, naming the amount left", () => {
+      expect(on("gateway", { budget: spentBudget, spending: roomy })).toMatchObject({ rule: "gateway-budget", figures: { leftUsd: 0, boundBy: "gateway-budget", budgetUsd: 5, spentUsd: 5.01 } });
+    });
+
+    it("starts on a budget with room alone, when no amounts are set", () => {
+      expect(on("gateway", { budget: budget })).toMatchObject({ decision: "start", figures: { leftUsd: 4, boundBy: "gateway-budget" } });
+    });
+
+    it("skips by spending-limit where amounts are set and spent, also when the budget is not known", () => {
+      expect(on("gateway", { spending: spent, budget: unknownBudget })).toMatchObject({ rule: "spending-limit" });
+      expect(on("gateway", { spending: spent, budget })).toMatchObject({ rule: "spending-limit" });
+    });
+
+    it("starts on the amounts alone when the budget is not known", () => {
+      expect(on("gateway", { spending: roomy, budget: unknownBudget })).toMatchObject({ decision: "start", figures: { leftUsd: 7, boundBy: "day" } });
+    });
+
+    it("names the least of the two when both have room", () => {
+      expect(on("gateway", { spending: roomy, budget })).toMatchObject({ decision: "start", figures: { leftUsd: 4, boundBy: "gateway-budget" } });
+      expect(on("gateway", { spending: { ...roomy, leftUsd: 2, boundBy: "month" }, budget })).toMatchObject({ figures: { leftUsd: 2, boundBy: "month" } });
+    });
+
+    it("skips by no-budget when neither a budget nor amounts are known, with the reason", () => {
+      expect(on("gateway", { budget: unknownBudget })).toMatchObject({ rule: "no-budget", figures: { amounts: "none", budget: "the gateway did not answer" } });
+      expect(on("gateway", {})).toMatchObject({ rule: "no-budget" });
+    });
+
+    it("skips by spending-limit when the amounts file is wrong, even with a budget with room", () => {
+      expect(on("gateway", { spending: { state: "wrong", reason: "month: must be above zero" }, budget })).toMatchObject({ rule: "spending-limit" });
+    });
+
+    it("keeps the cutoff, lets the usage windows decide nothing and starts a free job with nothing known", () => {
+      expect(rule(on("gateway", { now: local("08:00:00"), budget }))).toBe("cutoff");
+      expect(on("gateway", { budget, reading: reading({ status: "rejected" }), environment: { ANTHROPIC_API_KEY: "x" } }).decision).toBe("start");
+      expect(on("gateway", { kind: "free" }).decision).toBe("start");
+    });
   });
 });

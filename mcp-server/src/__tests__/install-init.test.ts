@@ -89,6 +89,12 @@ describe("install-init", () => {
     expect(rules).toContain("/assistant/dashboard/");
   });
 
+  it("ignores the count of what the model sessions spent, beside the pages of what changed", () => {
+    const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
+    expect(rules).toContain("/assistant/models/");
+    expect(rules).toContain("/assistant/what-changed/");
+  });
+
   it("ignores the dated night records and no rule covers the standing jobs file, the readme or the example", () => {
     const rules = readFileSync(join(root, ".gitignore"), "utf-8").split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
     expect(rules).toContain("/assistant/night-shift/nights/");

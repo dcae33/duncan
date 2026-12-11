@@ -405,3 +405,114 @@ describe("the round's page in the morning report", () => {
     expect(text).not.toContain("serve '{}'");
   });
 });
+
+describe("the usage section by sign-in", () => {
+  const record = (extra: Partial<JobRecord>): JobRecord => ({
+    jobId: "compact-work",
+    kind: "compaction",
+    source: "work",
+    startedAt: `${NIGHT_DATE}T01:00:00.000Z`,
+    endedAt: `${NIGHT_DATE}T01:05:00.000Z`,
+    outcome: "completed",
+    tokens: 700,
+    ...extra,
+  });
+  const standing = (day: { spentUsd: number; heldUsd?: number; leftUsd: number }, month: { spentUsd: number; leftUsd: number }) => ({
+    amounts: { month: 80, day: 8, session: 3, warnShare: 0.75 },
+    day: { amountUsd: 8, heldUsd: 0, ...day },
+    month: { amountUsd: 80, heldUsd: 0, ...month },
+    running: 0,
+  });
+
+  /** A night written by hand: its plan, its records and, for a key or a gateway, what it left to spend. */
+  async function written(plan: Record<string, unknown>, records: JobRecord[], money?: unknown) {
+    const { writeJobRecord } = await import("../night/records");
+    const directory = fx.paths.nightDir(NIGHT_DATE);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "plan.json"), JSON.stringify({ date: NIGHT_DATE, dryRun: false, plannedAt: `${NIGHT_DATE}T00:55:00.000Z`, jobs: [], excluded: [], problems: [], ...plan }));
+    for (const entry of records) await writeJobRecord(fx.paths, NIGHT_DATE, entry);
+    if (money !== undefined) await writeFile(join(directory, "money.json"), JSON.stringify(money));
+    const report = await buildNightReport(fx.paths, NIGHT_DATE);
+    return { report, text: renderNightReportText(report) };
+  }
+
+  it("names a key, gives what the night counted and what is spent and left of the day and the month, and never says notional", async () => {
+    const { report, text } = await written(
+      { signIn: "key" },
+      [record({ signIn: "key", costBasis: "counted", notionalCostUsd: 1.25 }), record({ jobId: "compact-other", startedAt: `${NIGHT_DATE}T01:06:00.000Z`, signIn: "key", costBasis: "counted", notionalCostUsd: 0.75 })],
+      { signIn: "key", limit: { state: "set", standing: standing({ spentUsd: 2, leftUsd: 6 }, { spentUsd: 10, leftUsd: 70 }) } },
+    );
+    expect(report).toMatchObject({ signIn: "key", money: { countedUsd: 2, limit: "set", day: { spentUsd: 2, leftUsd: 6 }, month: { spentUsd: 10, leftUsd: 70 } } });
+    expect(text).toContain("Sign-in: an API key");
+    expect(text).toContain("Counted tonight: $2.0000");
+    expect(text).toContain("Today: $2.0000 of $8.0000 counted, $6.0000 left.");
+    expect(text).toContain("This month: $10.0000 of $80.0000 counted, $70.0000 left.");
+    expect(text).toContain("cost (counted)");
+    expect(text).toContain("$2.0000 counted against the limit");
+    expect(text).not.toMatch(/notional|nothing was billed/);
+    expect(text).not.toContain("five-hour 20");
+  });
+
+  it("gives the warning when the share was passed, in the text and the JSON alike", async () => {
+    const warning = "$6.50 of the day's $8.00 is counted, past the warning at 75%";
+    const { report, text } = await written({ signIn: "key" }, [record({ signIn: "key", costBasis: "counted", notionalCostUsd: 2 })], {
+      signIn: "key",
+      limit: { state: "set", standing: standing({ spentUsd: 6.5, leftUsd: 1.5 }, { spentUsd: 6.5, leftUsd: 73.5 }), warning },
+    });
+    expect(report.money?.warning).toBe(warning);
+    expect(text).toContain(`WARNING: ${warning}.`);
+  });
+
+  it("says what is set aside by sessions with no end", async () => {
+    const { text } = await written({ signIn: "key" }, [record({ signIn: "key", costBasis: "counted", notionalCostUsd: 1 })], {
+      signIn: "key",
+      limit: { state: "set", standing: standing({ spentUsd: 1, heldUsd: 2, leftUsd: 5 }, { spentUsd: 1, leftUsd: 77 }) },
+    });
+    expect(text).toContain("Today: $3.0000 of $8.0000 counted, $2.0000 of it set aside by sessions with no end, $5.0000 left.");
+  });
+
+  it("names a gateway with its amounts and what is left of the key's budget where it is known", async () => {
+    const { report, text } = await written(
+      { signIn: "gateway" },
+      [record({ signIn: "gateway", costBasis: "counted", notionalCostUsd: 0.5 })],
+      { signIn: "gateway", limit: { state: "set", standing: standing({ spentUsd: 0.5, leftUsd: 7.5 }, { spentUsd: 0.5, leftUsd: 79.5 }) }, budget: { known: true, maxUsd: 5, spentUsd: 4.5, leftUsd: 0.5 } },
+    );
+    expect(report.money?.budget).toEqual({ known: true, maxUsd: 5, spentUsd: 4.5, leftUsd: 0.5 });
+    expect(text).toContain("Sign-in: a gateway");
+    expect(text).toContain("The key's budget at the gateway: $4.5000 spent of $5.0000, $0.5000 left.");
+    expect(text).toContain("Today: $0.5000 of $8.0000 counted");
+  });
+
+  it("says that a gateway's budget is not known, with the reason, and that no amounts are set", async () => {
+    const { text } = await written({ signIn: "gateway" }, [], { signIn: "gateway", limit: { state: "none" }, budget: { known: false, reason: "http://gateway.example did not answer" } });
+    expect(text).toContain("The key's budget at the gateway is not known: http://gateway.example did not answer.");
+    expect(text).toContain("No amounts are set, so no limit applies here.");
+    expect(text).not.toMatch(/notional|nothing was billed/);
+  });
+
+  it("says when the limit could not be read, and when nothing was recorded of what is left", async () => {
+    expect((await written({ signIn: "key" }, [], { signIn: "key", limit: { state: "wrong", reason: "day: must be above zero" } })).text).toContain("The spending limit could not be read: day: must be above zero.");
+  });
+
+  it("says what was not recorded for a night on a key that has no figures of what is left", async () => {
+    expect((await written({ signIn: "key" }, [])).text).toContain("What is left was not recorded for this night.");
+  });
+
+  it("names the subscription in the new report and keeps its notional words and its usage lines", async () => {
+    const { report, text } = await written({ signIn: "subscription" }, [record({ signIn: "subscription", costBasis: "notional", notionalCostUsd: 0.2 })]);
+    expect(report).not.toHaveProperty("money");
+    expect(text).toContain("Sign-in: the subscription");
+    expect(text).toContain("cost (notional)");
+    expect(text).toContain("nothing was billed");
+    expect(text).toContain("Start: unknown");
+  });
+
+  it("reads a night of before the sign-in was recorded as it did: no sign-in line, the notional words", async () => {
+    const { report, text } = await written({}, [record({ notionalCostUsd: 0.2 })]);
+    expect(report).not.toHaveProperty("signIn");
+    expect(report).not.toHaveProperty("money");
+    expect(text).not.toContain("Sign-in:");
+    expect(text).toContain("cost (notional)");
+    expect(text).toContain("nothing was billed");
+  });
+});

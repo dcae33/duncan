@@ -1,10 +1,61 @@
 import type { UsageReading } from "../benchmark/usage.js";
-import { decideGate, type GateDecision } from "./gate.js";
+import { readBudgetOfSetting } from "../models/gateway-budget.js";
+import { readSpendingLimit } from "../models/limit.js";
+import { readModelSetting, type ModelSetting, type SignIn } from "../models/setting.js";
+import { readStanding, warningOfStanding, type Standing } from "../models/spending.js";
+import { decideGate, type BudgetFigures, type GateDecision, type GateRequest, type SpendingFigures } from "./gate.js";
 import { readAllRecords, latestReading, type JobKind } from "./records.js";
 import type { NightContext } from "./runner.js";
 import { readOverrideCeiling, weeklyUse } from "./weekly.js";
 
-/** The gate's answer for a job, from the records on file, the weekly override and the reading the night holds. */
+/** Where the install's models come from; a setting with a problem reads as the subscription, since the starter refuses it before anything is spent. */
+export function signInOf(context: Pick<NightContext, "install">): SignIn {
+  const { install } = context;
+  return install === undefined ? "subscription" : (readModelSetting(install.rootDir, install.workspaces).setting?.signIn ?? "subscription");
+}
+
+/** What the limit has left, read from the count and never written to it. */
+function spendingFigures(rootDir: string, now: Date): SpendingFigures {
+  const limit = readSpendingLimit(rootDir);
+  if (limit.state === "none") return { state: "none" };
+  if (limit.state === "wrong") return { state: "wrong", reason: limit.problems.join("; ") };
+  try {
+    const { day, month } = readStanding(rootDir, limit.amounts, now);
+    // The order the starter takes the least in, so a tie names the same amount.
+    const candidates = [
+      { boundBy: "session" as const, leftUsd: limit.amounts.session },
+      { boundBy: "day" as const, leftUsd: day.leftUsd },
+      { boundBy: "month" as const, leftUsd: month.leftUsd },
+    ];
+    const bound = candidates.reduce((least, candidate) => (candidate.leftUsd <= least.leftUsd ? candidate : least));
+    const period = bound.boundBy === "month" ? month : bound.boundBy === "day" ? day : undefined;
+    return {
+      state: "set",
+      amountUsd: period?.amountUsd ?? limit.amounts.session,
+      spentUsd: period === undefined ? 0 : period.spentUsd + period.heldUsd,
+      leftUsd: bound.leftUsd,
+      boundBy: bound.boundBy,
+    };
+  } catch (error) {
+    return { state: "wrong", reason: (error as Error).message };
+  }
+}
+
+const budgetFigures = (setting: ModelSetting, rootDir: string, workspaceDirs: string[]): Promise<BudgetFigures> => readBudgetOfSetting(setting, [rootDir, ...workspaceDirs]);
+
+/** The sign-in and, for a key or a gateway, what is left to spend. A setting with a problem is left to the starter, which refuses it. */
+async function moneyFor(context: NightContext, kind: JobKind, now: Date): Promise<Pick<GateRequest, "signIn" | "spending" | "budget">> {
+  const { install } = context;
+  if (install === undefined) return {};
+  const { setting } = readModelSetting(install.rootDir, install.workspaces);
+  if (setting === null || setting.signIn === "subscription") return {};
+  if (kind === "free") return { signIn: setting.signIn };
+  const spending = spendingFigures(install.rootDir, now);
+  if (setting.signIn !== "gateway") return { signIn: setting.signIn, spending };
+  return { signIn: setting.signIn, spending, budget: await budgetFigures(setting, install.rootDir, install.workspaces.map((workspace) => workspace.dir)) };
+}
+
+/** The gate's answer for a job, from the records on file, the weekly override, the reading the night holds and what the install has left to spend. Asking sets nothing aside. */
 export async function gateFor(
   context: NightContext,
   reading: UsageReading | undefined,
@@ -23,5 +74,43 @@ export async function gateFor(
     weeklyUse: used.use,
     ...(weeklyCeiling === undefined ? {} : { weeklyCeiling }),
     environment: context.environment,
+    ...(await moneyFor(context, kind, now)),
   });
+}
+
+/** nights/<date>/money.json: what a night on a key or a gateway left to spend, written at its end. */
+export const MONEY_FILE = "money.json";
+
+/** What the install has left to spend at the end of a night on a key or a gateway, kept beside the night's records so the report can say it. */
+export interface NightMoney {
+  signIn: SignIn;
+  /** The limit's amounts: none set, a file that is wrong, or the standing. */
+  limit: { state: "none" } | { state: "wrong"; reason: string } | { state: "set"; standing: Standing; warning?: string };
+  /** A gateway's key budget; absent for a key. */
+  budget?: BudgetFigures;
+}
+
+export async function nightMoney(context: NightContext, now: Date): Promise<NightMoney | undefined> {
+  const { install } = context;
+  if (install === undefined) return undefined;
+  const { setting } = readModelSetting(install.rootDir, install.workspaces);
+  if (setting === null || setting.signIn === "subscription") return undefined;
+  const reading = readSpendingLimit(install.rootDir);
+  let limit: NightMoney["limit"];
+  if (reading.state === "none") limit = { state: "none" };
+  else if (reading.state === "wrong") limit = { state: "wrong", reason: reading.problems.join("; ") };
+  else {
+    try {
+      const standing = readStanding(install.rootDir, reading.amounts, now);
+      const warning = warningOfStanding(standing);
+      limit = { state: "set", standing, ...(warning === undefined ? {} : { warning }) };
+    } catch (error) {
+      limit = { state: "wrong", reason: (error as Error).message };
+    }
+  }
+  return {
+    signIn: setting.signIn,
+    limit,
+    ...(setting.signIn === "gateway" ? { budget: await budgetFigures(setting, install.rootDir, install.workspaces.map((workspace) => workspace.dir)) } : {}),
+  };
 }

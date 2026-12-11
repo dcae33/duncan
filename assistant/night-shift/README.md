@@ -1,6 +1,6 @@
 # Night shift
 
-A runner the operator's PC starts at 00:55. Between 1am and 7:30 it runs the queued benchmark plans, memory compaction for any workspace that is due, and the standing free jobs, one at a time, inside a budget read from the subscription's own usage figures, and leaves a morning report. It changes nothing outside its own files, except a workspace's memory through compaction. Commands are in `mcp-server/TOOLS.md` (`night-queue`, `night-skip`, `night-weekly-override`, `night-shift-run`, `night-status`, `night-stop`, `night-report`, `night-shift-install`); the `night` skill works them for you.
+A runner the operator's PC starts at 00:55. Between 1am and 7:30 it runs the queued benchmark plans, memory compaction for any workspace that is due, and the standing free jobs, one at a time, inside a budget, and leaves a morning report. On the subscription the budget is read from its own usage figures. On a key it is the spending limit, and on a gateway it is the key's budget at the gateway where that can be read and the spending limit where amounts are set. `models-status '{}'` says which of the three this install uses; the guide is `docs/guides/model-setting.md`. It changes nothing outside its own files, except a workspace's memory through compaction. Commands are in `mcp-server/TOOLS.md` (`night-queue`, `night-skip`, `night-weekly-override`, `night-shift-run`, `night-status`, `night-stop`, `night-report`, `night-shift-install`); the `night` skill works them for you.
 
 ## Files
 
@@ -57,16 +57,23 @@ The session-start hook stays silent about a due workspace while nights are runni
 
 Before every job, and before every run of a benchmark plan, the runner decides start or skip, and a skip is recorded with its rule and figures:
 
+What decides depends on the sign-in. `api-key`, `limit-status`, `near-limit`, `morning-free` and `weekly` are the subscription's, and they decide nothing on a key or a gateway.
+
 | Rule | Skips |
 |---|---|
-| `api-key` | Everything: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` is set. The runner refuses to start |
-| `cutoff` | Any job at or after 07:30 |
+| `api-key` | Subscription only. Everything: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` is set. The runner refuses to start |
+| `cutoff` | Any job at or after 07:30, under every sign-in |
 | `limit-status` | A model job, when the last reading's status is not `allowed` or it shows overage in use |
 | `near-limit` | A model job, when five-hour utilization is over 85% |
 | `morning-free` | A model job that would leave under 30% of the five-hour window free at 8am (at most 70% used when its window resets after 08:00, 85% otherwise) |
 | `weekly` | A model job, when the nights have used over 50% of this week, unless an override is set |
+| `spending-limit` | Key and gateway. A model job, when no amounts are set (on a key), when `spending-limit.yaml` is wrong, or when less than five cents is left of the least of the session's, the day's and the month's amount |
+| `gateway-budget` | Gateway. A model job, when the key's budget at the gateway, read before each job, has less than five cents left |
+| `no-budget` | Gateway. A model job, when no amounts are set and the gateway's budget cannot be read |
+| `money-refused` | Key and gateway. The vendor or the gateway refused a session over money; the job is recorded skipped and no other model session starts that night |
+| `sign-in` | Key and gateway. A hold is on the install's sessions, or the service refused the credential; the job is recorded skipped and the night's model work ends. `models-setup` lifts a hold |
 
-The estimate of a model job is the median five-hour change of past runs of the same task and configuration; with no past run it counts as 20 points. After every run the usage is read again: once it is close to the limit, or a run is cut by it, no model job starts again that night, and the free jobs still run. Free jobs are subject only to `cutoff` and `api-key`. Model jobs run with settings that deny `rm`, `git commit`, `push`, `reset`, `restore`, `clean`, `checkout`, `switch`, `stash`, branch deletion and `worktree remove`, and allow writes only under the job's work directory and the night's directory.
+On the subscription the estimate of a model job is the median five-hour change of past runs of the same task and configuration; with no past run it counts as 20 points. After every run the usage is read again: once it is close to the limit, or a run is cut by it, no model job starts again that night, and the free jobs still run. A key or a gateway has no probe and no usage reading: the limit's count and the gateway's budget are read for each model job and each run of a round, and the night's model work ends at the first money rule that skips. A gateway that answers slowly can add up to 10 seconds to each such read. The limit is changed only by the operator, with `models-limit` in a terminal. Free jobs are subject only to `cutoff`, and to `api-key` on the subscription. Model jobs run with settings that deny `rm`, `git commit`, `push`, `reset`, `restore`, `clean`, `checkout`, `switch`, `stash`, branch deletion and `worktree remove`, and allow writes only under the job's work directory and the night's directory.
 
 ## Installing the night
 
@@ -76,11 +83,11 @@ The estimate of a model job is the median five-hour change of past runs of the s
 4. In this WSL distribution, run `node mcp-server/dist/cli.js night-shift-install '{}'`. It prints the `schtasks /Create` command and the matching `/Delete`, and runs neither. The task's action is just `wsl.exe -d <distribution> -- bash -l '<root>/scripts/night-shift.sh'`, because the scheduler caps a command at 261 characters; a path too long for that is refused with its length.
 5. Paste the create command into a Windows cmd prompt (not PowerShell, which escapes quotes differently). The task starts the launcher at 00:55 every night and nothing else. It runs only while you are logged on to Windows, and the PC must not be asleep at 00:55. A laptop must also be on mains power: Windows creates the task so that it does not start on battery and stops if the power is unplugged. A night missed for any of these reasons is not caught up.
 
-The launcher, `scripts/night-shift.sh`, finds the repository root from its own path, runs `night-shift-run`, and appends its output to `nights/runner-launch.log` under the same records root the runner uses: `AI_NIGHT_SHIFT_DIR`, else `nightShiftDir` in `mcp-server/config.json`, else this folder. The runner refuses to start outside 00:50 to 07:30 (except with `dryRun`), and with an API key in the environment, so a night cannot cost money.
+The launcher, `scripts/night-shift.sh`, finds the repository root from its own path, runs `night-shift-run`, and appends its output to `nights/runner-launch.log` under the same records root the runner uses: `AI_NIGHT_SHIFT_DIR`, else `nightShiftDir` in `mcp-server/config.json`, else this folder. The runner refuses to start outside 00:50 to 07:30 (except with `dryRun`), and on the subscription with an API key in the environment, so a night on the subscription cannot cost money. A night on a key or a gateway costs money by design, up to what the limit and the budget leave.
 
 ## The morning report
 
-`nights/<date>/report.md`, or `node mcp-server/dist/cli.js night-report '{}'`. First any change outside the night's own files (a snapshot of the config root and every repository under `codebases/` before and after; fetched remote refs do not count), then what memory compaction changed, then the usage at the start and the end, how many jobs were planned and ran, how long they took and what the plan left out and why, each job with its outcome, tokens, notional cost and change in usage, what the free jobs found (validate's violations, test counts, a usage report's total, its share with no project and its top projects, when the job asks for JSON), the skips with their rules, and the queue left for the next night. Costs are notional: tokens at API prices, nothing billed.
+`nights/<date>/report.md`, or `node mcp-server/dist/cli.js night-report '{}'`. First any change outside the night's own files (a snapshot of the config root and every repository under `codebases/` before and after; fetched remote refs do not count), then what memory compaction changed, then the usage at the start and the end, how many jobs were planned and ran, how long they took and what the plan left out and why, each job with its outcome, tokens, notional cost and change in usage, what the free jobs found (validate's violations, test counts, a usage report's total, its share with no project and its top projects, when the job asks for JSON), the skips with their rules, and the queue left for the next night. On the subscription costs are notional: tokens at API prices, nothing billed. On a key or a gateway the usage section names the sign-in and gives what the night counted, what is spent and left of the day and the month, the warning when it was passed, and for a gateway the key's budget where it is known; the cost is counted money there, and the report says so. A night's `money.json` holds those figures, and a report of an older night reads as it did.
 
 ## Skipping, overriding, stopping
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runAgent } from "./agent.js";
@@ -7,6 +7,7 @@ import { deriveFigures } from "./figures.js";
 import { gradeQuestion, type CodeTask } from "./grade.js";
 import { AGENT_PID_FILE, InterruptedError, gradeCode } from "./grade-code.js";
 import { installInterruptHandlers, interruption } from "./process-group.js";
+import type { ModelInstall } from "../models/session.js";
 import { checkRefusal } from "./task-check.js";
 import { PILLAR_IDS, loadPillars, type PillarId } from "./pillars.js";
 import { PLANS_DIR, placesOf, type BenchmarkLocation } from "./places.js";
@@ -88,6 +89,8 @@ export interface BenchmarkRunContext {
   runsRoot: string;
   transcriptRoot: string;
   agentEnvironment?: NodeJS.ProcessEnv;
+  /** The install whose setting says where the agents' models come from. */
+  install?: ModelInstall;
   timeoutMs?: number;
   now?: () => Date;
   /** Told when each run starts and ends; the CLI writes these to stderr so a long round is not silent. */
@@ -114,8 +117,11 @@ export interface RoundResult {
   planId: string;
   runs: RunSummary[];
   recordsDir: string;
-  /** Set when beforeEachRun stopped the round: the records already written stand, and these runs were not started. */
-  stopped?: { reason: string; notStarted: string[] };
+  /**
+   * Set when the round stopped before a run, by beforeEachRun or because its session was refused, whose
+   * rule is then given: the records already written stand, and these runs were not started.
+   */
+  stopped?: { reason: string; rule?: string; notStarted: string[] };
 }
 
 export interface RunStart {
@@ -423,6 +429,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           configuration,
           pillars: loaded.pillars,
           harnessDist,
+          ...(context.install === undefined ? {} : { installRoot: context.install.rootDir }),
           omit: task.kind === "code" ? [...task.omit, ...hiddenTestOmissions(task, run.sources)] : task.omit,
           ...(task.keepMedia === undefined ? {} : { keepMedia: task.keepMedia }),
           ...(task.kind === "code"
@@ -440,10 +447,22 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           pidFile: join(directory.runDir, AGENT_PID_FILE),
           now,
           configuration,
+          purpose: `benchmark run ${runId}`,
           transcriptRoot: context.transcriptRoot,
           ...(context.timeoutMs === undefined ? {} : { timeoutMs: context.timeoutMs }),
           ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
+          ...(context.install === undefined ? {} : { install: context.install }),
         });
+
+        if (agent.outcome === "not-started") {
+          // Nothing ran here, so nothing is left in the way of running the plan later.
+          await rm(directory.runDir, { recursive: true, force: true });
+          await rmdir(dirname(directory.runDir)).catch(() => undefined);
+          const { rule, reason } = agent.notStarted ?? {};
+          stopped = { reason: reason ?? "the session was refused", ...(rule === undefined ? {} : { rule }), notStarted: plan.runs.slice(index).map(runIdOf) };
+          context.progress?.(`[${summaries.length + 1}/${plan.runs.length}] ${runId} not started: ${stopped.reason}`);
+          break;
+        }
 
         let grade: RunRecord["grade"];
         let interrupted = agent.outcome === "interrupted";

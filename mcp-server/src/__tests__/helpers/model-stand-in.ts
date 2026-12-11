@@ -1,0 +1,158 @@
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
+/**
+ * Stands in for the model service and for a gateway in front of it, on this machine alone, so a sign-in
+ * is tested with nothing spent. It answers the list of models, a message (streamed or whole), a count of
+ * tokens and, as the LiteLLM proxy does, what is known of a key.
+ */
+
+export interface StandInTokens {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheCreation?: number;
+}
+
+/** One answer to a message: a text, or the use of a tool; `open` leaves its stream without an end. */
+export type StandInReply = ({ text: string } | { tool: string; input: Record<string, unknown> }) & { tokens?: StandInTokens; open?: boolean };
+
+export interface StandInRefusal {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const refusal = (status: number, type: string, message: string): StandInRefusal => ({ status, body: { type: "error", error: { type, message } } });
+
+/** What the service and a gateway answer, by what is wrong. */
+export const CREDENTIAL_REFUSED = refusal(401, "authentication_error", "invalid x-api-key");
+export const VENDOR_CREDIT_SPENT = refusal(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.");
+export const GATEWAY_BUDGET_SPENT: StandInRefusal = { status: 400, body: { error: { message: "Budget has been exceeded! Current cost: 5.01, Max budget: 5.0", type: "budget_exceeded", param: null, code: "400" } } };
+
+export interface KeyBudget {
+  spend: number;
+  max_budget: number | null;
+  budget_duration?: string;
+  budget_reset_at?: string;
+}
+
+export interface StandInOptions {
+  /** The models it has; a message for another is refused. */
+  models?: string[];
+  /** In order; the last one repeats. */
+  replies?: StandInReply[];
+  /** The one credential it accepts; without it, any. */
+  credential?: string;
+  /** Given to every message in place of a reply. */
+  refuseMessages?: StandInRefusal;
+  /** false for a service that has no list of models. */
+  hasModelList?: boolean;
+  /** What it knows of a key's budget, or a function that gives it at each ask; without it, it cannot tell. */
+  budget?: KeyBudget | (() => KeyBudget);
+}
+
+export interface ReceivedRequest {
+  method: string;
+  path: string;
+  headers: IncomingHttpHeaders;
+  /** The model asked for, by a request that names one. */
+  model?: string;
+}
+
+export interface ModelStandIn {
+  address: string;
+  received: ReceivedRequest[];
+  close: () => Promise<void>;
+}
+
+type Json = Record<string, unknown>;
+
+const bodyOf = async (request: IncomingMessage): Promise<Json> => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf-8")) as Json;
+  } catch {
+    return {};
+  }
+};
+
+const credentialOf = (headers: IncomingHttpHeaders): string | undefined => (headers["x-api-key"] as string | undefined) ?? headers.authorization?.replace(/^Bearer /, "");
+
+const answer = (response: ServerResponse, status: number, body: unknown): void => {
+  response.writeHead(status, { "content-type": "application/json" });
+  response.end(JSON.stringify(body));
+};
+
+const usageOf = (tokens: StandInTokens = {}): Json => ({
+  input_tokens: tokens.input ?? 10,
+  output_tokens: tokens.output ?? 5,
+  cache_read_input_tokens: tokens.cacheRead ?? 0,
+  cache_creation_input_tokens: tokens.cacheCreation ?? 0,
+});
+
+const blockOf = (reply: StandInReply, number: number): Json =>
+  "text" in reply ? { type: "text", text: reply.text } : { type: "tool_use", id: `toolu_${number}`, name: reply.tool, input: reply.input };
+
+function streamMessage(response: ServerResponse, message: Json, reply: StandInReply): void {
+  const send = (type: string, data: Json): void => void response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+  const [block] = message.content as Json[];
+  const usage = message.usage as Json;
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  send("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens: 1 } } });
+  send("content_block_start", { index: 0, content_block: "text" in reply ? { type: "text", text: "" } : { ...block, input: {} } });
+  if (reply.open === true) return;
+  send("content_block_delta", { index: 0, delta: "text" in reply ? { type: "text_delta", text: reply.text } : { type: "input_json_delta", partial_json: JSON.stringify(reply.input) } });
+  send("content_block_stop", { index: 0 });
+  send("message_delta", { delta: { stop_reason: message.stop_reason, stop_sequence: null }, usage });
+  send("message_stop", {});
+  response.end();
+}
+
+export async function startModelStandIn(options: StandInOptions = {}): Promise<ModelStandIn> {
+  const received: ReceivedRequest[] = [];
+  const replies: StandInReply[] = options.replies ?? [{ text: "ok" }];
+  let replied = 0;
+
+  const server = createServer((request, response) => {
+    void (async () => {
+      const path = request.url ?? "/";
+      const route = `${request.method} ${path.split("?")[0]}`;
+      const body = await bodyOf(request);
+      const model = typeof body.model === "string" ? body.model : undefined;
+      received.push({ method: request.method ?? "", path, headers: { ...request.headers }, ...(model === undefined ? {} : { model }) });
+
+      const refuse = ({ status, body: refused }: StandInRefusal): void => answer(response, status, refused);
+      const notFound = (message: string): void => refuse(refusal(404, "not_found_error", message));
+      const isKnown = ["GET /v1/models", "POST /v1/messages", "POST /v1/messages/count_tokens", "GET /key/info"].includes(route);
+      if (!isKnown || (route === "GET /v1/models" && options.hasModelList === false)) return notFound("Not found");
+      if (options.credential !== undefined && credentialOf(request.headers) !== options.credential) return refuse(CREDENTIAL_REFUSED);
+
+      if (route === "GET /v1/models") return answer(response, 200, { data: (options.models ?? []).map((id) => ({ type: "model", id, display_name: id })), has_more: false });
+      if (route === "GET /key/info") {
+        if (options.budget === undefined) return notFound("Not found");
+        return answer(response, 200, { key: "hashed", info: { key_name: "stand-in", models: options.models ?? [], ...(typeof options.budget === "function" ? options.budget() : options.budget) } });
+      }
+      if (options.models !== undefined && (model === undefined || !options.models.includes(model))) return notFound(`model: ${model}`);
+      const reply = replies[Math.min(replied, replies.length - 1)];
+      if (route === "POST /v1/messages/count_tokens") return answer(response, 200, { input_tokens: reply.tokens?.input ?? 10 });
+      if (options.refuseMessages !== undefined) return refuse(options.refuseMessages);
+
+      replied += 1;
+      const message = { id: `msg_${replied}`, type: "message", role: "assistant", model, content: [blockOf(reply, replied)], stop_reason: "text" in reply ? "end_turn" : "tool_use", stop_sequence: null, usage: usageOf(reply.tokens) };
+      if (body.stream === true) streamMessage(response, message, reply);
+      else answer(response, 200, message);
+    })();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    address: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    received,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}

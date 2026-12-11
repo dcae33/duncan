@@ -228,6 +228,10 @@ Skills carry a capability-relative model tier — `light | standard | frontier` 
 - **Session obligations when running a routed skill** (protocol rules, like the invariants two-point check): log a `routed-run` event with the skill, tier and cost with its stated basis; on a failed property check, escalate ONCE to the tier above, log a `model-escalation` event naming the failed check, and never loop. A run failing at frontier fails honestly.
 - `node mcp-server/dist/cli.js routing-report` derives per-skill savings and escalation hotspots from the logged events at read time, every figure carrying its basis. Until sessions log runs, it is empty and says so.
 
+## Where Models Come From and What Is Left to Spend
+
+Asked where the models come from, what is left to spend, or to change either, run `node mcp-server/dist/cli.js models-status '{}'` and tell the operator what it says. To change the sign-in or the amounts, give the operator the line to type: `models-setup` for the sign-in, `models-limit` for the amounts. The limit is the operator's alone, so an agent never runs `models-limit`, never edits `spending-limit.yaml` or the count under `assistant/models/`, and never asks for a key or a password in the conversation. A refusal by the limit is answered with the line it gives, not worked around. The guide is `docs/guides/model-setting.md`.
+
 ## Effort, Timeline, and Corrections
 
 Effort is **derived from the event log at read time, never stored** (the `timeline` and `activity` commands): sessionized windows and three labeled clocks — elapsed (claim → done; when it landed, not effort), active (summed windows; the effort number), attention (agent turns vs human signals). Read it honestly:

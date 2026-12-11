@@ -148,7 +148,7 @@ Commands:
   night-queue     Manage the night shift's queue (action add|list|remove) — add takes kind (benchmark is the only kind) and planId from a benchmark plan, optional note, refuses an unknown or stale plan and any other kind, and writes assistant/night-shift/queue/<id>.yaml; list prints pending and done entries; remove takes id; starts nothing
   night-skip      Skip a night (optional date YYYY-MM-DD, default tonight: today before 00:50, else tomorrow; optional reason; undo:true removes the skip) — writes skip/<date>.yaml, a second call for the same date reports it is already skipped; starts nothing
   night-weekly-override Raise the weekly ceiling the nights may use for the current seven-day window (requires: ceiling 0 to 1) — needs a usage reading on file from an earlier night or probe, refuses otherwise; the override ends with its window
-  night-shift-run Run the night shift (optional dryRun) — refuses outside 00:50 to 07:30 local time unless dryRun, and with ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX set; in order: skip check, snapshot before, a one-line probe on the cheapest model for a usage reading (only when a benchmark plan is queued), queued benchmark plans (every run checked by the budget gate first), the standing free jobs, snapshot after, report — one job at a time, each recorded once under assistant/night-shift/nights/<date>/; dryRun plans and reports every job as would-run or would-skip and starts nothing; spends model tokens when a plan is queued — started by the scheduler entry, or by the operator
+  night-shift-run Run the night shift (optional dryRun) — refuses outside 00:50 to 07:30 local time unless dryRun, and on the subscription with ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX set; in order: skip check, snapshot before, on the subscription a one-line probe on the cheapest model for a usage reading (only when a benchmark plan is queued), queued benchmark plans (every run checked by the budget gate first), the standing free jobs, snapshot after, report — one job at a time, each recorded once under assistant/night-shift/nights/<date>/; dryRun plans and reports every job as would-run or would-skip and starts nothing; spends model tokens when a plan is queued — started by the scheduler entry, or by the operator
   night-status    List the live night (no input) — its date, the runner's pid and process group, minutes elapsed and its current job, found from the runner.pid each night keeps in its directory and verified by working directory; read-only, and benchmark runs started by hand are not listed
   night-stop      Stop the live night — SIGTERMs the runner, which ends the current job's whole process group, records the job as interrupted and writes its report; a runner still alive after 30 seconds is killed with its job's group; only a runner confirmed as the night's own is signalled, and benchmark runs started by hand are left alone
   night-report   Print a night's morning report (optional date YYYY-MM-DD, default the latest night; format text|json, default text) — first any change outside the night's own files from the before-and-after snapshots, then the usage at the start and the end, each job with kind, start and end, outcome, tokens, notional cost and the change in five-hour and weekly use, the skips with their rules, and the queue left; recomputed from the records, read-only (the runner writes the same into report.md and report.json); exit 1 only for a night with no record
@@ -204,6 +204,9 @@ Commands:
   memory-compact-apply Apply a compaction plan to one workspace: refuses the whole plan if anything is wrong, leaves anything major unapplied, commits inside the workspace (requires: workspace, plan path or object; optional firstPass)
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
+  models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
+  models-limit    Set the spending limit of an install that pays per use: the dollars per month, per day and per session, and the share at which it warns (optional month, day, session, warnShare; the first time month, day and session are all needed; the others keep their values) — shows the old and the new amounts side by side and writes spending-limit.yaml only after a person types yes in a terminal; refuses, changing nothing, with no terminal or when CLAUDE_CODE_CHILD_SESSION says an agent runs it, and answers with the line to run
+  models-status   What the next model session would use, one line each: the sign-in, the address, the credential file, the model names, a hold, and the names of variables here that a session does not get; on a key and a gateway also the limit's amounts, what is spent and left today and this month, what sessions with no end hold and the warning (optional check true: asks a gateway for its key's budget) — read-only, starts nothing and sends nothing unless check is given
   scan-stale      Flag stale decay candidates from skill/memory frontmatter (requires: date; optional skillsDir, memoryDir, provisionalTrialDays, stalenessDays); with no skillsDir it reads the instance's own skills (the engine's playbooks and each workspace's, each the file that wins); read-only
   activity        Labeled effort figures derived live from the activity event log (requires: project; optional milestone, task, idleGapMinutes, since, until) — read-only
   effort-month    A month's working days split per project in proportion to attended time (quiet waits removed), with named additions for unmeasured work, shipped and active milestones per project, every figure with its basis (requires: month YYYY-MM; optional holidays[], hoursPerDay, additions[]) — read-only; the operator adjusts before sending
@@ -1580,6 +1583,7 @@ async function cmdBenchmarkRun(data: any): Promise<void> {
         codebasesDir: config.codebasesDir,
         runsRoot: config.benchmarkRunsDir,
         transcriptRoot: claudeTranscriptRoot(homedir()),
+        install: config.instance,
         progress: (line) => process.stderr.write(`${line}\n`),
       }),
     );
@@ -1737,6 +1741,7 @@ async function cmdNightShiftRun(data: unknown): Promise<void> {
       codebasesDir: config.codebasesDir,
       runsRoot: config.benchmarkRunsDir,
       transcriptRoot: claudeTranscriptRoot(homedir()),
+      install: config.instance,
       progress: (line) => process.stderr.write(`${line}\n`),
       compaction: {
         instance: config.instance,
@@ -3148,8 +3153,9 @@ async function cmdMemoryRecallEval(data: unknown): Promise<void> {
   const { planRecallEval, runRecallEval } = await import("./memory/recall-eval.js");
   const { createClock } = await import("./night/clock.js");
   try {
-    if (input.confirm === undefined) succeed(planRecallEval(workspace, options));
+    if (input.confirm === undefined) succeed(planRecallEval(workspace, options, config.instance));
     const result = await runRecallEval(config.instance, workspace, options, String(input.confirm), {
+      install: config.instance,
       environment: process.env,
       now: createClock()(),
       progress: (line) => process.stderr.write(`${line}\n`),
@@ -3158,6 +3164,60 @@ async function cmdMemoryRecallEval(data: unknown): Promise<void> {
   } catch (error) {
     fail((error as Error).message);
   }
+}
+
+/** Set where the install's models come from: the sign-in is tested with no model run, and written only when the test passes. */
+async function cmdModelsSetup(data: unknown): Promise<void> {
+  const { SETUP_FIELDS, setUpModels } = await import("./models/setup.js");
+  const input = onlyFields(data, "models-setup", [...SETUP_FIELDS]);
+  const config = await workspaceConfig();
+  try {
+    succeed(await setUpModels(input, config.instance));
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+/** The spending limit, changed only by a person typing yes in a terminal. */
+async function cmdModelsLimit(data: unknown): Promise<void> {
+  const input = onlyFields(data, "models-limit", [...(await import("./models/limit-command.js")).LIMIT_FIELDS]);
+  const config = await workspaceConfig();
+  const { changeSpendingLimit, LimitCommandError } = await import("./models/limit-command.js");
+  const { LimitWriteError } = await import("./models/limit.js");
+  const { createInterface } = await import("node:readline");
+  const isTerminal = process.stdin.isTTY === true && process.stderr.isTTY === true;
+  try {
+    succeed(
+      await changeSpendingLimit(input, {
+        rootDir: config.rootDir,
+        environment: process.env,
+        terminal: {
+          isTerminal,
+          show: (text) => process.stderr.write(`${text}\n`),
+          ask: (question) =>
+            new Promise((resolve) => {
+              const lines = createInterface({ input: process.stdin, output: process.stderr });
+              lines.question(question, (line) => {
+                lines.close();
+                resolve(line);
+              });
+            }),
+        },
+      }),
+    );
+  } catch (error) {
+    if (error instanceof LimitCommandError || error instanceof LimitWriteError) fail(error.message);
+    throw error;
+  }
+}
+
+/** What the next model session would use; read-only. */
+async function cmdModelsStatus(data: unknown): Promise<void> {
+  const input = onlyFields(data, "models-status", ["check"]);
+  if (input.check !== undefined && typeof input.check !== "boolean") fail("Invalid models-status input: check must be true or false");
+  const config = await workspaceConfig();
+  const { modelsStatus, modelsStatusChecked } = await import("./models/status.js");
+  succeed(input.check === true ? await modelsStatusChecked(config.rootDir, config.instance.workspaces, process.env) : modelsStatus(config.rootDir, config.instance.workspaces, process.env));
 }
 
 async function cmdScanStale(data: any): Promise<void> {
@@ -3377,6 +3437,9 @@ async function main(): Promise<void> {
     "memory-compact-apply": cmdMemoryCompactApply,
     "memory-fold": cmdMemoryFold,
     "memory-recall-eval": cmdMemoryRecallEval,
+    "models-setup": cmdModelsSetup,
+    "models-limit": cmdModelsLimit,
+    "models-status": cmdModelsStatus,
     "activity": cmdActivity,
     "effort-month": cmdEffortMonth,
     "log-activity": cmdLogActivity,

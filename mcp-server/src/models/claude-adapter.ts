@@ -1,0 +1,145 @@
+import { basename, resolve } from "node:path";
+import type { KeptService, KeyKeeper } from "./key-keeper.js";
+import type { ModelSetting, SignIn } from "./setting.js";
+
+/**
+ * What is particular to the Claude CLI and the vendor's service: the variables of its environment, its
+ * options, what its first event says of the credential it used, and what of the service a session needs.
+ */
+
+export type SignInFinding = "proven" | "not-proven" | "wrong";
+
+export type SignInSetting = Pick<ModelSetting, "signIn" | "address" | "credentialKind" | "namesSet">;
+
+/** What a session gets in place of a credential. */
+export type SessionPass = Pick<KeyKeeper, "address" | "pass">;
+
+export interface HostAdapter {
+  /** The names in an environment that would point a session at another account, address or model. */
+  interferingVariables: (environment: NodeJS.ProcessEnv, signIn: SignIn) => string[];
+  /** The variables a session gets for the sign-in, and no others of its kind. */
+  signInVariables: (setting: SignInSetting, given?: SessionPass) => Record<string, string>;
+  settingsArguments: (settingsPath: string) => string[];
+  /** The variables the session's own settings repeat, since those of its folder can set them anew. */
+  settingsVariables: (given: SessionPass) => Record<string, string>;
+  /** The permission rules that keep a file from being read. */
+  readDenials: (path: string) => string[];
+  /** The credential source a line of output names: null for a first event that names none, undefined for any other line. */
+  credentialSourceOf: (line: string) => string | null | undefined;
+  signInFinding: (setting: SignInSetting, source: string | null) => SignInFinding;
+  /** The service as a key keeper takes it. */
+  keptService: (setting: SignInSetting, credential: string) => Omit<KeptService, "onCredentialRefused">;
+  /** The request for the service's list of models. */
+  modelListRequest: (setting: SignInSetting, credential: string) => { url: string; headers: Record<string, string> };
+}
+
+export const CLAUDE_PROGRAM = "claude";
+
+const VENDOR_ADDRESS = "https://api.anthropic.com";
+const VENDOR_API_VERSION = "2023-06-01";
+
+const ADDRESS_VARIABLE = "ANTHROPIC_BASE_URL";
+const KEY_VARIABLE = "ANTHROPIC_API_KEY";
+
+const MODEL_LIST = "/v1/models";
+/** All that a session asks of the service: for a message, for a count of its tokens, and for the models. */
+const ASKED_BY_SESSIONS = ["POST /v1/messages", "POST /v1/messages/count_tokens", `GET ${MODEL_LIST}`];
+const ERROR_TYPES: Record<number, string> = { 401: "authentication_error", 404: "not_found_error" };
+
+/** Matched by pattern, so a variable a later CLI adds to a family is taken away with it. */
+const INTERFERING = [
+  /^ANTHROPIC_/,
+  /^AWS_BEARER_TOKEN_BEDROCK$/,
+  /^CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|GATEWAY|ANTHROPIC_\w+)$/,
+  /^CLAUDE_CODE_SKIP_\w+_AUTH$/,
+  /^CLAUDE_CODE_\w*_MODEL(_FORCE)?$/,
+  /^CLAUDE_CODE_(API|GATEWAY)_(KEY|TOKEN|BASE_URL)/,
+  /^CLAUDE_CODE_SESSION(S_OAUTH|_ACCESS)_TOKEN$/,
+  /^CLAUDE_CODE_(CUSTOM_OAUTH_URL|EXTRA_BODY|PROVIDER_MANAGED_BY_HOST)$/,
+  /^CLAUDE_CODE_HOST_(AUTH_ENV_VAR|CREDS_FILE)$/,
+  /^CLAUDE_CODE_SDK_HAS_\w*AUTH_REFRESH$/,
+];
+
+/** The subscription's own long-lived token, which stays where the subscription is the sign-in. */
+const SUBSCRIPTION_OWN = /^CLAUDE_CODE_OAUTH_/;
+
+/** The sources a session without an API key names; the second is an older CLI's. */
+const SUBSCRIPTION_SOURCES = ["none", "oauth"];
+
+/** The CLI's aliases for each class; the small model it uses in the background is the light one. */
+const ALIAS_VARIABLES = {
+  light: ["ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"],
+  standard: ["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+  frontier: ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL"],
+} as const;
+
+const serviceAddress = (setting: SignInSetting): string => setting.address ?? VENDOR_ADDRESS;
+
+const credentialHeader = (setting: SignInSetting, credential: string): Record<string, string> =>
+  setting.signIn === "gateway" && setting.credentialKind === "bearer" ? { authorization: `Bearer ${credential}` } : { "x-api-key": credential };
+
+function aliasVariables(namesSet: SignInSetting["namesSet"]): Record<string, string> {
+  const classes = Object.keys(ALIAS_VARIABLES) as (keyof typeof ALIAS_VARIABLES)[];
+  return Object.fromEntries(
+    classes.flatMap((modelClass) => {
+      const name = namesSet[modelClass];
+      return name === undefined ? [] : ALIAS_VARIABLES[modelClass].map((variable) => [variable, name]);
+    }),
+  );
+}
+
+export const claudeAdapter: HostAdapter = {
+  interferingVariables: (environment, signIn) =>
+    Object.keys(environment)
+      .filter((name) => environment[name] !== undefined)
+      .filter((name) => INTERFERING.some((pattern) => pattern.test(name)) || (signIn !== "subscription" && SUBSCRIPTION_OWN.test(name)))
+      .sort(),
+
+  // A key's variable whatever the credential is, so the first event tells the pass from a subscription.
+  signInVariables: (setting, given) => ({
+    ...aliasVariables(setting.namesSet),
+    ...(given === undefined ? {} : { [ADDRESS_VARIABLE]: given.address, [KEY_VARIABLE]: given.pass }),
+  }),
+
+  settingsArguments: (settingsPath) => ["--settings", settingsPath],
+
+  settingsVariables: (given) => ({ [ADDRESS_VARIABLE]: given.address }),
+
+  // A Read rule also covers the host's file search; the Bash rule covers a command that names the file.
+  readDenials: (path) => [`Read(/${resolve(path)})`, `Bash(*${resolve(path)}*)`],
+
+  credentialSourceOf: (line) => {
+    if (!line.includes('"init"')) return undefined;
+    try {
+      const event = JSON.parse(line) as { type?: unknown; subtype?: unknown; apiKeySource?: unknown } | null;
+      if (event?.type !== "system" || event.subtype !== "init") return undefined;
+      return typeof event.apiKeySource === "string" ? event.apiKeySource : null;
+    } catch {
+      return undefined;
+    }
+  },
+
+  signInFinding: (setting, source) => {
+    if (source === null) return "not-proven";
+    if (setting.signIn === "subscription") return SUBSCRIPTION_SOURCES.includes(source) ? "proven" : "wrong";
+    return source === KEY_VARIABLE ? "proven" : "wrong";
+  },
+
+  keptService: (setting, credential) => ({
+    address: serviceAddress(setting),
+    credential,
+    credentialHeader: credentialHeader(setting, credential),
+    passedOn: ASKED_BY_SESSIONS,
+    errorBody: (status, message) => ({ type: "error", error: { type: ERROR_TYPES[status] ?? "api_error", message } }),
+  }),
+
+  modelListRequest: (setting, credential) => ({
+    url: `${serviceAddress(setting)}${MODEL_LIST}?limit=1000`,
+    headers: { "anthropic-version": VENDOR_API_VERSION, ...credentialHeader(setting, credential) },
+  }),
+};
+
+/** The adapter of the CLI a command starts, known by the program's name; undefined for any other program. */
+export function adapterFor(program: string): HostAdapter | undefined {
+  return basename(program) === CLAUDE_PROGRAM ? claudeAdapter : undefined;
+}

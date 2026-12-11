@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRunSettings } from "../benchmark/run-dir";
-import { DENIED_COMMANDS, buildNightSettings, writeNightSettings } from "../night/settings";
+import { LIMIT_DENIALS } from "../models/limit";
+import { DENIED_COMMANDS, buildCompactionSettings, buildNightSettings, writeNightSettings } from "../night/settings";
 
 const request = { workDir: "/cache/night-shift/2026-10-27/probe", nightDir: "/repo/assistant/night-shift/nights/2026-10-27" };
 
@@ -49,10 +50,10 @@ describe("the night model-job settings", () => {
     expect(permissions().deny).toContain(`Bash(${command}:*)`);
   });
 
-  it("denies the benchmark runner and the recall eval wherever they appear in a command, and lists nothing else", () => {
+  it("denies the benchmark runner and the recall eval wherever they appear in a command, and lists nothing else but the limit's", () => {
     expect(permissions().deny).toContain("Bash(*benchmark-run*)");
     expect(permissions().deny).toContain("Bash(*memory-recall-eval*)");
-    expect(permissions().deny).toHaveLength(DENIED_COMMANDS.length + 2);
+    expect(permissions().deny).toHaveLength(DENIED_COMMANDS.length + 2 + LIMIT_DENIALS.length);
   });
 
   it("writes the same rules the benchmark runner would for the same directory", () => {
@@ -71,5 +72,40 @@ describe("the night model-job settings", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("what no session with nobody watching may change", () => {
+  const install = mkdtempSync(join(tmpdir(), "night-settings-install-"));
+  afterAll(() => rmSync(install, { recursive: true, force: true }));
+  const settingsRules = [`Edit(/${install}/config.json)`, `Write(/${install}/config.json)`, `Edit(/${install}/mcp-server/config.json)`, `Write(/${install}/mcp-server/config.json)`];
+  const compaction = { workDir: "/cache/work", memoryDir: "/repo/memory", cliPath: "/repo/cli.js" };
+
+  it("is denied to the night's jobs: the limit's command and file, and the install's settings file by its path", () => {
+    const { deny } = buildNightSettings({ ...request, installRoot: install }).permissions as Permissions;
+    expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, ...settingsRules]));
+    expect(deny).toEqual(expect.arrayContaining(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Write(**/spending-limit.yaml)", "Edit(**/assistant/models/**)", "Write(**/assistant/models/**)"]));
+  });
+
+  it("is denied to a compaction job", () => {
+    const { deny } = buildCompactionSettings({ ...compaction, installRoot: install }).permissions as Permissions;
+    expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, ...settingsRules, "Bash(*memory-compact-apply*)"]));
+  });
+
+  it("is denied to a benchmark run, and the limit is denied also where no install is named", () => {
+    const { deny } = buildRunSettings({}, "/abs/run", [], {}, [], install).permissions as Permissions;
+    expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, ...settingsRules, "Bash(*benchmark-run*)"]));
+    for (const named of [buildRunSettings({}, "/abs/run", [], {}), buildNightSettings(request), buildCompactionSettings(compaction)]) {
+      expect((named.permissions as Permissions).deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS]));
+    }
+  });
+
+  it("does not deny a file named config.json that belongs to something else", () => {
+    const { deny } = buildRunSettings({}, "/abs/run", [], {}, [], install).permissions as Permissions;
+    expect(deny.filter((rule) => rule.includes("config.json")).every((rule) => rule.includes(install))).toBe(true);
+  });
+
+  it("holds one list of the limit's denials for all three and the shipped file", () => {
+    expect(LIMIT_DENIALS).toEqual(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Write(**/spending-limit.yaml)", "Edit(**/assistant/models/**)", "Write(**/assistant/models/**)"]);
   });
 });

@@ -86,3 +86,53 @@ describe("agent-rules", () => {
     expect(rules).toContain("never extra cost");
   });
 });
+
+describe("the night's documents under each sign-in", () => {
+  const readme = read("assistant", "night-shift", "README.md");
+  const playbook = read("domains", "it", "playbooks", "night", "SKILL.md");
+  const gate = readme.slice(readme.indexOf("## The gate"), readme.indexOf("## Installing the night"));
+
+  it("names every rule of the gate and of a refused session in the table", () => {
+    const gateSource = read("mcp-server", "src", "night", "gate.ts");
+    const rules = [...(gateSource.match(/export type GateRule = ([^;]*);/)?.[1] ?? "").matchAll(/"([a-z-]+)"/g)].map((match) => match[1]);
+    expect(rules).toContain("gateway-budget");
+    for (const rule of [...rules, "money-refused", "sign-in"]) expect(gate).toContain(`| \`${rule}\` |`);
+  });
+
+  it("says the subscription's rules decide nothing on a key or a gateway, and that the probe is the subscription's", () => {
+    expect(gate).toContain("are the subscription's, and they decide nothing on a key or a gateway");
+    expect(gate).toContain("Subscription only.");
+    expect(gate).toContain("A key or a gateway has no probe and no usage reading");
+    expect(playbook).toContain("The probe runs only on the subscription");
+  });
+
+  it("gives the key, the gateway and the refused session their own rules", () => {
+    expect(gate).toMatch(/\| `spending-limit` \| Key and gateway\./);
+    expect(gate).toMatch(/\| `gateway-budget` \| Gateway\./);
+    expect(gate).toMatch(/\| `no-budget` \| Gateway\./);
+    expect(gate).toContain("no other model session starts that night");
+    expect(playbook).toContain("The spending limit decides on a key.");
+    expect(playbook).toContain("On a gateway the key's budget decides where it can be read, and the amounts where they are set.");
+    expect(playbook).toContain("With neither, the night does no model work");
+  });
+
+  it("no longer says without a condition that a night costs nothing or that a key refuses it", () => {
+    expect(readme).toContain("so a night on the subscription cannot cost money");
+    expect(readme).not.toContain("so a night cannot cost money");
+    expect(playbook).toContain("Never extra cost. On the subscription the runner refuses to start with an API key");
+    expect(playbook).not.toContain("Never extra cost. The runner refuses");
+  });
+
+  it("keeps the subscription's rules as they were", () => {
+    for (const phrase of ["At least 30% of the five-hour usage is free at 8am", "at most 50% of the weekly limit", "stops model work the moment the subscription shows it is using overage"]) expect(playbook).toContain(phrase);
+    for (const phrase of ["20 points", "`near-limit` | A model job, when five-hour utilization is over 85%"]) expect(readme).toContain(phrase);
+  });
+
+  it("keeps the limit the operator's alone and says what the report holds per sign-in", () => {
+    expect(playbook).toContain("Only the operator sets or raises the limit");
+    expect(playbook).toContain("never run it");
+    expect(readme).toContain("On the subscription costs are notional");
+    expect(readme).toContain("the cost is counted money there");
+    expect(playbook).toContain("there the cost is money counted, not notional");
+  });
+});

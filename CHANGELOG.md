@@ -2,6 +2,29 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.9 (2026-12-11)
+
+Where model sessions get their models, a limit on what they may cost that only you raise, and the night shift under each of the three places.
+
+### New
+- **Three places the models can come from.** The subscription, as before and by default; a key from the vendor; or a gateway, a proxy of your company's in front of the models. `models-setup` sets one on this machine and tests it by asking the service for its list of models, which runs no model and costs nothing. The credential is named by the path of a file outside the install and every workspace that only you can read; it is never printed, logged or recorded. A gateway's address is shown first and trusted only once you confirm it. The shared part (address, credential kind, model names) can live in a workspace's `modules.yaml`.
+- **Model names come from the setting.** A job asks for a class of model, light, standard or frontier, and the setting says which model each class is. With no names set the models are the ones used until now.
+- **`models-status` says what the next session would use.** The sign-in, the address, whether the credential is in place, the model names, a hold, what in your environment a session does not get, and on a key or a gateway what is spent and left today and this month. It reads and sends nothing, unless a gateway is asked for its key's budget with `check`.
+- **A key keeper stands between a session and the service.** On a key or a gateway a session is given an address on this machine and a pass, never the credential. The keeper passes on only what a session needs, follows no redirect, stops working when the session ends and ends the session at once when the service refuses the credential.
+- **A hold stops every session when one signs in the wrong way.** A session found using something other than the setting is ended, and none starts until `models-setup` is run again.
+- **A spending limit that only a person raises.** `spending-limit.yaml` holds the dollars per month, per day and per session, and the share at which a warning shows. Before each session on a key or a gateway the cost it may reach is set aside and counted, a session that would pass an amount is refused with the amount, what was spent and how to raise it, and the CLI is given the session's cap. `models-limit` changes the amounts after you type `yes` in a terminal and refuses, with the line to type, inside an agent's session or with no terminal. Nothing ships in the file.
+- **The night shift under each sign-in.** On the subscription it works as it did. On a key the spending limit decides, on a gateway the key's budget at the gateway where it can be read and the amounts where they are set, and with neither no model work runs. A session refused over money ends the night's model work, and no probe runs off the subscription. The morning report names the sign-in and gives what the night counted and what is left, and calls a cost notional only on the subscription.
+- **`docs/guides/model-setting.md`.** How to set up each of the three, what to set at the vendor for a key, how the limit works, what it does not cover and what the key keeper can and cannot do.
+
+### Changes
+- **The shipped settings file gains denials.** It denies agents `models-limit`, edits to `spending-limit.yaml` and edits under `assistant/models/`. The settings of the sessions the night, memory compaction and the benchmark start deny the same and edits to `config.json`.
+- **The ignore file leaves out `/assistant/models/`,** where the count of what sessions cost and a hold are kept, beside the line of the pages of what changed.
+- **A key in the environment is taken away from sessions off the subscription.** On the subscription the night still refuses to start with one.
+- **The recall eval and the benchmark rounds start their sessions through the setting,** so on a key or a gateway they are counted against the limit and stop when it has nothing left.
+
+### Guides and reference
+- The command reference describes `models-setup`, `models-status` and `models-limit`, and the changed rules of `night-shift-run`, `night-report`, `benchmark-run` and `memory-recall-eval`. The agent rules say what an agent does when asked where the models come from or what is left to spend, the night's playbook and guide say what decides under each sign-in, and the benchmark playbook says a round costs money on a key or a gateway.
+
 ## 1.0.8 (2026-12-11)
 
 What changed in the code, shown on one page when a session or a milestone ends, and curl and wget checked by the host again.

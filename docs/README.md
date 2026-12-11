@@ -56,6 +56,7 @@ docs/
 │   ├── loading-strategies.md
 │   ├── mcp-code-review.md
 │   ├── workspace-tools.md              # where a tool lives, its packages, and its browser
+│   ├── model-setting.md                # where model sessions sign in, the spending limit, the key keeper
 │   └── upgrading.md                    # take a product release: merge, migrations, drift
 └── presentations/                      # slide decks and visual guides
 ```

@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgent, type AgentRunRequest } from "../benchmark/agent";
+import { isGroupAlive } from "../benchmark/process-group";
+import { runProcess, type OutputFollower } from "../benchmark/run-process";
 import { parseAgentOutput, readingOfEvent } from "../benchmark/usage";
 import { configurationOf } from "./helpers/benchmark-fixture";
 
@@ -143,5 +145,48 @@ describe("running the stub agent with a stream", () => {
     expect((await runAgent(request(environment))).usage?.fiveHour.utilization).toBe(0.2);
     expect((await runAgent(request(environment))).usage?.fiveHour.utilization).toBe(0.9);
     expect((await runAgent(request(environment))).usage?.status).toBe("allowed_warning");
+  });
+});
+
+describe("following the output", () => {
+  const script = (code: string, follow?: OutputFollower, timeoutMs = 20_000) => runProcess(["node", "-e", code], runDir, timeoutMs, {}, undefined, follow);
+
+  it("ends a run on its first line, with the reason and nothing of its group left", async () => {
+    let group = 0;
+    const started = Date.now();
+    const result = await script(
+      `require("node:child_process").spawn("sleep", ["600"], { stdio: "inherit" }); console.log(process.pid); console.log("second"); setTimeout(() => {}, 600000);`,
+      (line, end) => {
+        group = Number(line);
+        end("the first line was enough");
+      },
+    );
+    expect(result).toMatchObject({ endedEarly: "the first line was enough", timedOut: false, interrupted: false });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(group).toBeGreaterThan(1);
+    expect(isGroupAlive(group)).toBe(false);
+  });
+
+  it("reads a line whole that arrives in two chunks, also one cut inside a character, and the last line without a line end", async () => {
+    const lines: string[] = [];
+    const result = await script(
+      `const bytes = Buffer.from("one é two\\nlast"); process.stdout.write(bytes.subarray(0, 5)); setTimeout(() => process.stdout.write(bytes.subarray(5)), 200);`,
+      (line) => lines.push(line),
+    );
+    expect(lines).toEqual(["one é two", "last"]);
+    expect(result.stdout).toBe("one é two\nlast");
+    expect(result).not.toHaveProperty("endedEarly");
+  });
+
+  it("changes nothing for a run that is not followed, or that is followed and not ended", async () => {
+    const plain = await script(`console.log("out"); console.error("err"); process.exit(3)`);
+    expect(plain).toEqual({ stdout: "out\n", stderr: "err\n", exitCode: 3, timedOut: false, interrupted: false });
+    expect(await script(`console.log("out"); console.error("err"); process.exit(3)`, () => undefined)).toEqual(plain);
+  });
+
+  it("tells a timeout from an early end", async () => {
+    const result = await script("setTimeout(() => {}, 600000)", (_line, end) => end("never"), 300);
+    expect(result.timedOut).toBe(true);
+    expect(result).not.toHaveProperty("endedEarly");
   });
 });

@@ -8,7 +8,7 @@ classification-reason: Maps a free-form request to tasks and configurations, and
 
 # Benchmark
 
-A benchmark round runs the harness on fixed tasks under chosen configurations and records what each run cost and whether it answered correctly. A round spends model tokens. This skill plans a round and runs it only on the operator's confirmation.
+A benchmark round runs the harness on fixed tasks under chosen configurations and records what each run cost and whether it answered correctly. A round spends model tokens. On a key or a gateway it also spends money, and the spending limit may stop it: a session the limit refuses ends the round, and the records say which rule stopped it. Only the operator raises the limit, with `models-limit` typed in a terminal; give the line and wait. This skill plans a round and runs it only on the operator's confirmation.
 
 ## Never automatic
 

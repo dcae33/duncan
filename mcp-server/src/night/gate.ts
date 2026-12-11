@@ -1,14 +1,18 @@
 import type { UsageReading } from "../benchmark/usage.js";
+import { MIN_CAP_USD } from "../models/spending.js";
+import type { SignIn } from "../models/setting.js";
 import { atClock, clockMinutes, minutesOfDay } from "./clock.js";
 import type { JobKind, JobRecord } from "./records.js";
 
 /**
  * The budget gate: the operator's rules as one pure function. Given the clock, the latest reading, the
  * job and its estimate, the nights' weekly use and the override, it says start or skip, with the rule
- * and the figures that decided it. Free jobs start no model, so only the cutoff and the API key bind them.
+ * and the figures that decided it. Free jobs start no model, so only the cutoff and, on the subscription,
+ * the API key bind them. On a key or a gateway the money decides in place of the usage figures: what
+ * the limit and the gateway have left is given to the gate, which asks and sets aside nothing.
  */
 
-export type GateRule = "api-key" | "cutoff" | "limit-status" | "near-limit" | "morning-free" | "weekly";
+export type GateRule = "api-key" | "cutoff" | "limit-status" | "near-limit" | "morning-free" | "weekly" | "spending-limit" | "gateway-budget" | "no-budget";
 
 export const API_KEY_VARIABLES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] as const;
 
@@ -28,6 +32,15 @@ export const UNKNOWN_ESTIMATE = 0.2;
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 
+/** What the spending limit has left, as the count reads it; given to the gate and never asked for by it. */
+export type SpendingFigures =
+  | { state: "none" }
+  | { state: "wrong"; reason: string }
+  | { state: "set"; amountUsd: number; spentUsd: number; leftUsd: number; boundBy: "session" | "day" | "month" };
+
+/** What a gateway says its key has left; not known comes with the reason. */
+export type BudgetFigures = { known: true; maxUsd: number; spentUsd: number; leftUsd: number } | { known: false; reason: string };
+
 export type GateFigures = Record<string, string | number | boolean | null>;
 
 export interface GateRequest {
@@ -42,6 +55,12 @@ export interface GateRequest {
   /** The ceiling an override sets for the current window. */
   weeklyCeiling?: number;
   environment: NodeJS.ProcessEnv;
+  /** Where the install's models come from; a request that names none is the subscription. */
+  signIn?: SignIn;
+  /** For a key and a gateway: the limit's figures; absent reads as no amounts. */
+  spending?: SpendingFigures;
+  /** For a gateway: the budget of its key; absent reads as not known. */
+  budget?: BudgetFigures;
 }
 
 export type GateDecision =
@@ -63,6 +82,35 @@ export function windowFor(now: Date, reading: UsageReading | undefined): { utili
   return { utilization: 0, resetsAt: new Date(now.getTime() + FIVE_HOURS_MS), isFresh: true };
 }
 
+/** A model job on a key or a gateway: it starts when what the limit and the gateway have left is enough for a session. */
+function decideByMoney(request: GateRequest, base: GateFigures): GateDecision {
+  const signIn = request.signIn ?? "subscription";
+  const skip = (rule: GateRule, figures: GateFigures): GateDecision => ({ decision: "skip", rule, figures: { ...base, ...figures } });
+  const spending = request.spending ?? { state: "none" as const };
+  const budget = request.budget ?? { known: false as const, reason: "the gateway was not asked" };
+  const isShort = (leftUsd: number): boolean => leftUsd < MIN_CAP_USD - 1e-9;
+
+  if (signIn === "gateway" && budget.known) {
+    const figures = { leftUsd: round(budget.leftUsd), boundBy: "gateway-budget", budgetUsd: round(budget.maxUsd), spentUsd: round(budget.spentUsd) };
+    if (isShort(budget.leftUsd)) return skip("gateway-budget", figures);
+  }
+  if (spending.state === "wrong") return skip("spending-limit", { amounts: "wrong", reason: spending.reason });
+  if (spending.state === "set" && isShort(spending.leftUsd)) {
+    return skip("spending-limit", { leftUsd: round(spending.leftUsd), boundBy: spending.boundBy, amountUsd: round(spending.amountUsd), spentUsd: round(spending.spentUsd) });
+  }
+  if (spending.state === "none") {
+    if (signIn === "key") return skip("spending-limit", { amounts: "none" });
+    if (!budget.known) return skip("no-budget", { amounts: "none", budget: budget.reason });
+  }
+
+  const lefts = [
+    ...(spending.state === "set" ? [{ leftUsd: spending.leftUsd, boundBy: spending.boundBy as string }] : []),
+    ...(signIn === "gateway" && budget.known ? [{ leftUsd: budget.leftUsd, boundBy: "gateway-budget" }] : []),
+  ];
+  const [least] = [...lefts].sort((first, second) => first.leftUsd - second.leftUsd);
+  return { decision: "start", figures: { ...base, ...(least === undefined ? {} : { leftUsd: round(least.leftUsd), boundBy: least.boundBy }) } };
+}
+
 export function decideGate(request: GateRequest): GateDecision {
   const { now, reading, kind } = request;
   const isModelJob = kind !== "free";
@@ -70,13 +118,17 @@ export function decideGate(request: GateRequest): GateDecision {
   const base: GateFigures = { kind, now: now.toISOString() };
   const skip = (rule: GateRule, figures: GateFigures): GateDecision => ({ decision: "skip", rule, figures: { ...base, ...figures } });
 
-  const keys = apiKeyVariablesSet(request.environment);
+  const signIn = request.signIn ?? "subscription";
+  const isSubscription = signIn === "subscription";
+  // Only the subscription turns a key in the environment into money: the starter takes it away from the others.
+  const keys = isSubscription ? apiKeyVariablesSet(request.environment) : [];
   if (keys.length > 0) return skip("api-key", { variables: keys.join(", ") });
 
   const minutes = minutesOfDay(now);
   if (minutes >= CUTOFF_MINUTES) return skip("cutoff", { minutesOfDay: round(minutes), cutoffMinutes: CUTOFF_MINUTES });
 
   if (!isModelJob) return { decision: "start", figures: base };
+  if (!isSubscription) return decideByMoney(request, { ...base, signIn });
 
   if (reading !== undefined && (reading.status !== "allowed" || reading.isUsingOverage)) {
     return skip("limit-status", { status: reading.status, isUsingOverage: reading.isUsingOverage });

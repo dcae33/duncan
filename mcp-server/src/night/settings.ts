@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { absolutePathRule } from "../benchmark/run-dir.js";
+import { absolutePathRule, moneyDenials } from "../benchmark/run-dir.js";
 
 /**
  * The settings a night model job runs with. The job is fenced by these, not by instructions: it may
@@ -35,6 +35,8 @@ export interface NightSettingsRequest {
   workDir: string;
   /** nights/<date>/ under the records root. */
   nightDir: string;
+  /** The install, whose limit and settings file the job may not change. */
+  installRoot?: string;
 }
 
 export function buildNightSettings(request: NightSettingsRequest): Record<string, unknown> {
@@ -44,7 +46,7 @@ export function buildNightSettings(request: NightSettingsRequest): Record<string
     permissions: {
       defaultMode: "dontAsk",
       allow: ["Read(//**)", `Edit(${work})`, `Write(${work})`, `Edit(${night})`, `Write(${night})`],
-      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE],
+      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, ...moneyDenials(request.installRoot)],
     },
   };
 }
@@ -55,6 +57,8 @@ export interface CompactionSettingsRequest {
   memoryDir: string;
   /** The built CLI; the job may run only its plan check. */
   cliPath: string;
+  /** The install, whose limit and settings file the job may not change. */
+  installRoot?: string;
 }
 
 /** A compaction job reads one workspace's memory, writes only its own directory, and applies nothing. */
@@ -64,7 +68,7 @@ export function buildCompactionSettings(request: CompactionSettingsRequest): Rec
     permissions: {
       defaultMode: "dontAsk",
       allow: [`Read(${work})`, `Edit(${work})`, `Write(${work})`, `Read(${absolutePathRule(request.memoryDir)})`, `Bash(node ${request.cliPath} memory-compact-check:*)`],
-      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, "Bash(*memory-compact-apply*)"],
+      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, "Bash(*memory-compact-apply*)", ...moneyDenials(request.installRoot)],
     },
   };
 }

@@ -12,8 +12,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { runProcess } from "../benchmark/agent.js";
+import { parseAgentOutput } from "../benchmark/usage.js";
 import { claudeTranscriptRoot } from "../metrics/hosts/claude-transcripts.js";
+import { CLAUDE_PROGRAM } from "../models/claude-adapter.js";
+import { startSession, type ModelInstall } from "../models/session.js";
+import { joinModelSetting, readModelSetting, type ModelSetting } from "../models/setting.js";
 import { apiKeyVariablesSet } from "../night/gate.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
 
@@ -113,10 +116,16 @@ function readPast(workspace: LoadedWorkspace, name: string): RecallEvalResult | 
   }
 }
 
+function settingOf(install: ModelInstall | undefined): ModelSetting {
+  const { setting, problems } = install === undefined ? joinModelSetting(undefined, []) : readModelSetting(install.rootDir, install.workspaces);
+  if (setting === null) throw new RecallEvalError(`Refusing to run: ${problems.join("; ")}`);
+  return setting;
+}
+
 /** What a run would do. Starts nothing. */
-export function planRecallEval(workspace: LoadedWorkspace, options: RecallEvalOptions): RecallEvalPlan {
+export function planRecallEval(workspace: LoadedWorkspace, options: RecallEvalOptions, install?: ModelInstall): RecallEvalPlan {
   const { text, items } = loadSet(workspace);
-  const model = options.model ?? "haiku";
+  const model = options.model ?? settingOf(install).names.light;
   const repeat = options.repeat ?? 2;
   if (!Number.isInteger(repeat) || repeat < 1) throw new RecallEvalError("repeat must be a whole number of at least 1");
   const sessions = items.length * repeat;
@@ -147,6 +156,8 @@ function scored(item: EvalItem, answer: string): boolean {
 export interface RecallEvalContext {
   /** Replaces the claude command: the tests give a stub. */
   agentCommand?: string[];
+  /** The install whose setting says where the sessions' models come from; without one, the subscription. */
+  install?: ModelInstall;
   transcriptRoot?: string;
   environment: NodeJS.ProcessEnv;
   now: Date;
@@ -155,9 +166,10 @@ export interface RecallEvalContext {
 
 /** Run a confirmed plan and write its scores beside the workspace's reports. Removes the transcripts it created, by exact session id. */
 export async function runRecallEval(instance: LoadedInstance, workspace: LoadedWorkspace, options: RecallEvalOptions, confirm: string, context: RecallEvalContext): Promise<RecallEvalResult> {
-  const plan = planRecallEval(workspace, options);
+  const plan = planRecallEval(workspace, options, context.install);
   if (confirm !== plan.confirm) throw new RecallEvalError(`Refusing to run: the confirm value does not match this plan (the set or the options changed). Plan again.`);
-  const keys = apiKeyVariablesSet(context.environment);
+  // The starter takes away every key but the install's own, so only the subscription has one to fear.
+  const keys = settingOf(context.install).signIn === "subscription" ? apiKeyVariablesSet(context.environment) : [];
   if (keys.length > 0) throw new RecallEvalError(`Refusing to run: ${keys.join(", ")} is set, and an API key would turn this into money.`);
 
   const { items } = loadSet(workspace);
@@ -169,19 +181,28 @@ export async function runRecallEval(instance: LoadedInstance, workspace: LoadedW
   for (const item of items) {
     for (let run = 0; run < plan.repeat; run += 1) {
       const prompt = `${item.kind === "ask" ? ASK_PREAMBLE : TASK_PREAMBLE}${item.prompt}`;
-      const argv = [...(context.agentCommand ?? ["claude"]), "-p", prompt, "--model", plan.model, "--tools", "", "--output-format", "json"];
-      const execution = await runProcess(argv, instance.rootDir, SESSION_TIMEOUT_MS, context.environment);
-      let answer = `ERROR: the session ended with ${execution.exitCode ?? "no exit code"}`;
-      try {
-        const data = JSON.parse(execution.stdout) as { result?: string; session_id?: string; usage?: Record<string, number> };
-        answer = data.result ?? "";
-        const usage = data.usage ?? {};
+      const argv = (): string[] => [...(context.agentCommand ?? [CLAUDE_PROGRAM]), "-p", prompt, "--model", plan.model, "--tools", "", "--output-format", "stream-json", "--verbose"];
+      const session = await startSession({
+        argv,
+        cwd: instance.rootDir,
+        timeoutMs: SESSION_TIMEOUT_MS,
+        environment: context.environment,
+        purpose: "the recall eval",
+        ...(context.install === undefined ? {} : { install: context.install }),
+      });
+      const refusal = session.notStarted?.reason ?? session.endedEarly;
+      if (refusal !== undefined) throw new RecallEvalError(`The eval stopped at ${item.id} with no scores written: ${refusal}`);
+
+      let answer = `ERROR: the session ended with ${session.exitCode ?? "no exit code"}`;
+      const { result: data } = parseAgentOutput(session.stdout, context.now.toISOString());
+      // A session that printed no result counts as a miss, and its answer says so.
+      if (data !== null) {
+        answer = typeof data.result === "string" ? data.result : "";
+        const usage = (data.usage ?? {}) as Record<string, number>;
         inputTokens += (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
         outputTokens += usage.output_tokens ?? 0;
-        const session = (data.session_id ?? "").replace(/[^A-Za-z0-9-]/g, "");
-        if (session !== "") rmSync(join(transcripts, `${session}.jsonl`), { force: true });
-      } catch {
-        // A session that printed no result counts as a miss, and its answer says so.
+        const sessionId = String(data.session_id ?? "").replace(/[^A-Za-z0-9-]/g, "");
+        if (sessionId !== "") rmSync(join(transcripts, `${sessionId}.jsonl`), { force: true });
       }
       const pass = scored(item, answer);
       results.push({ id: item.id, run, pass, answer });

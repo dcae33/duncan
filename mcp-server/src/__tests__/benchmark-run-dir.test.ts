@@ -13,6 +13,7 @@ import {
   type KeepMedia,
 } from "../benchmark/run-dir";
 import type { PillarId } from "../benchmark/pillars";
+import { LIMIT_DENIALS } from "../models/limit";
 import { parseTask, type TaskSource } from "../benchmark/schema";
 import { stringify } from "yaml";
 import {
@@ -38,7 +39,7 @@ const sources = (): TaskSource[] => [
 ];
 
 let counter = 0;
-async function build(off: PillarId[] = [], omit?: string[]) {
+async function build(off: PillarId[] = [], omit?: string[], installRoot?: string) {
   counter += 1;
   return buildRunDirectory({
     runsRoot: fx.runsRoot,
@@ -49,6 +50,7 @@ async function build(off: PillarId[] = [], omit?: string[]) {
     configuration: configurationOf("cfg", off),
     pillars: FIXTURE_PILLARS,
     omit,
+    ...(installRoot === undefined ? {} : { installRoot }),
   });
 }
 
@@ -205,12 +207,18 @@ describe("the run's settings", () => {
     expect(permissions.deny).toContain("Bash(*benchmark-run*)");
   });
 
+  it("denies the limit's command and file, and the install's settings file by its path", async () => {
+    const run = await build([], undefined, "/the/install");
+    const { deny } = JSON.parse(readFileSync(run.settingsPath, "utf-8")).permissions as { deny: string[] };
+    expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, "Edit(//the/install/config.json)", "Write(//the/install/config.json)", "Edit(//the/install/mcp-server/config.json)"]));
+  });
+
   it("carries the harness's command rules and drops its path rules, relative ones included", async () => {
     const { permissions } = JSON.parse(readFileSync((await build()).settingsPath, "utf-8"));
     expect(permissions.allow).toContain("Bash(ls:*)");
     expect(permissions.allow).toContain("Bash(node mcp-server/dist/cli.js:*)");
     expect((permissions.allow as string[]).filter((rule) => rule.includes("../"))).toEqual([]);
-    expect(permissions.deny).toEqual(["Bash(*benchmark-run*)", "Bash(git push:*)"]);
+    expect(permissions.deny).toEqual(["Bash(*benchmark-run*)", "Bash(git push:*)", ...LIMIT_DENIALS]);
   });
 
   it("names no path outside the run directory in any allow rule, with a task's commands added", async () => {

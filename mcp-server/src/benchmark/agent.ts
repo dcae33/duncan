@@ -1,11 +1,14 @@
-import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentEvent, AgentEventTokens } from "../metrics/agent-event.js";
 import { readClaudeSession, sumTokens, tokensOf } from "../metrics/hosts/claude-transcripts.js";
-import { interruption, killGroup, trackGroup, untrackGroup } from "./process-group.js";
+import { CLAUDE_PROGRAM } from "../models/claude-adapter.js";
+import { startSession, type ModelInstall, type SessionRefusal, type SessionResult } from "../models/session.js";
+import type { ModelClass } from "../models/setting.js";
 import type { Configuration } from "./schema.js";
 import { parseAgentOutput, type UsageReading } from "./usage.js";
+
+export { runProcess, type ProcessResult } from "./run-process.js";
 
 /**
  * Running one agent on one task. The agent is a command, so the host CLI is swappable: the default
@@ -16,18 +19,9 @@ import { parseAgentOutput, type UsageReading } from "./usage.js";
 
 export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
-/** The longest agent output kept, so a runaway process cannot fill memory. */
-const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
-
 const STDERR_EXCERPT_CHARS = 300;
 
-/**
- * Variables of the operator's shell that would point the run's own CLI and hooks back at the operator's
- * repository: the run finds its root from where its CLI is built, and an override would defeat that.
- */
-const INHERITED_UNSET: NodeJS.ProcessEnv = { DUNCAN_ROOT: undefined };
-
-export type AgentOutcome = "completed" | "agent-failed" | "timed-out" | "capped" | "interrupted";
+export type AgentOutcome = "completed" | "agent-failed" | "timed-out" | "capped" | "interrupted" | "not-started";
 
 export interface AgentCommandValues {
   instruction: string;
@@ -44,7 +38,7 @@ export interface AgentCommandValues {
  */
 export function defaultAgentArgv(values: AgentCommandValues): string[] {
   return [
-    "claude",
+    CLAUDE_PROGRAM,
     "-p",
     values.instruction,
     "--output-format",
@@ -89,6 +83,12 @@ export interface AgentRunRequest {
   runDir: string;
   settingsPath: string;
   configuration: Configuration;
+  /** The class of model for a configuration that names none. */
+  modelClass?: ModelClass;
+  /** The install whose setting says where its models come from; without one, the subscription. */
+  install?: ModelInstall;
+  /** What the run is for, as the count of spending records it. */
+  purpose?: string;
   /** The host's transcript root, searched for the run's session file. */
   transcriptRoot: string;
   timeoutMs?: number;
@@ -105,6 +105,10 @@ export interface AgentRun {
   exitCode: number | null;
   /** Why a run that did not complete did not, in a line. */
   failure?: string;
+  /** Which sign-in the run was found to use. */
+  signInFound: SessionResult["signInFound"];
+  /** Why the run was not started, when it was not. */
+  notStarted?: SessionRefusal;
   sessionId?: string;
   answer: string;
   tokens: AgentEventTokens;
@@ -117,54 +121,6 @@ export interface AgentRun {
   usage?: UsageReading;
   /** The transcript's events from the metrics reader; absent when the transcript was not found. */
   events?: AgentEvent[];
-}
-
-export interface ProcessResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-  timedOut: boolean;
-  /** Ended by a signal that was not the timeout's: the runner was interrupted or the group was stopped. */
-  interrupted: boolean;
-  spawnError?: string;
-}
-
-/** Run a command in its own process group with a timeout; its end, however it comes, is data. */
-export function runProcess(argv: string[], cwd: string, timeoutMs: number, environment: NodeJS.ProcessEnv, pidFile?: string): Promise<ProcessResult> {
-  return new Promise((resolve) => {
-    // Its own process group, so the whole tree can be ended and nothing the agent started outlives the run.
-    const child = spawn(argv[0], argv.slice(1), {
-      cwd,
-      env: { ...process.env, ...INHERITED_UNSET, ...environment },
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
-    });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const collect = (current: string, chunk: Buffer): string =>
-      current.length < MAX_OUTPUT_BYTES ? current + chunk.toString("utf-8") : current;
-    child.stdout.on("data", (chunk: Buffer) => (stdout = collect(stdout, chunk)));
-    child.stderr.on("data", (chunk: Buffer) => (stderr = collect(stderr, chunk)));
-
-    const group = child.pid;
-    if (group !== undefined) void trackGroup(group, pidFile);
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      if (group !== undefined) void killGroup(group);
-    }, timeoutMs);
-
-    const finish = async (result: Omit<ProcessResult, "stdout" | "stderr" | "timedOut">): Promise<void> => {
-      clearTimeout(timer);
-      if (group !== undefined) await untrackGroup(group, pidFile);
-      resolve({ stdout, stderr, timedOut, ...result });
-    };
-    child.on("error", (error) => void finish({ exitCode: null, interrupted: false, spawnError: error.message }));
-    child.on("close", (exitCode, signal) =>
-      void finish({ exitCode, interrupted: !timedOut && (interruption.requested || (exitCode === null && signal !== null)) }),
-    );
-  });
 }
 
 type Json = Record<string, unknown>;
@@ -193,22 +149,42 @@ function isBudgetStop(result: Json): boolean {
 /** Run the agent for one task in its run directory and capture its figures. Never throws for an agent's failure. */
 export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
   const { configuration } = request;
-  const argv = agentArgvFor(configuration, {
-    instruction: request.instruction,
-    runDir: request.runDir,
-    settingsPath: request.settingsPath,
-    model: configuration.model,
-    effort: configuration.effort,
-    guardUsd: configuration.guardUsd,
-  });
+  const argvWith = (values: { settingsPath?: string; model?: string; capUsd?: number }): string[] =>
+    agentArgvFor(configuration, {
+      instruction: request.instruction,
+      runDir: request.runDir,
+      settingsPath: values.settingsPath ?? request.settingsPath,
+      model: values.model,
+      effort: configuration.effort,
+      guardUsd: values.capUsd ?? configuration.guardUsd,
+    });
 
   const started = Date.now();
-  const execution = await runProcess(argv, request.runDir, request.timeoutMs ?? DEFAULT_TIMEOUT_MS, request.environment ?? {}, request.pidFile);
+  const execution = await startSession({
+    argv: argvWith,
+    cwd: request.runDir,
+    timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    settingsPath: request.settingsPath,
+    capUsd: configuration.guardUsd,
+    ...(request.purpose === undefined ? {} : { purpose: request.purpose }),
+    ...(configuration.model === undefined ? {} : { model: configuration.model }),
+    ...(request.modelClass === undefined ? {} : { modelClass: request.modelClass }),
+    ...(request.environment === undefined ? {} : { environment: request.environment }),
+    ...(request.pidFile === undefined ? {} : { pidFile: request.pidFile }),
+    ...(request.install === undefined ? {} : { install: request.install }),
+    ...(request.now === undefined ? {} : { now: request.now }),
+  });
   const wallMs = Date.now() - started;
 
   // Parsed first: a run that timed out or was cut by the limit may still have printed its last reading.
   const { result, usage } = parseAgentOutput(execution.stdout, (request.now ?? (() => new Date()))().toISOString());
-  const base = { exitCode: execution.exitCode, answer: "", tokens: { ...ZERO_TOKENS }, wallMs, ...(usage === undefined ? {} : { usage }) };
+  const base = { exitCode: execution.exitCode, answer: "", tokens: { ...ZERO_TOKENS }, wallMs, signInFound: execution.signInFound, ...(usage === undefined ? {} : { usage }) };
+  if (execution.notStarted !== undefined) {
+    return { ...base, outcome: "not-started", failure: execution.notStarted.reason, notStarted: execution.notStarted };
+  }
+  if (execution.endedEarly !== undefined) {
+    return { ...base, outcome: "agent-failed", failure: execution.endedEarly };
+  }
   if (execution.timedOut) {
     return { ...base, outcome: "timed-out", failure: `no result within ${request.timeoutMs ?? DEFAULT_TIMEOUT_MS} ms` };
   }
@@ -216,7 +192,7 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     return { ...base, outcome: "interrupted", failure: "the run was interrupted: the runner was stopped or its process group was killed" };
   }
   if (execution.spawnError !== undefined) {
-    return { ...base, outcome: "agent-failed", failure: `could not start ${argv[0]}: ${execution.spawnError}` };
+    return { ...base, outcome: "agent-failed", failure: `could not start ${argvWith({})[0]}: ${execution.spawnError}` };
   }
 
   const failure = (reason: string): string => `${reason}; stderr: ${execution.stderr.trim().slice(0, STDERR_EXCERPT_CHARS)}`;
@@ -262,6 +238,7 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     ...(typeof result.num_turns === "number" ? { turns: result.num_turns } : {}),
     ...(typeof result.duration_ms === "number" ? { durationMs: result.duration_ms } : {}),
     wallMs,
+    signInFound: execution.signInFound,
     ...(usage === undefined ? {} : { usage }),
     ...(transcriptPath === undefined ? {} : { transcriptPath }),
     ...(read === undefined ? {} : { events: read.events }),

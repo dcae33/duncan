@@ -7,9 +7,13 @@ import { loadPlan, runRound, type RoundResult } from "../benchmark/runner.js";
 import type { Configuration } from "../benchmark/schema.js";
 import type { UsageReading } from "../benchmark/usage.js";
 import { applyPlan, compactPlanSchema } from "../memory/compact.js";
+import type { ModelInstall, ServiceRefusal, SessionRefusal } from "../models/session.js";
+import type { SignIn } from "../models/setting.js";
+import type { ModelClass } from "../models/setting.js";
 import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
 import {
   COMPACTION_CONFIGURATION,
+  COMPACTION_MODEL_CLASS,
   COMPACTION_PLAN_FILE,
   COMPACTION_SCAN_FILE,
   COMPACTION_TIMEOUT_MS,
@@ -19,7 +23,7 @@ import {
   type DueCompaction,
 } from "./compaction.js";
 import { decideGate, estimateFor, type GateDecision } from "./gate.js";
-import { gateFor } from "./gating.js";
+import { gateFor, signInOf } from "./gating.js";
 import { pendingEntries } from "./queue.js";
 import { readAllRecords, type JobOutcome, type JobRecord, type RunFigures } from "./records.js";
 import type { QueueEntry } from "./schema.js";
@@ -42,13 +46,48 @@ export const PROBE_CONFIGURATION: Configuration = {
   name: "night-probe",
   description: "The night's usage probe: one line on the cheapest model",
   off: [],
-  model: "haiku",
   guardUsd: 0.05,
 };
+
+const PROBE_MODEL_CLASS: ModelClass = "light";
 
 /** The reasons beyond the gate's own rules that end model work for the night. */
 export const CUT_RULE = "cut";
 export const NO_READING_RULE = "no-reading";
+/** The service refused a session over money; no other is tried. */
+export const MONEY_REFUSED_RULE = "money-refused";
+/** The sign-in does not work: a hold on every session, or a credential the service refused. */
+export const SIGN_IN_RULE = "sign-in";
+
+/** The gate's rules that end the night's model work, in place of only skipping the one job. */
+const ENDS_MODEL_WORK: readonly string[] = ["limit-status", "near-limit", "spending-limit", "gateway-budget", "no-budget"];
+
+/** The night's name for the rule of a starter's refusal; the hold is the sign-in's. */
+const nightRuleOf = (rule: string): string => (rule === "model-hold" ? SIGN_IN_RULE : rule);
+
+/** How a record names its money: counted against the limit on a key or a gateway, notional on the subscription. */
+const moneyOf = (signIn: SignIn): Pick<JobRecord, "signIn" | "costBasis"> => ({ signIn, costBasis: signIn === "subscription" ? "notional" : "counted" });
+
+/** The install of the night, told how each session ends, so a refusal by the service ends the model work whoever started the session. */
+function observedInstall(run: NightRun): ModelInstall | undefined {
+  const { install } = run.context;
+  if (install === undefined) return undefined;
+  return {
+    ...install,
+    observe: (result) => {
+      install.observe?.(result);
+      if (result.serviceRefusal !== undefined && run.serviceRefusal === undefined) run.serviceRefusal = { kind: result.serviceRefusal, at: run.context.now().toISOString() };
+    },
+  };
+}
+
+const installOf = (run: NightRun): { install?: ModelInstall } => {
+  const install = observedInstall(run);
+  return install === undefined ? {} : { install };
+};
+
+const serviceRule = (kind: ServiceRefusal): string => (kind === "money" ? MONEY_REFUSED_RULE : SIGN_IN_RULE);
+const serviceWords = (kind: ServiceRefusal): string => (kind === "money" ? "the service refused a session over money" : "the service refused the credential of a session");
 
 const LIMIT_ERROR_PATTERN = /usage limit|rate.?limit|limit reached/i;
 
@@ -80,13 +119,20 @@ function sameWindowChange(before: UsageReading | undefined, after: UsageReading 
 
 function skipped(run: NightRun, jobId: string, kind: JobRecord["kind"], source: string, rule: string, figures: Record<string, unknown>, detail?: string): JobRecord {
   const at = run.context.now().toISOString();
-  return { jobId, kind, source, startedAt: at, endedAt: at, outcome: "skipped", skipRule: rule, skipFigures: figures, ...(detail === undefined ? {} : { detail }) };
+  return { jobId, kind, source, startedAt: at, endedAt: at, outcome: "skipped", skipRule: rule, skipFigures: figures, ...(detail === undefined ? {} : { detail }), ...moneyOf(signInOf(run.context)) };
 }
 
 async function recordSkippedByStop(run: NightRun, jobId: string, kind: JobRecord["kind"], source: string): Promise<void> {
   const rule = run.modelWorkStopped ?? "";
   await run.record(skipped(run, jobId, kind, source, rule, {}, `model work was stopped earlier tonight by ${rule}`));
   await run.log(`${jobId} skipped: model work stopped by ${rule}`);
+}
+
+/** A session that could not start would not start for the next job either, so the night's model work ends. */
+async function endByRefusal(run: NightRun, jobId: string, kind: JobRecord["kind"], source: string, refusal: SessionRefusal): Promise<void> {
+  const rule = nightRuleOf(refusal.rule);
+  await run.record(skipped(run, jobId, kind, source, rule, {}, refusal.reason));
+  await stopModelWork(run, rule, `${jobId} was not started: ${refusal.reason}`);
 }
 
 async function runProbe(run: NightRun): Promise<void> {
@@ -103,7 +149,7 @@ async function runProbe(run: NightRun): Promise<void> {
   const settingsPath = join(context.workRoot, run.date, "probe.settings.json");
   await mkdir(workDir, { recursive: true });
   // Outside the working directory, so the job cannot edit the settings that fence it.
-  await writeNightSettings(settingsPath, { workDir, nightDir: run.nightDir });
+  await writeNightSettings(settingsPath, { workDir, nightDir: run.nightDir, ...(context.install === undefined ? {} : { installRoot: context.install.rootDir }) });
 
   const started = context.now();
   await run.log("probe started");
@@ -113,6 +159,9 @@ async function runProbe(run: NightRun): Promise<void> {
     runDir: workDir,
     settingsPath,
     configuration: context.probeAgentCommand === undefined ? PROBE_CONFIGURATION : { ...PROBE_CONFIGURATION, agentCommand: context.probeAgentCommand },
+    modelClass: PROBE_MODEL_CLASS,
+    purpose: "the night's usage probe",
+    ...installOf(run),
     transcriptRoot: context.transcriptRoot,
     timeoutMs: PROBE_TIMEOUT_MS,
     ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
@@ -120,8 +169,9 @@ async function runProbe(run: NightRun): Promise<void> {
     now: context.now,
   });
   await run.setCurrent(null);
+  if (agent.notStarted !== undefined) return endByRefusal(run, "probe", "probe", "probe", agent.notStarted);
 
-  const cut = isCutByLimit(agent.usage, agent.outcome, agent.answer);
+  const cut = signInOf(context) === "subscription" && isCutByLimit(agent.usage, agent.outcome, agent.answer);
   const outcome: JobOutcome = cut ? "cut" : probeOutcome(agent);
   await run.record({
     jobId: "probe",
@@ -134,6 +184,7 @@ async function runProbe(run: NightRun): Promise<void> {
     ...(agent.usage === undefined ? {} : { usageAfter: agent.usage }),
     tokens: sumTokens(agent.tokens),
     ...(agent.reportedCost === undefined ? {} : { notionalCostUsd: agent.reportedCost }),
+    ...moneyOf(signInOf(context)),
   });
   await run.log(`probe ${outcome}`);
 
@@ -148,6 +199,9 @@ function probeOutcome(agent: AgentRun): JobOutcome {
 
 /** After a model job: a cut, a reading that is not allowed or near the limit, or no reading at all ends model work. */
 async function afterModelJob(run: NightRun, cut: boolean, reading: UsageReading | undefined, what: string): Promise<void> {
+  if (run.serviceRefusal !== undefined) return stopModelWork(run, serviceRule(run.serviceRefusal.kind), `${serviceWords(run.serviceRefusal.kind)} during ${what}`);
+  // A key and a gateway have no usage windows: what is left to spend is read by the gate before each job.
+  if (signInOf(run.context) !== "subscription") return;
   if (cut) return stopModelWork(run, CUT_RULE, `${what} was cut by the limit`);
   if (reading === undefined) {
     if (run.reading === undefined) await stopModelWork(run, NO_READING_RULE, `${what} gave no usage reading, so the budget cannot be checked`);
@@ -215,6 +269,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
   let lastChange: number | undefined;
   let cutRun: string | undefined;
   let gateStop: Extract<GateDecision, { decision: "skip" }> | undefined;
+  let serviceStop: ServiceRefusal | undefined;
 
   const absorb = (record: RunRecord): void => {
     if (absorbed.has(record.runId)) return;
@@ -236,7 +291,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
       readingBeforeRun = record.usage;
       run.reading = record.usage;
     }
-    if (isCutByLimit(record.usage, record.outcome, record.answer)) cutRun = record.runId;
+    if (signInOf(context) === "subscription" && isCutByLimit(record.usage, record.outcome, record.answer)) cutRun = record.runId;
   };
 
   const started = context.now();
@@ -254,6 +309,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
         runsRoot: context.runsRoot,
         transcriptRoot: context.transcriptRoot,
         ...(context.agentEnvironment === undefined ? {} : { agentEnvironment: context.agentEnvironment }),
+        ...installOf(run),
         now: context.now,
         ...(context.progress === undefined ? {} : { progress: (line: string) => context.progress?.(`${jobId}: ${line}`) }),
       },
@@ -261,6 +317,10 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
         beforeEachRun: async ({ run: planned, previous }) => {
           if (previous !== undefined) absorb(previous);
           if (cutRun !== undefined) return { action: "stop", reason: CUT_RULE };
+          if (run.serviceRefusal !== undefined) {
+            serviceStop = run.serviceRefusal.kind;
+            return { action: "stop", reason: serviceRule(serviceStop) };
+          }
           const estimate =
             estimateFor(await pastRecords(context), { kind: "benchmark", task: planned.task, configuration: planned.configuration }) ?? lastChange;
           const decision = await gateFor(context, run.reading, "benchmark", estimate);
@@ -284,7 +344,17 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
 
   const interrupted = interruption.requested || written.some((record) => record.outcome === "interrupted");
   const cut = cutRun !== undefined;
-  const outcome: JobOutcome = interrupted ? "interrupted" : cut ? "cut" : failure !== undefined ? "failed" : gateStop !== undefined || result?.stopped !== undefined ? "skipped" : "completed";
+  // A refusal in the last run has no run after it to stop, so it is read here too.
+  serviceStop ??= run.serviceRefusal?.kind;
+  const outcome: JobOutcome = interrupted
+    ? "interrupted"
+    : cut
+      ? "cut"
+      : failure !== undefined
+        ? "failed"
+        : serviceStop !== undefined || gateStop !== undefined || result?.stopped !== undefined
+          ? "skipped"
+          : "completed";
 
   const base: JobRecord = {
     jobId,
@@ -300,16 +370,21 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
     roundId: plan.planId,
     runIds: figures.map((entry) => entry.runId),
     runs: figures,
+    ...moneyOf(signInOf(context)),
   };
   const stop = gateStop;
+  const refusedRule = result?.stopped?.rule === undefined ? undefined : nightRuleOf(result.stopped.rule);
   await run.record({
     ...base,
+    ...(outcome === "skipped" && serviceStop !== undefined && stop === undefined && refusedRule === undefined ? { skipRule: serviceRule(serviceStop), skipFigures: {}, detail: `${serviceWords(serviceStop)}; ${figures.length} of ${plan.runs.length} runs done` } : {}),
     ...(outcome === "skipped" && stop !== undefined ? { skipRule: stop.rule, skipFigures: stop.figures } : {}),
-    ...(failure !== undefined ? { detail: failure } : cut ? { detail: `run ${cutRun} was cut by the limit` } : stop !== undefined ? { detail: `stopped before ${result?.stopped?.notStarted[0] ?? "the next run"}: ${figures.length} of ${plan.runs.length} runs done` } : {}),
+    ...(outcome === "skipped" && refusedRule !== undefined ? { skipRule: refusedRule, skipFigures: {} } : {}),
+    ...(failure !== undefined ? { detail: failure } : refusedRule !== undefined ? { detail: `${result?.stopped?.reason}; ${figures.length} of ${plan.runs.length} runs done` } : cut ? { detail: `run ${cutRun} was cut by the limit` } : stop !== undefined ? { detail: `stopped before ${result?.stopped?.notStarted[0] ?? "the next run"}: ${figures.length} of ${plan.runs.length} runs done` } : {}),
   });
   await run.log(`${jobId} ${outcome}: ${figures.length} of ${plan.runs.length} runs`);
 
-  if (stop !== undefined && (stop.rule === "limit-status" || stop.rule === "near-limit")) await stopModelWork(run, stop.rule, "the gate refused a run");
+  if (refusedRule !== undefined) return stopModelWork(run, refusedRule, `${jobId} had a run that was not started: ${result?.stopped?.reason}`);
+  if (stop !== undefined && ENDS_MODEL_WORK.includes(stop.rule)) await stopModelWork(run, stop.rule, "the gate refused a run");
   await afterModelJob(run, cut, run.reading, jobId);
 }
 
@@ -324,7 +399,7 @@ async function endBySkip(
 ): Promise<void> {
   await run.record({ ...skipped(run, jobId, "benchmark", entry.id, decision.rule, decision.figures, `${done} of ${total} runs done`), runIds });
   await run.log(`${jobId} skipped by ${decision.rule}`);
-  if (decision.rule === "limit-status" || decision.rule === "near-limit") await stopModelWork(run, decision.rule, "the gate refused the job");
+  if (ENDS_MODEL_WORK.includes(decision.rule)) await stopModelWork(run, decision.rule, "the gate refused the job");
 }
 
 /**
@@ -348,7 +423,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
   if (decision.decision === "skip") {
     await run.record(skipped(run, jobId, "compaction", name, decision.rule, decision.figures));
     await run.log(`${jobId} skipped by ${decision.rule}`);
-    if (decision.rule === "limit-status" || decision.rule === "near-limit") await stopModelWork(run, decision.rule, "the gate refused the job");
+    if (ENDS_MODEL_WORK.includes(decision.rule)) await stopModelWork(run, decision.rule, "the gate refused the job");
     return;
   }
 
@@ -357,7 +432,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
   await mkdir(workDir, { recursive: true });
   await writeFile(join(workDir, COMPACTION_SCAN_FILE), `${JSON.stringify(due.scan, null, 2)}\n`);
   // Outside the working directory, so the job cannot edit the settings that fence it.
-  const settings = buildCompactionSettings({ workDir, memoryDir: join(due.workspace.personalDir, "memory"), cliPath: compaction.cliPath });
+  const settings = buildCompactionSettings({ workDir, memoryDir: join(due.workspace.personalDir, "memory"), cliPath: compaction.cliPath, ...(context.install === undefined ? {} : { installRoot: context.install.rootDir }) });
   await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
 
   let instruction: string;
@@ -379,6 +454,9 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
     runDir: workDir,
     settingsPath,
     configuration: compaction.agentCommand === undefined ? COMPACTION_CONFIGURATION : { ...COMPACTION_CONFIGURATION, agentCommand: compaction.agentCommand },
+    modelClass: COMPACTION_MODEL_CLASS,
+    purpose: `memory compaction of ${name}`,
+    ...installOf(run),
     transcriptRoot: context.transcriptRoot,
     timeoutMs: COMPACTION_TIMEOUT_MS,
     ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
@@ -386,12 +464,19 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
     now: context.now,
   });
   await run.setCurrent(null);
+  if (agent.notStarted !== undefined) return endByRefusal(run, jobId, "compaction", name, agent.notStarted);
   if (agent.usage !== undefined) run.reading = agent.usage;
 
-  const cut = isCutByLimit(agent.usage, agent.outcome, agent.answer);
+  const cut = signInOf(context) === "subscription" && isCutByLimit(agent.usage, agent.outcome, agent.answer);
   let outcome: JobOutcome = cut ? "cut" : probeOutcome(agent);
   let detail = agent.failure;
   let figures: JobRecord["compaction"];
+  const refused = run.serviceRefusal;
+  const refusedBy = outcome === "failed" && refused !== undefined ? serviceRule(refused.kind) : undefined;
+  if (refused !== undefined && refusedBy !== undefined) {
+    outcome = "skipped";
+    detail = `${serviceWords(refused.kind)}${agent.failure === undefined ? "" : `: ${agent.failure}`}`;
+  }
   if (outcome === "completed") {
     try {
       const text = await readFile(join(workDir, COMPACTION_PLAN_FILE), "utf-8");
@@ -426,6 +511,8 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
     tokens: sumTokens(agent.tokens),
     ...(agent.reportedCost === undefined ? {} : { notionalCostUsd: agent.reportedCost }),
     ...(figures === undefined ? {} : { compaction: figures }),
+    ...(refusedBy === undefined ? {} : { skipRule: refusedBy, skipFigures: {} }),
+    ...moneyOf(signInOf(context)),
   });
   await run.log(`${jobId} ${outcome}`);
   await afterModelJob(run, cut, agent.usage, jobId);
@@ -439,7 +526,9 @@ export async function runModelJobs(run: NightRun): Promise<void> {
 
   // A plan that cannot run tonight (stale, gone) needs no usage reading; each is recorded below.
   const descriptions = await Promise.all(pending.map((entry) => describeEntry(run.context, entry)));
-  if (descriptions.some((description) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined)) await runProbe(run);
+  // The probe's one purpose is to read the subscription's usage, so a key and a gateway run none.
+  const needsProbe = descriptions.some((description) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined);
+  if (needsProbe && signInOf(run.context) === "subscription") await runProbe(run);
   for (const entry of pending) {
     if (interruption.requested) return;
     await runBenchmarkJob(run, entry);

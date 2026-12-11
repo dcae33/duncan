@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { LAUNCHER_FILE } from "./launcher.js";
 
@@ -49,6 +50,11 @@ export function installEngineFolder(rootDir: string, engineDir: string): string 
 /** The command a generated file names for regenerating itself: the launcher in an install, the engine's own command line where the engine is the root. */
 export function regenerateCommand(engineFolder: string | undefined): string {
   return engineFolder === undefined ? "node mcp-server/dist/cli.js" : `./${LAUNCHER_FILE}`;
+}
+
+/** The command line a person types at a root: the launcher, or the engine's own where the engine is the root. */
+export function commandAt(rootDir: string): string {
+  return regenerateCommand(existsSync(join(rootDir, "mcp-server")) ? undefined : "engine");
 }
 
 /** How a playbook's lines are read in an install, where neither its command line nor its paths exist at the root. */

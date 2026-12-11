@@ -738,13 +738,6 @@ describe("version 1.0.8 and its notes", () => {
     return text.slice(start, text.indexOf("\n## ", start + 1));
   };
 
-  it("reads 1.0.8 in the package file and in the two version fields of the lock file", () => {
-    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
-    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.8");
-    expect(lock.version).toBe("1.0.8");
-    expect(lock.packages[""].version).toBe("1.0.8");
-  });
-
   it("has a changelog entry above 1.0.7 that names the command, the page, the setting, serve and the two rules", () => {
     const section = entry(changelog, "1.0.8");
     for (const phrase of ["`what-changed`", "`assistant/what-changed/{project}/{name}/`", "`whatChangedEditor`", "`serve`", "`curl` and `wget`", "`/wrap-up`", "`/assistant/what-changed/`"]) expect(section).toContain(phrase);
@@ -767,5 +760,40 @@ describe("version 1.0.8 and its notes", () => {
     for (const phrase of ["`project`", "`name`", "`title`", "`lead`", "`repositories`", "`stops`", "`leftOut`", "`details.problems`", "`record.json`", "`whatChangedEditor`", "`warnings`", "never tracked"]) expect(section).toContain(phrase);
     expect(tools).toContain("`whatChangedEditor`, `domain`");
     expect(tools).toContain("GET /what-changed/{project}/{name}");
+  });
+});
+
+describe("version 1.0.9 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("reads 1.0.9 in the package file and in the two version fields of the lock file", () => {
+    const lock = JSON.parse(read("mcp-server", "package-lock.json"));
+    expect(JSON.parse(read("mcp-server", "package.json")).version).toBe("1.0.9");
+    expect(lock.version).toBe("1.0.9");
+    expect(lock.packages[""].version).toBe("1.0.9");
+  });
+
+  it("has a changelog entry above 1.0.8 that names the three places, the limit, the keeper, the night and the ignore line", () => {
+    const section = entry(changelog, "1.0.9");
+    for (const phrase of ["`models-setup`", "`models-status`", "`models-limit`", "`spending-limit.yaml`", "key keeper", "hold", "night shift under each sign-in", "notional only on the subscription", "`/assistant/models/`", "`docs/guides/model-setting.md`", "denials"]) expect(section).toContain(phrase);
+    expect(changelog.indexOf("## 1.0.9 (")).toBeLessThan(changelog.indexOf("## 1.0.8 ("));
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("has an upgrade section that says nothing migrates and the subscription has nothing to do, with the ignore line and the denials in full", () => {
+    const section = entry(upgrade, "1.0.9");
+    for (const phrase of ["**Nothing to migrate.**", "keeps the subscription has nothing to do", "holds only what a release shipped", "is your own", '"Bash(*models-limit*)"', '"Edit(**/spending-limit.yaml)"', '"Write(**/assistant/models/**)"', "/assistant/models/"]) expect(section).toContain(phrase);
+    expect(section).not.toContain("\u2014");
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+
+  it("dates both entries the day of the build", () => {
+    expect(entry(changelog, "1.0.9")).toMatch(/^## 1\.0\.9 \(\d{4}-\d{2}-\d{2}\)/);
+    expect(upgrade).toMatch(/^## 1\.0\.9 \(\d{4}-\d{2}-\d{2}\)$/m);
   });
 });

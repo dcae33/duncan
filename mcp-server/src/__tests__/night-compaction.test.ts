@@ -246,6 +246,39 @@ describe("the night's memory compaction", () => {
   });
 });
 
+describe("the install's model setting", () => {
+  const rootDir = (): string => join(fx.benchmark.base, "install");
+  const compaction = (): NightContext["compaction"] => ({
+    instance,
+    cliPath: "/opt/duncan/mcp-server/dist/cli.js",
+    playbookPath: join(__dirname, "..", "..", "..", "domains", "it", "playbooks", "compact-memory", "SKILL.md"),
+    agentCommand: ["node", agent, "{model}"],
+  });
+  beforeEach(() => mkdirSync(rootDir()));
+
+  it.each<[string, Record<string, string> | undefined, string]>([
+    ["today's model", undefined, "sonnet"],
+    ["the name set for its class", { light: "small", standard: "medium" }, "medium"],
+  ])("gives the compaction %s", async (_name, names, expected) => {
+    if (names !== undefined) writeFileSync(join(rootDir(), "config.json"), JSON.stringify({ models: { signIn: "subscription", names } }));
+    await night([{ five: 0.1 }, { five: 0.15 }], planFor(), { compaction: compaction(), install: { rootDir: rootDir(), workspaces: [] } });
+    expect(agentCalls().at(-1)).toEqual([expected]);
+  });
+
+  it("ends the night's model work when the compaction is refused, and the free jobs go on", async () => {
+    await fx.writeStanding([nodeJob("after", "0")]);
+    const before = git(workspace.dir, "rev-parse", "HEAD");
+    let asked = 0;
+    const install = { rootDir: rootDir(), workspaces: [], checkSpending: () => (++asked > 1 ? "nothing is left" : undefined) };
+    const result = await night([{ five: 0.1 }], planFor(), { install });
+    expect(byId(result.records, "probe").outcome).toBe("completed");
+    expect(byId(result.records, "compact-work")).toMatchObject({ outcome: "skipped", skipRule: "model-spending", detail: "nothing is left" });
+    expect(byId(result.records, "free-after").outcome).toBe("completed");
+    expect(agentCalls()).toHaveLength(1);
+    expect(git(workspace.dir, "rev-parse", "HEAD")).toBe(before);
+  });
+});
+
 describe("the night's memory fold", () => {
   const usesLog = (): string => join(instance.rootDir, "assistant", "self-improving", "reminder-uses.jsonl");
   const useLine = (file: string): string => `${JSON.stringify({ date: "2026-10-20", path: `workspaces/work/memory/${file}`, event: "UserPromptSubmit" })}\n`;
