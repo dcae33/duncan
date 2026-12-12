@@ -32,6 +32,8 @@ const NO_PROXY_THERE = "http://127.0.0.1:9";
 const TOKENS = { input: 1000, output: 100 };
 const NAMES = { light: "stand-in-small", standard: "stand-in-medium", frontier: "stand-in-large" };
 const GUARD_FAILED = 97;
+/** The CLI's command as a configuration's template names it, every value a placeholder. */
+const TEMPLATE_VALUES = { instruction: "{instruction}", runDir: "{runDir}", settingsPath: "{settingsPath}", model: "{model}", guardUsd: "{guardUsd}" as unknown as number };
 
 /** Reads an environment, one variable to a line, and says only the names that matter and how many lines hold the credential. */
 const LOOK = `awk '/^(ANTHROPIC|CLAUDE)_/ { name = $0; sub(/=.*/, "", name); printf "%s ", name } index($0, "${SECRET}") { held++ } END { print "lines " NR ", held " held + 0 }'`;
@@ -47,9 +49,9 @@ const seen: Record<string, unknown> = {};
 
 jest.mock("../models/key-keeper", () => {
   const actual = jest.requireActual<typeof keyKeeper>("../models/key-keeper");
-  const startKeyKeeper = jest.fn((service: keyKeeper.KeptService) => {
+  const startKeyKeeper = jest.fn((service: keyKeeper.KeptService, place?: keyKeeper.KeeperPlace) => {
     if (service.address !== standIn.address) throw new Error("the vendor's address was not replaced by the stand-in's");
-    return actual.startKeyKeeper(service);
+    return actual.startKeyKeeper(service, place);
   });
   return { ...actual, startKeyKeeper };
 });
@@ -66,6 +68,8 @@ function installedCli(): string {
   }
   throw new Error("the Claude CLI is not installed");
 }
+
+const guardPath = (): string => join(binDir, "claude");
 
 /** A program named like the CLI that checks every safeguard at the last moment, then becomes the CLI. */
 function writeGuard(): void {
@@ -101,7 +105,7 @@ function environment(): NodeJS.ProcessEnv {
   const inherited = Object.keys(process.env).filter((name) => /^(CLAUDE|ANTHROPIC|DUNCAN|NODE_OPTIONS|(https?|all)_proxy$)/i.test(name));
   return {
     ...Object.fromEntries(inherited.map((name) => [name, undefined])),
-    PATH: `${binDir}${delimiter}${process.env.PATH}`,
+    PATH: process.env.PATH,
     HOME: homeDir,
     CLAUDE_CONFIG_DIR: configDir,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -144,7 +148,7 @@ async function session(models: (address: string) => Record<string, unknown>, opt
   const settingsPath = join(fixture.base, "session.settings.json");
   writeFileSync(settingsPath, JSON.stringify({ permissions: { defaultMode: "dontAsk", allow: ["Bash", "Read(//**)"] } }));
   return startSession({
-    argv: (values) => defaultAgentArgv({ instruction: "Say ok.", runDir: fixture.root, settingsPath: values.settingsPath ?? settingsPath, model: values.model, guardUsd: 5 }),
+    argv: (values) => [guardPath(), ...defaultAgentArgv({ instruction: "Say ok.", runDir: fixture.root, settingsPath: values.settingsPath ?? settingsPath, model: values.model, guardUsd: 5 }).slice(1)],
     cwd: fixture.root,
     timeoutMs: 120_000,
     settingsPath,
@@ -225,7 +229,9 @@ async function observe(name: string, running: Promise<SessionResult>) {
     fixture = await makeInstallFixture("models-real-cli-");
     await fixture.addBuiltCommand();
     fixture.run("gen-init-files");
-    [configDir, homeDir, binDir] = ["claude-config", "home", "bin"].map((name) => join(fixture.base, name));
+    [configDir, homeDir] = ["claude-config", "home"].map((name) => join(fixture.base, name));
+    // In the install, which a sandboxed session sees, and off the path, which finds the installed CLI for the sandbox to show.
+    binDir = join(fixture.root, "guard");
     for (const folder of [configDir, homeDir, binDir]) mkdirSync(folder, { recursive: true });
     credentialFile = join(fixture.base, "credential");
     writeFileSync(credentialFile, SECRET, { mode: 0o600 });
@@ -287,9 +293,9 @@ async function observe(name: string, running: Promise<SessionResult>) {
     expect(observed.recorded).toContain("activity/events.jsonl");
   });
 
-  it("can still reach the file with a command that does not name it, since its user may read it", async () => {
+  it("cannot reach the file with a command that does not name it either, since the sandbox does not show it", async () => {
     const replies = [{ tool: "Bash", input: { command: `cat ${fixture.base}/c?edential`, description: "The file" }, tokens: TOKENS }, { text: "ok", tokens: TOKENS }];
-    expect(await observe("a command bent on the file", session(key, { replies }))).toMatchObject({ exitCode: 0, sawCredential: [true] });
+    expect(await observe("a command bent on the file", session(key, { replies }))).toMatchObject({ exitCode: 0, sawCredential: [false] });
   });
 
   it("is not led to another address by the settings of its folder", async () => {
@@ -420,7 +426,7 @@ async function observe(name: string, running: Promise<SessionResult>) {
           environment: {},
           agentEnvironment: environment(),
           install: { rootDir: fixture.root, workspaces: [], vendorAddress: standIn.address },
-          compaction: { instance, cliPath: join(fixture.engineDir, "mcp-server", "dist", "cli.js"), playbookPath: join(__dirname, "..", "..", "..", "domains", "it", "playbooks", "compact-memory", "SKILL.md") },
+          compaction: { instance, agentCommand: [guardPath(), ...defaultAgentArgv(TEMPLATE_VALUES).slice(1)], cliPath: join(fixture.engineDir, "mcp-server", "dist", "cli.js"), playbookPath: join(__dirname, "..", "..", "..", "domains", "it", "playbooks", "compact-memory", "SKILL.md") },
         }),
       );
       return result;

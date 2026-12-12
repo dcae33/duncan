@@ -46,6 +46,10 @@ export interface RunRecord {
   /** The subscription's usage after the run, when the agent's stream had a reading. */
   usage?: UsageReading;
   wallMs: number;
+  /** How the run's session ran. Absent from a record written before it was recorded, which says nothing of it. */
+  sandbox?: "sandboxed" | "open";
+  /** Each host the door of the sandbox refused the session, once. */
+  refusedHosts?: string[];
   sessionId?: string;
   transcriptPath?: string;
   runDir: string;

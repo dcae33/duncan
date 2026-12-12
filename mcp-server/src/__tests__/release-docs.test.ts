@@ -858,13 +858,13 @@ describe("the guide on secrets and checks and the reference of version 1.0.11", 
     ["the hook that sends an agent back", "## Sent back by the host"],
     ["the files that hold secrets", "## Files that hold secrets"],
     ["the guard on shell commands", "### The guard on shell commands"],
-    ["what waits for the sandbox", "## What waits for the sandbox"],
+    ["what the sandbox closes and what stays open", "## What the sandbox closes, and what stays open"],
   ])("the guide holds %s", (_name, heading) => {
     expect(guide).toContain(heading);
   });
 
-  it("says what stays open until the sandbox, and shows env-names", () => {
-    const open = guide.slice(guide.indexOf("## What waits for the sandbox"));
+  it("says the three routes the sandbox closes, and shows env-names", () => {
+    const open = guide.slice(guide.indexOf("## What the sandbox closes, and what stays open"));
     for (const phrase of ["A script file that opens the secret itself", "A name the shell puts together", "A file reached through its folder"]) expect(open).toContain(phrase);
     expect(guide).toContain("env-names '{\"project\":\"shop\",\"file\":\"api/.env\"}'");
     expect(guide).toContain("`withoutShipped`");
@@ -920,6 +920,82 @@ describe("version 1.0.11 and its notes", () => {
     for (const phrase of ["**Nothing to migrate.**", "can now refuse", "exit", "`checks`", "`withoutShipped`", "`env-names`", "Two new hooks", "now loads `AGENTS.md`", "also loads `AGENTS.md`", "`CLAUDE.local.md`", "loads twice", "**Otherwise nothing has to be done.**"]) expect(section).toContain(phrase);
     expect(upgrade.indexOf("## 1.0.11 (")).toBeLessThan(upgrade.indexOf("## 1.0.10 ("));
     expect(section).not.toContain("\u2014");
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});
+
+describe("version 1.0.12 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.11 that names the sandbox, its parts and the three small fixes", () => {
+    const section = entry(changelog, "1.0.12");
+    for (const phrase of [
+      "Sessions run in a sandbox",
+      "bubblewrap",
+      "Files of secrets read as empty",
+      "No network but one door",
+      "the key keeper",
+      "the vendor's two hosts alone",
+      "A short environment",
+      "Duncan's hooks and heavy jobs work inside",
+      "A session that is cut ends outright",
+      "`sudo apt install bubblewrap`",
+      "`model-sandbox`",
+      "`session-sandbox.yaml`",
+      "`sessions: open`",
+      "does not endorse",
+      "`ran`",
+      "`models-status`",
+      "`sandbox`",
+      "`housekeeping` no longer lists a branch the remote holds as safe to delete",
+      "name `heavy-run` in one line",
+      "The question before a raise of the spending limit is short",
+      "on a line of its own",
+      "`docs/guides/sandbox.md`",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+    expect(changelog.indexOf("## 1.0.12 (")).toBeLessThan(changelog.indexOf("## 1.0.11 ("));
+    expect(section).not.toContain("—");
+  });
+
+  it("has an upgrade section that says what to install, how to check, what happens until then, the settings file of your own, the heavy jobs and the leftover folders", () => {
+    const section = entry(upgrade, "1.0.12");
+    for (const phrase of [
+      "**Nothing to migrate.**",
+      "sudo apt install bubblewrap",
+      "0.8.0 or later",
+      "models-status '{}'",
+      "`can build the sandbox: bubblewrap`",
+      "**Until bubblewrap is installed, no session starts.**",
+      "`model-sandbox`",
+      "`sessions: open`",
+      "does not endorse",
+      "`Edit(**/session-sandbox.yaml)`",
+      "`Write(**/session-sandbox.yaml)`",
+      "`Bash(*session-sandbox.yaml*)`",
+      "holds entries of your own",
+      "`.claude/settings.local.json`",
+      "`gen-init-files`",
+      "Let heavy jobs end before the first sandboxed session",
+      "may go uncounted by that session for as long as it runs",
+      "`duncan-session-` with no numbers after the name",
+      "under `/var/tmp`",
+      "remove them by hand",
+      "`assistant/activity`",
+      "no longer refreshes the graph index",
+      "**Otherwise nothing has to be done.**",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+    expect(upgrade.indexOf("## 1.0.12 (")).toBeLessThan(upgrade.indexOf("## 1.0.11 ("));
+    expect(section).not.toContain("—");
+    expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
   });
 });

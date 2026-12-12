@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findingsOf, renderFindings } from "../night/findings";
 import { nightPaths } from "../night/paths";
-import type { JobRecord } from "../night/records";
+import { writeJobRecord, type JobRecord } from "../night/records";
 import { stringify } from "yaml";
 import { NightError } from "../night/paths";
 import { buildNightReport, latestNightDate, renderNightReportText, writeNightReport } from "../night/report";
@@ -562,5 +562,89 @@ describe("the usage section by sign-in", () => {
     expect(text).not.toContain("Sign-in:");
     expect(text).toContain("cost (notional)");
     expect(text).toContain("nothing was billed");
+  });
+});
+
+describe("how each job ran", () => {
+  const DATE = "2026-11-02";
+  const record = (jobId: string, extra: Partial<JobRecord> = {}): JobRecord => ({
+    jobId,
+    kind: "compaction",
+    source: jobId,
+    startedAt: "2026-11-02T01:00:00.000Z",
+    endedAt: "2026-11-02T01:05:00.000Z",
+    outcome: "completed",
+    ...extra,
+  });
+
+  /** A night made of the given records, as the runner would have left it. */
+  async function nightOf(records: JobRecord[], date = DATE): Promise<void> {
+    await mkdir(fx.paths.nightDir(date), { recursive: true });
+    const plan = { date, dryRun: false, plannedAt: "2026-11-02T00:50:00.000Z", jobs: [], excluded: [], problems: [] };
+    await writeFile(join(fx.paths.nightDir(date), "plan.json"), JSON.stringify(plan));
+    for (const entry of records) await writeJobRecord(fx.paths, date, entry);
+  }
+
+  it("is recorded for each model job of a night run on this install's setting, which says open", async () => {
+    const { done, result } = await richNight().then((night) => ({ done: night.done, result: night.result }));
+    expect(result.records.filter((entry) => entry.kind !== "free" && entry.outcome !== "skipped").map((entry) => [entry.jobId, entry.sandbox])).toEqual([
+      ["probe", "open"],
+      [done, "open"],
+    ]);
+    expect(result.records.find((entry) => entry.kind === "free")).not.toHaveProperty("sandbox");
+    const report = await buildNightReport(fx.paths, NIGHT_DATE);
+    expect(report.sessions).toBe("open");
+    expect(report.jobs.find((job) => job.jobId === done)).toMatchObject({ sandbox: "open" });
+    const text = renderNightReportText(report);
+    expect(text.split("\n")[2]).toBe("This night's sessions ran open: the setting session-sandbox.yaml of this install lets them run outside the sandbox, so no model job of tonight was sandboxed.");
+    expect(text).toContain("| job | kind | start | end | outcome | ran | tokens |");
+    expect(text).toMatch(new RegExp(`\\| \\[${done}\\]\\(jobs/${done}\\.json\\)[^\\n]* \\| completed \\| open, outside the sandbox \\|`));
+    expect(text).toMatch(/\| \[free-edits\][^\n]* \| completed \| - \|/);
+  });
+
+  it("says inside the sandbox for each model job and nothing at the top when every session was sandboxed, and names a host the door refused", async () => {
+    await nightOf([
+      record("probe", { kind: "probe", sandbox: "sandboxed" }),
+      record("compact-main", { sandbox: "sandboxed", refusedHosts: ["example.com:443", "statsig.example.org"] }),
+    ]);
+    const report = await buildNightReport(fx.paths, DATE);
+    expect(report.sessions).toBe("sandboxed");
+    const text = renderNightReportText(report);
+    expect(text.split("\n").slice(0, 3)).toEqual([`# Night report ${DATE}`, "", "## Changes outside the night's own files"]);
+    expect(text).toMatch(/\| completed \| inside the sandbox \|/);
+    expect(text).toContain("- compact-main: the door of the sandbox refused these hosts, which a session asked for: example.com:443, statsig.example.org.");
+    expect(report.jobs.find((job) => job.jobId === "compact-main")?.refusedHosts).toEqual(["example.com:443", "statsig.example.org"]);
+    expect(JSON.parse(JSON.stringify(report)).jobs[1].sandbox).toBe("sandboxed");
+  });
+
+  it("says once at the top that a night ran open, and each job as open", async () => {
+    await nightOf([record("probe", { kind: "probe", sandbox: "open" }), record("compact-main", { sandbox: "open" })]);
+    const text = renderNightReportText(await buildNightReport(fx.paths, DATE));
+    expect(text.match(/This night's sessions ran open/g)).toHaveLength(1);
+    expect(text.match(/open, outside the sandbox/g)).toHaveLength(2);
+  });
+
+  it("says a night mixed when the setting changed during it", async () => {
+    await nightOf([record("probe", { kind: "probe", sandbox: "sandboxed" }), record("compact-main", { sandbox: "open" })]);
+    const report = await buildNightReport(fx.paths, DATE);
+    expect(report.sessions).toBe("mixed");
+    expect(renderNightReportText(report)).toContain("Some of this night's sessions ran open and some inside the sandbox");
+  });
+
+  it("reads a record written before it was recorded as before, and says nothing of it", async () => {
+    await nightOf([record("probe", { kind: "probe" }), record("compact-main")]);
+    const report = await buildNightReport(fx.paths, DATE);
+    expect(report).not.toHaveProperty("sessions");
+    expect(report.jobs[0]).not.toHaveProperty("sandbox");
+    const text = renderNightReportText(report);
+    expect(text).not.toMatch(/sandbox|ran open| ran \|/);
+    expect(text).toContain("| job | kind | start | end | outcome | tokens |");
+  });
+
+  it("lists a session refused for want of a sandbox among the skips, with its rule and the line that installs bubblewrap", async () => {
+    const reason = "sessions run in the sandbox and this machine cannot build one: bubblewrap is not installed: there is no bwrap on the path. Install bubblewrap with: sudo apt install bubblewrap";
+    await nightOf([record("probe", { kind: "probe", outcome: "skipped", skipRule: "model-sandbox", skipFigures: {}, detail: reason })]);
+    const text = renderNightReportText(await buildNightReport(fx.paths, DATE));
+    expect(text).toContain(`- probe: model-sandbox — ${reason}`);
   });
 });

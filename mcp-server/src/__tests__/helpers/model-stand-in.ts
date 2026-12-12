@@ -1,4 +1,5 @@
-import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type RequestListener, type ServerResponse } from "node:http";
+import { createServer as createEncryptedServer } from "node:https";
 import type { AddressInfo } from "node:net";
 
 /**
@@ -49,6 +50,10 @@ export interface StandInOptions {
   hasModelList?: boolean;
   /** What it knows of a key's budget, or a function that gives it at each ask; without it, it cannot tell. */
   budget?: KeyBudget | (() => KeyBudget);
+  /** Speaks only encrypted, with this key and certificate, as the vendor's hosts do. */
+  encrypted?: { key: Buffer | string; cert: Buffer | string };
+  /** What it answers a renewal of a subscription's sign-in with; without it, it has no such address. */
+  renewal?: Record<string, unknown>;
 }
 
 export interface ReceivedRequest {
@@ -114,7 +119,7 @@ export async function startModelStandIn(options: StandInOptions = {}): Promise<M
   const replies: StandInReply[] = options.replies ?? [{ text: "ok" }];
   let replied = 0;
 
-  const server = createServer((request, response) => {
+  const listener: RequestListener = (request, response) => {
     void (async () => {
       const path = request.url ?? "/";
       const route = `${request.method} ${path.split("?")[0]}`;
@@ -124,6 +129,7 @@ export async function startModelStandIn(options: StandInOptions = {}): Promise<M
 
       const refuse = ({ status, body: refused }: StandInRefusal): void => answer(response, status, refused);
       const notFound = (message: string): void => refuse(refusal(404, "not_found_error", message));
+      if (route === "POST /v1/oauth/token" && options.renewal !== undefined) return answer(response, 200, options.renewal);
       const isKnown = ["GET /v1/models", "POST /v1/messages", "POST /v1/messages/count_tokens", "GET /key/info"].includes(route);
       if (!isKnown || (route === "GET /v1/models" && options.hasModelList === false)) return notFound("Not found");
       if (options.credential !== undefined && credentialOf(request.headers) !== options.credential) return refuse(CREDENTIAL_REFUSED);
@@ -143,11 +149,12 @@ export async function startModelStandIn(options: StandInOptions = {}): Promise<M
       if (body.stream === true) streamMessage(response, message, reply);
       else answer(response, 200, message);
     })();
-  });
+  };
+  const server = options.encrypted === undefined ? createServer(listener) : createEncryptedServer(options.encrypted, listener);
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
-    address: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    address: `${options.encrypted === undefined ? "http" : "https"}://127.0.0.1:${(server.address() as AddressInfo).port}`,
     received,
     close: () =>
       new Promise((resolve) => {

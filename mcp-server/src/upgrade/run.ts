@@ -2,6 +2,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ENGINE_FOLDER, type CommandEngine } from "../config-root.js";
+import type { SandboxStatus } from "../models/status.js";
+import { readSandboxSetting, sandboxSettingPath } from "../sandbox/setting.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
 import { INSTANCE_FILE, loadInstance } from "../workspaces/instance.js";
 import type { LiveMentions } from "../workspaces/mount.js";
@@ -67,6 +69,8 @@ export interface UpgradeInput {
   command?: CommandEngine;
   /** In an install: the root files written after the version is recorded, and named by the dry run. */
   rootFiles?: RootFiles;
+  /** The environment whose path finds bubblewrap; the process's own when absent. */
+  environment?: NodeJS.ProcessEnv;
 }
 
 export type UpgradeStatus =
@@ -90,6 +94,8 @@ export interface UpgradeReport {
   recordedVersion: string;
   /** One or two sentences for the operator. */
   message: string;
+  /** Whether this machine can build the sandbox and what the install's setting says, before anything is applied. */
+  sandbox: UpgradeSandbox;
   /** What was pending when the run started, each with the operations it plans. */
   pending: PlannedMigration[];
   /** Recorded migrations this run did not repeat. */
@@ -120,6 +126,33 @@ export interface UpgradeReport {
   newer?: Array<{ version: string; command: string }>;
   /** The commit message to use for the upgrade, once the operator has reviewed it. */
   commitMessage?: string;
+}
+
+/** The sandbox as models-status says it, and a finding where this machine or the setting needs the person's word. */
+export interface UpgradeSandbox extends SandboxStatus {
+  finding?: string;
+}
+
+/** Where the install's setting is read and the sandbox checked: the same words as models-status, and the finding for a machine that cannot build one, an open setting and a wrong one. */
+async function sandboxOf(input: UpgradeInput): Promise<{ sandbox: UpgradeSandbox; toDo: string[] }> {
+  // Loaded here: the status reaches the model setting, which the upgrade itself does not need.
+  const { sandboxStatus } = await import("../models/status.js");
+  const { status, problems } = sandboxStatus(input.rootDir, input.environment ?? process.env);
+  const reading = readSandboxSetting(input.rootDir);
+  const file = sandboxSettingPath(input.rootDir);
+  if (reading.state === "open") {
+    const finding = `This install's setting ${file} is open, so the sessions Duncan starts run outside the sandbox. Duncan keeps that setting and does not endorse it.`;
+    return { sandbox: { ...status, finding }, toDo: [] };
+  }
+  if (reading.state === "wrong") {
+    const finding = `The setting ${file} is wrong, so no session Duncan starts runs until it is mended: ${problems.join("; ")}`;
+    return { sandbox: { ...status, finding }, toDo: [finding] };
+  }
+  if (status.sessions.startsWith("would be refused")) {
+    const finding = `The sessions Duncan starts will be refused until bubblewrap is installed: this machine ${status.machine}. The other way is the setting ${file} with sessions: open, which Duncan keeps and does not endorse: sessions then run outside the sandbox.`;
+    return { sandbox: { ...status, finding }, toDo: [finding] };
+  }
+  return { sandbox: status, toDo: [] };
 }
 
 async function notesFor(input: UpgradeInput): Promise<UpgradeNote[]> {
@@ -194,12 +227,14 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
   const registry = input.migrations ?? MIGRATIONS;
   const context = { rootDir: input.rootDir, domain: input.domain };
   const state = readEngineState(input.rootDir);
+  const { sandbox, toDo: sandboxToDo } = await sandboxOf(input);
   const base: UpgradeReport = {
     status: "current",
     dryRun,
     engineVersion: input.engineVersion,
     recordedVersion: state.version,
     message: "",
+    sandbox,
     pending: [],
     skipped: skippedMigrations(registry, state.migrations, input.engineVersion).map((migration) => migration.id),
     notes: [],
@@ -260,7 +295,7 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
       ...(willWrite === undefined ? {} : { willWrite }),
       ...mentions,
       ...(correctWith === undefined ? {} : { correctWith }),
-      needsOperator: correcting,
+      needsOperator: [...sandboxToDo, ...correcting],
       status: "pending",
       message:
         `Dry run: upgrading ${moving} has ${pending.length} pending migration${pending.length === 1 ? "" : "s"}. Nothing was written. ` +
@@ -286,6 +321,7 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
       applied,
       changed,
       needsOperator: [
+        ...sandboxToDo,
         ...needsOperator,
         `Migration ${result.failed.id} failed: ${result.failed.message}`,
         "The ids recorded so far stay recorded and the engine version is not updated. Fix the cause and run upgrade again: it continues at the failed migration.",
@@ -330,7 +366,7 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
     status: "applied",
     applied,
     changed,
-    needsOperator: [...needsOperator, ...follow, ...correcting],
+    needsOperator: [...sandboxToDo, ...needsOperator, ...follow, ...correcting],
     ...(commitMessage === undefined ? {} : { commitMessage }),
     ...(removedWrappers === undefined ? {} : { removedWrappers }),
     message: `Upgraded ${moving}: ${applied.length} migration${applied.length === 1 ? "" : "s"} applied.${hasGit ? " Nothing was committed." : ""}`,

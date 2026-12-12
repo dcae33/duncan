@@ -7,7 +7,9 @@ import { join } from "node:path";
  * may hold FAKE_SOURCE (the source to name instead; "absent" leaves the field out), FAKE_HANG (wait after
  * the first event), FAKE_ASK (ask the service for a message, and give its answer as the result), FAKE_ECHO
  * (repeat the pass in the result and on stderr, and fail) FAKE_FAIL_WITH (end as an error with these words as the result), FAKE_COST (the cost it reports, 0.01 when absent) and FAKE_FIND (a word in hexadecimal to look for
- * in all it was given).
+ * in all it was given), FAKE_TRANSCRIPT (write a transcript where the CLI keeps the working folder's),
+ * FAKE_CHILD (start a process that adds a line to this file every tenth of a second), FAKE_REACH (addresses,
+ * comma separated, to try and log as reached or not) and FAKE_CONNECT (a host:port to ask the proxy for).
  */
 const PROGRAM = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -19,7 +21,7 @@ const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => /
 const word = environment.FAKE_FIND ? Buffer.from(environment.FAKE_FIND, "hex").toString() : undefined;
 const given = { ...environment, "the arguments": argv.join(" "), "the settings": JSON.stringify(settings) };
 const found = word === undefined ? [] : Object.keys(given).filter((name) => given[name].includes(word));
-fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, argv, environment: kept, started: environment.DUNCAN_STARTED_SESSION ?? null, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found }) + "\\n");
+fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, argv, environment: kept, started: environment.DUNCAN_STARTED_SESSION ?? null, quiet: environment.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found }) + "\\n");
 const source = environment.FAKE_SOURCE ?? (environment.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none");
 const say = (event) => console.log(JSON.stringify({ session_id: "fake-" + process.pid, ...event }));
 say({ type: "system", subtype: "hook_started" });
@@ -32,7 +34,25 @@ const finish = (answer = "The port is 8080, set in src/config.json.") => {
   say({ type: "result", subtype: "success", is_error: Boolean(secret) || Boolean(failure), result: secret ? "bad credential " + secret : failure ?? answer, total_cost_usd: environment.FAKE_COST ? Number(environment.FAKE_COST) : 0.01, num_turns: 1, usage: { input_tokens: 10, output_tokens: 5 } });
   process.exitCode = secret || failure ? 1 : 0;
 };
-const answered = environment.FAKE_ASK ? ask() : Promise.resolve(undefined);
+if (environment.FAKE_TRANSCRIPT) {
+  const folder = require("node:path").join(environment.CLAUDE_CONFIG_DIR || require("node:path").join(environment.HOME, ".claude"), "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-"));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(require("node:path").join(folder, "fake-" + process.pid + ".jsonl"), JSON.stringify({ type: "user", sessionId: "fake-" + process.pid }) + "\\n");
+}
+if (environment.FAKE_CHILD) require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => require('node:fs').appendFileSync(" + JSON.stringify(environment.FAKE_CHILD) + ", 'beat\\\\n'), 100)"], { stdio: "ignore" });
+const reach = (url) => fetch(url, { signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
+const connectThrough = (target) => new Promise((resolve) => {
+  const proxy = new URL(environment.https_proxy);
+  const asked = require("node:http").request({ host: proxy.hostname, port: proxy.port, method: "CONNECT", path: target });
+  asked.on("connect", (response, socket) => { socket.destroy(); resolve(response.statusCode); });
+  asked.on("error", (error) => resolve(error.code));
+  asked.end();
+});
+const checks = Promise.all([
+  Promise.all((environment.FAKE_REACH || "").split(",").filter(Boolean).map((url) => reach(url).then((reached) => [url, reached]))),
+  environment.FAKE_CONNECT ? connectThrough(environment.FAKE_CONNECT) : Promise.resolve(null),
+]).then(([reached, connected]) => { if (reached.length > 0 || connected !== null) fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, reached: Object.fromEntries(reached), connected }) + "\\n"); });
+const answered = checks.then(() => (environment.FAKE_ASK ? ask() : undefined));
 answered.then((answer) => setTimeout(() => finish(answer), environment.FAKE_HANG ? 600000 : 0));
 `;
 
@@ -42,6 +62,8 @@ export interface FakeClaudeCall {
   environment: Record<string, string>;
   /** The value of the variable that marks a session Duncan started, or null when it is not set. */
   started: string | null;
+  /** The value of the variable that turns off the CLI's optional traffic, or null when it is not set. */
+  quiet: string | null;
   /** What it was told to reach without a web proxy, under both names. */
   noProxy: (string | null)[];
   settings: { permissions?: { allow?: string[]; deny?: string[] } } | null;
@@ -50,17 +72,30 @@ export interface FakeClaudeCall {
   found: string[];
 }
 
+/** A second line of the same process: what it reached of the addresses it was given, and the proxy's answer to its request to connect. */
+export interface FakeClaudeReach {
+  pid: number;
+  reached: Record<string, boolean>;
+  connected: number | string | null;
+}
+
 export interface FakeClaude {
   /** The program's path, whose last part is the CLI's name. */
   program: string;
   calls: () => FakeClaudeCall[];
+  reaches: () => FakeClaudeReach[];
 }
 
 export function makeFakeClaude(folder: string): FakeClaude {
   mkdirSync(join(folder, "bin"), { recursive: true });
   const log = join(folder, "fake-claude.jsonl");
   const program = join(folder, "bin", "claude");
-  writeFileSync(program, PROGRAM.replace("LOG", JSON.stringify(log)));
+  writeFileSync(program, PROGRAM.replaceAll("LOG", JSON.stringify(log)));
   chmodSync(program, 0o755);
-  return { program, calls: () => (existsSync(log) ? readFileSync(log, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as FakeClaudeCall) : []) };
+  const lines = (): Record<string, unknown>[] => (existsSync(log) ? readFileSync(log, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>) : []);
+  return {
+    program,
+    calls: () => lines().filter((line) => !("reached" in line)) as unknown as FakeClaudeCall[],
+    reaches: () => lines().filter((line) => "reached" in line) as unknown as FakeClaudeReach[],
+  };
 }

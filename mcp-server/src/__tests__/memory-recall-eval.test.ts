@@ -7,6 +7,7 @@ import { parseStanding } from "../night/schema";
 import { buildCompactionSettings, buildNightSettings } from "../night/settings";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { makeFakeClaude } from "./helpers/fake-claude";
+import { setSessionsOpen } from "./helpers/open-sessions";
 
 let root: string;
 let workspace: LoadedWorkspace;
@@ -34,6 +35,7 @@ beforeEach(() => {
   writeFileSync(join(dir, "evals", "memory-recall.yaml"), SET);
   workspace = { name: "work", sphere: "work", boundary: "never-leaves", path: "workspaces/work", dir, projectsDir: join(dir, "projects"), personalDir: dir };
   instance = { mode: "instance", rootDir: root, default: "work", workspaces: [workspace] };
+  setSessionsOpen(root);
   calls = join(root, "calls.log");
   stub = join(root, "stub.mjs");
   // Answers by what the prompt asks, and leaves a transcript as the host would.
@@ -63,6 +65,7 @@ const transcriptRoot = (): string => join(root, "home", ".claude", "projects");
 const transcripts = (): string => join(transcriptRoot(), root.replace(/[^A-Za-z0-9]/g, "-"));
 const context = (environment: NodeJS.ProcessEnv = {}) => ({
   agentCommand: ["node", stub],
+  install: { rootDir: root, workspaces: [workspace] },
   transcriptRoot: transcriptRoot(),
   environment: { STUB_TRANSCRIPTS: transcripts(), STUB_CALLS: calls, ...environment },
   now: NOW,
@@ -99,6 +102,9 @@ describe("memory-recall-eval", () => {
     const result = await runRecallEval(instance, workspace, {}, plan.confirm, context());
 
     expect(result).toMatchObject({ passed: 2, total: 4, inputTokens: 400, outputTokens: 40, file: "reports/recall-eval-2026-11-20.json" });
+    // The fixture's install runs its sessions open, and the report says how they ran.
+    expect(result.sandbox).toBe("open");
+    expect(result.refusedHosts).toBeUndefined();
     expect(result.situations).toEqual([
       { id: "commit-format", kind: "ask", passed: 2, total: 2 },
       { id: "tidy", kind: "task", passed: 0, total: 2 },

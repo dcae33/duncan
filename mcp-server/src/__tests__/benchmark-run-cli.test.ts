@@ -10,6 +10,7 @@ import { benchmarkPlaces } from "../benchmark/places";
 import { readRecords, writeRecord } from "../benchmark/records";
 import { makeInstallFixture } from "./helpers/install-fixture";
 import { FIXTURE_PILLARS, git, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
+import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
 const mcpRoot = join(__dirname, "..", "..");
@@ -75,6 +76,7 @@ const context = (overrides: Partial<BenchmarkRunContext> = {}): BenchmarkRunCont
   codebasesDir: fx.codebasesDir,
   runsRoot: fx.runsRoot,
   transcriptRoot,
+  install: openInstall(join(fx.base, "install")),
   agentEnvironment: { STUB_TRANSCRIPT_ROOT: transcriptRoot, STUB_RECORD_ARGV: argvLog },
   ...overrides,
 });
@@ -238,6 +240,7 @@ describe("running a confirmed plan", () => {
 
 describe("the benchmark-run command", () => {
   function runCli(args: unknown) {
+    setSessionsOpen(fx.harnessDir);
     return spawnSync("node", ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "benchmark-run", JSON.stringify(args)], {
       encoding: "utf-8",
       cwd: fx.harnessDir,

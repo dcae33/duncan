@@ -26,6 +26,13 @@ export const SECRET_FILE_NAMES: readonly string[] = [
   "id_ed25519",
 ];
 
+const SECRET_NAME_PATTERNS: readonly RegExp[] = SECRET_FILE_NAMES.map((name) => new RegExp(`^${name.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".+")}$`));
+
+/** Whether a file's own name, without its folder, is on the list. */
+export function isSecretFileName(name: string): boolean {
+  return SECRET_NAME_PATTERNS.some((pattern) => pattern.test(name));
+}
+
 /** Paths from the home folder: the SSH, cloud, container and git credentials, and the vendor's remote-control token. A trailing slash marks a folder. */
 export const SECRET_HOME_PATHS: readonly string[] = [
   ".ssh/",

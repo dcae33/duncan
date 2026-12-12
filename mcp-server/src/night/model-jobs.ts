@@ -7,7 +7,7 @@ import { loadPlan, runRound, type RoundResult } from "../benchmark/runner.js";
 import type { Configuration } from "../benchmark/schema.js";
 import type { UsageReading } from "../benchmark/usage.js";
 import { applyPlan, compactPlanSchema } from "../memory/compact.js";
-import type { ModelInstall, ServiceRefusal, SessionRefusal } from "../models/session.js";
+import type { ModelInstall, ServiceRefusal, SessionRefusal, SessionResult } from "../models/session.js";
 import type { SignIn } from "../models/setting.js";
 import type { ModelClass } from "../models/setting.js";
 import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
@@ -68,21 +68,43 @@ const nightRuleOf = (rule: string): string => (rule === "model-hold" ? SIGN_IN_R
 /** How a record names its money: counted against the limit on a key or a gateway, notional on the subscription. */
 const moneyOf = (signIn: SignIn): Pick<JobRecord, "signIn" | "costBasis"> => ({ signIn, costBasis: signIn === "subscription" ? "notional" : "counted" });
 
+/** How the sessions of one job ran, from the result of each that started: a job whose sessions differ says so. */
+interface HowRan {
+  add: (result: SessionResult) => void;
+  fields: () => Pick<JobRecord, "sandbox" | "refusedHosts">;
+}
+
+function howRan(): HowRan {
+  const modes = new Set<"sandboxed" | "open">();
+  const hosts = new Set<string>();
+  return {
+    add: (result) => {
+      if (result.sandbox !== undefined) modes.add(result.sandbox);
+      for (const host of result.refusedHosts ?? []) hosts.add(host);
+    },
+    fields: () => ({
+      ...(modes.size === 0 ? {} : { sandbox: modes.size > 1 ? ("mixed" as const) : [...modes][0] }),
+      ...(hosts.size === 0 ? {} : { refusedHosts: [...hosts] }),
+    }),
+  };
+}
+
 /** The install of the night, told how each session ends, so a refusal by the service ends the model work whoever started the session. */
-function observedInstall(run: NightRun): ModelInstall | undefined {
+function observedInstall(run: NightRun, ran?: HowRan): ModelInstall | undefined {
   const { install } = run.context;
   if (install === undefined) return undefined;
   return {
     ...install,
     observe: (result) => {
       install.observe?.(result);
+      ran?.add(result);
       if (result.serviceRefusal !== undefined && run.serviceRefusal === undefined) run.serviceRefusal = { kind: result.serviceRefusal, at: run.context.now().toISOString() };
     },
   };
 }
 
-const installOf = (run: NightRun): { install?: ModelInstall } => {
-  const install = observedInstall(run);
+const installOf = (run: NightRun, ran?: HowRan): { install?: ModelInstall } => {
+  const install = observedInstall(run, ran);
   return install === undefined ? {} : { install };
 };
 
@@ -152,6 +174,7 @@ async function runProbe(run: NightRun): Promise<void> {
   await writeNightSettings(settingsPath, { workDir, nightDir: run.nightDir, ...(context.install === undefined ? {} : { installRoot: context.install.rootDir }) });
 
   const started = context.now();
+  const ran = howRan();
   await run.log("probe started");
   await run.setCurrent({ jobId: "probe", kind: "probe", cwd: workDir, startedAt: started.toISOString() });
   const agent = await runAgent({
@@ -161,7 +184,9 @@ async function runProbe(run: NightRun): Promise<void> {
     configuration: context.probeAgentCommand === undefined ? PROBE_CONFIGURATION : { ...PROBE_CONFIGURATION, agentCommand: context.probeAgentCommand },
     modelClass: PROBE_MODEL_CLASS,
     purpose: "the night's usage probe",
-    ...installOf(run),
+    // It answers in one word and writes no file, so its working folder is read-only inside the sandbox.
+    writesRunDir: false,
+    ...installOf(run, ran),
     transcriptRoot: context.transcriptRoot,
     timeoutMs: PROBE_TIMEOUT_MS,
     ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
@@ -185,6 +210,7 @@ async function runProbe(run: NightRun): Promise<void> {
     tokens: sumTokens(agent.tokens),
     ...(agent.reportedCost === undefined ? {} : { notionalCostUsd: agent.reportedCost }),
     ...moneyOf(signInOf(context)),
+    ...ran.fields(),
   });
   await run.log(`probe ${outcome}`);
 
@@ -295,6 +321,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
   };
 
   const started = context.now();
+  const ran = howRan();
   await run.log(`${jobId} started: ${plan.runs.length} runs`);
   await run.setCurrent({ jobId, kind: "benchmark", cwd: context.runsRoot, startedAt: started.toISOString() });
   let result: RoundResult | undefined;
@@ -309,7 +336,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
         runsRoot: context.runsRoot,
         transcriptRoot: context.transcriptRoot,
         ...(context.agentEnvironment === undefined ? {} : { agentEnvironment: context.agentEnvironment }),
-        ...installOf(run),
+        ...installOf(run, ran),
         now: context.now,
         ...(context.progress === undefined ? {} : { progress: (line: string) => context.progress?.(`${jobId}: ${line}`) }),
       },
@@ -371,6 +398,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
     runIds: figures.map((entry) => entry.runId),
     runs: figures,
     ...moneyOf(signInOf(context)),
+    ...ran.fields(),
   };
   const stop = gateStop;
   const refusedRule = result?.stopped?.rule === undefined ? undefined : nightRuleOf(result.stopped.rule);
@@ -446,6 +474,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
   }
 
   const started = context.now();
+  const ran = howRan();
   const usageBefore = run.reading;
   await run.log(`${jobId} started: ${due.scan.dueReasons.join("; ")}`);
   await run.setCurrent({ jobId, kind: "compaction", cwd: workDir, startedAt: started.toISOString() });
@@ -456,7 +485,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
     configuration: compaction.agentCommand === undefined ? COMPACTION_CONFIGURATION : { ...COMPACTION_CONFIGURATION, agentCommand: compaction.agentCommand },
     modelClass: COMPACTION_MODEL_CLASS,
     purpose: `memory compaction of ${name}`,
-    ...installOf(run),
+    ...installOf(run, ran),
     transcriptRoot: context.transcriptRoot,
     timeoutMs: COMPACTION_TIMEOUT_MS,
     ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
@@ -513,6 +542,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
     ...(figures === undefined ? {} : { compaction: figures }),
     ...(refusedBy === undefined ? {} : { skipRule: refusedBy, skipFigures: {} }),
     ...moneyOf(signInOf(context)),
+    ...ran.fields(),
   });
   await run.log(`${jobId} ${outcome}`);
   await afterModelJob(run, cut, agent.usage, jobId);

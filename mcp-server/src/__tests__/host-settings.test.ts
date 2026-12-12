@@ -7,6 +7,7 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { LIMIT_DENIALS } from "../models/limit";
+import { SANDBOX_SETTING_DENIALS, SANDBOX_SETTING_FILE } from "../sandbox/setting";
 import { secretListDenials } from "../secrets/list";
 import { hasBuiltCommand } from "./helpers/built-command";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
@@ -251,6 +252,61 @@ describe("the denials of the spending limit", () => {
       expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.deny: "Bash(mine:*)"'] });
       expect(await readFile(settingsFile(), "utf-8")).toBe(before);
     });
+  });
+});
+
+describe("the denials of the setting that runs sessions open", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  const read = async (path: string): Promise<{ permissions: { deny: string[]; allow: string[] } }> => JSON.parse(await readFile(path, "utf-8"));
+
+  it("are in the shipped settings beside the spending limit's, and nothing allows the file", async () => {
+    const { permissions } = await read(shippedPath);
+    expect(permissions.deny).toEqual(expect.arrayContaining([...SANDBOX_SETTING_DENIALS]));
+    expect(permissions.deny.indexOf(SANDBOX_SETTING_DENIALS[0])).toBe(permissions.deny.indexOf(LIMIT_DENIALS[LIMIT_DENIALS.length - 1]) + 1);
+    expect(permissions.allow.filter((rule) => rule.includes(SANDBOX_SETTING_FILE))).toEqual([]);
+  });
+
+  it("reach the tree's own settings, which are what the generator makes of the template and no more", async () => {
+    await mkdir(join(root, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(root, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+    expect(await generateHostSettings(root)).toEqual({ file: settingsFile(), written: true });
+    // A checkout tracks what the generator makes; an exported tree carries the template itself in that place.
+    expect([await readFile(settingsFile(), "utf-8"), await readFile(shippedPath, "utf-8")]).toContain(await readFile(checkoutPath, "utf-8"));
+    expect((await read(checkoutPath)).permissions.deny).toEqual(expect.arrayContaining([...SANDBOX_SETTING_DENIALS]));
+  });
+
+  it("reach an install by rewriting a file the previous version generated, in a dry run and for real", async () => {
+    const shipped = JSON.parse(await readFile(shippedPath, "utf-8")) as { permissions: { deny: string[] } };
+    const previous = { ...shipped, permissions: { ...shipped.permissions, deny: shipped.permissions.deny.filter((rule) => !SANDBOX_SETTING_DENIALS.includes(rule)) } };
+    const oldEngine = join(root, "engine", "1.0.11");
+    await mkdir(join(oldEngine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine, HOST_SETTINGS_TEMPLATE), text(previous), "utf-8");
+    await generateHostSettings(root, oldEngine);
+    expect((await read(settingsFile())).permissions.deny).not.toContain(SANDBOX_SETTING_DENIALS[0]);
+
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+    expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect((await read(settingsFile())).permissions.deny).toEqual(expect.arrayContaining([...SANDBOX_SETTING_DENIALS]));
+  });
+
+  it("leave a file with an entry of the person's own as it is until the person moves it, and name only that entry", async () => {
+    const shipped = JSON.parse(await readFile(shippedPath, "utf-8")) as { permissions: { deny: string[]; allow: string[] } };
+    const previous = { ...shipped, permissions: { ...shipped.permissions, deny: shipped.permissions.deny.filter((rule) => !SANDBOX_SETTING_DENIALS.includes(rule)) } };
+    const oldEngine = join(root, "engine", "1.0.11");
+    await mkdir(join(oldEngine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine, HOST_SETTINGS_TEMPLATE), text(previous), "utf-8");
+    await generateHostSettings(root, oldEngine);
+    const generated = await read(settingsFile());
+    generated.permissions.allow.push("Read(/mine/**)");
+    await writeFile(settingsFile(), text(generated), "utf-8");
+
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.allow: "Read(/mine/**)"'] });
+    expect((await read(settingsFile())).permissions.deny).not.toContain(SANDBOX_SETTING_DENIALS[0]);
   });
 });
 

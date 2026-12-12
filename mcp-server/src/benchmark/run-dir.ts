@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
+import { SANDBOX_SETTING_DENIALS } from "../sandbox/setting.js";
 import { secretDenials } from "../secrets/list.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import type { Configuration, TaskSource } from "./schema.js";
@@ -291,14 +292,15 @@ function filterHooks(hooks: unknown, removedHooks: string[]): JsonObject {
 export const absolutePathRule = (directory: string): string => `/${resolve(directory)}/**`;
 
 /**
- * What a session with nobody watching may not do to the install's money: change the spending limit, or
- * the install's settings file, which holds the address the next session's credential goes to. The file
- * is named by its path, so a repository's own config.json stays editable.
+ * What a session with nobody watching may not do to the install's money and fence: change the spending
+ * limit, the setting that runs sessions open, or the install's settings file, which holds the address
+ * the next session's credential goes to. That file is named by its path, so a repository's own
+ * config.json stays editable.
  */
 export function moneyDenials(installRoot?: string): string[] {
   const settingsFiles = installRoot === undefined ? [] : [join(installRoot, SETTINGS_FILE), join(installRoot, "mcp-server", SETTINGS_FILE)];
   const resolved = settingsFiles.flatMap((file) => (existsSync(file) ? [file, realpathSync(file)] : [file]));
-  return [...LIMIT_DENIALS, ...[...new Set(resolved)].flatMap((file) => [`Edit(/${resolve(file)})`, `Write(/${resolve(file)})`])];
+  return [...LIMIT_DENIALS, ...SANDBOX_SETTING_DENIALS, ...[...new Set(resolved)].flatMap((file) => [`Edit(/${resolve(file)})`, `Write(/${resolve(file)})`])];
 }
 
 export function buildRunSettings(

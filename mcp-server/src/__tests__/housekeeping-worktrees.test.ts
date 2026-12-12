@@ -215,6 +215,30 @@ describe("a default branch that is neither main nor master", () => {
     expect(report).toMatchObject({ verdict: "removable", defaultBranch: "trunk" });
   });
 
+  /** The main checkout on a branch only this clone has, made from trunk, which origin holds. */
+  async function checkOutLocalOnlyBranch(): Promise<void> {
+    await makeTrunkRepository();
+    git(trunk, ["update-ref", "refs/remotes/origin/trunk", git(trunk, ["rev-parse", "trunk"]).trim()]);
+    git(trunk, ["checkout", "-q", "-b", "release"]);
+  }
+
+  it("never lists a branch origin holds as merged when the yardstick is a branch only this clone has", async () => {
+    await checkOutLocalOnlyBranch();
+    git(trunk, ["branch", "fix/local"]);
+    const { worktrees, branches } = await inventoryWorktrees(trunkProject, { now: LATER });
+    expect(byName(worktrees, "old").defaultBranch).toBe("release");
+    expect(branches.map((branch) => branch.branch)).toEqual(["fix/local"]);
+  });
+
+  it("removes a worktree but keeps its branch when origin holds it and the yardstick is a branch only this clone has", async () => {
+    await checkOutLocalOnlyBranch();
+    git(trunk, ["update-ref", "refs/remotes/origin/fix/old", git(trunk, ["rev-parse", "fix/old"]).trim()]);
+    const report = byName((await inventoryWorktrees(trunkProject, { now: LATER })).worktrees, "old");
+    expect(report.verdict).toBe("removable");
+    expect(report.commands.filter((line) => line.includes(" branch "))).toEqual([]);
+    expect(report.commands[0]).toContain(" worktree remove ");
+  });
+
   it("names the upstream of the main checkout's branch when it has one", async () => {
     await makeTrunkRepository();
     const remote = join(base, "remote.git");

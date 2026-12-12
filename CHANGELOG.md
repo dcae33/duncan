@@ -2,6 +2,30 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.12 (2026-12-12)
+
+Every model session Duncan starts runs in a sandbox, and three small things the last release left are fixed.
+
+### New
+- **Sessions run in a sandbox.** The night's probe and memory compaction, a benchmark run and the recall eval run inside a sandbox built with bubblewrap. A session sees only what its job needs: the system's programs, the CLI, node and git, and the install and its workspaces, read only; its working folder and the folders its job names, writable; a temporary folder of its own. The rest of your home is absent, and the CLI's settings, hooks, plugins, skills and commands are read only, since a later session of your own would run them outside any sandbox.
+- **Files of secrets read as empty.** Inside what a session can see, every file whose name is on the list of secrets files reads as nothing and cannot be written, moved or removed, and the credential file of your model setting is never visible. A script that opens the file itself, a name the shell puts together and a file reached through its folder, the three routes the guide on secrets listed as open, find nothing. A check with the installed CLI, against a stand-in that spends nothing, saw each of them refused.
+- **No network but one door.** A session has no network of its own. On a key or a gateway the door is the key keeper, which listens on a socket only your user can enter and no longer on a port of the machine. On the subscription Duncan holds no sign-in, so the door passes the session's own encrypted connection on, unread, to the vendor's two hosts alone, and a host it refuses is named in the session's result.
+- **A short environment.** A session gets the path, the home, the language, the time zone and the terminal, what its job adds and what the host needs for its sign-in. A token another tool keeps in your shell never reaches it.
+- **Duncan's hooks and heavy jobs work inside.** The hooks of the install run in the sandbox and their log of activity is written. The records that say what an agent may do or what it has spent (the spending limit and its count, the known failures of the tests, the generated settings and hooks, the engine) cannot be written from inside. Heavy jobs are counted across the whole machine, inside and outside every sandbox.
+- **A session that is cut ends outright.** A timeout, a stop and the night's stop end everything inside the sandbox at once. The session loses what it had not yet written and is counted at its cap.
+- **A session is refused where the sandbox cannot be built.** The refusal says why and gives the line that installs bubblewrap: `sudo apt install bubblewrap`. The night skips its model work with the rule `model-sandbox` and runs its free jobs.
+- **A setting runs sessions open.** `session-sandbox.yaml` at the root of the install, with the line `sessions: open`, runs the sessions Duncan starts outside the sandbox. Duncan keeps that setting and does not endorse it. The generated settings deny an agent's edit of it.
+- **Every report says how a session ran.** A session's result, each job of the night's records and the morning report (a column `ran`), and a benchmark run's record say `sandboxed` or `open`. `models-status` says whether this machine can build the sandbox, with bubblewrap's version or the reason it cannot, and what the setting says. The dry run of `upgrade` carries the same part, named `sandbox`, with a `finding` when there is something to do.
+
+### Changes
+- **`housekeeping` no longer lists a branch the remote holds as safe to delete** when it judges the branches against a branch that only this clone has, since the branch may be the one the clone's work is published from.
+- **The files every session loads name `heavy-run` in one line,** with the form of the command, so a session runs a heavy job through it from its first command.
+- **The question before a raise of the spending limit is short.** The file is named on a line of its own, and the question reads `Type yes to write them: `, so a narrow terminal does not draw it twice as the answer is typed.
+
+### Guides and reference
+- A new guide, `docs/guides/sandbox.md`, says what a session sees, writes and reaches, how to install bubblewrap and tell that it works, what a refusal looks like, what a session that is cut loses, how to run sessions open and what the sandbox does not cover. The guide on secrets says which routes are now closed and what stays open, and the guide on the model setting says where the key keeper listens for a sandboxed session.
+- The command reference describes the new parts of `models-status`, of the night's report and its gate rules, of a benchmark run's record and of the upgrade's report. The agent rules gain a line: the sessions Duncan starts run in the sandbox, and an agent whose command it refuses reports that and does not look for a way round. The night's guide and playbook explain the column and the lines of the morning report, and what a night does on a machine that cannot build the sandbox.
+
 ## 1.0.11 (2026-12-11)
 
 Three rules the agents were asked to follow become checks that hold with any model, and the instructions every session loads say less, and say it plainly.

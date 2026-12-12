@@ -8,6 +8,7 @@ import type { JobRecord } from "../night/records";
 import { buildCompactionSettings } from "../night/settings";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { NIGHT_DATE, STUB_AGENT, makeNightFixture, nodeJob, seedBenchmarks, queuePlan, writeUsageSequence, type NightFixture, type UsageStep } from "./helpers/night-fixture";
+import { setSessionsOpen } from "./helpers/open-sessions";
 
 let fx: NightFixture;
 let workspace: LoadedWorkspace;
@@ -254,7 +255,7 @@ describe("the install's model setting", () => {
     playbookPath: join(__dirname, "..", "..", "..", "domains", "it", "playbooks", "compact-memory", "SKILL.md"),
     agentCommand: ["node", agent, "{model}"],
   });
-  beforeEach(() => mkdirSync(rootDir()));
+  beforeEach(() => setSessionsOpen(rootDir()));
 
   it.each<[string, Record<string, string> | undefined, string]>([
     ["today's model", undefined, "sonnet"],

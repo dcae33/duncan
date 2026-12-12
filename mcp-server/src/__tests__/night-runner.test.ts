@@ -1,11 +1,13 @@
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { NightError } from "../night/paths";
 import { benchmarkPlaces } from "../benchmark/places";
 import { freeJobCommand, freeJobTimeoutMs, runNight, writtenDirectories } from "../night/runner";
-import { NIGHT_DATE, makeNightFixture, nodeJob, readText, type NightFixture } from "./helpers/night-fixture";
+import { NIGHT_DATE, STUB_AGENT, makeNightFixture, nodeJob, queuePlan, readText, seedBenchmarks, type NightFixture } from "./helpers/night-fixture";
+import { INSTALL_LINE } from "../sandbox/bubblewrap";
 import { git } from "./helpers/benchmark-fixture";
 
 let fx: NightFixture;
@@ -300,5 +302,33 @@ describe("the folders a night writes", () => {
       root,
     );
     expect(writtenDirectories({ ...context, benchmarksDir: places })).toEqual([fx.paths.nightsDir, join(root, "assistant", "benchmarks", "runs")]);
+  });
+});
+
+describe("a night on a machine that cannot build the sandbox", () => {
+  it("records the session as skipped by model-sandbox with the line that installs bubblewrap, and ends the night's model work as a refused credential does", async () => {
+    await seedBenchmarks(fx);
+    const planId = await queuePlan(fx, ["find-port"], 1);
+    await fx.writeStanding([nodeJob("after", "0")]);
+    // An install with no setting runs its sessions sandboxed; the path has no bubblewrap.
+    const installRoot = join(fx.benchmark.base, "sandboxed-install");
+    await mkdir(installRoot, { recursive: true });
+    const emptyPath = join(fx.benchmark.base, "no-bubblewrap");
+    await mkdir(emptyPath);
+    // The programs the night itself runs, and no bubblewrap.
+    for (const program of ["node", "git"]) symlinkSync(execFileSync("which", [program], { encoding: "utf-8" }).trim(), join(emptyPath, program));
+    const path = process.env.PATH;
+    process.env.PATH = emptyPath;
+    let result: Awaited<ReturnType<typeof runNight>>;
+    try {
+      result = await runNight({}, fx.context("01:00:00", { install: { rootDir: installRoot, workspaces: [] }, probeAgentCommand: ["node", STUB_AGENT, "{instruction}"] }));
+    } finally {
+      process.env.PATH = path;
+    }
+    const byId = (jobId: string) => result.records.find((record) => record.jobId === jobId);
+    expect(byId("probe")).toMatchObject({ outcome: "skipped", skipRule: "model-sandbox", detail: expect.stringContaining(`Install bubblewrap with: ${INSTALL_LINE}`) as string });
+    expect(byId("probe")).not.toHaveProperty("sandbox");
+    expect(byId(`benchmark-${planId.toLowerCase()}`)).toMatchObject({ outcome: "skipped", skipRule: "model-sandbox", detail: "model work was stopped earlier tonight by model-sandbox" });
+    expect(byId("free-after")).toMatchObject({ outcome: "completed" });
   });
 });

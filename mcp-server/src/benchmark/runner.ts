@@ -117,6 +117,8 @@ export interface RoundResult {
   planId: string;
   runs: RunSummary[];
   recordsDir: string;
+  /** How the sessions of the round's runs ran: all inside the sandbox, all open, or some of each, so that its figures are never read as of one kind when they are not. Absent when no run says. */
+  sandbox?: "sandboxed" | "open" | "mixed";
   /**
    * Set when the round stopped before a run, by beforeEachRun or because its session was refused, whose
    * rule is then given: the records already written stand, and these runs were not started.
@@ -395,6 +397,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
   const repositoryFor = (repo: string): string => (repo === "harness" ? context.harnessDir : join(context.codebasesDir, repo));
 
   const summaries: RunSummary[] = [];
+  const modes = new Set<"sandboxed" | "open">();
   let stopped: RoundResult["stopped"];
   let previous: RunRecord | undefined;
   const recordsDir = join(placesOf(context.benchmarksDir).runsWrite, plan.planId);
@@ -440,11 +443,14 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
             : {}),
         });
 
+        // Made before the session starts, so that the sandbox can show it read-only: a session cannot put another number in it.
+        const pidFile = join(directory.runDir, AGENT_PID_FILE);
+        await writeFile(pidFile, "");
         const agent = await runAgent({
           instruction: task.instruction,
           runDir: directory.runDir,
           settingsPath: directory.settingsPath,
-          pidFile: join(directory.runDir, AGENT_PID_FILE),
+          pidFile,
           now,
           configuration,
           purpose: `benchmark run ${runId}`,
@@ -453,6 +459,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
           ...(context.install === undefined ? {} : { install: context.install }),
         });
+        await rm(pidFile, { force: true });
 
         if (agent.outcome === "not-started") {
           // Nothing ran here, so nothing is left in the way of running the plan later.
@@ -511,6 +518,8 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           ...(agent.turns === undefined ? {} : { turns: agent.turns }),
           ...(agent.usage === undefined ? {} : { usage: agent.usage }),
           wallMs: agent.wallMs,
+          ...(agent.sandbox === undefined ? {} : { sandbox: agent.sandbox }),
+          ...(agent.refusedHosts === undefined ? {} : { refusedHosts: agent.refusedHosts }),
           ...(agent.sessionId === undefined ? {} : { sessionId: agent.sessionId }),
           ...(agent.transcriptPath === undefined ? {} : { transcriptPath: agent.transcriptPath }),
           runDir: directory.runDir,
@@ -532,6 +541,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           pass: grade?.pass ?? null,
           tokens: record.tokens.input + record.tokens.output + record.tokens.cacheRead + record.tokens.cacheCreation,
         });
+        if (record.sandbox !== undefined) modes.add(record.sandbox);
       } catch (error) {
         throw new BenchmarkError(
           `Round stopped at ${runIdOf(run)}: ${(error as Error).message} ${summaries.length} earlier run(s) are recorded in ${recordsDir}.`,
@@ -543,7 +553,8 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
     uninstall();
   }
 
-  return { planId: plan.planId, runs: summaries, recordsDir, ...(stopped === undefined ? {} : { stopped }) };
+  const sandbox = modes.size === 0 ? undefined : modes.size > 1 ? ("mixed" as const) : [...modes][0];
+  return { planId: plan.planId, runs: summaries, recordsDir, ...(sandbox === undefined ? {} : { sandbox }), ...(stopped === undefined ? {} : { stopped }) };
 }
 
 /** The command's single entry: a plan id runs a plan, anything else makes one. */

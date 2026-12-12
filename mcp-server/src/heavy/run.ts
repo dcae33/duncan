@@ -22,6 +22,8 @@ import {
   type NewHeavyJob,
   markJobStarted,
   registerJob,
+  sharesPidSpace,
+  startHeartbeat,
   removeJob,
   withRegistryLock,
 } from "./registry.js";
@@ -99,6 +101,8 @@ export interface HeavyRunDeps {
   estimates: HeavyJobEstimates;
   readMemory?: MemoryReader;
   isAlive?: LivenessCheck;
+  /** How often the runner touches its entries; the registry's own interval when absent. */
+  heartbeatMs?: number;
   /** The machine's memory in MB, to tell a job that can never fit from one that must wait. */
   totalMemoryMb?: number;
   /** The worker count of a test run left to its defaults. */
@@ -277,7 +281,9 @@ export function listJestTests(job: HeavyJobShape): (argv: string[], cwd: string)
 function describeJob(job: HeavyJobEntry, now: number): string {
   const minutes = Math.max(0, Math.round((now - Date.parse(job.startedAt)) / 60_000));
   const shard = job.shard === null ? "" : ` shard ${job.shard}`;
-  return `pid ${job.pid} ${job.kind}${shard} "${job.argv.join(" ")}" in ${job.cwd}, ${minutes} min, ${formatMb(job.estimatedPeakMb)}`;
+  // A number of another space of process numbers means nothing to the reader.
+  const pidText = sharesPidSpace(job) ? `pid ${job.pid} ` : "";
+  return `${pidText}${job.kind}${shard} "${job.argv.join(" ")}" in ${job.cwd}, ${minutes} min, ${formatMb(job.estimatedPeakMb)}`;
 }
 
 interface Sized {
@@ -311,6 +317,8 @@ class Runner {
   interruptedBy: "SIGINT" | "SIGTERM" | null = null;
   currentPid: number | null = null;
   readonly entries = new Set<string>();
+  /** The entries this runner holds as they stand now, which it touches while it holds them. */
+  readonly held = new Map<string, HeavyJobEntry>();
 
   constructor(
     private readonly request: HeavyRunRequest,
@@ -372,7 +380,10 @@ class Runner {
         const fits = (sized?.estimateMb ?? need.estimateMb) <= reading.capacityMb && blockers.length === 0;
         const register = sized?.register ?? need.register;
         const entry = fits && register !== null ? registerJob(this.deps.registryDir, register) : null;
-        if (entry !== null) this.entries.add(entry.id);
+        if (entry !== null) {
+          this.entries.add(entry.id);
+          this.held.set(entry.id, entry);
+        }
         return { fits, entry, reading, workers: sized?.workers ?? null };
       });
       const { reading } = decision;
@@ -411,7 +422,7 @@ class Runner {
     const started = this.now();
     const job = (this.deps.startJob ?? startJob)(argv, this.request.cwd, this.sink);
     this.currentPid = job.pid;
-    if (entry !== null && job.pid > 0) markJobStarted(this.deps.registryDir, entry, job.pid, job.pid);
+    if (entry !== null && job.pid > 0) this.held.set(entry.id, markJobStarted(this.deps.registryDir, entry, job.pid, job.pid));
     try {
       const result = await job.done;
       return { ...result, durationMs: this.now() - started };
@@ -424,6 +435,7 @@ class Runner {
   release(id: string): void {
     removeJob(this.deps.registryDir, id);
     this.entries.delete(id);
+    this.held.delete(id);
   }
 
   interrupt(signal: "SIGINT" | "SIGTERM"): void {
@@ -444,9 +456,11 @@ export async function runHeavy(request: HeavyRunRequest, deps: HeavyRunDeps): Pr
   const onTerm = (): void => runner.interrupt("SIGTERM");
   signals.on("SIGINT", onInt);
   signals.on("SIGTERM", onTerm);
+  const stopHeartbeat = startHeartbeat(deps.registryDir, () => [...runner.held.values()], deps.heartbeatMs);
   try {
     return await run(request, deps, runner);
   } finally {
+    stopHeartbeat();
     signals.off("SIGINT", onInt);
     signals.off("SIGTERM", onTerm);
     for (const id of [...runner.entries]) runner.release(id);

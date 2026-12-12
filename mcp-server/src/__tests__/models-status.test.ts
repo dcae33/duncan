@@ -5,6 +5,8 @@ import { stringify } from "yaml";
 import { writeHold } from "../models/hold";
 import { writeSpendingLimit } from "../models/limit";
 import { createSpendingChecker, spendingFile } from "../models/spending";
+import { INSTALL_LINE } from "../sandbox/bubblewrap";
+import { machineCheck } from "./helpers/sandbox-fixture";
 import { modelsStatus, modelsStatusChecked, type ModelsStatus, type SpendingStatus } from "../models/status";
 import { startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
 import type { WorkspaceFolder } from "../models/setting";
@@ -46,6 +48,7 @@ describe("the status of the models", () => {
       models: ["light: haiku", "standard: sonnet", "frontier: opus"],
       hold: "none",
       environment: "nothing set here would interfere",
+      sandbox: expect.objectContaining({ machine: expect.any(String), setting: "sandboxed, as nothing is set (session-sandbox.yaml is not there)" }),
       problems: [],
     });
     set({ signIn: "subscription" });
@@ -196,5 +199,57 @@ describe("the lines on money", () => {
       set(undefined);
       expect(await modelsStatusChecked(root, workspaces, {}, NOW)).not.toHaveProperty("spending");
     });
+  });
+});
+
+describe("the sandbox part of the status", () => {
+  const bubblewrapDir = (): string => join(base, "bin-with");
+  const noBubblewrapDir = (): string => join(base, "bin-without");
+  const withPath = (path: string): ReturnType<typeof status> => status({ PATH: path });
+
+  it("says a machine with bubblewrap can build the sandbox, with its version, and that the next session is sandboxed", () => {
+    if (!machineCheck.available) return;
+    const result = status({ PATH: process.env.PATH });
+    expect(result.sandbox).toEqual({
+      machine: `can build the sandbox: bubblewrap ${machineCheck.version}`,
+      setting: "sandboxed, as nothing is set (session-sandbox.yaml is not there)",
+      sessions: "sandboxed",
+    });
+    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: sandboxed\n");
+    expect(status({ PATH: process.env.PATH }).sandbox.setting).toBe(`sandboxed, set in ${join(root, "session-sandbox.yaml")}`);
+  });
+
+  it("says a machine without it cannot, why, and the line that installs it, and that the next session would be refused in the words of the refusal", () => {
+    mkdirSync(noBubblewrapDir());
+    const { sandbox, problems } = withPath(noBubblewrapDir());
+    expect(sandbox.machine).toBe(`cannot build the sandbox: bubblewrap is not installed: there is no bwrap on the path. Install bubblewrap with: ${INSTALL_LINE}`);
+    expect(sandbox.sessions).toBe(`would be refused: sessions run in the sandbox and this machine cannot build one: bubblewrap is not installed: there is no bwrap on the path. Install bubblewrap with: ${INSTALL_LINE}`);
+    expect(problems).toEqual([]);
+  });
+
+  it("says an open setting makes the next session open, with or without bubblewrap", () => {
+    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: open\n");
+    mkdirSync(noBubblewrapDir());
+    for (const path of [noBubblewrapDir(), process.env.PATH ?? ""]) {
+      const { sandbox, problems } = withPath(path);
+      expect(sandbox.setting).toBe(`open, set in ${join(root, "session-sandbox.yaml")}: sessions run outside the sandbox`);
+      expect(sandbox.sessions).toBe("open, outside the sandbox, by this install's setting");
+      expect(problems).toEqual([]);
+    }
+  });
+
+  it("lists a wrong value of the setting among the problems, never repeats the value, and says no session would start", () => {
+    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: pasted-secret-like-value\n");
+    const { sandbox, problems } = status({ PATH: process.env.PATH });
+    expect(problems).toEqual([`${join(root, "session-sandbox.yaml")}: sessions: must be sandboxed or open`]);
+    expect(sandbox.setting).toContain("wrong, so no session starts until it is mended");
+    expect(sandbox.sessions).toBe("would be refused: the setting that says whether sessions run in the sandbox is wrong");
+    expect(JSON.stringify(sandbox)).not.toContain("pasted-secret");
+  });
+
+  it("leaves the install as it found it", () => {
+    mkdirSync(noBubblewrapDir());
+    withPath(noBubblewrapDir());
+    expect(existsSync(bubblewrapDir())).toBe(false);
   });
 });

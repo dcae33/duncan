@@ -59,7 +59,12 @@ describe("the guide to the model setting", () => {
   });
 
   it("says what the key keeper does and cannot do, and why Duncan's user should not act as root", () => {
-    for (const phrase of ["worth nothing once the session has ended", "follows no redirect", "A session's commands run as your user", "change where the credential goes", "no right to act as root"]) expect(guide).toContain(phrase);
+    for (const phrase of ["worth nothing once the session has ended", "follows no redirect", "a session's commands run as your user", "change where the credential goes", "no right to act as root"]) expect(guide).toContain(phrase);
+  });
+
+  it("says the sandbox stops a command bent on the credential file for the sessions Duncan starts, and where the keeper listens for them", () => {
+    const keeper = guide.slice(guide.indexOf("## The key keeper"), guide.indexOf("## A hold"));
+    for (const phrase of ["the sandbox does", "the credential file is never visible inside", "a socket in a folder only your user can enter", "`http://127.0.0.1:4100`", "nothing listens on a port of the machine", "`sessions: open`"]) expect(keeper).toContain(phrase);
   });
 
   it("says what a hold is and how to clear it", () => {

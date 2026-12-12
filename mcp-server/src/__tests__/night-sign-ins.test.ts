@@ -12,6 +12,7 @@ import { NIGHT_DATE, STUB_AGENT, makeNightFixture, nodeJob, queuePlan, seedBench
 import { execFileSync } from "node:child_process";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { CREDENTIAL_REFUSED, startModelStandIn, type KeyBudget, type ModelStandIn } from "./helpers/model-stand-in";
+import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
 
 /** The night under each sign-in, with an agent of the test's own that is named like the CLI and prints what the test says. */
 
@@ -51,7 +52,7 @@ beforeEach(async () => {
   chmodSync(claude, 0o755);
   agentLog = join(base, "agent.jsonl");
   installRoot = join(base, "install");
-  mkdirSync(installRoot);
+  setSessionsOpen(installRoot);
   credentialFile = join(base, "credential");
   writeFileSync(credentialFile, `${SECRET}\n`, { mode: 0o600 });
   // The queued plans run the test's agent, named like the CLI.
@@ -278,7 +279,7 @@ describe("a night on the subscription", () => {
   it("names the subscription in its records, with a notional cost", async () => {
     await queuePlan(fx, ["find-port"], 1);
     const sequence = await writeUsageSequence(join(base, "usage.json"), [{}, {}]);
-    const result = await night({ STUB_USAGE_SEQUENCE: sequence }, { probeAgentCommand: ["node", STUB_AGENT, "{instruction}"], install: undefined });
+    const result = await night({ STUB_USAGE_SEQUENCE: sequence }, { probeAgentCommand: ["node", STUB_AGENT, "{instruction}"], install: openInstall(join(base, "bare")) });
     expect(result.plan.signIn).toBe("subscription");
     expect(result.records.find((record) => record.jobId === "probe")).toMatchObject({ outcome: "completed", signIn: "subscription", costBasis: "notional", notionalCostUsd: 0.0123 });
   });

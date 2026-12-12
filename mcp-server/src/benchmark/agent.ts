@@ -96,6 +96,10 @@ export interface AgentRunRequest {
   environment?: NodeJS.ProcessEnv;
   /** Written with the agent's process group id while it runs, and removed when it ends. */
   pidFile?: string;
+  /** The folders the agent writes beside its run directory; in the sandbox it writes nowhere else. */
+  writable?: readonly string[];
+  /** False for an agent that writes nothing in its run directory. */
+  writesRunDir?: boolean;
   /** The clock a usage reading is stamped with; the night runner passes its own. */
   now?: () => Date;
 }
@@ -107,6 +111,10 @@ export interface AgentRun {
   failure?: string;
   /** Which sign-in the run was found to use. */
   signInFound: SessionResult["signInFound"];
+  /** How the session ran: inside the sandbox, or open by the person's setting. Absent when none was started. */
+  sandbox?: "sandboxed" | "open";
+  /** Each host the door refused the session. */
+  refusedHosts?: string[];
   /** Why the run was not started, when it was not. */
   notStarted?: SessionRefusal;
   sessionId?: string;
@@ -171,6 +179,8 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     ...(request.modelClass === undefined ? {} : { modelClass: request.modelClass }),
     ...(request.environment === undefined ? {} : { environment: request.environment }),
     ...(request.pidFile === undefined ? {} : { pidFile: request.pidFile }),
+    ...(request.writable === undefined ? {} : { writable: request.writable }),
+    ...(request.writesRunDir === undefined ? {} : { writesWorkingFolder: request.writesRunDir }),
     ...(request.install === undefined ? {} : { install: request.install }),
     ...(request.now === undefined ? {} : { now: request.now }),
   });
@@ -178,7 +188,16 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
 
   // Parsed first: a run that timed out or was cut by the limit may still have printed its last reading.
   const { result, usage } = parseAgentOutput(execution.stdout, (request.now ?? (() => new Date()))().toISOString());
-  const base = { exitCode: execution.exitCode, answer: "", tokens: { ...ZERO_TOKENS }, wallMs, signInFound: execution.signInFound, ...(usage === undefined ? {} : { usage }) };
+  const base = {
+    exitCode: execution.exitCode,
+    answer: "",
+    tokens: { ...ZERO_TOKENS },
+    wallMs,
+    signInFound: execution.signInFound,
+    ...(execution.sandbox === undefined ? {} : { sandbox: execution.sandbox }),
+    ...(execution.refusedHosts === undefined ? {} : { refusedHosts: execution.refusedHosts }),
+    ...(usage === undefined ? {} : { usage }),
+  };
   if (execution.notStarted !== undefined) {
     return { ...base, outcome: "not-started", failure: execution.notStarted.reason, notStarted: execution.notStarted };
   }
@@ -239,6 +258,8 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     ...(typeof result.duration_ms === "number" ? { durationMs: result.duration_ms } : {}),
     wallMs,
     signInFound: execution.signInFound,
+    ...(execution.sandbox === undefined ? {} : { sandbox: execution.sandbox }),
+    ...(execution.refusedHosts === undefined ? {} : { refusedHosts: execution.refusedHosts }),
     ...(usage === undefined ? {} : { usage }),
     ...(transcriptPath === undefined ? {} : { transcriptPath }),
     ...(read === undefined ? {} : { events: read.events }),

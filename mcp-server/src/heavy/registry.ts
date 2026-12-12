@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -8,7 +8,29 @@ import { join } from "node:path";
  * starts and removed when it ends. A runner killed outright cannot remove its entry, so liveness is
  * read from the processes themselves: an entry whose processes are all gone counts as gone, and any
  * reader may delete it.
+ *
+ * A process has another number inside a sandbox than outside, so a number alone says nothing to a
+ * reader elsewhere. An entry therefore names the process-number space of the runner that wrote it. A
+ * reader in the same space asks the kernel, as before. A reader in another space, or outside any
+ * sandbox, goes by the runner's heartbeat: the runner touches its entry every HEARTBEAT_MS while its
+ * job runs, and an entry untouched for ENTRY_STALE_MS counts as gone and is deleted. A job that died
+ * without taking its entry away is therefore counted for at most ENTRY_STALE_MS by a reader in
+ * another space, and at once by a reader in its own.
  */
+
+/** How often a runner touches its entries while it holds them. */
+export const HEARTBEAT_MS = 5_000;
+/** How long an entry may go untouched before a reader in another process-number space counts its job as gone: twelve missed beats. */
+export const ENTRY_STALE_MS = 60_000;
+
+/** The kernel's name for the space of process numbers this process lives in, or null where it cannot be read. */
+export function currentPidSpace(): string | null {
+  try {
+    return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return null;
+  }
+}
 
 export const HEAVY_KINDS = ["test", "build", "typecheck", "lint", "other"] as const;
 export type HeavyKind = (typeof HEAVY_KINDS)[number];
@@ -22,6 +44,8 @@ export interface HeavyJobEntry {
   pgid: number | null;
   /** The heavy-run process that owns the entry. */
   runnerPid: number;
+  /** The space of process numbers the numbers above belong to; null for an entry the previous version wrote. */
+  pidSpace: string | null;
   argv: string[];
   cwd: string;
   kind: HeavyKind;
@@ -31,11 +55,17 @@ export interface HeavyJobEntry {
   shard: string | null;
 }
 
-export type NewHeavyJob = Omit<HeavyJobEntry, "id" | "pid" | "pgid" | "runnerPid" | "startedAt"> & {
+export type NewHeavyJob = Omit<HeavyJobEntry, "id" | "pid" | "pgid" | "runnerPid" | "pidSpace" | "startedAt"> & {
   startedAt?: string;
 };
 
-export type LivenessCheck = (entry: HeavyJobEntry) => boolean;
+/** When the entry was last touched and when it is judged, in milliseconds. */
+export interface EntrySighting {
+  touchedMs: number;
+  nowMs: number;
+}
+
+export type LivenessCheck = (entry: HeavyJobEntry, sighting?: EntrySighting) => boolean;
 
 const JSON_SUFFIX = ".json";
 const LOCK_DIR = ".lock";
@@ -64,9 +94,46 @@ function isGroupAlive(pgid: number): boolean {
   }
 }
 
-/** An entry is live while its leader or anything left in its process group is running. */
-export const isEntryAlive: LivenessCheck = (entry) =>
-  isPidAlive(entry.pid) || (entry.pgid !== null && isGroupAlive(entry.pgid));
+const isProcessAlive = (entry: HeavyJobEntry): boolean => isPidAlive(entry.pid) || (entry.pgid !== null && isGroupAlive(entry.pgid));
+
+/** Whether the entry was written in the space of process numbers this process lives in, where its numbers mean what they say. */
+export const sharesPidSpace = (entry: HeavyJobEntry): boolean => entry.pidSpace !== null && entry.pidSpace === currentPidSpace();
+
+/**
+ * An entry is live while its leader or anything left in its process group is running, where the
+ * reader shares the runner's process numbers. From any other space the numbers say nothing, and the
+ * entry is live while its runner keeps touching it. An entry of the previous version names no space:
+ * the kernel's answer counts when it says alive, and the entry's age decides otherwise.
+ */
+export const isEntryAlive: LivenessCheck = (entry, sighting) => {
+  if (sharesPidSpace(entry)) return isProcessAlive(entry);
+  if (entry.pidSpace === null && isProcessAlive(entry)) return true;
+  return sighting !== undefined && sighting.nowMs - sighting.touchedMs <= ENTRY_STALE_MS;
+};
+
+/** Touch an entry, as the proof that its runner is alive; an entry taken away meanwhile is written again, since the runner is the only one who knows its job still runs. */
+export function touchJob(dir: string, entry: HeavyJobEntry, now: Date = new Date()): void {
+  try {
+    utimesSync(join(dir, `${entry.id}${JSON_SUFFIX}`), now, now);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") writeEntry(dir, entry);
+  }
+}
+
+/** Touch the given entries every interval until stopped; a failure to touch is not the job's failure. */
+export function startHeartbeat(dir: string, entries: () => HeavyJobEntry[], intervalMs: number = HEARTBEAT_MS): () => void {
+  const timer = setInterval(() => {
+    for (const entry of entries()) {
+      try {
+        touchJob(dir, entry);
+      } catch {
+        // A registry that cannot be written ends the beats, and the entry's age says so to the readers who need it.
+      }
+    }
+  }, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
 
 function writeEntry(dir: string, entry: HeavyJobEntry): void {
   mkdirSync(dir, { recursive: true });
@@ -83,6 +150,7 @@ export function registerJob(dir: string, job: NewHeavyJob): HeavyJobEntry {
     pid: process.pid,
     pgid: null,
     runnerPid: process.pid,
+    pidSpace: currentPidSpace(),
     argv: job.argv,
     cwd: job.cwd,
     kind: job.kind,
@@ -116,6 +184,7 @@ function parseEntry(text: string): HeavyJobEntry | null {
       pid: value.pid,
       pgid: typeof value.pgid === "number" ? value.pgid : null,
       runnerPid: typeof value.runnerPid === "number" ? value.runnerPid : value.pid,
+      pidSpace: typeof value.pidSpace === "string" ? value.pidSpace : null,
       argv: Array.isArray(value.argv) ? value.argv.map(String) : [],
       cwd: typeof value.cwd === "string" ? value.cwd : "",
       kind: HEAVY_KINDS.includes(value.kind as HeavyKind) ? (value.kind as HeavyKind) : "other",
@@ -146,7 +215,13 @@ export function listLiveJobs(dir: string, isAlive: LivenessCheck = isEntryAlive)
     }
     const entry = parseEntry(text);
     if (entry === null) continue;
-    if (isAlive(entry)) live.push(entry);
+    let touchedMs: number;
+    try {
+      touchedMs = statSync(join(dir, name)).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (isAlive(entry, { touchedMs, nowMs: Date.now() })) live.push(entry);
     else rmSync(join(dir, name), { force: true });
   }
   return live.sort((left, right) => left.startedAt.localeCompare(right.startedAt));
@@ -158,8 +233,9 @@ const pause = (milliseconds: number): void => {
 
 function lockIsStale(lock: string): boolean {
   try {
-    const owner = Number(readFileSync(join(lock, LOCK_OWNER), "utf-8").trim());
-    if (!isPidAlive(owner)) return true;
+    // An owner in another space of process numbers cannot be asked of the kernel: only the lock's age says it is stale.
+    const [owner, space] = readFileSync(join(lock, LOCK_OWNER), "utf-8").trim().split(" ");
+    if (space !== undefined && space === currentPidSpace() && !isPidAlive(Number(owner))) return true;
   } catch {
     // An owner file not yet written: judge by the directory's age alone.
   }
@@ -182,7 +258,7 @@ export function withRegistryLock<T>(dir: string, action: () => T): T {
   for (;;) {
     try {
       mkdirSync(lock);
-      writeFileSync(join(lock, LOCK_OWNER), `${process.pid}\n`);
+      writeFileSync(join(lock, LOCK_OWNER), `${process.pid} ${currentPidSpace() ?? ""}\n`);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

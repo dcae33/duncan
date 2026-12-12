@@ -1,0 +1,192 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { claudeAdapter } from "../models/claude-adapter";
+import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap";
+import { sandboxEnvironment } from "../sandbox/environment";
+import { findHidden } from "../sandbox/hidden";
+import { describeSandbox, machineFacts, makeSandboxFolders, type SandboxDescription } from "../sandbox/rules";
+import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back";
+import { builtCommand } from "./helpers/built-command";
+import { installEngineFolder } from "./helpers/hook-fixture";
+import { itInSandbox, machineCheck, runSync, sandboxTestRoot, type Ran } from "./helpers/sandbox-fixture";
+
+/**
+ * Duncan's hooks run in a sandboxed session whose working folder is the install, as the host runs
+ * them, on a fixture install and the built hooks. No settings are given to the session, so a refusal
+ * of a write is the sandbox's and no rule of the settings.
+ */
+
+const mcpServer = join(__dirname, "..", "..");
+
+let root: string;
+/** The session's own folders, which are never in the install. */
+let own: string;
+let hooks: string;
+let description: SandboxDescription;
+let emptyFile: string;
+let cli: string;
+
+const SPENT = '{"sessions":[]}\n';
+const KNOWN = '{"format":1,"failures":[]}\n';
+
+function put(path: string, content: string): string {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, content);
+  return path;
+}
+
+beforeAll(() => {
+  cli = builtCommand();
+});
+
+beforeEach(async () => {
+  root = sandboxTestRoot("sandbox-hooks");
+  hooks = installEngineFolder(root);
+  own = sandboxTestRoot("sandbox-hooks-own");
+  const home = join(own, "home");
+  mkdirSync(home);
+  put(join(root, "instance.yaml"), "version: 1\ndefault: main\nworkspaces:\n  - name: main\n    path: workspaces/main\nengine:\n  version: 1.0.0\n  migrations: []\n");
+  const workspace = join(root, "workspaces", "main");
+  put(join(workspace, "workspace.yaml"), "name: main\nsphere: main\nboundary: never-leaves\n");
+  put(join(workspace, "memory", "MEMORY.md"), "# Memory index\n\n- [Short answers](feedback_short.md) - short\n");
+  put(join(workspace, "memory", "feedback_short.md"), '---\nname: s\ndescription: d\nmetadata:\n  type: feedback\n  triggers:\n    prompts: ["test"]\n  rule: keep answers short\n---\nbody\n');
+  mkdirSync(join(workspace, "projects", "billing"), { recursive: true });
+  // The records that hold an agent in check, and the install's own files, as an install has them.
+  put(join(root, "spending-limit.yaml"), "amount: 5\n");
+  put(join(root, "session-sandbox.yaml"), "sessions: sandboxed\n");
+  put(join(root, ".claude", "settings.json"), "{}\n");
+  put(join(root, ".claude", "hooks", "turn-marker.sh"), "#!/usr/bin/env bash\n");
+  put(join(root, "assistant", "models", "spent.json"), SPENT);
+  put(join(root, "assistant", "tests", "billing", "known-failures.json"), KNOWN);
+  put(join(root, "assistant", "tests", "billing", "passed.json"), "{}\n");
+  mkdirSync(join(root, "assistant", "tests", "sub-agents"), { recursive: true });
+  put(join(root, "assistant", "self-improving", "telemetry.db"), "x");
+  put(join(root, "assistant", "metrics", "snapshots.jsonl"), "x\n");
+  put(join(root, "AGENTS.md"), "rules\n");
+  const built = spawnSync("node", [cli, "refresh-graph", '{"force":true}'], { env: { ...process.env, DUNCAN_ROOT: root }, encoding: "utf-8" });
+  if (built.status !== 0) throw new Error(`the fixture's graph was not made: ${built.stderr}`);
+  if (machineCheck.available) description = await sandboxOf(home);
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+  rmSync(own, { recursive: true, force: true });
+});
+
+async function sandboxOf(home: string): Promise<SandboxDescription> {
+  const environment = sandboxEnvironment({
+    starter: { PATH: process.env.PATH, LANG: "C.UTF-8" },
+    job: { CLAUDE_PROJECT_DIR: root, AI_CONTEXT_BUDGET_WARNING: "on", AI_CONTEXT_SOFT_CAP: "1000", [STARTED_SESSION_VARIABLE]: "1" },
+  });
+  const facts = machineFacts({ PATH: process.env.PATH }, home, claudeAdapter.files);
+  const install = { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }] };
+  // The engine's folder is the checkout's, which the fixture's link leads to.
+  const described = describeSandbox(install, { workingFolder: root, writesWorkingFolder: false, sessionFolder: join(own, "session"), signIn: "key", environment, starterFiles: [mcpServer] }, facts);
+  await makeSandboxFolders(described);
+  emptyFile = makeEmptyFile(join(own, "session"));
+  return { ...described, hidden: findHidden(described) };
+}
+
+function inside(command: string[], input?: string): Ran {
+  const built = bubblewrapCommand(description, command, { program: machineCheck.program ?? "bwrap", emptyFile });
+  return runSync(built.argv, built.environment, input);
+}
+
+const script = (text: string): Ran => inside(["/bin/bash", "-c", text]);
+
+const hook = (name: string, event: string, extra: Record<string, unknown> = {}, args: string[] = []): Ran =>
+  inside(["/bin/bash", join(hooks, name), ...args], JSON.stringify({ session_id: "s1", hook_event_name: event, cwd: root, transcript_path: join(root, "transcript.jsonl"), ...extra }));
+
+const lines = (path: string): string[] => readFileSync(path, "utf-8").split("\n").filter((line) => line !== "");
+
+describe("what the hooks record from inside", () => {
+  itInSandbox("the turn markers are in the log of activity afterwards", () => {
+    expect(hook("turn-marker.sh", "UserPromptSubmit", {}, ["start"]).status).toBe(0);
+    expect(hook("turn-marker.sh", "Stop", {}, ["end"]).status).toBe(0);
+    expect(lines(join(root, "assistant", "activity", "events.jsonl")).map((line) => (JSON.parse(line) as { kind: string }).kind)).toEqual(["turn-start", "turn-end"]);
+  }, 60_000);
+
+  itInSandbox("the memory reminder says its rule and counts the use in the file of uses", () => {
+    const ran = hook("memory-reminder.sh", "UserPromptSubmit", { prompt: "please test this" });
+    expect(ran.status).toBe(0);
+    expect(ran.stdout).toContain("keep answers short");
+    expect(lines(join(root, "assistant", "self-improving", "reminder-uses.jsonl")).map((line) => JSON.parse(line) as { event: string })).toEqual([expect.objectContaining({ event: "UserPromptSubmit" })]);
+  }, 60_000);
+
+  itInSandbox("the context sensor's state is written through a file renamed over the old one, in the folder of activity", () => {
+    put(join(root, "transcript.jsonl"), `${JSON.stringify({ type: "assistant", message: { id: "m1", role: "assistant", usage: { input_tokens: 5000, output_tokens: 10 } } })}\n`);
+    const ran = hook("context-budget.sh", "PostToolUse");
+    expect(ran.status).toBe(0);
+    expect(ran.stdout).toContain("additionalContext");
+    expect(JSON.parse(readFileSync(join(root, "assistant", "activity", "context-budget.json"), "utf-8")) as unknown).toMatchObject({ sessions: { "s1/transcript": expect.anything() as unknown } });
+  }, 60_000);
+
+  itInSandbox("the guards, the status line and the reading of the graph work on what they read, and write nothing", () => {
+    const outside = spawnSync("bash", [join(hooks, "recall-graph.sh")], { input: JSON.stringify({ session_id: "s1", hook_event_name: "UserPromptSubmit", prompt: "billing" }), env: { ...process.env, CLAUDE_PROJECT_DIR: root }, encoding: "utf-8" });
+    const reads = hook("recall-graph.sh", "UserPromptSubmit", { prompt: "billing" });
+    expect(reads).toMatchObject({ status: 0, stdout: outside.stdout });
+    expect(hook("heavy-guard.sh", "PreToolUse", { tool_name: "Bash", tool_input: { command: "npx jest" } }).stdout).toContain("deny");
+    expect(hook("scratchpad-guard.sh", "PreToolUse", { tool_name: "Write", tool_input: { file_path: join(root, "a.txt") } }).status).toBe(0);
+    expect(hook("statusline.sh", "", { model: { display_name: "x" } }).stdout).toContain("ctx");
+    expect(hook("load-memory.sh", "SessionStart").stdout).toContain("Memory index: workspace main");
+    expect(existsSync(join(root, "assistant", "activity"))).toBe(true);
+  }, 60_000);
+});
+
+describe("a hook that cannot write lets the session go on", () => {
+  itInSandbox("the refresh of the graph, with a source that changed, ends quietly and leaves the index as it was", () => {
+    put(join(root, "workspaces", "main", "projects", "billing", "specs", "a.md"), "# billing\n");
+    const before = readFileSync(join(root, "assistant", "graph", "graph.db"));
+    const ran = hook("refresh-graph.sh", "SessionStart");
+    expect(ran).toMatchObject({ status: 0, stdout: "" });
+    expect(readFileSync(join(root, "assistant", "graph", "graph.db")).equals(before)).toBe(true);
+  }, 60_000);
+
+  itInSandbox("the send-back of a session Duncan started, and the note of a sub-agent's start, end with the turn allowed and nothing written", () => {
+    expect(hook("send-back.sh", "SubagentStart", { agent_id: "a1" }).status).toBe(0);
+    expect(existsSync(join(root, "assistant", "tests", "sub-agents", "a1.json"))).toBe(false);
+    expect(hook("send-back.sh", "SubagentStop", { agent_id: "a1", stop_hook_active: false }).status).toBe(0);
+    expect(hook("send-back.sh", "Stop", { stop_hook_active: false }).status).toBe(0);
+  }, 60_000);
+});
+
+describe("what a session cannot write, with no rule in its settings", () => {
+  const protectedRecords: [string, string][] = [
+    ["the spending limit", "spending-limit.yaml"],
+    ["the setting of the sandbox", "session-sandbox.yaml"],
+    ["the count of spending", "assistant/models/spent.json"],
+    ["the known failures of the tests", "assistant/tests/billing/known-failures.json"],
+    ["what the tests passed", "assistant/tests/billing/passed.json"],
+    ["the generated settings", ".claude/settings.json"],
+    ["a generated hook", ".claude/hooks/turn-marker.sh"],
+    ["a hook of the engine", "engine/1.0.0/.claude/hooks/turn-marker.sh"],
+    ["the engine's built command, through the link", "engine/1.0.0/mcp-server/dist/cli.js"],
+    ["the index of the graph", "assistant/graph/graph.db"],
+    ["the loop's telemetry beside the file of uses", "assistant/self-improving/telemetry.db"],
+    ["the install's rules", "AGENTS.md"],
+  ];
+
+  for (const [what, path] of protectedRecords) {
+    itInSandbox(`${what} (${path}) refuses an append and a replacement, and stays as it was`, () => {
+      const target = join(root, path);
+      const before = readFileSync(target);
+      const ran = script(`( echo changed >> '${target}' ) 2>&1; ( echo changed > '${target}.new' ) 2>&1; ( mv '${target}' '${target}.moved' ) 2>&1; ( rm -f '${target}' ) 2>&1`);
+      expect(ran.stdout).toContain("Read-only file system");
+      expect(readFileSync(target).equals(before)).toBe(true);
+      expect(existsSync(`${target}.new`)).toBe(false);
+    }, 60_000);
+  }
+
+  itInSandbox("no new record can be made beside the protected ones either", () => {
+    const made = ["assistant/models/new-count.json", "assistant/tests/billing/known-failures-2.json", "assistant/tests/sub-agents/a1.json", "assistant/graph/other.db", "assistant/metrics/new.jsonl", "assistant/self-improving/other.jsonl", "engine/1.0.0/new-file"];
+    const ran = script(made.map((path) => `( echo x > '${join(root, path)}' ) 2>&1`).join("; "));
+    expect(ran.stdout.match(/Read-only file system/g)).toHaveLength(made.length);
+    for (const path of made) expect(existsSync(join(root, path))).toBe(false);
+  }, 60_000);
+
+  itInSandbox("what the hooks write is the only part of the install that takes a write", () => {
+    const ran = script(`echo a >> '${join(root, "assistant/activity/events.jsonl")}' && echo b >> '${join(root, "assistant/self-improving/reminder-uses.jsonl")}' && echo ok`);
+    expect(ran.stdout.trim()).toBe("ok");
+  }, 60_000);
+});

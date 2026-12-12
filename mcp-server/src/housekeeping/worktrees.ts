@@ -336,6 +336,16 @@ async function changedFiles(worktree: string, base: string, untracked: string[])
   return files;
 }
 
+/**
+ * Whether a branch may be proposed for deletion. Never the default branch; and when the verdicts are judged
+ * against a branch only this clone has, never one origin holds, since it may be the branch the clone's work
+ * is published from.
+ */
+async function mayProposeDeletion(repository: string, branch: string, defaultRef: DefaultRef): Promise<boolean> {
+  if (branch === defaultRef.localName) return false;
+  return defaultRef.remote !== null || !(await refExists(repository, `refs/remotes/origin/${branch}`));
+}
+
 /** The delete command git would accept for a branch, or the forced one with why -d refuses. */
 async function branchDeleteCommand(repository: string, branch: string, mergedIntoDefault: boolean): Promise<{ command: string; note: string | null }> {
   const upstream = (await attempt(repository, ["rev-parse", "--abbrev-ref", "-q", `${branch}@{upstream}`]))?.trim();
@@ -441,7 +451,7 @@ async function inspectWorktree(
   }
 
   const removeCommand = (force: boolean): string => command("git", "-C", repository, "worktree", "remove", ...(force ? ["--force"] : []), listed.path);
-  const deletable = listed.branch !== null && listed.branch !== defaultRef.localName;
+  const deletable = listed.branch !== null && (await mayProposeDeletion(repository, listed.branch, defaultRef));
   if (clean && report.inDefaultBranch) {
     report.verdict = "removable";
     report.reason = `clean, and its HEAD is in ${defaultRef.name}`;
@@ -493,7 +503,7 @@ async function mergedBranches(repository: string, repositoryKey: string, default
   const branches: BranchReport[] = [];
   for (const line of lines(output ?? "")) {
     const [branch, head, committed] = line.split("\u0000");
-    if (checkedOut.has(branch) || branch === defaultRef.localName) continue;
+    if (checkedOut.has(branch) || !(await mayProposeDeletion(repository, branch, defaultRef))) continue;
     if (!(await succeeds(repository, ["merge-base", "--is-ancestor", head, defaultRef.ref]))) continue;
     const onRemote = defaultRef.remote !== null && (await succeeds(repository, ["rev-parse", "--verify", "-q", `refs/remotes/${defaultRef.remote}/${branch}`]));
     const deletion = await branchDeleteCommand(repository, branch, true);

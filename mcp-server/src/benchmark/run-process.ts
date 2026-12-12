@@ -30,13 +30,18 @@ export interface ProcessResult {
 /** Told each line of the output as it comes, and given the means to end the process there with a reason. */
 export type OutputFollower = (line: string, end: (reason: string) => void) => void;
 
+export interface RunOptions {
+  /** The environment given is the whole of it: nothing of the starter's own is passed on. */
+  environmentAlone?: boolean;
+}
+
 /** Run a command in its own process group with a timeout, or until it is stopped with a reason; its end, however it comes, is data. */
-export function runProcess(argv: string[], cwd: string, timeoutMs: number, environment: NodeJS.ProcessEnv, pidFile?: string, follow?: OutputFollower, stop?: AbortSignal): Promise<ProcessResult> {
+export function runProcess(argv: string[], cwd: string, timeoutMs: number, environment: NodeJS.ProcessEnv, pidFile?: string, follow?: OutputFollower, stop?: AbortSignal, options: RunOptions = {}): Promise<ProcessResult> {
   return new Promise((resolve) => {
     // Its own process group, so the whole tree can be ended and nothing the agent started outlives the run.
     const child = spawn(argv[0], argv.slice(1), {
       cwd,
-      env: { ...process.env, ...INHERITED_UNSET, ...environment },
+      env: options.environmentAlone === true ? environment : { ...process.env, ...INHERITED_UNSET, ...environment },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });

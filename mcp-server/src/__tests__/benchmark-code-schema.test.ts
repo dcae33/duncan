@@ -1,4 +1,5 @@
 import { LIMIT_DENIALS } from "../models/limit";
+import { SANDBOX_SETTING_DENIALS } from "../sandbox/setting";
 import { secretDenials } from "../secrets/list";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -83,7 +84,7 @@ describe("a code task's run directory", () => {
     const run = await build({ allowCommands: DEFAULT_ALLOW_COMMANDS });
     const { permissions } = JSON.parse(readFileSync(run.settingsPath, "utf-8")) as { permissions: { allow: string[]; deny: string[] } };
     expect(permissions.allow).toEqual(expect.arrayContaining(["Bash(node mcp-server/dist/cli.js:*)", ...DEFAULT_ALLOW_COMMANDS]));
-    expect(permissions.deny).toEqual(["Bash(*benchmark-run*)", "Bash(git push:*)", ...LIMIT_DENIALS, ...secretDenials()]);
+    expect(permissions.deny).toEqual(["Bash(*benchmark-run*)", "Bash(git push:*)", ...LIMIT_DENIALS, ...SANDBOX_SETTING_DENIALS, ...secretDenials()]);
   });
 
   it("links a declared dependency directory to the source repository's and keeps it out of the baseline", async () => {

@@ -87,6 +87,8 @@ describe("the command's function with a terminal of the test's own", () => {
     expect(shown.join("\n")).toMatch(/month\s+80\.00\s+100\.00/);
     expect(shown.join("\n")).toMatch(/day\s+8\.00\s+8\.00/);
     expect(shown.join("\n")).toContain("counted so far");
+    expect(shown.join("\n")).toContain("would be written to ");
+    expect(questions).toEqual(["Type yes to write them: "]);
   });
 
   it.each(["no", "", "y", "Yes please", "yes!"])("changes nothing for the answer %j", async (answer) => {

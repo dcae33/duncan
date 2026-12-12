@@ -15,7 +15,7 @@ import { z } from "zod";
 import { parseAgentOutput } from "../benchmark/usage.js";
 import { claudeTranscriptRoot } from "../metrics/hosts/claude-transcripts.js";
 import { CLAUDE_PROGRAM } from "../models/claude-adapter.js";
-import { startSession, type ModelInstall } from "../models/session.js";
+import { startSession, type ModelInstall, type SessionResult } from "../models/session.js";
 import { joinModelSetting, readModelSetting, type ModelSetting } from "../models/setting.js";
 import { apiKeyVariablesSet } from "../night/gate.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
@@ -87,7 +87,16 @@ export interface RecallEvalResult {
   /** Relative to the workspace. */
   file: string;
   previous?: { file: string; passed: number; total: number };
+  /** How the eval's sessions ran, and mixed when they differ. */
+  sandbox?: "sandboxed" | "open" | "mixed";
+  /** Whether each session's first event proved the sign-in, and mixed when they differ. */
+  signInFound?: SessionResult["signInFound"] | "mixed";
+  /** Each host a session asked the sandbox's door for and was refused. */
+  refusedHosts?: string[];
 }
+
+/** The one value all sessions share, mixed when they differ, undefined when none said. */
+const shared = <Value extends string>(values: ReadonlySet<Value>): Value | "mixed" | undefined => (values.size === 0 ? undefined : values.size > 1 ? "mixed" : [...values][0]);
 
 const setPath = (workspace: LoadedWorkspace): string => join(workspace.personalDir, "evals", "memory-recall.yaml");
 
@@ -177,6 +186,9 @@ export async function runRecallEval(instance: LoadedInstance, workspace: LoadedW
   const results: RecallEvalResult["results"] = [];
   let inputTokens = 0;
   let outputTokens = 0;
+  const ranAs = new Set<NonNullable<SessionResult["sandbox"]>>();
+  const signIns = new Set<SessionResult["signInFound"]>();
+  const refusedHosts = new Set<string>();
 
   for (const item of items) {
     for (let run = 0; run < plan.repeat; run += 1) {
@@ -188,10 +200,15 @@ export async function runRecallEval(instance: LoadedInstance, workspace: LoadedW
         timeoutMs: SESSION_TIMEOUT_MS,
         environment: context.environment,
         purpose: "the recall eval",
+        // What it measures is what a session started in the install is given to read; it changes nothing there.
+        writesWorkingFolder: false,
         ...(context.install === undefined ? {} : { install: context.install }),
       });
       const refusal = session.notStarted?.reason ?? session.endedEarly;
       if (refusal !== undefined) throw new RecallEvalError(`The eval stopped at ${item.id} with no scores written: ${refusal}`);
+      if (session.sandbox !== undefined) ranAs.add(session.sandbox);
+      signIns.add(session.signInFound);
+      for (const host of session.refusedHosts ?? []) refusedHosts.add(host);
 
       let answer = `ERROR: the session ended with ${session.exitCode ?? "no exit code"}`;
       const { result: data } = parseAgentOutput(session.stdout, context.now.toISOString());
@@ -234,6 +251,9 @@ export async function runRecallEval(instance: LoadedInstance, workspace: LoadedW
     results,
     file: `reports/${name}`,
     ...(previous === null || previousName === undefined ? {} : { previous: { file: `reports/${previousName}`, passed: previous.passed, total: previous.total } }),
+    ...(shared(ranAs) === undefined ? {} : { sandbox: shared(ranAs) }),
+    ...(shared(signIns) === undefined ? {} : { signInFound: shared(signIns) }),
+    ...(refusedHosts.size === 0 ? {} : { refusedHosts: [...refusedHosts].sort() }),
   };
   writeFileSync(join(reports, name), `${JSON.stringify(result, null, 1)}\n`);
   return result;

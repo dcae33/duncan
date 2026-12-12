@@ -6,6 +6,7 @@ import { nightPaths, type NightPaths } from "../../night/paths";
 import type { NightContext } from "../../night/runner";
 import { readNightRecords, type JobRecord } from "../../night/records";
 import { FIXTURE_PILLARS, makeBenchmarkFixture, type BenchmarkFixture } from "./benchmark-fixture";
+import { openInstall } from "./open-sessions";
 
 export const STUB_AGENT = join(__dirname, "..", "fixtures", "benchmark", "stub-agent.mjs");
 
@@ -59,6 +60,7 @@ export async function makeNightFixture(): Promise<NightFixture> {
       codebasesDir: benchmark.codebasesDir,
       runsRoot: benchmark.runsRoot,
       transcriptRoot,
+      install: openInstall(join(benchmark.base, "open-install")),
       ...overrides,
     }),
     writeStanding: async (jobs) => {

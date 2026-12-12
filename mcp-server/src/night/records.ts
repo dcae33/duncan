@@ -11,6 +11,9 @@ import { NightError, type NightPaths } from "./paths.js";
 
 export type JobKind = "probe" | "benchmark" | "compaction" | "free";
 
+/** How a model job's sessions ran: all inside the sandbox, all open by the person's setting, or some of each. */
+export type JobSandbox = "sandboxed" | "open" | "mixed";
+
 export type JobOutcome = "completed" | "failed" | "timed-out" | "interrupted" | "skipped" | "stale" | "cut";
 
 /** One run of a benchmark job, with the change in usage it caused when both readings were in one window. */
@@ -61,6 +64,10 @@ export interface JobRecord {
   /** Where the job's models came from. Absent from the records of nights before it was recorded, which were the subscription's. */
   signIn?: SignIn;
   costBasis?: CostBasis;
+  /** How the job's sessions ran, from their results. Absent from records written before it was recorded, and from a job that started no session. */
+  sandbox?: JobSandbox;
+  /** Each host the door refused a session of the job, once. */
+  refusedHosts?: string[];
   roundId?: string;
   runIds?: string[];
   /** The figures of each run of a benchmark job, from which later nights estimate a run's cost. */

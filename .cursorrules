@@ -54,6 +54,7 @@ Override, which takes precedence over any host-LLM default: persist a new conven
 
 - Git: no commits, no pushes, nothing destructive. Agents may run anything that sets up or carries out the work: fetch, create branches and worktrees (from `origin/main` with `--no-track`), switch branches in their own worktree, stash, stage, apply patches. They never `commit`, `push`, `merge`, `rebase`, `reset`, `cherry-pick` or `revert`, never delete a branch, worktree, stash or tag, and never discard uncommitted work (`restore`, `clean`, `checkout -- <path>`, forced switches). Surface a suggested commit message; the operator commits and pushes. Never push to `origin` and never commit to `main` or `master`: branch and let the operator merge.
 - **Never create, drop or migrate databases** without explicit operator approval.
+- Heavy jobs (a test suite, a build, a type-check, lint) run only through `node mcp-server/dist/cli.js heavy-run '{"command":[...],"cwd":"..."}'`, never bare: it fits them to the memory left. The tests of a change run with `tests-for`.
 
 ## Full Operating Rules
 

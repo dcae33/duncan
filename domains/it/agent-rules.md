@@ -233,6 +233,8 @@ Skills carry a capability-relative model tier — `light | standard | frontier` 
 
 Asked where the models come from, what is left to spend, or to change either, run `node mcp-server/dist/cli.js models-status '{}'` and tell the operator what it says. To change the sign-in or the amounts, give the operator the line to type: `models-setup` for the sign-in, `models-limit` for the amounts. The limit is the operator's alone, so an agent never runs `models-limit`, never edits `spending-limit.yaml` or the count under `assistant/models/`, and never asks for a key or a password in the conversation. A refusal by the limit is answered with the line it gives, not worked around. The guide is `docs/guides/model-setting.md`.
 
+The sessions Duncan starts run in a sandbox (`docs/guides/sandbox.md`). An agent whose command the sandbox refuses reports that and does not look for a way round.
+
 ## Effort, Timeline, and Corrections
 
 Effort is derived from the event log at read time, never stored (the `timeline` and `activity` commands): sessionized windows and three labeled clocks — elapsed (claim → done; when it landed, not effort), active (summed windows; the effort number), attention (agent turns vs human signals). Read it honestly:

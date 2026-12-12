@@ -1,16 +1,20 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseMemAvailableMb, readAvailableMemory, readCapacity } from "../heavy/capacity";
 import {
+  ENTRY_STALE_MS,
   type HeavyJobEntry,
+  currentPidSpace,
   isEntryAlive,
   listLiveJobs,
   markJobStarted,
   registerJob,
   removeJob,
+  startHeartbeat,
+  touchJob,
   withRegistryLock,
 } from "../heavy/registry";
 
@@ -104,6 +108,90 @@ describe("the registry", () => {
     ).toThrow("inside");
     expect(withRegistryLock(dir, () => existsSync(join(dir, ".lock")))).toBe(true);
     expect(existsSync(join(dir, ".lock"))).toBe(false);
+  });
+});
+
+const FOREIGN_SPACE = "pid:[1]";
+const secondsAgo = (path: string, seconds: number): void => utimesSync(path, new Date(Date.now() - seconds * 1000), new Date(Date.now() - seconds * 1000));
+
+/** An entry as the previous version wrote it: no space of process numbers. */
+function legacyEntry(id: string, pid: number, extra: Record<string, unknown> = {}): string {
+  const path = join(dir, `${id}.json`);
+  writeFileSync(path, JSON.stringify({ id, pid, pgid: null, runnerPid: pid, argv: ["npx", "jest"], cwd: "/work", kind: "test", estimatedPeakMb: 2048, startedAt: "2026-10-27T09:00:00.000Z", shard: null, ...extra }));
+  return path;
+}
+
+describe("a job counted across spaces of process numbers", () => {
+  it("names the space of the runner that wrote it", () => {
+    expect(registerJob(dir, job(1)).pidSpace).toBe(currentPidSpace());
+    expect(currentPidSpace()).toMatch(/^pid:\[\d+\]$/);
+  });
+
+  it("reads an entry of the previous version as before: a live process counts, a dead one is dropped once the entry is old", async () => {
+    legacyEntry("old-live", process.pid);
+    const deadFile = legacyEntry("old-dead", await deadPid());
+    expect(listLiveJobs(dir).map((entry) => [entry.id, entry.pidSpace])).toEqual([["old-dead", null], ["old-live", null]]);
+    secondsAgo(deadFile, ENTRY_STALE_MS / 1000 + 5);
+    expect(listLiveJobs(dir).map((entry) => entry.id)).toEqual(["old-live"]);
+    expect(existsSync(deadFile)).toBe(false);
+  });
+
+  it("asks the kernel only where the reader shares the runner's numbers: a dead process of its own space is gone at once, however fresh its entry", async () => {
+    const entry = registerJob(dir, job(1));
+    markJobStarted(dir, entry, await deadPid(), null);
+    expect(listLiveJobs(dir)).toEqual([]);
+  });
+
+  it("goes by the heartbeat for an entry of another space, whatever its numbers say here", async () => {
+    legacyEntry("elsewhere-live", await deadPid(), { pidSpace: FOREIGN_SPACE });
+    const same = legacyEntry("elsewhere-numbers-alive", process.pid, { pidSpace: FOREIGN_SPACE });
+    expect(listLiveJobs(dir).map((entry) => entry.id).sort()).toEqual(["elsewhere-live", "elsewhere-numbers-alive"]);
+    secondsAgo(same, ENTRY_STALE_MS / 1000 + 5);
+    expect(listLiveJobs(dir).map((entry) => entry.id)).toEqual(["elsewhere-live"]);
+    expect(existsSync(same)).toBe(false);
+  });
+
+  it("counts a live entry for as long as its runner touches it, and stops counting one that is not touched for the stated time", async () => {
+    const path = legacyEntry("beating", await deadPid(), { pidSpace: FOREIGN_SPACE });
+    const entry = JSON.parse(JSON.stringify({ id: "beating", pid: 1, pgid: null, runnerPid: 1, pidSpace: FOREIGN_SPACE, argv: [], cwd: "", kind: "test", estimatedPeakMb: 1, startedAt: "", shard: null })) as HeavyJobEntry;
+    secondsAgo(path, ENTRY_STALE_MS / 1000 - 5);
+    expect(listLiveJobs(dir)).toHaveLength(1);
+    touchJob(dir, entry);
+    secondsAgo(path, 1);
+    expect(listLiveJobs(dir)).toHaveLength(1);
+    secondsAgo(path, ENTRY_STALE_MS / 1000 + 1);
+    expect(listLiveJobs(dir)).toEqual([]);
+  });
+
+  it("touches the entries it is given on every beat, writes one again that was taken away, and stops when told", async () => {
+    const entry = registerJob(dir, job(1));
+    const path = join(dir, `${entry.id}.json`);
+    secondsAgo(path, 30);
+    const before = statSync(path).mtimeMs;
+    const stop = startHeartbeat(dir, () => [entry], 20);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(statSync(path).mtimeMs).toBeGreaterThan(before + 20_000);
+      removeJob(dir, entry.id);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(existsSync(path)).toBe(true);
+    } finally {
+      stop();
+    }
+    removeJob(dir, entry.id);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it("takes over a lock whose owner is gone from its own space at once, and one of another space only when it is old", async () => {
+    const lock = join(dir, ".lock");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${await deadPid()} ${currentPidSpace()}\n`);
+    expect(withRegistryLock(dir, () => "taken")).toBe("taken");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${await deadPid()} ${FOREIGN_SPACE}\n`);
+    secondsAgo(lock, 40);
+    expect(withRegistryLock(dir, () => "taken")).toBe("taken");
   });
 });
 

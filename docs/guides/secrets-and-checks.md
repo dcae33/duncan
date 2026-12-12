@@ -1,6 +1,6 @@
 # Secrets and checks
 
-Two things changed in how an agent works in the install: a task and a plan close only when their tests pass, and the files that hold secrets are out of reach of every session. This guide says what each does, what it leaves open, and how to read an answer.
+Two things changed in how an agent works in the install: a task and a plan close only when their tests pass, and the files that hold secrets are out of reach of every session Duncan starts. This guide says what each does, what it leaves open, and how to read an answer.
 
 ## Checks when a task closes
 
@@ -27,7 +27,7 @@ On Claude Code, when a sub-agent that changed a file, or a session Duncan starte
 
 ## Files that hold secrets
 
-One list in the engine names them: env files of every name (`.env` and `.env.*`, examples included), private keys and key stores, the SSH, cloud, container and git credential folders of the home, the vendor's remote-control token, and the credential file your model setting names. The settings Duncan generates deny reading every one of them, for your own sessions and for every session Duncan starts: the night's, the benchmark's and the model setting's. The host applies the denial to its file tools, to its search and to the file commands it recognises, such as `cat`, `head` and `sed`.
+One list in the engine names them: env files of every name (`.env` and `.env.*`, examples included), private keys and key stores, the SSH, cloud, container and git credential folders of the home, the vendor's remote-control token, and the credential file your model setting names. The settings Duncan generates deny reading every one of them, for your own sessions and for every session Duncan starts: the night's, the benchmark's and the model setting's. The host applies the denial to its file tools, to its search and to the file commands it recognises, such as `cat`, `head` and `sed`. Inside the sandbox of a session Duncan starts, the files are hidden as well, as the section on what the sandbox closes says.
 
 To keep one off the list on your instance, put its entry in `withoutShipped` in `config.json`, written as the generator prints it:
 
@@ -53,12 +53,40 @@ node mcp-server/dist/cli.js env-names '{"project":"shop","file":"api/.env"}'
 
 It never prints a value, a password or a token, and it reads only files in the project's codebase.
 
-## What waits for the sandbox
+## What the sandbox closes, and what stays open
 
-The guard reads the text of a command and nothing more. These stay open until the sandbox of a later release closes them, and a session that is allowed to run a script can reach a secret through them:
+The guard reads the text of a command and nothing more, so three routes were open to a session that is allowed to run a script:
 
 - A script file that opens the secret itself, with the path inside it and not in the command. This was seen with the real host: asked, the host runs the script and its output holds the file.
 - A name the shell puts together, such as a variable, a glob or a command substitution, since the guard sees the words before the shell expands them.
 - A file reached through its folder, such as a change of directory into `~/.ssh` and then a file name that is not on the list.
+
+For every session Duncan starts, the sandbox ([`sandbox.md`](sandbox.md)) closes all three. A file with a listed name inside a folder the session can see reads as empty and cannot be written, whatever opens it: a script, a name put together or a folder walked. The home's folders of secrets are not there at all, and the credential file of your model setting is never visible. The check with the installed CLI inside the sandbox, against a stand-in that spends nothing, saw each route refused. The guard and the denials stay as a second line.
+
+The three routes are still open to a session run open by your own setting (`sessions: open`), to a session you open yourself and to the night's free jobs, which the sandbox does not cover.
+
+What stays open inside the sandbox:
+
+- What a session sends to the model service in its own words. A session that can read a file can put what it read into a message, and the service receives it. The sandbox decides what a session can read, not what it says.
+- A flaw in the kernel. The sandbox is the kernel's own separation, and a flaw there could let a session out of it.
+- The subscription's sign-in, within the session's own reach. The CLI renews its sign-in by writing its file, so on the subscription that file is laid in the sandbox for the session to read and write.
+- Whatever a session writes in its own folders: its working folder and the folders its job names. It may leave anything there.
+
+Four smaller things, said plainly:
+
+- On the subscription the door passes the connection on unread, so it cannot tell what is sent to the vendor's hosts or to which account there.
+- A file with a listed name that is made while a session runs is not hidden from it. The search for such files runs when the session starts.
+- A secrets file that also has a second name on the same disk (a hard link) is hidden under its listed name only.
+- A file a package ships under a listed name, such as a test certificate, reads as empty inside.
+
+### What a session writes of Duncan's own records
+
+When a session works in the install, the hooks run inside and two records are written: `assistant/activity` and `assistant/self-improving/reminder-uses.jsonl`. The records that say what an agent may do or what it has spent cannot be written from inside: the spending limit and its count, the known failures of the tests, the generated settings and hooks, the engine and the sandbox's own setting. Two things follow. A session's start no longer refreshes the graph index, and the hook that sends an agent back to its tests remembers nothing from inside.
+
+The registry of heavy jobs is seen and written by every sandboxed session. A session can read other jobs' command lines and folders there, and could make a job wait or let one start too soon. That is the price of counting heavy jobs across the whole machine.
+
+A session's own folder is kept under the system's lasting temporary folder and removed when the session ends, or at the next session's start when its starter was killed.
+
+### What the guard refuses that is harmless
 
 The guard also refuses some commands that are harmless: a word that only ends like a key file in an inline script (`jq .a.key`), and the name `.env` in a command that edits `.gitignore`. Use the file tools for those.

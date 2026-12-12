@@ -7,7 +7,7 @@ import { type JobFindings, nightFindings, recordPath, renderFindings } from "./f
 import { MONEY_FILE, type NightMoney } from "./gating.js";
 import { NightError, type NightPaths } from "./paths.js";
 import { pendingEntries } from "./queue.js";
-import { nightDates, readNightRecords, type CompactionFigures, type CostBasis, type JobKind, type JobOutcome, type JobRecord, type NightPlan } from "./records.js";
+import { nightDates, readNightRecords, type CompactionFigures, type CostBasis, type JobKind, type JobOutcome, type JobRecord, type JobSandbox, type NightPlan } from "./records.js";
 import { compareSnapshots, type RepositoryChange, type Snapshot } from "./snapshot.js";
 
 /**
@@ -36,6 +36,9 @@ export interface JobFigures {
   /** The CLI's figure for the job: counted against the limit or notional, as costBasis says. */
   notionalCostUsd?: number;
   costBasis?: CostBasis;
+  /** How the job's sessions ran; absent for a job that started none and for a record written before it was recorded. */
+  sandbox?: JobSandbox;
+  refusedHosts?: string[];
   fiveHourChange?: number;
   sevenDayChange?: number;
   roundId?: string;
@@ -73,6 +76,8 @@ export interface NightReport {
   date: string;
   /** Where the night's models came from; absent in the report of a night before it was recorded. */
   signIn?: SignIn;
+  /** How the night's sessions ran, over every job that started one; absent when none did or the night was recorded before it was. */
+  sessions?: JobSandbox;
   /** Set when a skip file planned nothing. */
   skipped?: { reason?: string };
   /** What changed outside the night's own files, from the two snapshots; null when they were not both taken. */
@@ -89,6 +94,13 @@ export interface NightReport {
   skips: SkipFigures[];
   queueLeft: { id: string; planId: string; note?: string }[];
   problems: string[];
+}
+
+/** How the sessions of all the jobs ran: the one way they all did, or mixed. */
+function sessionsOf(jobs: JobFigures[]): JobSandbox | undefined {
+  const modes = new Set(jobs.flatMap((job) => (job.sandbox === undefined ? [] : [job.sandbox])));
+  if (modes.size === 0) return undefined;
+  return modes.size === 1 ? [...modes][0] : "mixed";
 }
 
 const usageFigures = (reading: UsageReading): UsageFigures => ({
@@ -127,6 +139,8 @@ function jobFigures(record: JobRecord): JobFigures {
     ...(record.tokens === undefined ? {} : { tokens: record.tokens }),
     ...(record.notionalCostUsd === undefined ? {} : { notionalCostUsd: record.notionalCostUsd }),
     ...(record.costBasis === undefined ? {} : { costBasis: record.costBasis }),
+    ...(record.sandbox === undefined ? {} : { sandbox: record.sandbox }),
+    ...(record.refusedHosts === undefined ? {} : { refusedHosts: record.refusedHosts }),
     ...(fiveHourChange === undefined ? {} : { fiveHourChange }),
     ...(sevenDayChange === undefined ? {} : { sevenDayChange }),
     ...(record.roundId === undefined ? {} : { roundId: record.roundId, roundPage: consoleAddress(`/benchmarks/${record.roundId}`) }),
@@ -195,10 +209,12 @@ export async function buildNightReport(paths: NightPaths, date: string): Promise
   const pending = await pendingEntries(paths);
   const signIn = plan.signIn ?? records.find((record) => record.signIn !== undefined)?.signIn;
   const money = signIn === undefined || signIn === "subscription" ? undefined : moneyFigures(await readJson<NightMoney>(join(directory, MONEY_FILE)), jobs);
+  const sessions = sessionsOf(jobs);
 
   return {
     date,
     ...(signIn === undefined ? {} : { signIn }),
+    ...(sessions === undefined ? {} : { sessions }),
     ...(plan.skipped === undefined ? {} : { skipped: plan.skipped }),
     changes: before === null || after === null ? null : compareSnapshots(before, after),
     ...(money === undefined ? {} : { money }),
@@ -282,6 +298,15 @@ function planLines(report: NightReport): string[] {
   return lines.length === 0 ? lines : [...lines, ""];
 }
 
+/** What a job's sandbox is called in the table. */
+const RAN_WORDS: Record<JobSandbox, string> = { sandboxed: "inside the sandbox", open: "open, outside the sandbox", mixed: "some inside, some open" };
+
+/** Said once at the top of a night whose sessions did not all run inside the sandbox. */
+const OPEN_NIGHT_WORDS: Partial<Record<JobSandbox, string>> = {
+  open: "This night's sessions ran open: the setting session-sandbox.yaml of this install lets them run outside the sandbox, so no model job of tonight was sandboxed.",
+  mixed: "Some of this night's sessions ran open and some inside the sandbox: the setting session-sandbox.yaml of this install changed during the night.",
+};
+
 const SIGN_IN_NAMES: Record<SignIn, string> = { subscription: "the subscription", key: "an API key", gateway: "a gateway" };
 
 /** The usage section of a night on a key or a gateway: what was counted, what is spent and what is left. */
@@ -309,6 +334,8 @@ function moneyLines(report: NightReport, money: MoneyFigures): string[] {
 
 export function renderNightReportText(report: NightReport): string {
   const lines = [`# Night report ${report.date}`, ""];
+  const openWords = report.sessions === undefined ? undefined : OPEN_NIGHT_WORDS[report.sessions];
+  if (openWords !== undefined) lines.push(openWords, "");
 
   lines.push("## Changes outside the night's own files");
   if (report.changes === null) lines.push("Not checked: the night did not take both snapshots.");
@@ -333,10 +360,12 @@ export function renderNightReportText(report: NightReport): string {
   if (report.jobs.length === 0) lines.push("No jobs ran.");
   else {
     const costHeading = report.money === undefined ? "cost (notional)" : "cost (counted)";
-    lines.push(`| job | kind | start | end | outcome | tokens | ${costHeading} | five-hour | weekly |`, "|---|---|---|---|---|---|---|---|---|");
+    // A night recorded before the sandbox existed says nothing of it, so it has no column.
+    const hasRan = report.jobs.some((job) => job.sandbox !== undefined);
+    lines.push(`| job | kind | start | end | outcome | ${hasRan ? "ran | " : ""}tokens | ${costHeading} | five-hour | weekly |`, `|---|---|---|---|---|${hasRan ? "---|" : ""}---|---|---|---|`);
     for (const job of report.jobs) {
       lines.push(
-        `| [${job.jobId}](${recordPath(job.jobId)})${job.roundPage === undefined ? "" : ` ([round page](${job.roundPage}))`} | ${job.kind} | ${clock(job.startedAt)} | ${clock(job.endedAt)} | ${job.outcome} | ` +
+        `| [${job.jobId}](${recordPath(job.jobId)})${job.roundPage === undefined ? "" : ` ([round page](${job.roundPage}))`} | ${job.kind} | ${clock(job.startedAt)} | ${clock(job.endedAt)} | ${job.outcome} | ${hasRan ? `${job.sandbox === undefined ? "-" : RAN_WORDS[job.sandbox]} | ` : ""}` +
           `${job.tokens ?? "-"} | ${job.notionalCostUsd === undefined ? "-" : dollars(job.notionalCostUsd)} | ` +
           `${job.fiveHourChange === undefined ? "-" : points(job.fiveHourChange)} | ${job.sevenDayChange === undefined ? "-" : points(job.sevenDayChange)} |`,
       );
@@ -348,6 +377,10 @@ export function renderNightReportText(report: NightReport): string {
         : `Total: ${report.totals.tokens} tokens, ${dollars(report.money.countedUsd)} counted against the limit.`,
     );
     for (const job of report.jobs.filter((entry) => entry.detail !== undefined && entry.outcome !== "skipped")) lines.push(`- ${job.jobId}: ${job.detail}`);
+    for (const job of report.jobs.filter((entry) => entry.refusedHosts !== undefined)) {
+      const hosts = job.refusedHosts ?? [];
+      lines.push(`- ${job.jobId}: the door of the sandbox refused ${hosts.length === 1 ? "this host" : "these hosts"}, which a session asked for: ${hosts.join(", ")}.`);
+    }
     if (report.jobs.some((job) => job.roundPage !== undefined)) {
       lines.push(
         `Each round's page is in the console, \`serve\`, at ${consoleAddress("/benchmarks")}/<round id>; when nothing answers there, start it with \`node mcp-server/dist/cli.js serve '{}'\`.`,

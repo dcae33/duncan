@@ -2,6 +2,32 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.12 (2026-12-12)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.12 and has nothing else to apply. It regenerates the host settings and the init files; a settings file that holds entries of your own is left as it is and listed as waiting, as before.
+- **Every model session Duncan starts now runs in a sandbox built with bubblewrap,** unless the install's setting says open. Where bubblewrap is not installed, or the system is not Linux, or the kernel does not let an ordinary user build a sandbox, the session is not started. See [`docs/guides/sandbox.md`](docs/guides/sandbox.md).
+- **The upgrade report has a part `sandbox`,** before the migrations and the notes. It says whether this machine can build the sandbox and what the setting says, and its `finding` says what to do. Run the dry run with the command of the new version to see it: the command of the version before has no such part.
+- **A new setting, `session-sandbox.yaml`,** at the root of the install, with the line `sessions: open`, runs the sessions Duncan starts outside the sandbox. Duncan keeps that setting and does not endorse it. A file that says anything else is wrong, and no session starts until you mend it.
+- **The generated settings deny an agent's edit of the setting:** `Edit(**/session-sandbox.yaml)`, `Write(**/session-sandbox.yaml)` and `Bash(*session-sandbox.yaml*)`.
+- **A session that works in the install can write two records only,** `assistant/activity` and `assistant/self-improving/reminder-uses.jsonl`. A session's start no longer refreshes the graph index, and the hook that sends an agent back to its tests remembers nothing from inside.
+
+### What you need to do
+
+- **Install bubblewrap,** version 0.8.0 or later:
+
+  ```
+  sudo apt install bubblewrap
+  ```
+
+- **Check that it works** with `node mcp-server/dist/cli.js models-status '{}'`. The part `sandbox` says `can build the sandbox: bubblewrap` with a version, and `sessions` says `sandboxed`.
+- **Until bubblewrap is installed, no session starts.** A refused session says why and gives the line above. The night skips its model work with the rule `model-sandbox`, and its free jobs run. If you want sessions to run without the sandbox, write `sessions: open` in `session-sandbox.yaml` at the root; every report then says open.
+- **If your `.claude/settings.json` holds entries of your own,** the generator leaves it as it is, and the three lines above that deny an agent's edit of the setting are missing from it. You can tell by the answer of `upgrade` or `gen-init-files`, which says the file holds entries of your own and was left as it is, or by searching the file for `session-sandbox`. Move your own entries to `.claude/settings.local.json`, which the host merges itself and no release touches, and run `gen-init-files` again: the file is then rewritten with the lines. Or add the three lines to the `deny` list by hand. Until then, a session Duncan starts has the sandbox as its only line for the setting, and a session you open yourself has none.
+- **Let heavy jobs end before the first sandboxed session.** A heavy job started by the version before and still running when a sandboxed session starts may go uncounted by that session for as long as it runs.
+- **Folders named `duncan-session-` with no numbers after the name,** left under `/var/tmp` by the version before or by a test, are not removed by Duncan. You can remove them by hand. A folder with numbers after the name belongs to the sandbox and is removed by Duncan.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.11 (2026-12-11)
 
 ### What changed

@@ -1,0 +1,189 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const repoRoot = join(__dirname, "..", "..", "..");
+const read = (...parts: string[]): string => readFileSync(join(repoRoot, ...parts), "utf-8");
+
+/** What a document that ships must not hold: a raised voice, a dash as punctuation, the words of how it was built, a home folder. */
+function expectPlain(text: string): void {
+  expect(text).not.toContain("—");
+  expect(text).not.toMatch(/ - |–/);
+  expect(text).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\/|\bthe (first|second|third|fourth) plan\b/);
+}
+
+describe("the guide on the sandbox", () => {
+  const guide = read("docs", "guides", "sandbox.md");
+
+  it("is listed with the other guides", () => {
+    expect(read("docs", "README.md")).toContain("sandbox.md");
+  });
+
+  it("says what a session sees, writes and reaches, by sign-in", () => {
+    for (const phrase of [
+      "Read only:",
+      "Writable:",
+      "Absent: everything else, the rest of your home included",
+      "is not there either: the CLI starts with an empty file of state of its own",
+      "reads as empty and cannot be written, moved or removed",
+      "The credential file of your model setting is never visible",
+      "`withoutShipped`",
+      "Nothing else is inherited",
+      "On a key or a gateway the door is the key keeper",
+      "`http://127.0.0.1:4100`",
+      "nothing listens on a port of the machine for the session",
+      "On the subscription Duncan holds no sign-in",
+      "unread, to the vendor's hosts alone: `api.anthropic.com` and `platform.claude.com`",
+      "`refusedHosts`",
+      "the one file of the CLI's folder it writes",
+      "`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`",
+      "`ENABLE_CLAUDEAI_MCP_SERVERS=false`",
+    ]) {
+      expect(guide).toContain(phrase);
+    }
+  });
+
+  it("says how to install bubblewrap and tell that it works", () => {
+    for (const phrase of ["sudo apt install bubblewrap", "Bubblewrap 0.8.0 or later", "models-status '{}'", "`can build the sandbox: bubblewrap 0.9.0`", "`cannot build the sandbox: `", "`sandboxed, as nothing is set (session-sandbox.yaml is not there)`", "`sandbox.finding`"]) {
+      expect(guide).toContain(phrase);
+    }
+  });
+
+  it("says what a refusal looks like", () => {
+    expect(guide).toContain("sessions run in the sandbox and this machine cannot build one: <reason>. Install bubblewrap with: sudo apt install bubblewrap");
+    for (const phrase of ["`model-sandbox`", "the free jobs still run", "writes no record for them", "nothing is counted against the spending limit"]) expect(guide).toContain(phrase);
+  });
+
+  it("says that a session which is cut is ended outright, loses what it had not written and is counted at its cap", () => {
+    for (const phrase of ["end everything inside the sandbox outright", "cannot write the last lines of its transcript", "records it at its cap", "What the session had written before it was cut stays", "`/var/tmp`", "`duncan-session-` with no numbers after it", "can be removed by hand"]) {
+      expect(guide).toContain(phrase);
+    }
+  });
+
+  it("says which of Duncan's records a session writes and which it cannot, with what that costs", () => {
+    for (const phrase of ["`assistant/activity`", "`assistant/self-improving/reminder-uses.jsonl`", "`spending-limit.yaml`", "`assistant/tests`", "no longer refreshes the graph index", "remembers nothing from inside", "can read other jobs' command lines and folders there", "could make a job wait for nothing or let one start too soon"]) {
+      expect(guide).toContain(phrase);
+    }
+  });
+
+  it("says the setting that runs sessions open as kept and not endorsed, with what a person takes on", () => {
+    for (const phrase of ["`session-sandbox.yaml`", "sessions: open", "Duncan keeps this setting and does not endorse it", "runs as your user with your whole home", "the three routes", "the generated settings deny an agent's edit and write of it", "Every report then says open"]) {
+      expect(guide).toContain(phrase);
+    }
+  });
+
+  it("says what the sandbox does not cover", () => {
+    const section = guide.slice(guide.indexOf("## What the sandbox does not cover"));
+    for (const phrase of ["Sessions you open yourself", "The night's free jobs", "A filter on system calls", "in its own words"]) expect(section).toContain(phrase);
+  });
+
+  it("is plain", () => expectPlain(guide));
+});
+
+describe("the guide on secrets", () => {
+  const guide = read("docs", "guides", "secrets-and-checks.md");
+  const section = guide.slice(guide.indexOf("## What the sandbox closes, and what stays open"));
+
+  it("no longer says the three routes wait for a later release", () => {
+    expect(guide).not.toContain("What waits for the sandbox");
+    expect(guide).not.toContain("until the sandbox of a later release");
+  });
+
+  it("says the three routes are closed for the sessions Duncan starts and still open outside", () => {
+    for (const phrase of ["closes all three", "reads as empty and cannot be written, whatever opens it", "saw each route refused", "still open to a session run open", "the night's free jobs"]) expect(section).toContain(phrase);
+  });
+
+  it("says what stays open, in plain words", () => {
+    for (const phrase of [
+      "What a session sends to the model service in its own words",
+      "A flaw in the kernel",
+      "The subscription's sign-in, within the session's own reach",
+      "Whatever a session writes in its own folders",
+      "On the subscription the door passes the connection on unread, so it cannot tell what is sent to the vendor's hosts or to which account there",
+      "A file with a listed name that is made while a session runs is not hidden from it",
+      "(a hard link) is hidden under its listed name only",
+      "A file a package ships under a listed name, such as a test certificate, reads as empty inside",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("says which of Duncan's own records a session may write, the registry of heavy jobs and the session's folder", () => {
+    for (const phrase of ["`assistant/activity`", "A session's start no longer refreshes the graph index", "remembers nothing from inside", "could make a job wait or let one start too soon", "the price of counting heavy jobs across the whole machine", "removed when the session ends, or at the next session's start when its starter was killed"]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("is plain", () => expectPlain(guide));
+});
+
+describe("the command reference on the sandbox", () => {
+  const tools = read("mcp-server", "TOOLS.md");
+  const section = (name: string): string => {
+    const start = tools.indexOf(`## ${name}\n`);
+    return start === -1 ? "" : tools.slice(start, tools.indexOf("\n## ", start + 1));
+  };
+
+  it("describes the sandbox part of models-status and the setting, in the words the code answers with", () => {
+    const status = section("models-status");
+    for (const phrase of [
+      "`can build the sandbox: bubblewrap 0.9.0`",
+      "`cannot build the sandbox: <reason>. Install bubblewrap with: sudo apt install bubblewrap`",
+      "`sandboxed, as nothing is set (session-sandbox.yaml is not there)`",
+      "`open, set in <path>: sessions run outside the sandbox`",
+      "`wrong, so no session starts until it is mended:",
+      "`open, outside the sandbox, by this install's setting`",
+      "`would be refused: the setting that says whether sessions run in the sandbox is wrong`",
+      "Duncan keeps that setting and does not endorse it",
+      "deny an agent's edit and write of it",
+    ]) {
+      expect(status).toContain(phrase);
+    }
+  });
+
+  it("describes the sandbox part of the upgrade's report and its three findings", () => {
+    const upgrade = section("upgrade");
+    for (const phrase of ["**The sandbox part.**", "placed before `pending` and `notes`", "The sessions Duncan starts will be refused until bubblewrap is installed", "is open, so the sessions Duncan starts run outside the sandbox", "is wrong, so no session Duncan starts runs until it is mended", "never refuses an upgrade", "first line of `needsOperator`"]) {
+      expect(upgrade).toContain(phrase);
+    }
+  });
+
+  it("describes a benchmark run's record and a round stopped for want of a sandbox", () => {
+    const benchmark = section("benchmark-run");
+    for (const phrase of ["**The sandbox.**", "`sandbox` (`sandboxed` or `open`) and `refusedHosts`", "`sandbox` at the round: `sandboxed`, `open` or `mixed`", "`stopped` set to the rule `model-sandbox`", "no record is written for a run that did not start"]) {
+      expect(benchmark).toContain(phrase);
+    }
+  });
+
+  it("describes the night's gate rule model-sandbox and what the night's report says of it", () => {
+    const night = section("night-shift-run");
+    for (const phrase of ["`model-sandbox`, when sessions run in the sandbox and this machine cannot build one", "`model work was stopped earlier tonight by model-sandbox`", "the free jobs still run", "`mixed` for a job whose sessions differ"]) {
+      expect(night).toContain(phrase);
+    }
+    const report = section("night-report");
+    for (const phrase of ["a column `ran` after `outcome`", "`inside the sandbox`", "`open, outside the sandbox`", "`some inside, some open`", "This night's sessions ran open: the setting session-sandbox.yaml of this install lets them run outside the sandbox, so no model job of tonight was sandboxed.", "Some of this night's sessions ran open and some inside the sandbox: the setting session-sandbox.yaml of this install changed during the night.", "the door of the sandbox refused this host, which a session asked for: <host>.", "`jobs[].refusedHosts`"]) {
+      expect(report).toContain(phrase);
+    }
+  });
+
+  it("holds no dash as punctuation in what was added", () => {
+    expect(tools).not.toContain("— sessions run in the sandbox");
+    for (const name of ["models-status", "upgrade", "benchmark-run", "night-shift-run", "night-report"]) expect(section(name)).not.toMatch(/—/);
+  });
+});
+
+describe("the agent rules on the sandbox", () => {
+  const rules = read("domains", "it", "agent-rules.md");
+  const line = rules.split("\n").find((candidate) => candidate.startsWith("The sessions Duncan starts run in a sandbox")) ?? "";
+
+  it("says in one line that sessions run in the sandbox and that a refused command is reported, not worked around", () => {
+    expect(line).toContain("`docs/guides/sandbox.md`");
+    expect(line).toContain("reports that and does not look for a way round");
+    expectPlain(line);
+  });
+
+  it("keeps the line in the section about where models come from", () => {
+    const start = rules.indexOf("## Where Models Come From and What Is Left to Spend");
+    expect(rules.indexOf(line)).toBeGreaterThan(start);
+    expect(rules.indexOf(line)).toBeLessThan(rules.indexOf("## Effort, Timeline, and Corrections"));
+  });
+});

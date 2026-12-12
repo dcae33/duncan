@@ -11,6 +11,7 @@ import { listLiveRuns, stopLiveRuns } from "../benchmark/live-runs";
 import { readRecords } from "../benchmark/records";
 import { benchmarkRun, type PlanResult } from "../benchmark/runner";
 import { FIXTURE_PILLARS, makeBenchmarkFixture, configurationOf, type BenchmarkFixture } from "./helpers/benchmark-fixture";
+import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
 const mcpRoot = join(__dirname, "..", "..");
@@ -59,6 +60,7 @@ describe("a run's process group", () => {
       settingsPath: join(runDir, "settings.json"),
       configuration: configurationOf("c", [], { agentCommand: ["node", STUB] }),
       transcriptRoot: join(base, "transcripts"),
+      install: openInstall(join(base, "install")),
       environment: { STUB_MODE: "spawn-child", STUB_CHILD_PID: childFile() },
       pidFile: join(runDir, "agent.pid"),
       ...extra,
@@ -167,6 +169,7 @@ describe("an interrupted round", () => {
     )) as PlanResult;
 
     const childFile = join(fx.base, "child.pid");
+    setSessionsOpen(fx.harnessDir);
     const runner = spawn("node", ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "benchmark-run", JSON.stringify({ planId: plan.planId })], {
       cwd: fx.harnessDir,
       env: {

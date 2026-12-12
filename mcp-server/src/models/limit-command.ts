@@ -92,8 +92,9 @@ export async function changeSpendingLimit(given: Record<string, unknown>, contex
     notes.push(`What is spent this month is not known: ${(error as Error).message}`);
   }
 
-  context.terminal.show(`${side(old, next)}\n${notes.join("\n")}`);
-  const answer = (await context.terminal.ask(`Write these amounts to ${file}? Type yes to write them: `)).trim();
+  // The file is named in a line of its own: a question wider than the terminal is drawn twice as the answer is typed.
+  context.terminal.show(`${side(old, next)}\n${notes.join("\n")}\nThese amounts would be written to ${file}.`);
+  const answer = (await context.terminal.ask("Type yes to write them: ")).trim();
   if (answer !== "yes") return { changed: false, file, old, amounts: old ?? next, spentThisMonthUsd, notes: [...notes, "Nothing was changed."] };
 
   writeSpendingLimit(context.rootDir, next);

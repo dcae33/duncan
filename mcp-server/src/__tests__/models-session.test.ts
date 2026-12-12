@@ -11,6 +11,7 @@ import { writeSpendingLimit } from "../models/limit";
 import { secretListDenials } from "../secrets/list";
 import { readStanding, spendingDir } from "../models/spending";
 import { makeFakeClaude, type FakeClaude, type FakeClaudeCall } from "./helpers/fake-claude";
+import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
 import { CREDENTIAL_REFUSED, VENDOR_CREDIT_SPENT, startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
 
 jest.mock("../models/key-keeper", () => {
@@ -45,6 +46,7 @@ beforeEach(() => {
   writeFileSync(credentialFile, `${SECRET}\n`, { mode: 0o600 });
   fake = makeFakeClaude(base);
   install = { rootDir: root, workspaces: [], checkSpending: () => undefined };
+  setSessionsOpen(root);
 });
 afterEach(async () => {
   for (const keeper of await keepers()) await expect(fetch(keeper.address)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
@@ -142,8 +144,8 @@ describe("each sign-in", () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
-  it("is the subscription where no install is given", async () => {
-    expect(await startSession(request({ install: undefined }))).toMatchObject({ exitCode: 0, signInFound: "proven" });
+  it("is the subscription where the install sets nothing", async () => {
+    expect(await startSession(request({ install: openInstall(join(base, "bare")) }))).toMatchObject({ exitCode: 0, signInFound: "proven" });
     expect(fake.calls()[0].environment).toEqual({});
   });
 

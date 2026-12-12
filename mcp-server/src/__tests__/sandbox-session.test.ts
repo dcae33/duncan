@@ -1,0 +1,300 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { findTranscript } from "../benchmark/agent";
+import { killGroup } from "../benchmark/process-group";
+import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
+import { removeLeftSessionFolders, startSession, type ModelInstall, type SessionRequest } from "../models/session";
+import { INSTALL_LINE } from "../sandbox/bubblewrap";
+import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
+import { assertBuildFresh } from "./helpers/built-command";
+import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
+import { startModelStandIn, type ModelStandIn } from "./helpers/model-stand-in";
+import { itInSandbox, machineCheck, sandboxTestRoot } from "./helpers/sandbox-fixture";
+
+const SECRET = "invented-credential";
+const OUTSIDE = "invented-outside-value";
+
+let base: string;
+let root: string;
+let work: string;
+let home: string;
+let fake: FakeClaude;
+let install: ModelInstall;
+let checked: jest.Mock;
+let standIn: ModelStandIn | undefined;
+
+beforeAll(() => {
+  if (machineCheck.available) assertBuildFresh(join(__dirname, "..", "sandbox"), join(__dirname, "..", "..", "dist", "sandbox", "inside.js"));
+});
+
+beforeEach(() => {
+  base = sandboxTestRoot("sandbox-session");
+  root = join(base, "install");
+  work = join(base, "work");
+  home = join(base, "home");
+  for (const folder of [root, work, home]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(base, "credential"), `${SECRET}\n`, { mode: 0o600 });
+  // In the working folder, which the session sees and writes, so the stub and its log are reached inside.
+  fake = makeFakeClaude(work);
+  checked = jest.fn(() => undefined);
+  install = { rootDir: root, workspaces: [], checkSpending: checked };
+  process.env.DUNCAN_TEST_OUTSIDE = OUTSIDE;
+});
+
+afterEach(async () => {
+  delete process.env.DUNCAN_TEST_OUTSIDE;
+  await standIn?.close();
+  standIn = undefined;
+  rmSync(base, { recursive: true, force: true });
+});
+
+const signIn = (models: Record<string, unknown>): void => writeFileSync(join(root, "config.json"), JSON.stringify({ models }));
+
+async function serve(): Promise<ModelStandIn> {
+  standIn = await startModelStandIn({ credential: SECRET });
+  install = { ...install, vendorAddress: standIn.address };
+  return standIn;
+}
+
+const request = (extra: Partial<SessionRequest> = {}): SessionRequest => ({
+  argv: ({ settingsPath }) => [fake.program, "-p", "hello", ...(settingsPath === undefined ? [] : ["--settings", settingsPath])],
+  cwd: work,
+  timeoutMs: 20_000,
+  install,
+  ...extra,
+  environment: { HOME: home, ...extra.environment },
+});
+
+/** The lines a process the stub started has written so far. */
+const beats = (file: string): number => (existsSync(file) ? readFileSync(file, "utf-8").split("\n").length : 0);
+
+async function until(condition: () => boolean, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > end) throw new Error("waited too long");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** Whether the file stops growing: what wrote it is gone. */
+async function stillAfter(file: string): Promise<boolean> {
+  const before = beats(file);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  return beats(file) === before;
+}
+
+describe("each sign-in runs inside", () => {
+  itInSandbox("the subscription: sandboxed, its door refuses another host and names it, and the stand-in is reached at its own address", async () => {
+    const service = await serve();
+    const result = await startSession(request({ environment: { FAKE_REACH: `${service.address}/v1/models,http://1.1.1.1/`, FAKE_CONNECT: "example.com:443" } }));
+    expect(result).toMatchObject({ exitCode: 0, signInFound: "proven", sandbox: "sandboxed", refusedHosts: ["example.com:443"] });
+    expect(fake.reaches()[0]).toEqual({ pid: expect.any(Number) as number, reached: { [`${service.address}/v1/models`]: true, "http://1.1.1.1/": false }, connected: 403 });
+    expect(service.received.map((received) => `${received.method} ${received.path}`)).toEqual(["GET /v1/models"]);
+  }, 30_000);
+
+  itInSandbox("the subscription with a stand-in for the vendor: the door lists no host, so not even the vendor's own is reached", async () => {
+    await serve();
+    const result = await startSession(request({ environment: { FAKE_CONNECT: "api.anthropic.com:443" } }));
+    expect(result).toMatchObject({ exitCode: 0, sandbox: "sandboxed", refusedHosts: ["api.anthropic.com:443"] });
+    expect(fake.reaches()[0].connected).toBe(403);
+  }, 30_000);
+
+  itInSandbox("every sandboxed session of the CLI has its optional traffic turned off, on the subscription and on a key", async () => {
+    const service = await serve();
+    await startSession(request());
+    signIn({ signIn: "key", credentialFile: join(base, "credential") });
+    await startSession(request({ environment: { FAKE_ASK: "1" } }));
+    expect(fake.calls().map((call) => call.quiet)).toEqual(["1", "1"]);
+    expect(claudeAdapter.sandboxVariables).toMatchObject({ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+    expect(service.received).toHaveLength(1);
+  }, 30_000);
+
+  itInSandbox("a key: the keeper is the door, the stub reaches the stand-in through it and reaches nothing else", async () => {
+    const service = await serve();
+    signIn({ signIn: "key", credentialFile: join(base, "credential") });
+    const result = await startSession(request({ environment: { FAKE_ASK: "1", FAKE_REACH: `${service.address}/v1/models,http://1.1.1.1/` } }));
+    expect(result).toMatchObject({ exitCode: 0, signInFound: "proven", sandbox: "sandboxed" });
+    expect(result).not.toHaveProperty("refusedHosts");
+    const [call] = fake.calls();
+    expect(call.environment.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4100");
+    expect(call.found).toEqual([]);
+    expect(fake.reaches()[0].reached).toEqual({ [`${service.address}/v1/models`]: false, "http://1.1.1.1/": false });
+    expect(service.received).toHaveLength(1);
+    expect(service.received[0].headers["x-api-key"]).toBe(SECRET);
+  }, 30_000);
+
+  itInSandbox("a gateway: the same, with the credential in the header its kind needs", async () => {
+    const service = await serve();
+    signIn({ signIn: "gateway", credentialFile: join(base, "credential"), credentialKind: "bearer", address: service.address, confirmedAddress: service.address, names: { light: "small", standard: "medium", frontier: "large" } });
+    const result = await startSession(request({ environment: { FAKE_ASK: "1" } }));
+    expect(result).toMatchObject({ exitCode: 0, signInFound: "proven", sandbox: "sandboxed" });
+    expect(service.received[0].headers.authorization).toBe(`Bearer ${SECRET}`);
+  }, 30_000);
+
+  itInSandbox("a program with no adapter: sandboxed too, with no door", async () => {
+    const script = join(work, "stub.mjs");
+    writeFileSync(script, `fetch("http://1.1.1.1/", { signal: AbortSignal.timeout(2000) }).then(() => console.log("reached"), () => console.log("unreached:" + (process.env.DUNCAN_TEST_OUTSIDE ?? "none")));\n`);
+    const result = await startSession(request({ argv: () => ["node", script] }));
+    expect(result).toMatchObject({ exitCode: 0, sandbox: "sandboxed", signInFound: "not-proven" });
+    expect(result.stdout.trim()).toBe("unreached:none");
+  }, 30_000);
+});
+
+describe("what the session is given inside", () => {
+  itInSandbox("an environment from the list, the job's and the adapter's, and nothing else of the starter's", async () => {
+    await startSession(request({ environment: { FAKE_FIND: Buffer.from(OUTSIDE).toString("hex") } }));
+    expect(fake.calls()[0].found).toEqual([]);
+    expect(fake.calls()[0].started).toBe("1");
+  }, 30_000);
+
+  itInSandbox("its own copy of its settings, in a folder that holds nothing else, gone when it ends", async () => {
+    const nightFolder = join(base, "night");
+    mkdirSync(nightFolder);
+    writeFileSync(join(nightFolder, "probe.settings.json"), JSON.stringify({ permissions: { deny: ["Bash(rm:*)"] } }));
+    writeFileSync(join(nightFolder, "other-job.settings.json"), "{}");
+    const script = join(work, "list.mjs");
+    writeFileSync(script, `import { readdirSync } from "node:fs"; import { dirname } from "node:path"; const at = process.argv.indexOf("--settings"); console.log(JSON.stringify(readdirSync(dirname(process.argv[at + 1]))));\n`);
+    const result = await startSession(request({ argv: ({ settingsPath }) => ["node", script, "--settings", String(settingsPath)], settingsPath: join(nightFolder, "probe.settings.json") }));
+    expect(JSON.parse(result.stdout)).toEqual(["settings.json"]);
+    expect(readdirSync("/var/tmp").filter((name) => name.startsWith("duncan-session-") && statSync(join("/var/tmp", name)).mtimeMs > Date.now() - 5_000)).toEqual([]);
+  }, 30_000);
+
+  itInSandbox("writes in its working folder and in the folders it names, and nowhere else", async () => {
+    const named = join(base, "records");
+    mkdirSync(named);
+    const script = join(work, "write.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs"; for (const path of process.argv.slice(2)) { try { writeFileSync(path, "x"); console.log("wrote " + path); } catch (error) { console.log(error.code + " " + path); } }\n`);
+    const targets = [join(work, "out.txt"), join(named, "out.txt"), join(root, "out.txt"), join(base, "out.txt")];
+    const result = await startSession(request({ argv: () => ["node", script, ...targets], writable: [named] }));
+    expect(result.stdout.trim().split("\n")).toEqual([`wrote ${targets[0]}`, `wrote ${targets[1]}`, `EROFS ${targets[2]}`, `EROFS ${targets[3]}`]);
+    const nothing = await startSession(request({ argv: () => ["node", script, join(work, "again.txt")], writesWorkingFolder: false }));
+    expect(nothing.stdout.trim()).toBe(`EROFS ${join(work, "again.txt")}`);
+  }, 30_000);
+});
+
+describe("ending and following a session", () => {
+  itInSandbox("a timeout ends a process the stub started inside, and is told as a timeout", async () => {
+    const heart = join(work, "beats");
+    const result = await startSession(request({ timeoutMs: 2_000, environment: { FAKE_HANG: "1", FAKE_CHILD: heart } }));
+    expect(result).toMatchObject({ timedOut: true, interrupted: false, sandbox: "sandboxed" });
+    expect(beats(heart)).toBeGreaterThan(1);
+    expect(await stillAfter(heart)).toBe(true);
+  }, 30_000);
+
+  itInSandbox("a stop through the file of the running job ends a process the stub started, and is told as an interruption", async () => {
+    const heart = join(work, "beats");
+    const pidFile = join(base, "running.pid");
+    const started = startSession(request({ pidFile, environment: { FAKE_HANG: "1", FAKE_CHILD: heart } }));
+    await until(() => beats(heart) > 2 && existsSync(pidFile));
+    await killGroup(Number(readFileSync(pidFile, "utf-8").trim()));
+    const result = await started;
+    expect(result).toMatchObject({ timedOut: false, interrupted: true });
+    expect(await stillAfter(heart)).toBe(true);
+    expect(existsSync(pidFile)).toBe(false);
+  }, 30_000);
+
+  itInSandbox("an exit code comes through, and the output is followed line by line", async () => {
+    const result = await startSession(request({ environment: { FAKE_FAIL_WITH: "the task failed" } }));
+    expect(result).toMatchObject({ exitCode: 1, timedOut: false, interrupted: false, signInFound: "proven" });
+  }, 30_000);
+
+  itInSandbox("a wrong sign-in seen in the first event ends the session inside", async () => {
+    const result = await startSession(request({ environment: { FAKE_SOURCE: "ANTHROPIC_API_KEY", FAKE_HANG: "1" } }));
+    expect(result).toMatchObject({ signInFound: "wrong", timedOut: false });
+    expect(result.endedEarly).toContain("the session was ended");
+  }, 30_000);
+
+  itInSandbox("a transcript the stub writes in the CLI's folder is found afterwards where the CLI keeps it", async () => {
+    const result = await startSession(request({ environment: { FAKE_TRANSCRIPT: "1" } }));
+    const sessionId = JSON.parse(result.stdout.trim().split("\n").pop() as string).session_id as string;
+    const transcripts = join(home, ".claude", "projects");
+    expect(await findTranscript(transcripts, sessionId)).toBe(join(transcripts, transcriptFolderName(work), `${sessionId}.jsonl`));
+    expect(readdirSync(join(home, ".claude"))).toEqual(["projects"]);
+  }, 30_000);
+});
+
+describe("refused or open", () => {
+  it("is refused with the reason and the line that installs bubblewrap where there is none, before the check on spending", async () => {
+    const path = process.env.PATH;
+    process.env.PATH = join(base, "empty");
+    try {
+      const result = await startSession(request());
+      expect(result.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining(INSTALL_LINE) as string });
+      expect(result.notStarted?.reason).toContain("bubblewrap is not installed");
+    } finally {
+      process.env.PATH = path;
+    }
+    expect(checked).not.toHaveBeenCalled();
+    expect(fake.calls()).toEqual([]);
+  });
+
+  it("is refused while the setting is wrong, and the setting is never read as open", async () => {
+    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: opened\n");
+    const result = await startSession(request());
+    expect(result.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining("sessions: must be sandboxed or open") as string });
+    expect(checked).not.toHaveBeenCalled();
+    expect(fake.calls()).toEqual([]);
+  });
+
+  it("an open session is given neither the sandbox's variables nor a door", async () => {
+    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: open\n");
+    await startSession(request());
+    expect(fake.calls()[0].quiet).toBeNull();
+  });
+
+  it("runs open as it did before when a person's setting says so, and the result says open", async () => {
+    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: open\n");
+    const result = await startSession(request({ environment: { FAKE_FIND: Buffer.from(OUTSIDE).toString("hex") } }));
+    expect(result).toMatchObject({ exitCode: 0, sandbox: "open" });
+    expect(fake.calls()[0].found).toEqual(["DUNCAN_TEST_OUTSIDE"]);
+  });
+
+  it("is sandboxed with no install at all, where nothing says open", async () => {
+    const result = await startSession({ ...request(), install: undefined });
+    if (machineCheck.available) expect(result.sandbox).toBe("sandboxed");
+    else expect(result.notStarted?.rule).toBe("model-sandbox");
+  }, 30_000);
+});
+
+describe("folders a starter that is gone left behind", () => {
+  const SPACE = /\d+/.exec(readlinkSync("/proc/self/ns/pid"))?.[0] ?? "";
+  const started = (processNumber: number): string => readFileSync(`/proc/${processNumber}/stat`, "utf-8").split(") ")[1].split(" ")[19];
+  let parent: string;
+  const folder = (name: string): string => {
+    mkdirSync(join(parent, name), { mode: 0o700 });
+    writeFileSync(join(parent, name, "held"), "x");
+    return join(parent, name);
+  };
+
+  beforeEach(() => {
+    parent = mkdtempSync(join(sandboxTestRoot("left-folders"), "parent-"));
+  });
+
+  it("removes the folder of a process that is gone and one whose number another process took later, and keeps the living starter's, other kinds of name and other process spaces", async () => {
+    const gone = folder(`duncan-session-${SPACE}-4194300-1-aaaaaa`);
+    const reused = folder(`duncan-session-${SPACE}-${process.pid}-1-bbbbbb`);
+    const living = folder(`duncan-session-${SPACE}-${process.pid}-${started(process.pid)}-cccccc`);
+    const oldKind = folder("duncan-session-dddddd");
+    const otherSpace = folder(`duncan-session-1-4194300-1-eeeeee`);
+    const notOurs = folder(`other-${SPACE}-4194300-1-ffffff`);
+    await removeLeftSessionFolders(parent);
+    expect([gone, reused].map((path) => existsSync(path))).toEqual([false, false]);
+    expect([living, oldKind, otherSpace, notOurs].map((path) => existsSync(path))).toEqual([true, true, true, true]);
+  });
+
+  itInSandbox("is done at the start of a sandboxed session, and the session's own folder says whose it is", async () => {
+    const left = join("/var/tmp", `duncan-session-${SPACE}-4194300-1-zzzzzz`);
+    mkdirSync(left, { mode: 0o700 });
+    writeFileSync(join(left, "held"), "x");
+    writeFileSync(join(work, "s.json"), "{}");
+    const script = join(work, "name.mjs");
+    writeFileSync(script, `import { basename, dirname } from "node:path"; const at = process.argv.indexOf("--settings"); console.log(basename(dirname(dirname(process.argv[at + 1]))));\n`);
+    try {
+      const result = await startSession(request({ argv: ({ settingsPath }) => ["node", script, "--settings", String(settingsPath)], settingsPath: join(work, "s.json") }));
+      expect(result.stdout.trim()).toMatch(new RegExp(`^duncan-session-${SPACE}-${process.pid}-${started(process.pid)}-[A-Za-z0-9]{6}$`));
+      expect(existsSync(left)).toBe(false);
+    } finally {
+      rmSync(left, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

@@ -137,6 +137,9 @@
       "Write(**/spending-limit.yaml)",
       "Edit(**/assistant/models/**)",
       "Write(**/assistant/models/**)",
+      "Edit(**/session-sandbox.yaml)",
+      "Write(**/session-sandbox.yaml)",
+      "Bash(*session-sandbox.yaml*)",
       "Edit(**/assistant/tests/**/known-failures.json)"
     ],
     "additionalDirectories": [

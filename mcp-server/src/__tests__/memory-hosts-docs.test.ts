@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 /**
  * The per-host memory table in TOOLS.md lists the five hosts with their status, and every
- * generated init file tells a session without hooks where the core rules are.
+ * generated init file tells a session without hooks where the core rules are and how heavy jobs run.
  */
 
 const repo = join(__dirname, "..", "..", "..");
@@ -38,13 +38,24 @@ describe("TOOLS.md § Memory by host", () => {
 });
 
 describe("generated init files", () => {
-  it.each(["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"])(
-    "%s names the core rules file",
-    (file) => {
-      const text = readFileSync(join(repo, file), "utf-8");
-      // CLAUDE.md loads AGENTS.md through the host's import line, so a session reads both.
-      const loaded = text.split("\n").filter((line) => /^@\S+$/.test(line)).map((line) => readFileSync(join(repo, line.slice(1)), "utf-8"));
-      expect([text, ...loaded].join("\n")).toContain("memory/CORE.md");
-    },
-  );
+  const INIT_FILES = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"];
+
+  /** What a session of the host reads: CLAUDE.md loads AGENTS.md through the host's import line. */
+  const readBySession = (file: string): string => {
+    const text = readFileSync(join(repo, file), "utf-8");
+    const loaded = text.split("\n").filter((line) => /^@\S+$/.test(line)).map((line) => readFileSync(join(repo, line.slice(1)), "utf-8"));
+    return [text, ...loaded].join("\n");
+  };
+
+  it.each(INIT_FILES)("%s names the core rules file", (file) => {
+    expect(readBySession(file)).toContain("memory/CORE.md");
+  });
+
+  it.each(INIT_FILES)("%s says heavy jobs run only through heavy-run, in one line", (file) => {
+    const naming = readBySession(file).split("\n").filter((line) => line.includes("heavy-run"));
+    expect(naming).toHaveLength(1);
+    expect(naming[0]).toContain("run only through `node mcp-server/dist/cli.js heavy-run ");
+    expect(naming[0]).toContain("never bare");
+    expect(naming[0]).toContain("`tests-for`");
+  });
 });

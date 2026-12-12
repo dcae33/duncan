@@ -5,6 +5,7 @@ import { parseTask } from "../benchmark/schema";
 import { readRecords } from "../benchmark/records";
 import { benchmarkRun, type BenchmarkRunContext, type PlanResult, type RoundResult } from "../benchmark/runner";
 import { FIXTURE_PILLARS, git, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
+import { openInstall } from "./helpers/open-sessions";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
 
@@ -53,6 +54,7 @@ const context = (): BenchmarkRunContext => ({
   codebasesDir: fx.codebasesDir,
   runsRoot: fx.runsRoot,
   transcriptRoot,
+  install: openInstall(join(fx.base, "install")),
   agentEnvironment: { STUB_TRANSCRIPT_ROOT: transcriptRoot },
 });
 

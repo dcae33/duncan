@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { symlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +13,8 @@ import {
   type AgentRunRequest,
 } from "../benchmark/agent";
 import { configurationOf } from "./helpers/benchmark-fixture";
+import { INSTALL_LINE } from "../sandbox/bubblewrap";
+import { openInstall } from "./helpers/open-sessions";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
 
@@ -44,6 +48,7 @@ function request(environment: NodeJS.ProcessEnv = {}, overrides: Partial<AgentRu
     settingsPath: join(runDir, "settings.json"),
     configuration: configurationOf("stub", [], { agentCommand: ["node", STUB, "{instruction}"] }),
     transcriptRoot,
+    install: openInstall(join(base, "install")),
     environment: { STUB_TRANSCRIPT_ROOT: transcriptRoot, ...environment },
     ...overrides,
   };
@@ -156,5 +161,30 @@ describe("running the stub agent", () => {
     expect(run.transcriptPath).toBeUndefined();
     expect(run.events).toBeUndefined();
     expect(run.tokens.output).toBe(40);
+  });
+});
+
+describe("how the run's session ran", () => {
+  it("says open when the install's setting lets sessions run open, and names no refused host", async () => {
+    const run = await runAgent(request());
+    expect(run.sandbox).toBe("open");
+    expect(run).not.toHaveProperty("refusedHosts");
+  });
+
+  it("is not started, with the rule and the line that installs bubblewrap, where the machine cannot build the sandbox, and says nothing of how it ran", async () => {
+    // An install with no setting runs its sessions sandboxed; the path has the programs the stub needs and no bubblewrap.
+    const withoutBubblewrap = join(base, "no-bubblewrap");
+    await mkdir(withoutBubblewrap);
+    symlinkSync(execFileSync("which", ["node"], { encoding: "utf-8" }).trim(), join(withoutBubblewrap, "node"));
+    const path = process.env.PATH;
+    process.env.PATH = withoutBubblewrap;
+    try {
+      const run = await runAgent(request({}, { install: { rootDir: join(base, "sandboxed-install"), workspaces: [] } }));
+      expect(run.outcome).toBe("not-started");
+      expect(run.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining(`Install bubblewrap with: ${INSTALL_LINE}`) as string });
+      expect(run).not.toHaveProperty("sandbox");
+    } finally {
+      process.env.PATH = path;
+    }
   });
 });

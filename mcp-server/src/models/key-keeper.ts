@@ -1,7 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pipeline } from "node:stream";
 import zlib from "node:zlib";
 import { decodeForInjection } from "../annotate/inject.js";
@@ -30,8 +33,20 @@ export interface KeptService {
 export interface KeyKeeper {
   address: string;
   pass: string;
+  /** For a sandboxed session: the socket the keeper listens on, given to the sandbox as a door at the address's port. */
+  door?: { name: string; port: number; socket: string };
   close: () => Promise<void>;
 }
+
+export interface KeeperPlace {
+  /** The port of the address inside the sandbox, which has a loopback of its own. */
+  port: number;
+  /** Where the keeper makes its folder, which only the starter's user can enter; the system's temporary folder when absent. */
+  parent?: string;
+}
+
+/** The port a sandboxed session's keeper answers at inside. Any port would do: the sandbox's loopback is its own. */
+export const KEEPER_DOOR_PORT = 4100;
 
 /** What a session may carry of its own to prove who it is. */
 const CREDENTIAL_HEADERS = ["x-api-key", "authorization", "cookie"];
@@ -64,7 +79,8 @@ function textOf(body: Buffer, encoding: string | undefined): string | null {
   }
 }
 
-export async function startKeyKeeper(service: KeptService): Promise<KeyKeeper> {
+/** On a port of this machine for an open session; on a socket in a folder of its own for a sandboxed one, so that nothing on the machine but that sandbox reaches it. */
+export async function startKeyKeeper(service: KeptService, sandboxed?: KeeperPlace): Promise<KeyKeeper> {
   const pass = randomBytes(32).toString("hex");
   const passDigest = digestOf(pass);
   const { origin, protocol } = new URL(service.address);
@@ -162,18 +178,31 @@ export async function startKeyKeeper(service: KeptService): Promise<KeyKeeper> {
   // A session is quiet for long while its tools run, and its connection is to be there after.
   server.keepAliveTimeout = 0;
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
+  const folder = sandboxed === undefined ? undefined : await mkdtemp(join(sandboxed.parent ?? tmpdir(), "duncan-keeper-"));
+  const socket = folder === undefined ? undefined : join(folder, "keeper.sock");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      if (socket === undefined) server.listen(0, "127.0.0.1", resolve);
+      else server.listen(socket, resolve);
+    });
+  } catch (error) {
+    agent.destroy();
+    if (folder !== undefined) await rm(folder, { recursive: true, force: true });
+    throw error;
+  }
+  const port = sandboxed?.port ?? (server.address() as AddressInfo).port;
   return {
-    address: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    address: `http://127.0.0.1:${port}`,
     pass,
-    close: () =>
-      new Promise((resolve) => {
+    ...(socket === undefined ? {} : { door: { name: "keeper", port, socket } }),
+    close: async () => {
+      await new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();
         agent.destroy();
-      }),
+      });
+      if (folder !== undefined) await rm(folder, { recursive: true, force: true });
+    },
   };
 }

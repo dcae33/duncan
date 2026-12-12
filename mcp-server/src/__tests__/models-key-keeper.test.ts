@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import { createServer, request as httpRequest, type IncomingMessage, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buffer, text } from "node:stream/consumers";
@@ -366,5 +368,89 @@ describe("a service that fails", () => {
     expect(error).toMatchObject({ status: 502 });
     expect(error.message).not.toContain(credential);
     expect(standIn.received).toEqual([]);
+  });
+});
+
+describe("the keeper of a sandboxed session", () => {
+  /** The inodes of the TCP sockets this machine has listening, from the kernel's own table. */
+  const listeningInodes = (): Set<string> =>
+    new Set(
+      ["/proc/net/tcp", "/proc/net/tcp6"].flatMap((table) =>
+        readFileSync(table, "utf-8")
+          .split("\n")
+          .slice(1)
+          .map((line) => line.trim().split(/\s+/))
+          .filter((fields) => fields[3] === "0A")
+          .map((fields) => fields[9]),
+      ),
+    );
+  const ownSocketInodes = (): string[] =>
+    readdirSync("/proc/self/fd").flatMap((descriptor) => {
+      try {
+        return [readlinkSync(`/proc/self/fd/${descriptor}`).match(/^socket:\[(\d+)\]$/)?.[1]].filter((inode) => inode !== undefined);
+      } catch {
+        return [];
+      }
+    });
+
+  async function sandboxedKeeper(address: string): Promise<KeyKeeper> {
+    const keeper = await startKeyKeeper(
+      {
+        address,
+        credential: SECRET,
+        credentialHeader: { "x-api-key": SECRET },
+        passedOn: ["POST /v1/messages"],
+        errorBody: (status, message) => ({ type: "error", error: { type: `status_${status}`, message } }),
+        onCredentialRefused: () => void (refusals += 1),
+      },
+      { port: 4100 },
+    );
+    toClose.push(() => keeper.close());
+    return keeper;
+  }
+
+  async function askThroughSocket(socket: string, headers: Record<string, string>): Promise<{ status?: number; body: string }> {
+    const request = httpRequest({ socketPath: socket, method: "POST", path: MESSAGES, headers });
+    request.end("{}");
+    const [answer] = (await once(request, "response")) as [IncomingMessage];
+    return { status: answer.statusCode, body: await text(answer) };
+  }
+
+  it("keeps the form of the address and the pass, and names its socket as a door", async () => {
+    const standIn = await standInWith();
+    const keeper = await sandboxedKeeper(standIn.address);
+    expect(keeper.address).toBe("http://127.0.0.1:4100");
+    expect(keeper.pass).toMatch(/^[0-9a-f]{64}$/);
+    expect(keeper.door).toEqual({ name: "keeper", port: 4100, socket: expect.stringMatching(/duncan-keeper-[^/]+\/keeper\.sock$/) });
+    expect(statSync(dirname(keeper.door!.socket)).mode & 0o777).toBe(0o700);
+  });
+
+  it("answers through the socket with the pass, passing the credential on, and refuses without it", async () => {
+    const standIn = await standInWith();
+    const keeper = await sandboxedKeeper(standIn.address);
+    const answered = await askThroughSocket(keeper.door!.socket, { "x-api-key": keeper.pass, "content-type": "application/json" });
+    expect(answered.status).toBe(200);
+    expect(standIn.received.at(-1)?.headers["x-api-key"]).toBe(SECRET);
+    const refused = await askThroughSocket(keeper.door!.socket, { "x-api-key": "not-the-pass" });
+    expect(refused.status).toBe(401);
+    expect(standIn.received).toHaveLength(1);
+  });
+
+  it("listens on no port of the machine", async () => {
+    const standIn = await standInWith();
+    const before = new Set(ownSocketInodes().filter((inode) => listeningInodes().has(inode)));
+    await sandboxedKeeper(standIn.address);
+    const listening = listeningInodes();
+    expect(ownSocketInodes().filter((inode) => listening.has(inode) && !before.has(inode))).toEqual([]);
+  });
+
+  it("takes its socket and its folder away when it closes", async () => {
+    const standIn = await standInWith();
+    const keeper = await sandboxedKeeper(standIn.address);
+    const socket = keeper.door!.socket;
+    expect(existsSync(socket)).toBe(true);
+    await keeper.close();
+    expect(existsSync(socket)).toBe(false);
+    expect(existsSync(dirname(socket))).toBe(false);
   });
 });

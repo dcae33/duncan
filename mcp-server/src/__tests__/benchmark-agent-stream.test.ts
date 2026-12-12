@@ -6,6 +6,7 @@ import { isGroupAlive } from "../benchmark/process-group";
 import { runProcess, type OutputFollower } from "../benchmark/run-process";
 import { parseAgentOutput, readingOfEvent } from "../benchmark/usage";
 import { configurationOf } from "./helpers/benchmark-fixture";
+import { openInstall } from "./helpers/open-sessions";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
 const TAKEN_AT = "2026-10-27T01:00:00.000Z";
@@ -28,6 +29,7 @@ const request = (environment: NodeJS.ProcessEnv): AgentRunRequest => ({
   settingsPath: join(runDir, "settings.json"),
   configuration: configurationOf("stub", [], { agentCommand: ["node", STUB, "{instruction}"] }),
   transcriptRoot: join(base, "transcripts"),
+  install: openInstall(join(base, "install")),
   environment: { STUB_NO_TRANSCRIPT: "1", ...environment },
   now: () => new Date(TAKEN_AT),
 });

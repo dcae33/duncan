@@ -1,4 +1,5 @@
-import { basename, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import type { HostFiles } from "../sandbox/rules.js";
 import type { KeptService, KeyKeeper } from "./key-keeper.js";
 import type { ModelSetting, SignIn } from "./setting.js";
 
@@ -15,6 +16,8 @@ export type SignInSetting = Pick<ModelSetting, "signIn" | "address" | "credentia
 export type SessionPass = Pick<KeyKeeper, "address" | "pass">;
 
 export interface HostAdapter {
+  /** Where its CLI keeps its own files, as the sandbox's rules ask. */
+  files: HostFiles;
   /** The names in an environment that would point a session at another account, address or model. */
   interferingVariables: (environment: NodeJS.ProcessEnv, signIn: SignIn) => string[];
   /** The variables a session gets for the sign-in, and no others of its kind. */
@@ -33,12 +36,21 @@ export interface HostAdapter {
   keptService: (setting: SignInSetting, credential: string) => Omit<KeptService, "onCredentialRefused">;
   /** The request for the service's list of models. */
   modelListRequest: (setting: SignInSetting, credential: string) => { url: string; headers: Record<string, string> };
+  /** The only hosts a sandboxed session on the subscription reaches, through the door, at the port of encrypted traffic. */
+  vendorHosts: readonly string[];
+  /** The variables every sandboxed session of the CLI gets, so that it asks for nothing the sandbox cannot give. */
+  sandboxVariables: Readonly<Record<string, string>>;
+  /** The variables that send every connection of the CLI to the door at its address inside the sandbox. */
+  doorVariables: (doorAddress: string) => Record<string, string>;
 }
 
 export const CLAUDE_PROGRAM = "claude";
 
 const VENDOR_ADDRESS = "https://api.anthropic.com";
 const VENDOR_API_VERSION = "2023-06-01";
+
+/** The service, and where the CLI renews its sign-in on the subscription (its token address). */
+const VENDOR_HOSTS = ["api.anthropic.com", "platform.claude.com"];
 
 const ADDRESS_VARIABLE = "ANTHROPIC_BASE_URL";
 const KEY_VARIABLE = "ANTHROPIC_API_KEY";
@@ -90,7 +102,25 @@ function aliasVariables(namesSet: SignInSetting["namesSet"]): Record<string, str
   );
 }
 
+/** The folder the CLI keeps a working folder's transcripts in: the path with every character but a letter or a digit made a dash. */
+export const transcriptFolderName = (workingFolder: string): string => workingFolder.replace(/[^A-Za-z0-9]/g, "-");
+
+/** In its absence the CLI's file of state is .claude.json in the home, beside the folder; with it, inside the folder. */
+const CLAUDE_FILES: HostFiles = {
+  program: CLAUDE_PROGRAM,
+  folderVariable: "CLAUDE_CONFIG_DIR",
+  folderInHome: ".claude",
+  kept: ["settings.json", "hooks", "plugins", "skills", "commands"],
+  signIn: ".credentials.json",
+  transcriptsOf: (workingFolder) => join("projects", transcriptFolderName(workingFolder)),
+};
+
+// The CLI's optional traffic (telemetry, error reports, updates) and the account's connectors go to hosts no door lists.
+const SANDBOXED_VARIABLES = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as const;
+
 export const claudeAdapter: HostAdapter = {
+  files: CLAUDE_FILES,
+
   interferingVariables: (environment, signIn) =>
     Object.keys(environment)
       .filter((name) => environment[name] !== undefined)
@@ -141,6 +171,13 @@ export const claudeAdapter: HostAdapter = {
     url: `${serviceAddress(setting)}${MODEL_LIST}?limit=1000`,
     headers: { "anthropic-version": VENDOR_API_VERSION, ...credentialHeader(setting, credential) },
   }),
+
+  vendorHosts: VENDOR_HOSTS,
+
+  sandboxVariables: SANDBOXED_VARIABLES,
+
+  // The CLI reads the lowercase form first.
+  doorVariables: (doorAddress) => ({ https_proxy: doorAddress, HTTPS_PROXY: doorAddress, ...SANDBOXED_VARIABLES }),
 };
 
 /** The adapter of the CLI a command starts, known by the program's name; undefined for any other program. */

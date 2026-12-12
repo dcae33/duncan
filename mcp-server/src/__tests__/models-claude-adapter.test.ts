@@ -1,4 +1,6 @@
-import { adapterFor, claudeAdapter, type SignInFinding, type SignInSetting } from "../models/claude-adapter";
+import { join } from "node:path";
+import { adapterFor, claudeAdapter, transcriptFolderName, type SignInFinding, type SignInSetting } from "../models/claude-adapter";
+import { describeSandbox, machineFacts } from "../sandbox/rules";
 
 const NAMES = { light: "small", standard: "medium", frontier: "large" };
 const ADDRESS = "https://gateway.example.com";
@@ -142,5 +144,55 @@ describe("what is asked of the CLI and the service", () => {
     expect(adapterFor("/usr/local/bin/claude")).toBe(claudeAdapter);
     expect(adapterFor("node")).toBeUndefined();
     expect(adapterFor("/opt/claude/agent")).toBeUndefined();
+  });
+});
+
+describe("the door on the subscription", () => {
+  it("lists the service and where the CLI renews its sign-in, and nothing else", () => {
+    expect(claudeAdapter.vendorHosts).toEqual(["api.anthropic.com", "platform.claude.com"]);
+  });
+
+  it("sends the CLI's connections to the door, in both spellings, and turns its optional traffic and the account's connectors off", () => {
+    expect(claudeAdapter.doorVariables("http://127.0.0.1:4200")).toEqual({ https_proxy: "http://127.0.0.1:4200", HTTPS_PROXY: "http://127.0.0.1:4200", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
+  });
+
+  it("gives every sandboxed session of the CLI the variables that turn off its optional traffic and the account's connectors, which the door's variables repeat", () => {
+    expect(claudeAdapter.sandboxVariables).toEqual({ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
+    expect(claudeAdapter.doorVariables("http://127.0.0.1:4200")).toMatchObject(claudeAdapter.sandboxVariables);
+    expect(claudeAdapter.interferingVariables(claudeAdapter.sandboxVariables, "key")).toEqual([]);
+  });
+
+  it("does not take the door's variables away as interfering", () => {
+    const given = claudeAdapter.doorVariables("http://127.0.0.1:4200");
+    expect(claudeAdapter.interferingVariables(given, "subscription")).toEqual([]);
+  });
+});
+
+describe("the CLI's own files", () => {
+  it("names its folder in the home, the variable that moves it, and what of it a later session of the person's own runs or obeys", () => {
+    expect(claudeAdapter.files).toMatchObject({ program: "claude", folderVariable: "CLAUDE_CONFIG_DIR", folderInHome: ".claude", kept: ["settings.json", "hooks", "plugins", "skills", "commands"], signIn: ".credentials.json" });
+  });
+
+  it("keeps a working folder's transcripts under projects, in a folder named by the path with every other character a dash", () => {
+    expect(claudeAdapter.files.transcriptsOf("/home/someone/work/orders-api")).toBe("projects/-home-someone-work-orders-api");
+    expect(transcriptFolderName("/var/tmp/a.b_c")).toBe("-var-tmp-a-b-c");
+  });
+
+  it("is what the rules lay for a session that runs the CLI, and a program with no adapter gets none of it", () => {
+    const home = "/home/someone";
+    const withHost = machineFacts({ PATH: "" }, home, claudeAdapter.files);
+    expect(withHost.host).toEqual({ files: claudeAdapter.files, folder: join(home, ".claude") });
+    expect(machineFacts({ PATH: "", CLAUDE_CONFIG_DIR: "/elsewhere/cli" }, home, claudeAdapter.files).host?.folder).toBe("/elsewhere/cli");
+    expect(machineFacts({ PATH: "", CLAUDE_CONFIG_DIR: "relative/cli" }, home, claudeAdapter.files).host?.folder).toBe(join(home, ".claude"));
+
+    const request = { workingFolder: "/var/tmp/job", sessionFolder: "/var/tmp/session", signIn: "subscription" as const };
+    const install = { rootDir: "/var/tmp/install", workspaces: [] };
+    const described = describeSandbox(install, request, withHost);
+    expect(described.paths).toContainEqual(expect.objectContaining({ path: join(home, ".claude"), from: "/var/tmp/session/cli" }));
+    expect(described.environment.CLAUDE_CONFIG_DIR).toBe(join(home, ".claude"));
+
+    const without = describeSandbox(install, request, machineFacts({ PATH: "", CLAUDE_CONFIG_DIR: "/elsewhere/cli" }, home));
+    expect(without.paths.filter((entry) => entry.path.startsWith(home) || entry.path.startsWith("/elsewhere")).map((entry) => entry.path)).toEqual([join(home, ".cache", "duncan", "heavy-jobs")]);
+    expect(without.environment).not.toHaveProperty("CLAUDE_CONFIG_DIR");
   });
 });
