@@ -2,6 +2,23 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.11 (2026-12-11)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.11 and has nothing else to apply. It regenerates the host settings and the init files; a settings file that holds entries of your own is left as it is and listed as waiting, as before.
+- **`update-status` and `complete` can now refuse.** A task is set to `done` only when its verify command and the tests of its change pass, and a plan with files in a codebase is completed only when the whole suite passes. A refusal exits 1 with a field `checks` that names what failed and the command to run it again. A script of your own that sets a task to `done` has to handle that exit.
+- **The generated settings deny reading files that hold secrets,** for your sessions and for every session Duncan starts, and a hook refuses shell commands that name them. Each denial you lift with `withoutShipped` is named by the upgrade. A script that opens such a file itself still can; see [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md).
+- **A new command, `env-names`,** answers with the names an env file defines, never a value.
+- **Two new hooks** are registered in the generated settings: one before every shell command, and one at the end of a sub-agent's turn and of a session Duncan started. The second sends the agent back to its failing tests once.
+- **The generated `CLAUDE.md` now loads `AGENTS.md`** and holds only the part for Claude Code.
+
+### What you need to do
+
+- **If a file of your own also loads `AGENTS.md`** (a `CLAUDE.local.md` with an import line for it, for one), it now loads twice, since `CLAUDE.md` already does. Take the line out of your file.
+- **If a whole run or a test of your project fails for a reason that has nothing to do with a task,** the first close after it names the test as flaky or broken before the task and records it in `assistant/tests/{project}/known-failures.json`, which the ignore line of 1.0.10 (`/assistant/tests/`) already keeps out of git.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.10 (2026-12-11)
 
 ### What changed

@@ -30,9 +30,26 @@ describe("the rule agents follow", () => {
     expect(rule).toContain("runs none");
   });
 
-  it("says the whole suite runs once before a release and every night, and not again on files unchanged since it passed", () => {
-    expect(rule).toContain("once before a release and every night");
+  it("says Duncan checks a task when it closes, with the tests of the change, and what does not hold it", () => {
+    expect(rule).toContain("Duncan checks a task when it closes");
+    expect(rule).toContain("verify command and then the tests of the change");
+    expect(rule).toContain("refuses the close while either fails");
+    expect(rule).toContain("flaky, or already broken before the task, does not hold the task");
+  });
+
+  it("says the whole suite runs once at the end of a plan that changes code, after the review and its fixes, and every night, and not again on files unchanged since it passed", () => {
+    expect(rule).toContain("`complete` runs the whole suite of the codebase once for a plan that changes code");
+    expect(rule).toContain("after the review and its fixes");
+    expect(rule).toContain("every night");
     expect(rule).toContain("not repeated on files that have not changed since it passed");
+  });
+
+  it("no longer runs the whole suite only before a release", () => {
+    expect(rule).not.toContain("before a release");
+  });
+
+  it("holds no emphasis", () => {
+    expect(rule).not.toMatch(/\b(IMPORTANT|MUST|NEVER|ALWAYS)\b/);
   });
 
   it("keeps the plan's task naming its tests, and names the tests by hand where the command has nothing to go by", () => {

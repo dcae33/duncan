@@ -66,7 +66,7 @@ Patterns are written from the package's folder, with `*` inside a folder, `**` a
 
 ## When the whole suite runs
 
-The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once before a release and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Picking never replaces that run.
+The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once when a plan that changes code closes, after every task is done, and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Picking never replaces that run.
 
 ## A miss
 
@@ -75,7 +75,7 @@ A miss is a test that fails in a whole run and that no pick since the last whole
 ## What it does not do
 
 - It does not start a model, and does not change a file of the project.
-- It does not replace the whole suite before a release or at night.
+- It does not replace the whole suite when a plan closes or at night.
 - It does not know a test that only a runtime fact connects to a change, such as a test that depends on the date or on another test's data: a miss shows those.
 - It does not run another runner than Jest.
 - It does not decide that a document or a template needs a test; it says that none was found.

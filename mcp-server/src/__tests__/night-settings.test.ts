@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildRunSettings } from "../benchmark/run-dir";
 import { LIMIT_DENIALS } from "../models/limit";
+import { secretDenials } from "../secrets/list";
 import { DENIED_COMMANDS, buildCompactionSettings, buildNightSettings, writeNightSettings } from "../night/settings";
 
 const request = { workDir: "/cache/night-shift/2026-10-27/probe", nightDir: "/repo/assistant/night-shift/nights/2026-10-27" };
@@ -50,10 +51,10 @@ describe("the night model-job settings", () => {
     expect(permissions().deny).toContain(`Bash(${command}:*)`);
   });
 
-  it("denies the benchmark runner and the recall eval wherever they appear in a command, and lists nothing else but the limit's", () => {
+  it("denies the benchmark runner and the recall eval wherever they appear in a command, and lists nothing else but the limit's and the list of secrets files'", () => {
     expect(permissions().deny).toContain("Bash(*benchmark-run*)");
     expect(permissions().deny).toContain("Bash(*memory-recall-eval*)");
-    expect(permissions().deny).toHaveLength(DENIED_COMMANDS.length + 2 + LIMIT_DENIALS.length);
+    expect(permissions().deny).toHaveLength(DENIED_COMMANDS.length + 2 + LIMIT_DENIALS.length + secretDenials().length);
   });
 
   it("writes the same rules the benchmark runner would for the same directory", () => {

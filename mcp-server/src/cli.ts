@@ -28,6 +28,7 @@ import {
   updateStatusCore,
   completeCore,
 } from "./commands/core.js";
+import type { CloseChecks } from "./tasks/close-checks.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -155,6 +156,7 @@ Commands:
   night-shift-install Print the Windows Task Scheduler commands for the night shift (no input) — create: a daily task named "duncan night shift" at 00:55 that runs wsl.exe -d <WSL_DISTRO_NAME> -- bash -l '<root>/scripts/night-shift.sh', the script that runs night-shift-run and appends its output to nights/runner-launch.log (in an install the action names the launcher at the root instead: bash -l '<root>/duncan' night, and the launcher hands night over to the script of the engine version in use), and delete: the matching remove; the action is kept under the scheduler's 261-character cap or the command refuses; paste into cmd, not PowerShell; runs nothing and creates no task; exit 1 when WSL_DISTRO_NAME is not set
   heavy-run      Run a heavy job (test suite, build, type-check, lint) sized to the memory left (requires: command as an argv array; optional cwd, kind test|build|typecheck|lint|other, timeoutMinutes default 30, format text|json): a Jest or Vitest run is split into shards that fit and run one at a time, any other job waits until its estimated peak fits and runs whole; every running job is entered in the machine-wide registry; the job's output passes through and a summary follows; exit is the job's own code, 75 when the wait timed out or the job can never fit
   tests-for      Pick the tests of a project's change, each with its reason, and with run run them (requires: project; optional files as paths from the project's codebases folder, since a commit, all, run, again): per package, the test files that changed, that reach a changed file through imports as the package's own Jest tells, that name a changed file nothing imports, or that a line of the project's test-map.yaml picks, how many of how many test files that is, the changed files no test was found for, and the heavy-run command line that runs them; the whole suite is picked when the map marks a changed file as shared, the configuration of the tests or the packages changed, more than half of the test files are picked, or all is given; the change is what differs from the files as they were when their tests last passed through this command, or from the last commit the first time; with run the picks go through heavy-run's own function, after the build the map names when a file it builds from is newer than the last build made here, and the exit code is the tests'; a pass keeps the state of the files, so the next call says what passed and when and runs nothing, unless again is given, which runs the last picks once more; a failure keeps the earlier state; a runner other than Jest is named and nothing is picked; a wrong map, an unknown project or one with no codebase is refused by name; the project's repository is only read
+  env-names      The names an env file defines, and the host of a value that is an address, never a value (requires: project, file as a path from the project's codebase): a file outside the codebase, one that does not exist and one that does not parse as an env file are refused by name, a line that cannot be read by its number alone
   what-changed   Make the page that shows what changed in a project's code (requires: project, name kebab-case, title that states the outcome, lead of one to three sentences, repositories as a list of {folder, from, optional to} where folder is the codebases folder or one below it and from is the commit the change starts from, stops as one to seven of {title, before, now, code: a list of {file, from, to, optional repository, notes as a list of {line, say}, leftOut}}): the change is read from git, from the starting commit up to the ending one or, with none, up to the files as they are now (staged, unstaged and new files that are not ignored); any problem with the input (a file or lines that are not in the change, a note on a line the piece does not show, a stop without its before or now, words that name a task, requirement, criterion or milestone by its identifier) is reported at once and nothing is written; on success writes index.html and record.json under assistant/what-changed/{project}/{name}/ (replacing a page of that name) and answers with their paths, the counts of files and lines and of stops; reads git and never writes it, starts no model run, needs no network
   housekeeping   Inventory a project's leftovers for cleanup (requires: project; optional fetch default false, defaultBranch the branch to judge worktrees against before the usual candidates, format json|text default json): every worktree of every repository under codebases/<project> with a verdict (removable, contained, in-use, unmerged-work, unknown) and the exact git commands for the operator, merged local branches with no worktree, listening ports and Docker containers working from the project with their stop commands, and the Test data entries of the active milestones' notes; format text gives the cleanup list the wrap-up shows; read-only, runs none of the commands, and fetches only with fetch true
   product-classify Classify every file of a root (default the repo root) as engine, instance, neutralized or unclassified through engine-manifest.yaml: the tracked and untracked-not-ignored files (a plain walk when the root is not a git repository), counts per class, every unclassified path and any tie between classes (optional root, show[] of classes whose paths to list) — read-only, git ls-files only; exit 1 while any path is unclassified
@@ -928,8 +930,23 @@ async function cmdClaimTask(data: any): Promise<void> {
   await runCore(claimTaskCore, data);
 }
 
+/** The checks of a close, with the runners' own output on stderr so that stdout stays the answer. */
+async function closeChecks(): Promise<CloseChecks> {
+  const { config } = await import("./config.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  const { closeChecksFor } = await import("./tasks/close-checks.js");
+  const context = {
+    rootDir: config.rootDir,
+    codebasesDir: config.codebasesDir,
+    projectDir: (project: string) => findProject(config.instance, project)?.dir ?? null,
+    cliPath: fileURLToPath(import.meta.url),
+  };
+  const heavy = { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates };
+  return closeChecksFor(context, heavy, (text) => void process.stderr.write(text));
+}
+
 async function cmdUpdateStatus(data: any): Promise<void> {
-  await runCore(updateStatusCore, data);
+  await runCore(async (input) => updateStatusCore(input, { checks: await closeChecks() }), data);
 }
 
 // Version single-sourced from package.json (see the single-source-config-value
@@ -946,7 +963,7 @@ function packageVersion(): string {
 }
 
 async function cmdComplete(data: any): Promise<void> {
-  await runCore(completeCore, { currentVersion: packageVersion(), ...data });
+  await runCore(async (input) => completeCore(input, { checks: await closeChecks() }), { currentVersion: packageVersion(), ...data });
 }
 
 async function cmdCheckpoint(data: any): Promise<void> {
@@ -1819,6 +1836,19 @@ async function cmdTestsFor(data: unknown): Promise<void> {
   } catch (error) {
     if (error instanceof TestsForRefusal) fail(error.message, error.problems.length > 0 ? { problems: error.problems } : undefined);
     fail((error as Error).message);
+  }
+}
+
+/** The names an env file in a project's codebase defines, and the host of a value that is an address; never a value. */
+async function cmdEnvNames(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  const { envNames, EnvNamesRefusal } = await import("./secrets/env-names.js");
+  try {
+    succeed(await envNames(data ?? {}, { codebasesDir: config.codebasesDir, projectExists: (project) => findProject(config.instance, project) !== null }));
+  } catch (error) {
+    if (error instanceof EnvNamesRefusal) fail(error.message);
+    throw error;
   }
 }
 
@@ -3422,6 +3452,7 @@ async function main(): Promise<void> {
     "night-shift-install": cmdNightShiftInstall,
     "heavy-run": cmdHeavyRun,
     "tests-for": cmdTestsFor,
+    "env-names": cmdEnvNames,
     "what-changed": cmdWhatChanged,
     "housekeeping": cmdHousekeeping,
     "product-classify": cmdProductClassify,

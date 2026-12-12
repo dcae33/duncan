@@ -6,6 +6,8 @@ import { adapterFor, type HostAdapter, type SessionPass, type SignInFinding } fr
 import { CredentialError, hideCredential, readCredential, type Credential } from "./credential.js";
 import { holdReason, writeHold } from "./hold.js";
 import { parseAgentOutput } from "../benchmark/usage.js";
+import { secretListDenials } from "../secrets/list.js";
+import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back.js";
 import { startKeyKeeper, type KeyKeeper } from "./key-keeper.js";
 import { SPENDING_RULE, createSpendingChecker, type SessionEnd, type SpendingAnswer } from "./spending.js";
 import { joinModelSetting, readModelSetting, type ModelClass, type ModelSetting, type SignIn, type WorkspaceFolder } from "./setting.js";
@@ -199,7 +201,9 @@ function sessionEnvironment(adapter: HostAdapter, setting: ModelSetting, given: 
 }
 
 async function run(request: SessionRequest): Promise<SessionResult> {
-  const { install, environment = {}, cwd, timeoutMs, pidFile } = request;
+  const { install, cwd, timeoutMs, pidFile } = request;
+  // The send-back hook knows a session Duncan started by this variable, and leaves a person's own alone.
+  const environment = { ...request.environment, [STARTED_SESSION_VARIABLE]: "1" };
   const setting = settingOf(install);
   const held = install === undefined ? undefined : holdReason(install.rootDir);
   if (held !== undefined) throw new Refused("model-hold", held);
@@ -230,14 +234,14 @@ async function run(request: SessionRequest): Promise<SessionResult> {
   try {
     let settingsPath = request.settingsPath;
     if (credential !== undefined && setting.credentialFile !== undefined) {
-      const denials = [...new Set([setting.credentialFile, credential.realPath])].flatMap(adapter.readDenials);
+      const denials = [...secretListDenials(), ...[...new Set([setting.credentialFile, credential.realPath])].flatMap(adapter.readDenials)];
       const service = adapter.keptService({ ...setting, address: setting.address ?? install?.vendorAddress }, credential.value);
       keeper = await startKeyKeeper({ ...service, onCredentialRefused: () => ((credentialRefused = true), stop.abort(`the session was ended: ${service.address} refused the credential`)) });
       const text = await fencedSettings(request.settingsPath, denials, adapter.settingsVariables(keeper));
       ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text));
     } else if (setting.signIn === "subscription") {
       // A settings file in the session's folder can name another address, and a file given with the command wins over the folder's.
-      const text = await fencedSettings(request.settingsPath, [], adapter.vendorSettingsVariables(install?.vendorAddress));
+      const text = await fencedSettings(request.settingsPath, secretListDenials(), adapter.vendorSettingsVariables(install?.vendorAddress));
       ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text));
     }
 

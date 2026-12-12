@@ -228,7 +228,7 @@ describe("the agent rules and the plan review playbook", () => {
   const planReview = read("domains", "it", "playbooks", "plan-review", "SKILL.md");
 
   it("name the command next-tasks in the cycle and the next step, and neither gives the tool as the only way", () => {
-    expect(rules).toContain("**`/plan-review` (gate)** → `next-tasks` → `claim-task`");
+    expect(rules).toContain("`/plan-review` (gate) → `next-tasks` → `claim-task`");
     expect(rules).not.toMatch(/→ `get_next_tasks`/);
     expect(planReview).toContain("`next-tasks` (command; the MCP tool `get_next_tasks` gives the same answer)");
     expect(planReview).not.toContain("`get_next_tasks` (MCP)");
@@ -839,5 +839,87 @@ describe("version 1.0.10 and its notes", () => {
     const line = cli.match(/^ {2}night-report .*$/m)?.[0] ?? "";
     expect(line).toContain("notional only on the subscription");
     expect(line).not.toContain("notional cost");
+  });
+});
+
+describe("the guide on secrets and checks and the reference of version 1.0.11", () => {
+  const guide = read("docs", "guides", "secrets-and-checks.md");
+  const tools = read("mcp-server", "TOOLS.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const section = (name: string): string => {
+    const start = tools.indexOf(`## ${name}\n`);
+    return start === -1 ? "" : tools.slice(start, tools.indexOf("\n## ", start + 1));
+  };
+
+  it.each([
+    ["the checks at the close of a task", "## Checks when a task closes"],
+    ["the failure the change did not cause", "### A failure the change did not cause"],
+    ["the checks at the close of a plan", "## Checks when a plan closes"],
+    ["the hook that sends an agent back", "## Sent back by the host"],
+    ["the files that hold secrets", "## Files that hold secrets"],
+    ["the guard on shell commands", "### The guard on shell commands"],
+    ["what waits for the sandbox", "## What waits for the sandbox"],
+  ])("the guide holds %s", (_name, heading) => {
+    expect(guide).toContain(heading);
+  });
+
+  it("says what stays open until the sandbox, and shows env-names", () => {
+    const open = guide.slice(guide.indexOf("## What waits for the sandbox"));
+    for (const phrase of ["A script file that opens the secret itself", "A name the shell puts together", "A file reached through its folder"]) expect(open).toContain(phrase);
+    expect(guide).toContain("env-names '{\"project\":\"shop\",\"file\":\"api/.env\"}'");
+    expect(guide).toContain("`withoutShipped`");
+    expect(guide).not.toContain("\u2014");
+  });
+
+  it("is not made of invented values or addresses of a person", () => {
+    expect(guide).not.toMatch(/(password|token|secret)\s*[:=]\s*\S+/i);
+  });
+
+  it("has env-names in the help, the handler table and the reference, with what it refuses", () => {
+    expect(cli.match(/^ {2}env-names .*$/m)?.[0]).toBeDefined();
+    expect(cli).toContain('"env-names": ');
+    const text = section("env-names");
+    for (const phrase of ["never a value", "outside the project's codebase", "does not parse", "line numbers and never its text"]) expect(text).toContain(phrase);
+  });
+
+  it("describes the checks of update-status and complete, the known failures, the hook and the list in the reference", () => {
+    const status = section("update-status");
+    for (const phrase of ["**The checks of a close.**", "`checks.notStarted`", "`flaky`", "`broken-before`", "**Known failures.**", "known-failures.json", "exit 75"]) expect(status).toContain(phrase);
+    const complete = section("complete");
+    for (const phrase of ["**The whole suite at the close.**", "under `missed`", "`outcome: \"superseded\"`"]) expect(complete).toContain(phrase);
+    const hook = section("The send-back hook");
+    for (const phrase of ["`stop_hook_active`", "DUNCAN_STARTED_SESSION=1", "exits 2", "420 seconds", "never touched"]) expect(hook).toContain(phrase);
+    const list = section("The list of secrets files");
+    for (const phrase of ["`//**/.env`", "`~/.ssh/**`", "`withoutShipped`", "secrets-guard.sh", "a script file that opens the file itself"]) expect(list).toContain(phrase);
+    expect(tools).not.toContain("env-names \u2014");
+  });
+
+  it("holds the list of the file names in the reference that the engine holds", () => {
+    const list = section("The list of secrets files");
+    for (const name of ["`.env`", "`.env.*`", "`*.pem`", "`id_ed25519`", "`.netrc`", "`.claude/remote`"]) expect(list).toContain(name);
+  });
+});
+
+describe("version 1.0.11 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.10 that names the checks, the failure not caused, the whole suite, the hook, the list, the guard, the command, the one copy and the plain rules", () => {
+    const section = entry(changelog, "1.0.11");
+    for (const phrase of ["A task closes only when its tests pass", "`update-status`", "`checks`", "flaky", "broken before the task", "known-failures.json", "A plan closes only when the whole suite passes", "`complete`", "sent back", "once", "never touched", "`withoutShipped`", "A guard on shell commands", "`env-names`", "never a value", "loads `AGENTS.md`", "plain words", "`docs/guides/secrets-and-checks.md`", "a script that opens the file itself"]) expect(section).toContain(phrase);
+    expect(changelog.indexOf("## 1.0.11 (")).toBeLessThan(changelog.indexOf("## 1.0.10 ("));
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("has an upgrade section that says what refuses, what is denied, the new hooks and command, and the line for a file of your own that loads AGENTS.md", () => {
+    const section = entry(upgrade, "1.0.11");
+    for (const phrase of ["**Nothing to migrate.**", "can now refuse", "exit", "`checks`", "`withoutShipped`", "`env-names`", "Two new hooks", "now loads `AGENTS.md`", "also loads `AGENTS.md`", "`CLAUDE.local.md`", "loads twice", "**Otherwise nothing has to be done.**"]) expect(section).toContain(phrase);
+    expect(upgrade.indexOf("## 1.0.11 (")).toBeLessThan(upgrade.indexOf("## 1.0.10 ("));
+    expect(section).not.toContain("\u2014");
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
   });
 });

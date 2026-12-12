@@ -373,7 +373,7 @@ describe("the session-start refresh", () => {
   it("registers at SessionStart beside the memory hook, leaving the other events alone", () => {
     const hooks = JSON.parse(readFileSync(settingsPath, "utf-8")).hooks;
 
-    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]);
+    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "SubagentStop", "UserPromptSubmit"]);
     expect(hooks.SessionStart[0].hooks[0].command).toBe('BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/load-memory.sh"');
     expect(hooks.SessionStart[0].hooks[1]).toEqual({
       type: "command",

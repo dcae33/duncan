@@ -2,6 +2,27 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.11 (2026-12-11)
+
+Three rules the agents were asked to follow become checks that hold with any model, and the instructions every session loads say less, and say it plainly.
+
+### New
+- **A task closes only when its tests pass.** `update-status` with `done` runs the task's verify command and then the tests of the change through `tests-for`. If either fails, the task stays as it was, the command exits 1 and the answer holds a field `checks`: what ran, what passed, what failed with the command to run it again. If the runner cannot start for lack of memory, the task stays open and the answer says so.
+- **A failure the change did not cause does not block it.** Duncan runs the failing test once more, and a pass means it is flaky; it then runs it on the code the work started from, taken out of git into a temporary folder, and a failure there too means it was broken before the task. The task closes, the test is named in the answer and recorded in `assistant/tests/{project}/known-failures.json`, which the generated settings deny a session to write.
+- **A plan closes only when the whole suite passes.** `complete` runs the whole suite of the project's codebase once, after every task is done, when the plan names files in it, and not again when the files have not changed since it passed. A failure names the failing tests, those the picks had missed among them.
+- **An agent is sent back to its failing tests.** On Claude Code, a hook runs when a sub-agent that changed a file, or a session Duncan started, ends its turn, and sends the agent back with the failures when its change breaks a test. It does so once. A session you opened yourself is never touched.
+- **Files that hold secrets are out of reach.** One list names env files of every name, private keys, the SSH, cloud, container and git credential folders of the home, the vendor's remote-control token and the credential file of your model setting. The generated settings deny reading them, for your sessions and for every session Duncan starts: the night's, the benchmark's and the model setting's. `withoutShipped` lifts an entry, and the upgrade names it.
+- **A guard on shell commands.** A hook before every shell command refuses one that names a file of the list, by a path, behind a pipe, as an argument or in an inline script, with the reason and the command to use instead.
+- **`env-names` checks a configuration without reading it.** It answers with the names an env file defines, and the host of a value that is an address, never a value, for a file in the project's codebase.
+
+### Changes
+- **The generated `CLAUDE.md` loads `AGENTS.md`** with the host's own import line and adds only the part for Claude Code, so a session reads each line of the shared text once. The files of the other hosts are as before.
+- **The instructions say it in plain words.** The agent rules and the init files lose capitalised words, bold that raised the voice and a few lines that only repeated what the folders and the command help show. No rule changed its meaning.
+- **The rule on tests in the agent rules** says that the tests of the change run while work goes on, that Duncan checks a task and a plan when they close, and that the whole suite runs once at the end of a plan that changes code and every night. It replaces the whole suite before a release.
+
+### Guides and reference
+- A new guide, `docs/guides/secrets-and-checks.md`, says what is protected, what stays open until the sandbox (a script that opens the file itself) and how to read a refusal. The command reference describes the checks at the close of a task and a plan, the known failures, the send-back hook, the list of secrets files, the guard and `env-names`.
+
 ## 1.0.10 (2026-12-11)
 
 The tests of a change, picked, run and remembered by one command, and three small things the last two releases left open.

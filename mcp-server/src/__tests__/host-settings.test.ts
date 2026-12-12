@@ -7,6 +7,7 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { LIMIT_DENIALS } from "../models/limit";
+import { secretListDenials } from "../secrets/list";
 import { hasBuiltCommand } from "./helpers/built-command";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, generateHostSettings, settingsNotes } from "../self-improving/host-settings";
@@ -23,6 +24,9 @@ const TEMPLATE = {
   statusLine: { type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/statusline.sh"', padding: 0 },
 };
 const text = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
+/** The template as an install's file holds it: the denials of the list of secrets files are added to its own. */
+const GENERATED = { ...TEMPLATE, permissions: { ...TEMPLATE.permissions, deny: [...TEMPLATE.permissions.deny, ...secretListDenials()] } };
 
 let root: string;
 let engineDir: string;
@@ -51,7 +55,7 @@ describe("in an install", () => {
     const settings = JSON.parse(first);
     expect(settings.hooks.SessionStart[0].hooks[0].command).toBe('BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/engine/1.0.0/.claude/hooks/load-memory.sh"');
     expect(settings.statusLine.command).toContain("/engine/1.0.0/.claude/hooks/statusline.sh");
-    expect(settings.permissions).toEqual(TEMPLATE.permissions);
+    expect(settings.permissions).toEqual(GENERATED.permissions);
     expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false });
     expect(await readFile(settingsFile(), "utf-8")).toBe(first);
   });
@@ -165,13 +169,13 @@ describe("in the single-root layout", () => {
     await mkdir(join(root, ".claude"), { recursive: true });
     await writeFile(settingsFile(), text({ ...TEMPLATE, hooks: { SessionStart: TEMPLATE.hooks.SessionStart } }), "utf-8");
     expect(await generateHostSettings(root, root)).toEqual({ file: settingsFile(), written: true });
-    expect(await readFile(settingsFile(), "utf-8")).toBe(text(TEMPLATE));
+    expect(await readFile(settingsFile(), "utf-8")).toBe(text(GENERATED));
   });
 
   it("writes nothing for a file that already equals the template", async () => {
     await engineWithTemplate(root);
     await mkdir(join(root, ".claude"), { recursive: true });
-    await writeFile(settingsFile(), text(TEMPLATE), "utf-8");
+    await writeFile(settingsFile(), text(GENERATED), "utf-8");
     expect(await generateHostSettings(root)).toEqual({ file: settingsFile(), written: false });
   });
 });
@@ -263,7 +267,7 @@ describe("shipped entries a person leaves out", () => {
     expect(result).toEqual({ file: settingsFile(), written: true, leftOut: [ALLOWED, DENIAL], denialsLeftOut: [DENIAL] });
     const settings = await read();
     expect(settings.permissions.allow).toEqual(["Read(../**)"]);
-    expect(settings.permissions.deny).toEqual([]);
+    expect(settings.permissions.deny).toEqual(secretListDenials());
     expect(settingsNotes(result)).toEqual([expect.stringContaining(`${DENIAL} is left out of ${HOST_SETTINGS_FILE}`)]);
     expect(settingsNotes(result)[0]).toContain("stays off");
   });
@@ -276,7 +280,7 @@ describe("shipped entries a person leaves out", () => {
     await setWithout([ALLOWED, DENIAL]);
     await generateHostSettings(root, engineDir);
     const left = await read();
-    expect(left).toEqual({ ...whole, permissions: { allow: ["Read(../**)"], deny: [] } });
+    expect(left).toEqual({ ...whole, permissions: { allow: ["Read(../**)"], deny: secretListDenials() } });
   });
 
   it("leaves a shipped leaf value out too", async () => {
@@ -299,13 +303,13 @@ describe("shipped entries a person leaves out", () => {
     expect((await read()).permissions.allow).toContain("Bash(ls:*)");
 
     expect(await generateHostSettings(root, engineDir)).toMatchObject({ written: true, denialsLeftOut: [DENIAL] });
-    expect((await read()).permissions).toEqual({ allow: ["Read(../**)"], deny: [] });
+    expect((await read()).permissions).toEqual({ allow: ["Read(../**)"], deny: secretListDenials() });
     expect(await readFile(settingsFile(), "utf-8")).toContain("/engine/1.0.0/");
 
     const next = join(root, "engine", "1.0.1");
     await engineWithTemplate(next);
     expect(await generateHostSettings(root, next)).toMatchObject({ written: true });
-    expect((await read()).permissions).toEqual({ allow: ["Read(../**)"], deny: [] });
+    expect((await read()).permissions).toEqual({ allow: ["Read(../**)"], deny: secretListDenials() });
     expect(await generateHostSettings(root, next)).toMatchObject({ written: false });
   });
 
@@ -390,4 +394,37 @@ describeBuilt("the answers of the command line", () => {
     expect(answer.notes).toHaveLength(2);
     expect(answer.notes[0]).toContain(`${DENIAL_LEFT_OUT} is left out`);
   }, 120_000);
+});
+
+describe("the send-back hook in the shipped template", () => {
+  it("ends the turn of a sub-agent and of a session through the hook, with a timeout that holds a run of the suites", async () => {
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(join(__dirname, "..", "..", HOST_SETTINGS_TEMPLATE.replace("mcp-server/", "")), "utf-8"), "utf-8");
+    await generateHostSettings(root, engineDir);
+    const settings = JSON.parse(await readFile(settingsFile(), "utf-8")) as { hooks: Record<string, { hooks: { command: string; timeout?: number }[] }[]> };
+    const sendBack = { type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/engine/1.0.0/.claude/hooks/send-back.sh"', timeout: 420 };
+    expect(settings.hooks.SubagentStop).toEqual([{ hooks: [sendBack] }]);
+    expect(settings.hooks.Stop[0].hooks).toContainEqual(sendBack);
+    expect(settings.hooks.Stop[0].hooks[0].command).toContain("turn-marker.sh");
+  });
+});
+
+describe("the secrets guard in the shipped template", () => {
+  it("runs before every shell command, beside the heavy and scratchpad guards, in the template and in the checkout's own settings", async () => {
+    const guard = { type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/secrets-guard.sh"', timeout: 5 };
+    for (const path of [join(__dirname, "..", "..", HOST_SETTINGS_TEMPLATE.replace("mcp-server/", "")), join(__dirname, "..", "..", "..", ".claude", "settings.json")]) {
+      const settings = JSON.parse(await readFile(path, "utf-8")) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
+      const groups = settings.hooks.PreToolUse;
+      expect(groups).toContainEqual({ matcher: "Bash", hooks: [guard] });
+      const commands = groups.filter((group) => group.matcher.split("|").includes("Bash")).flatMap((group) => group.hooks.map((hook) => hook.command));
+      expect(commands).toEqual(expect.arrayContaining([expect.stringContaining("heavy-guard.sh"), expect.stringContaining("scratchpad-guard.sh"), guard.command]));
+    }
+  });
+
+  it("is named inside the engine folder of an install", async () => {
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(join(__dirname, "..", "..", HOST_SETTINGS_TEMPLATE.replace("mcp-server/", "")), "utf-8"), "utf-8");
+    await generateHostSettings(root, engineDir);
+    expect(await readFile(settingsFile(), "utf-8")).toContain('/engine/1.0.0/.claude/hooks/secrets-guard.sh');
+  });
 });

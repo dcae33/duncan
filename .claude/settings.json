@@ -136,7 +136,32 @@
       "Edit(**/spending-limit.yaml)",
       "Write(**/spending-limit.yaml)",
       "Edit(**/assistant/models/**)",
-      "Write(**/assistant/models/**)"
+      "Write(**/assistant/models/**)",
+      "Edit(**/assistant/tests/**/known-failures.json)",
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Read(//**/*.pem)",
+      "Read(//**/*.key)",
+      "Read(//**/*.p12)",
+      "Read(//**/*.pfx)",
+      "Read(//**/*.jks)",
+      "Read(//**/*.keystore)",
+      "Read(//**/id_rsa)",
+      "Read(//**/id_dsa)",
+      "Read(//**/id_ecdsa)",
+      "Read(//**/id_ed25519)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.azure/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.docker/**)",
+      "Read(~/.kube/**)",
+      "Read(~/.config/containers/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.config/git/credentials)",
+      "Read(~/.netrc)",
+      "Read(~/.claude/remote/**)"
     ],
     "additionalDirectories": [
       ".."
@@ -186,6 +211,22 @@
             "type": "command",
             "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/turn-marker.sh\" end",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/send-back.sh\"",
+            "timeout": 420
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/send-back.sh\"",
+            "timeout": 420
           }
         ]
       }
@@ -197,6 +238,16 @@
           {
             "type": "command",
             "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/heavy-guard.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/secrets-guard.sh\"",
             "timeout": 5
           }
         ]
@@ -229,6 +280,17 @@
             "type": "command",
             "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/context-budget.sh\"",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/send-back.sh\"",
+            "timeout": 30
           }
         ]
       }

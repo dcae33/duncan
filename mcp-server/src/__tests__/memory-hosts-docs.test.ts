@@ -41,7 +41,10 @@ describe("generated init files", () => {
   it.each(["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"])(
     "%s names the core rules file",
     (file) => {
-      expect(readFileSync(join(repo, file), "utf-8")).toContain("memory/CORE.md");
+      const text = readFileSync(join(repo, file), "utf-8");
+      // CLAUDE.md loads AGENTS.md through the host's import line, so a session reads both.
+      const loaded = text.split("\n").filter((line) => /^@\S+$/.test(line)).map((line) => readFileSync(join(repo, line.slice(1)), "utf-8"));
+      expect([text, ...loaded].join("\n")).toContain("memory/CORE.md");
     },
   );
 });

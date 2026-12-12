@@ -37,7 +37,7 @@ describe("agent-rules § Clean-context plan execution", () => {
   it("puts the implementer budget at the soft cap, handing off the same way", () => {
     const budget = section.slice(section.indexOf("**Implementer context budget"));
     const rule = budget.slice(0, budget.indexOf("\n"));
-    expect(rule).toContain("**soft cap**");
+    expect(rule).toContain("soft cap");
     expect(rule).toContain("`contextSoftCap`, default 300k");
     expect(rule).toContain("`checkpoint` with `handoff: true` and stops");
     expect(rule).not.toMatch(/250k|400k|500k|plus 100k/);

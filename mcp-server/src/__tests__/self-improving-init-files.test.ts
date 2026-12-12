@@ -80,7 +80,9 @@ describe("init files", () => {
       const written = await generateInitFiles(dir);
       expect(written).toHaveLength(SUPPORTED_TOOLS.length);
       for (const tool of SUPPORTED_TOOLS) {
-        const content = await readFile(join(dir, tool.outputFile), "utf-8");
+        const own = await readFile(join(dir, tool.outputFile), "utf-8");
+        // A file that loads another is read with it.
+        const content = tool.loads === undefined ? own : `${own}${await readFile(join(dir, tool.loads), "utf-8")}`;
         expect(content).toContain("assistant/memory");
         expect(content).toContain("domains/it/conventions.md");
         expect(content).toContain(`quirk for ${tool.key}`);
@@ -148,7 +150,10 @@ describe("the shipped init files name a command for every step of the cycle", ()
     it(`in the layout of ${layout === "root" ? "a root that carries the engine" : "an install"}`, async () => {
       const { root, files } = await generateShipped(layout);
       try {
-        for (const [file, text] of Object.entries(files)) {
+        for (const [file, own] of Object.entries(files)) {
+          // A file that loads another is read with it.
+          const loads = SUPPORTED_TOOLS.find((tool) => tool.outputFile === file)?.loads;
+          const text = loads === undefined ? own : `${own}\n${files[loads]}`;
           expect({ file, cycle: text.includes("`create-plan` → `next-tasks` → `claim-task`") }).toEqual({ file, cycle: true });
           expect({ file, mcpAlone: /MCP tools\*\* \(only where/.test(text) }).toEqual({ file, mcpAlone: false });
           const toolLines = text.split("\n").filter((line) => line.includes("get_next_tasks"));
@@ -156,7 +161,7 @@ describe("the shipped init files name a command for every step of the cycle", ()
           expect(text).toContain(layout === "root" ? "is in `mcp-server/TOOLS.md`" : "is in `engine/1.0.0/mcp-server/TOOLS.md`");
           const reading = "In this install the command line `node mcp-server/dist/cli.js` that a playbook gives is the launcher `./duncan`, and its paths into the engine's shipped folders (`mcp-server/`, `domains/`, `docs/`, `scripts/`) lie under `engine/1.0.0/`.";
           expect({ file, reading: text.includes(reading) }).toEqual({ file, reading: layout === "install" });
-          if (layout === "install") {
+          if (layout === "install" && loads === undefined) {
             const lines = text.split("\n");
             expect(lines[lines.findIndex((line) => line.startsWith("Full command + tool reference:")) + 2]).toBe(reading);
           }

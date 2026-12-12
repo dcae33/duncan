@@ -19,7 +19,7 @@ const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => /
 const word = environment.FAKE_FIND ? Buffer.from(environment.FAKE_FIND, "hex").toString() : undefined;
 const given = { ...environment, "the arguments": argv.join(" "), "the settings": JSON.stringify(settings) };
 const found = word === undefined ? [] : Object.keys(given).filter((name) => given[name].includes(word));
-fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, argv, environment: kept, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found }) + "\\n");
+fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, argv, environment: kept, started: environment.DUNCAN_STARTED_SESSION ?? null, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found }) + "\\n");
 const source = environment.FAKE_SOURCE ?? (environment.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none");
 const say = (event) => console.log(JSON.stringify({ session_id: "fake-" + process.pid, ...event }));
 say({ type: "system", subtype: "hook_started" });
@@ -40,6 +40,8 @@ export interface FakeClaudeCall {
   pid: number;
   argv: string[];
   environment: Record<string, string>;
+  /** The value of the variable that marks a session Duncan started, or null when it is not set. */
+  started: string | null;
   /** What it was told to reach without a web proxy, under both names. */
   noProxy: (string | null)[];
   settings: { permissions?: { allow?: string[]; deny?: string[] } } | null;

@@ -1,6 +1,7 @@
 import { toKebabCase } from "../utils/naming.js";
 import { parseDoneWhen, renderDoneWhenChecklist, type DoneWhenEntry } from "../templates/plan.js";
 import type { PlanTask } from "../tools/get-next-tasks.js";
+import type { CloseChecks } from "../tasks/close-checks.js";
 
 /**
  * Callable command core — the write-command logic (claim-task, update-status,
@@ -395,8 +396,22 @@ function buildTokenIndex(tokens: { name: string; scope: string }[]): Record<stri
   return index;
 }
 
-/** Update a task's status. Returns the result or throws CommandError. */
-export async function updateStatusCore(data: any): Promise<any> {
+/** What the commands pass to a core: the checks of a close, which a call without them skips. */
+export interface CoreDeps {
+  checks?: CloseChecks;
+}
+
+/** The tasks of a milestone's plan, or none when it has no plan file. */
+async function planTasksOf(project: string, milestone: string, planRef: string | undefined): Promise<PlanTask[]> {
+  const planFile = await resolvePlanFile(project, milestone, planRef);
+  if (!planFile) return [];
+  const { readMarkdown } = await import("../utils/files.js");
+  const { parsePlanTasks } = await import("../tools/get-next-tasks.js");
+  return parsePlanTasks(await readMarkdown(planFile));
+}
+
+/** Update a task's status. A task is set to done only when its checks pass. Returns the result or throws CommandError. */
+export async function updateStatusCore(data: any, deps: CoreDeps = {}): Promise<any> {
   const { project, taskId, status, blocker, reason } = data;
   if (!project || !data.milestone || !taskId || !status) {
     throw new CommandError("Missing required: project, milestone, taskId, status");
@@ -447,6 +462,14 @@ export async function updateStatusCore(data: any): Promise<any> {
 
   const { isTerminalTaskStatus, stampStartDate, todayDate } = await import("../utils/history.js");
   const wasOpen = !isTerminalTaskStatus(msState.tasks[taskId]?.status);
+
+  let checks: Record<string, unknown> | undefined;
+  if (status === "done" && msState.tasks[taskId]?.status !== "done" && deps.checks !== undefined) {
+    const checked = await deps.checks.task({ project, milestone, taskId, verify: (await planTasksOf(project, milestone, msState.plan)).find((task) => task.task === taskId)?.verify ?? "" });
+    if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
+    checks = { ...checked.checks, message: checked.message };
+  }
+
   const taskEntry: any = { status };
   if (status === "blocked" && blocker) taskEntry.blocker = blocker;
   if (status === "superseded") taskEntry.reason = reason;
@@ -459,7 +482,7 @@ export async function updateStatusCore(data: any): Promise<any> {
   await emitActivity("task-status", { project, milestone, task: taskId, meta: { status } });
 
   const detect = await detectSummary(project);
-  const result: any = { project, milestone, taskId, status, ...(status === "superseded" ? { reason } : {}), detect };
+  const result: any = { project, milestone, taskId, status, ...(status === "superseded" ? { reason } : {}), ...(checks === undefined ? {} : { checks }), detect };
   if (wasOpen && isTerminalTaskStatus(status)) {
     const closed = await closedPhase(project, milestone, msState, taskId);
     if (closed?.hasLaterPhase) result.handoff = phaseHandoff(project, milestone, closed.phase);
@@ -534,7 +557,7 @@ async function knowledgeLineFor(project: string, taskFiles: string[]): Promise<u
  * honest ending costs one command rather than a per-task ritual — the friction that
  * left the real stuck records open.
  */
-export async function completeCore(data: any): Promise<any> {
+export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any> {
   const { project, summaryNotes, reason } = data;
   if (!project || !data.milestone) throw new CommandError("Missing required: project, milestone");
   const milestone = resolveMilestoneName(data.milestone);
@@ -590,6 +613,16 @@ export async function completeCore(data: any): Promise<any> {
     .map(([id]) => id);
   if (remaining.length > 0) {
     throw new CommandError(`Cannot complete: ${remaining.length} task(s) not done`, remaining);
+  }
+
+  // A plan that changed code in the project's codebase closes on the whole suite, run once, here after every task is done.
+  let checks: Record<string, unknown> | undefined;
+  if (outcome !== "superseded" && deps.checks !== undefined) {
+    const prefix = `codebases/${project}/`;
+    const files = (await planTasksOf(project, milestone, msState.plan)).flatMap((task) => task.files ?? []).filter((file) => file.startsWith(prefix));
+    const checked = await deps.checks.milestone({ project, milestone, files: files.map((file) => file.slice(prefix.length)) });
+    if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
+    checks = { ...checked.checks, message: checked.message };
   }
 
   // Past the gate the close is happening, so the supersessions are recorded: the reason
@@ -684,6 +717,7 @@ export async function completeCore(data: any): Promise<any> {
     tasksCompleted: Object.keys(tasks).length,
     ledger,
     summaryDecay,
+    ...(checks === undefined ? {} : { checks }),
     detect,
   };
   if (planInvariants.length > 0) result.invariants = { commands: planInvariants, reminder: INVARIANTS_REMINDER };

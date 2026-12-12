@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgent, type AgentRunRequest } from "../benchmark/agent";
@@ -8,6 +8,7 @@ import * as keyKeeper from "../models/key-keeper";
 import { startSession, type ModelInstall, type SessionRequest } from "../models/session";
 import { configurationOf } from "./helpers/benchmark-fixture";
 import { writeSpendingLimit } from "../models/limit";
+import { secretListDenials } from "../secrets/list";
 import { readStanding, spendingDir } from "../models/spending";
 import { makeFakeClaude, type FakeClaude, type FakeClaudeCall } from "./helpers/fake-claude";
 import { CREDENTIAL_REFUSED, VENDOR_CREDIT_SPENT, startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
@@ -23,6 +24,7 @@ const ADDRESS = "https://gateway.example.com";
 const ON_THIS_MACHINE = expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/) as string;
 const A_PASS = expect.stringMatching(/^[0-9a-f]{64}$/) as string;
 const NAMES = { light: "small", standard: "medium", frontier: "large" };
+const LIST = secretListDenials();
 
 let base: string;
 let root: string;
@@ -87,22 +89,27 @@ describe("each sign-in", () => {
     const [call] = fake.calls();
     expect(call.environment).toEqual({});
     expect(opened).not.toHaveBeenCalled();
-    expect(call.settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(call.settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, permissions: { deny: LIST } });
     expect(call.settingsPath).not.toBe(settingsPath);
     expect(existsSync(call.settingsPath as string)).toBe(false);
     expect(call.argv).toEqual(expect.arrayContaining(["--model", "haiku", "--settings", call.settingsPath as string]));
   });
 
+  it("marks the sessions it starts, so that the send-back hook knows them", async () => {
+    await startSession(request());
+    expect(fake.calls()[0].started).toBe("1");
+  });
+
   it("gives a subscription session without settings a file of its own, and keeps the rest of the settings it was given whole", async () => {
     await startSession(request());
-    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, permissions: { deny: LIST } });
     expect(fake.calls()[0].argv).toEqual(expect.arrayContaining(["--settings"]));
 
     const settingsPath = join(base, "settings.json");
     const given = { env: { KEPT: "1" }, permissions: { allow: ["Read(//x/**)"], deny: ["Bash(rm:*)"] }, model: "x" };
     writeFileSync(settingsPath, JSON.stringify(given));
     await startSession(request({ settingsPath }));
-    expect(fake.calls()[1].settings).toEqual({ ...given, env: { KEPT: "1", ANTHROPIC_BASE_URL: "https://api.anthropic.com" } });
+    expect(fake.calls()[1].settings).toEqual({ ...given, env: { KEPT: "1", ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, permissions: { allow: ["Read(//x/**)"], deny: ["Bash(rm:*)", ...LIST] } });
     expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual(given);
   });
 
@@ -112,25 +119,25 @@ describe("each sign-in", () => {
     mkdirSync(join(work, ".claude"));
     writeFileSync(join(work, ".claude", "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://folder.example.com" } }));
     await startSession(request({ settingsPath }));
-    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com", OTHER: "1" } });
+    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com", OTHER: "1" }, permissions: { deny: LIST } });
     expect(JSON.parse(readFileSync(join(work, ".claude", "settings.json"), "utf-8")).env.ANTHROPIC_BASE_URL).toBe("https://folder.example.com");
   });
 
   it("uses the install's vendor address for a subscription session where it gives one", async () => {
     install = { ...install, vendorAddress: "http://127.0.0.1:9" };
     await startSession(request());
-    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" } });
+    expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" }, permissions: { deny: LIST } });
   });
 
-  it("adds nothing to the denials of a subscription session and counts nothing", async () => {
+  it("adds only the list of secrets files to the denials of a subscription session and counts nothing", async () => {
     const settingsPath = join(base, "settings.json");
     writeFileSync(settingsPath, JSON.stringify({ permissions: { deny: ["Bash(rm:*)"] } }));
     const checked = jest.fn(() => undefined);
     install = { ...install, checkSpending: checked };
     await startSession(request({ settingsPath }));
-    expect((fake.calls()[0].settings as { permissions: { deny: string[] } }).permissions.deny).toEqual(["Bash(rm:*)"]);
+    expect((fake.calls()[0].settings as { permissions: { deny: string[] } }).permissions.deny).toEqual(["Bash(rm:*)", ...LIST]);
     await startSession(request());
-    expect(fake.calls()[1].settings).not.toHaveProperty("permissions");
+    expect(fake.calls()[1].settings).toMatchObject({ permissions: { deny: LIST } });
     expect(checked).toHaveBeenCalledTimes(2);
     expect(opened).not.toHaveBeenCalled();
   });
@@ -150,10 +157,22 @@ describe("each sign-in", () => {
     expect(call.environment).toEqual({ ANTHROPIC_BASE_URL: ON_THIS_MACHINE, ANTHROPIC_API_KEY: A_PASS });
     expect(call.found).toEqual([]);
     expect(call.argv).toEqual(expect.arrayContaining(["--model", "sonnet"]));
-    expect(call.settings).toEqual({ env: { KEPT: "1", ANTHROPIC_BASE_URL: call.environment.ANTHROPIC_BASE_URL }, permissions: { allow: ["Read(//x/**)"], deny: ["Bash(rm:*)", `Read(/${credentialFile})`, `Bash(*${credentialFile}*)`] } });
+    expect(call.settings).toEqual({ env: { KEPT: "1", ANTHROPIC_BASE_URL: call.environment.ANTHROPIC_BASE_URL }, permissions: { allow: ["Read(//x/**)"], deny: ["Bash(rm:*)", ...LIST, `Read(/${credentialFile})`, `Bash(*${credentialFile}*)`] } });
     expect(call.settingsPath).not.toBe(settingsPath);
     expect(existsSync(call.settingsPath as string)).toBe(false);
     expect(JSON.parse(readFileSync(settingsPath, "utf-8")).permissions.deny).toEqual(["Bash(rm:*)"]);
+  });
+
+  it("denies the credential file of a key and of a gateway by its real path as well as the path written, beside the list", async () => {
+    const link = join(base, "credential-link");
+    symlinkSync(credentialFile, link);
+    for (const sign of [{ signIn: "key", credentialFile: link }, { ...gateway("bearer"), credentialFile: link }]) {
+      fake = makeFakeClaude(base);
+      set(sign);
+      await startSession(request());
+      const deny = (fake.calls()[0].settings as { permissions: { deny: string[] } }).permissions.deny;
+      expect(deny).toEqual([...LIST, ...[link, credentialFile].flatMap((path) => [`Read(/${path})`, `Bash(*${path}*)`])]);
+    }
   });
 
   it.each(["bearer", "api-key"])("gives a gateway with %s a pass and its names", async (kind) => {
@@ -172,7 +191,7 @@ describe("each sign-in", () => {
     expect(call.found).toEqual([]);
     expect(call.argv).toEqual(expect.arrayContaining(["--model", "small"]));
     // The session had no settings file, so the denials come in one of their own.
-    expect(call.settings).toMatchObject({ env: { ANTHROPIC_BASE_URL: call.environment.ANTHROPIC_BASE_URL }, permissions: { deny: [`Read(/${credentialFile})`, `Bash(*${credentialFile}*)`] } });
+    expect(call.settings).toMatchObject({ env: { ANTHROPIC_BASE_URL: call.environment.ANTHROPIC_BASE_URL }, permissions: { deny: [...LIST, `Read(/${credentialFile})`, `Bash(*${credentialFile}*)`] } });
   });
 
   it("is looked through for the credential, which is found where it is", async () => {

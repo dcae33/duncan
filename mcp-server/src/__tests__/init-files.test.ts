@@ -1,8 +1,8 @@
 // init-files -> utils/files -> config (import.meta); mock config so the suite loads.
 jest.mock("../config.js", () => ({ config: {} }));
 
-import { renderInitFile, generateInitFiles, SUPPORTED_TOOLS } from "../self-improving/init-files";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promises";
+import { renderInitFile, generateInitFiles, SUPPORTED_TOOLS, INIT_OVERRIDES_DIR, INIT_SOURCE_FILE } from "../self-improving/init-files";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,13 +48,14 @@ describe("generateInitFiles — end to end (FR-003, FR-005)", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  test("writes CLAUDE.md (marked, composed from source + claude override) and all five files", async () => {
+  test("writes CLAUDE.md (marked, the load line and the claude override only) and all five files", async () => {
     const written = await generateInitFiles(root);
     expect(written).toHaveLength(5);
 
     const claude = await readFile(join(root, "CLAUDE.md"), "utf-8");
     expect(claude.startsWith("<!-- GENERATED")).toBe(true);
-    expect(claude).toContain("shared core");
+    expect(claude).toContain("\n@AGENTS.md\n");
+    expect(claude).not.toContain("shared core");
     expect(claude).toContain("## Claude specifics");
 
     // a tool with no override still gets the neutral core
@@ -117,7 +118,7 @@ describe("generateInitFiles with the engine in a folder of its own", () => {
     expect(written).toHaveLength(5);
     expect(written.every((path) => path.startsWith(base) && !path.startsWith(engine))).toBe(true);
 
-    const claude = await readFile(join(base, "CLAUDE.md"), "utf-8");
+    const claude = (await readFile(join(base, "CLAUDE.md"), "utf-8")) + (await readFile(join(base, "AGENTS.md"), "utf-8"));
     expect(claude).toContain("## Claude specifics");
     expect(claude).toContain("source: engine/1.3.0/domains/it/init-source.md.");
     expect(claude).toContain("`node engine/1.3.0/mcp-server/dist/cli.js init '{}'`");
@@ -133,5 +134,77 @@ describe("generateInitFiles with the engine in a folder of its own", () => {
       const resolved = join(base, path.replace("{name}", "digest"));
       await expect(readFile(resolved).catch(() => readdir(resolved))).resolves.toBeDefined();
     }
+  });
+});
+
+describe("one copy of the shared instructions (FR-008)", () => {
+  const shipped = join(__dirname, "..", "..", "..");
+  let base: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "init-files-once-"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /** The shipped source and overrides, generated in a root or an install. */
+  async function generateShipped(layout: "root" | "install"): Promise<string> {
+    const engine = layout === "root" ? base : join(base, "engine", "1.0.0");
+    await mkdir(join(engine, "domains", "it"), { recursive: true });
+    await cp(join(shipped, INIT_SOURCE_FILE), join(engine, INIT_SOURCE_FILE));
+    await cp(join(shipped, INIT_OVERRIDES_DIR), join(engine, INIT_OVERRIDES_DIR), { recursive: true });
+    await generateInitFiles(base, engine);
+    return base;
+  }
+
+  /** What a Claude session reads: the file with each import line replaced by the file it names. */
+  async function sessionReads(root: string): Promise<string> {
+    const claude = await readFile(join(root, "CLAUDE.md"), "utf-8");
+    const lines: string[] = [];
+    for (const line of claude.split("\n")) lines.push(line.startsWith("@") ? (await readFile(join(root, line.slice(1)), "utf-8")).trimEnd() : line);
+    return lines.join("\n");
+  }
+
+  test.each(["root", "install"] as const)("CLAUDE.md of the %s holds the marker, the load line and the Claude part, and no line of AGENTS.md", async (layout) => {
+    const root = await generateShipped(layout);
+    const claude = await readFile(join(root, "CLAUDE.md"), "utf-8");
+    const agents = await readFile(join(root, "AGENTS.md"), "utf-8");
+    const own = claude.split("\n").filter((line) => line.trim() !== "");
+    expect(own[0].startsWith("<!-- GENERATED")).toBe(true);
+    expect(own[1]).toBe("@AGENTS.md");
+    expect(own[2]).toBe("## Claude Code specifics");
+    expect(claude.split("\n").filter((line) => line.startsWith("@"))).toEqual(["@AGENTS.md"]);
+    const shared = new Set(agents.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("<!--")));
+    expect(own.filter((line) => shared.has(line) && line !== "@AGENTS.md")).toEqual([]);
+  });
+
+  test.each(["root", "install"] as const)("what a Claude session reads in the %s holds each line of AGENTS.md once", async (layout) => {
+    const root = await generateShipped(layout);
+    const agents = await readFile(join(root, "AGENTS.md"), "utf-8");
+    const read = (await sessionReads(root)).split("\n");
+    const count = (lines: string[], wanted: string): number => lines.filter((line) => line === wanted).length;
+    const inAgents = agents.trimEnd().split("\n");
+    for (const line of new Set(inAgents.filter((entry) => entry.trim() !== "" && !entry.startsWith("<!--")))) {
+      expect({ line, times: count(read, line) }).toEqual({ line, times: count(inAgents, line) });
+    }
+  });
+
+  test("the other hosts' files keep the neutral source and their own part", async () => {
+    const root = await generateShipped("root");
+    const source = (await readFile(join(shipped, INIT_SOURCE_FILE), "utf-8")).trim();
+    for (const file of ["AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"]) {
+      const text = await readFile(join(root, file), "utf-8");
+      expect(text).toContain(source);
+      expect(text).not.toMatch(/^@AGENTS\.md$/m);
+    }
+  });
+
+  test("a second run writes every file byte for byte the same", async () => {
+    const root = await generateShipped("install");
+    const files = ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md"];
+    const first = await Promise.all(files.map((file) => readFile(join(root, file), "utf-8")));
+    await generateInitFiles(root, join(root, "engine", "1.0.0"));
+    expect(await Promise.all(files.map((file) => readFile(join(root, file), "utf-8")))).toEqual(first);
   });
 });

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
+import { secretDenials } from "../secrets/list.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import type { Configuration, TaskSource } from "./schema.js";
 import type { PillarId, Pillars, StripLines } from "./pillars.js";
@@ -328,7 +329,7 @@ export function buildRunSettings(
         "Bash(node mcp-server/dist/cli.js:*)",
         ...allowCommands,
       ])],
-      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)", ...moneyDenials(installRoot)],
+      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)", ...moneyDenials(installRoot), ...secretDenials(installRoot)],
     },
   };
 }

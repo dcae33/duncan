@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { loadSettings } from "../config-root.js";
 import { ensureDir, fileExists, readMarkdown, writeMarkdown } from "../utils/files.js";
+import { secretDenials } from "../secrets/list.js";
 import { enginePathFromRoot } from "./paths.js";
 
 /**
@@ -90,7 +91,13 @@ function withoutEntries(settings: Json, without: ReadonlySet<string>): Json {
 
 /** The template's text for an install: the template with each hook path read from the engine folder, less the entries the install leaves out. */
 export function renderHostSettings(templateText: string, rootDir: string, engineDir: string, without: ReadonlySet<string> = new Set()): string {
-  return `${JSON.stringify(withoutEntries(pointIntoEngine(JSON.parse(templateText), rootDir, engineDir), without), null, 2)}\n`;
+  return `${JSON.stringify(withoutEntries(withSecretDenials(pointIntoEngine(JSON.parse(templateText), rootDir, engineDir), rootDir), without), null, 2)}\n`;
+}
+
+/** The denials of the list of secrets files, with the install's credential file by its real path, added to the template's own. */
+function withSecretDenials(settings: Json, rootDir: string): Json {
+  const permissions = (settings.permissions ?? {}) as { deny?: string[] };
+  return { ...settings, permissions: { ...permissions, deny: [...new Set([...(permissions.deny ?? []), ...secretDenials(rootDir)])] } };
 }
 
 export const WITHOUT_SHIPPED_KEY = "withoutShipped";

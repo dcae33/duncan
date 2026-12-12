@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { absolutePathRule, moneyDenials } from "../benchmark/run-dir.js";
+import { secretDenials } from "../secrets/list.js";
 
 /**
  * The settings a night model job runs with. The job is fenced by these, not by instructions: it may
@@ -46,7 +47,7 @@ export function buildNightSettings(request: NightSettingsRequest): Record<string
     permissions: {
       defaultMode: "dontAsk",
       allow: ["Read(//**)", `Edit(${work})`, `Write(${work})`, `Edit(${night})`, `Write(${night})`],
-      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, ...moneyDenials(request.installRoot)],
+      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, ...moneyDenials(request.installRoot), ...secretDenials(request.installRoot)],
     },
   };
 }
@@ -68,7 +69,7 @@ export function buildCompactionSettings(request: CompactionSettingsRequest): Rec
     permissions: {
       defaultMode: "dontAsk",
       allow: [`Read(${work})`, `Edit(${work})`, `Write(${work})`, `Read(${absolutePathRule(request.memoryDir)})`, `Bash(node ${request.cliPath} memory-compact-check:*)`],
-      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, "Bash(*memory-compact-apply*)", ...moneyDenials(request.installRoot)],
+      deny: [...DENIED_COMMANDS.map((command) => `Bash(${command}:*)`), BENCHMARK_RUNNER_RULE, RECALL_EVAL_RULE, "Bash(*memory-compact-apply*)", ...moneyDenials(request.installRoot), ...secretDenials(request.installRoot)],
     },
   };
 }

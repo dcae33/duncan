@@ -1,0 +1,183 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { promisify } from "node:util";
+import { EXIT_WAIT_FAILED } from "../heavy/run.js";
+import { git, resolveCommit } from "../knowledge/git.js";
+import { jestCommand } from "./command.js";
+import { readKnownFailures, recordKnownFailure } from "./known-failures.js";
+import { failingTestFiles } from "./missed.js";
+import type { JobRunner } from "./run.js";
+
+/**
+ * The judgement of a failing test of a change: whether the change caused it. The test runs once
+ * more, and a pass is flaky. Then it runs on the code the work started from, the last commit, which
+ * is taken out of git with git archive into a folder under the scratch folder and removed again: that
+ * leaves no worktree entry or ref in the repository and nothing to prune when a run is cut short.
+ * A failure there too is broken before the change; a pass there, or a test file the starting commit
+ * does not hold, is the change's. Anything that cannot be judged is the change's too, so a doubt
+ * keeps a task open.
+ */
+
+const archive = promisify(execFile);
+
+export interface FailedTest {
+  /** The test file, from the package's folder. */
+  test: string;
+  names?: string[];
+}
+
+export interface JudgeRequest {
+  rootDir: string;
+  project: string;
+  task?: string;
+  package: string;
+  packageDir: string;
+  repositoryDir: string;
+  failed: FailedTest[];
+  /** The package's build before its tests, which the starting code needs too. */
+  build?: string[];
+  /** The folder under which the starting code is taken out for the length of the judgement. */
+  scratchDir: string;
+}
+
+export interface JudgeDeps {
+  runJob: JobRunner;
+  /** The commit the work started from, or null when the repository has none. */
+  startingCommit?: (repositoryDir: string) => Promise<string | null>;
+  /** Puts the files of a commit into a folder; false when it cannot. */
+  extract?: (repositoryDir: string, commit: string, folder: string) => Promise<boolean>;
+  now?: () => Date;
+}
+
+export type Verdict = "flaky" | "broken-before" | "own";
+
+export interface TestJudgement {
+  test: string;
+  verdict: Verdict;
+  evidence: string;
+}
+
+export type Judgement = { started: true; commit: string | null; tests: TestJudgement[] } | { started: false; reason: string };
+
+/** Whether every failure is outside the task: there is at least one, and none is the change's. */
+export const isOutsideTask = (judgement: Judgement): boolean =>
+  judgement.started && judgement.tests.length > 0 && judgement.tests.every((entry) => entry.verdict !== "own");
+
+const lastCommit = (repositoryDir: string): Promise<string | null> => resolveCommit(repositoryDir, "HEAD");
+
+async function extractWithGit(repositoryDir: string, commit: string, folder: string): Promise<boolean> {
+  const tarFile = `${folder}.tar`;
+  try {
+    if ((await git(repositoryDir, ["archive", "--format=tar", "-o", tarFile, commit])) === null) return false;
+    await archive("tar", ["-xf", tarFile, "-C", folder]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await rm(tarFile, { force: true });
+  }
+}
+
+/** The installed packages of the repository and of the package are linked in, so the starting code runs as the change does. */
+async function linkInstalled(request: JudgeRequest, folder: string): Promise<void> {
+  const inside = relative(request.repositoryDir, request.packageDir);
+  for (const part of new Set(["", inside])) {
+    const installed = join(request.repositoryDir, part, "node_modules");
+    const target = join(folder, part, "node_modules");
+    if (existsSync(installed) && !existsSync(target)) await symlink(installed, target);
+  }
+}
+
+const cannotStart = (): string => "the heavy-job runner could not start for lack of memory";
+
+export async function judgeFailures(request: JudgeRequest, deps: JudgeDeps): Promise<Judgement> {
+  const commit = await (deps.startingCommit ?? lastCommit)(request.repositoryDir);
+  const known = await readKnownFailures(request.rootDir, request.project);
+  const tests: TestJudgement[] = [];
+  let pending = request.failed;
+
+  for (const failed of request.failed) {
+    const recorded = known.find((entry) => entry.package === request.package && entry.test === failed.test);
+    if (recorded?.judgement === "broken-before" && commit !== null && recorded.commit === commit) {
+      tests.push({ test: failed.test, verdict: "broken-before", evidence: `already recorded as broken before, on ${commit.slice(0, 10)}, at ${recorded.at}` });
+      pending = pending.filter((entry) => entry !== failed);
+    }
+  }
+
+  if (pending.length > 0) {
+    const again = await deps.runJob(jestCommand(pending.map((entry) => entry.test)), request.packageDir, "test");
+    if (again.exitCode === EXIT_WAIT_FAILED) return { started: false, reason: cannotStart() };
+    const failedAgain = new Set(again.exitCode === 0 ? [] : failingTestFiles(again.output));
+    // A failed run that names no test file says nothing of the rest, so none is judged flaky.
+    const unreadable = again.exitCode !== 0 && failedAgain.size === 0;
+    for (const failed of pending.filter((entry) => !unreadable && !failedAgain.has(entry.test))) {
+      tests.push({ test: failed.test, verdict: "flaky", evidence: "failed once and passed on the second run" });
+    }
+    pending = pending.filter((entry) => unreadable || failedAgain.has(entry.test));
+  }
+
+  if (pending.length > 0) {
+    const started = await judgeOnStartingCode(request, deps, commit, pending);
+    if (!started.started) return started;
+    tests.push(...started.tests);
+  }
+
+  const at = (deps.now ?? (() => new Date()))().toISOString();
+  for (const entry of tests) {
+    if (entry.verdict === "own") continue;
+    const failed = request.failed.find((candidate) => candidate.test === entry.test);
+    await recordKnownFailure(request.rootDir, request.project, {
+      package: request.package,
+      test: entry.test,
+      names: failed?.names ?? [],
+      judgement: entry.verdict,
+      ...(request.task === undefined ? {} : { task: request.task }),
+      commit: commit ?? "none",
+      at,
+    });
+  }
+  return { started: true, commit, tests: request.failed.map((failed) => tests.find((entry) => entry.test === failed.test) as TestJudgement) };
+}
+
+/** The failures that stayed after the second run, run on the starting code. */
+async function judgeOnStartingCode(request: JudgeRequest, deps: JudgeDeps, commit: string | null, pending: FailedTest[]): Promise<Judgement> {
+  const own = (evidence: string, only: FailedTest[] = pending): TestJudgement[] => only.map((failed) => ({ test: failed.test, verdict: "own", evidence }));
+  if (commit === null) return { started: true, commit, tests: own("the repository has no starting commit to run the test on") };
+
+  await mkdir(request.scratchDir, { recursive: true });
+  const folder = await mkdtemp(join(request.scratchDir, "judge-"));
+  try {
+    if (!(await (deps.extract ?? extractWithGit)(request.repositoryDir, commit, folder))) {
+      return { started: true, commit, tests: own(`the starting commit ${commit.slice(0, 10)} could not be taken out of git`) };
+    }
+    await linkInstalled(request, folder);
+    const packageDir = join(folder, relative(request.repositoryDir, request.packageDir));
+    const absent = pending.filter((failed) => !existsSync(join(packageDir, failed.test)));
+    const present = pending.filter((failed) => !absent.includes(failed));
+    const tests = own("the test file is not in the starting commit", absent);
+    if (present.length === 0) return { started: true, commit, tests };
+
+    if (request.build !== undefined) {
+      const built = await deps.runJob(request.build, packageDir, "build");
+      if (built.exitCode === EXIT_WAIT_FAILED) return { started: false, reason: cannotStart() };
+      if (built.exitCode !== 0) return { started: true, commit, tests: [...tests, ...own("the starting code does not build, so the test cannot be tried on it", present)] };
+    }
+    const result = await deps.runJob(jestCommand(present.map((failed) => failed.test)), packageDir, "test");
+    if (result.exitCode === EXIT_WAIT_FAILED) return { started: false, reason: cannotStart() };
+    const failedThere = new Set(result.exitCode === 0 ? [] : failingTestFiles(result.output));
+    const unreadable = result.exitCode !== 0 && failedThere.size === 0;
+    for (const failed of present) {
+      const broken = !unreadable && failedThere.has(failed.test);
+      tests.push(
+        broken
+          ? { test: failed.test, verdict: "broken-before", evidence: `fails on the starting code ${commit.slice(0, 10)} too` }
+          : { test: failed.test, verdict: "own", evidence: unreadable ? "the run on the starting code named no failing test file" : `passes on the starting code ${commit.slice(0, 10)}` },
+      );
+    }
+    return { started: true, commit, tests };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}

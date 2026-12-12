@@ -172,7 +172,7 @@ describe("the registration", () => {
 
   it("leaves every other hook registered as it was", () => {
     const registered = hooks();
-    expect(Object.keys(registered).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]);
+    expect(Object.keys(registered).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "SubagentStop", "UserPromptSubmit"]);
     expect(registered.SessionStart).toEqual([
       {
         hooks: [
@@ -191,7 +191,12 @@ describe("the registration", () => {
       },
     ]);
     expect(registered.Stop).toEqual([
-      { hooks: [{ type: "command", command: command("turn-marker.sh", "end"), timeout: 5 }] },
+      {
+        hooks: [
+          { type: "command", command: command("turn-marker.sh", "end"), timeout: 5 },
+          { type: "command", command: command("send-back.sh"), timeout: 420 },
+        ],
+      },
     ]);
   });
 

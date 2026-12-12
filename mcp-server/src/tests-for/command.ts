@@ -242,10 +242,14 @@ export function describeCause(whole: NonNullable<Picks["whole"]>): string {
   }
 }
 
+/** The command line that runs test files, or the whole suite. */
+export function jestCommand(toRun: string[] | "all"): string[] {
+  return toRun === "all" ? ["npx", "jest"] : ["npx", "jest", "--runTestsByPath", ...toRun];
+}
+
 /** The command line that runs a package's picks: heavy-run's. */
 export function runCommand(plan: PackagePlan): string[] | null {
-  if (plan.toRun === null) return null;
-  return plan.toRun === "all" ? ["npx", "jest"] : ["npx", "jest", "--runTestsByPath", ...plan.toRun];
+  return plan.toRun === null ? null : jestCommand(plan.toRun);
 }
 
 export interface PackageAnswer {

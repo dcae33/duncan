@@ -102,7 +102,8 @@ describe("an install with the engine in a folder of its own", () => {
         expect({ enginePath, exists: existsSync(join(root, enginePath.replace("{name}", "digest"))) }).toEqual({ enginePath, exists: true });
       }
     }
-    const claude = await readFile(join(root, "CLAUDE.md"), "utf-8");
+    // CLAUDE.md loads AGENTS.md, which holds the shared text, so a Claude session reads both.
+    const claude = (await readFile(join(root, "CLAUDE.md"), "utf-8")) + (await readFile(join(root, "AGENTS.md"), "utf-8"));
     expect(claude).toContain(`engine/${version}/mcp-server/TOOLS.md`);
     expect(claude).toContain(`engine/${version}/domains/it/agent-rules.md`);
     expect(claude).not.toMatch(/(^|[\s`'"(])mcp-server\/TOOLS\.md/m);

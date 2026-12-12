@@ -31,6 +31,8 @@ export interface SupportedTool {
   outputFile: string;
   /** Optional leading title/marker line emitted above the neutral source. */
   title?: string;
+  /** Another init file of the set, which the host loads through its own import line; the file then holds that line and the tool's override only. */
+  loads?: string;
 }
 
 /**
@@ -39,7 +41,7 @@ export interface SupportedTool {
  * neutral standard.
  */
 export const SUPPORTED_TOOLS: readonly SupportedTool[] = [
-  { key: "claude", outputFile: "CLAUDE.md" },
+  { key: "claude", outputFile: "CLAUDE.md", loads: "AGENTS.md" },
   { key: "agents", outputFile: "AGENTS.md" },
   { key: "gemini", outputFile: "GEMINI.md" },
   { key: "cursor", outputFile: ".cursorrules" },
@@ -49,7 +51,8 @@ export const SUPPORTED_TOOLS: readonly SupportedTool[] = [
 /**
  * Compose a tool's init file from the neutral source + its override. Pure: no
  * I/O. Order is fixed (marker → optional title → source → override) so output
- * is deterministic and regeneration is byte-identical.
+ * is deterministic and regeneration is byte-identical. A tool that loads another
+ * file gets that file's import line in place of the source, so its text is read once.
  */
 export function renderInitFile(
   sourceContent: string,
@@ -58,7 +61,7 @@ export function renderInitFile(
 ): string {
   const sections = [GENERATED_MARKER];
   if (tool.title) sections.push(tool.title);
-  sections.push(sourceContent.trim());
+  sections.push(tool.loads === undefined ? sourceContent.trim() : `@${tool.loads}`);
   const override = overrideContent.trim();
   if (override) sections.push(override);
   return sections.join("\n\n") + "\n";
@@ -108,7 +111,9 @@ export async function generateInitFiles(rootDir: string, engineDir: string = roo
       : "";
     const outputPath = join(rootDir, tool.outputFile);
     await ensureDir(dirname(outputPath));
-    await writeMarkdown(outputPath, addInstallReading(pointIntoEngine(renderInitFile(sourceContent, overrideContent, tool), rootDir, engineDir), installEngineFolder(rootDir, engineDir)));
+    const rendered = pointIntoEngine(renderInitFile(sourceContent, overrideContent, tool), rootDir, engineDir);
+    // The statement of how a playbook's lines are read is in the loaded file already.
+    await writeMarkdown(outputPath, tool.loads === undefined ? addInstallReading(rendered, installEngineFolder(rootDir, engineDir)) : rendered);
     written.push(outputPath);
   }
 

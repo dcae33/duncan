@@ -14,6 +14,7 @@ import {
 } from "../benchmark/run-dir";
 import type { PillarId } from "../benchmark/pillars";
 import { LIMIT_DENIALS } from "../models/limit";
+import { secretDenials } from "../secrets/list";
 import { parseTask, type TaskSource } from "../benchmark/schema";
 import { stringify } from "yaml";
 import {
@@ -218,7 +219,7 @@ describe("the run's settings", () => {
     expect(permissions.allow).toContain("Bash(ls:*)");
     expect(permissions.allow).toContain("Bash(node mcp-server/dist/cli.js:*)");
     expect((permissions.allow as string[]).filter((rule) => rule.includes("../"))).toEqual([]);
-    expect(permissions.deny).toEqual(["Bash(*benchmark-run*)", "Bash(git push:*)", ...LIMIT_DENIALS]);
+    expect(permissions.deny).toEqual(["Bash(*benchmark-run*)", "Bash(git push:*)", ...LIMIT_DENIALS, ...secretDenials()]);
   });
 
   it("names no path outside the run directory in any allow rule, with a task's commands added", async () => {

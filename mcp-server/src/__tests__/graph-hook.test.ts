@@ -246,7 +246,7 @@ describe("the template wiring", () => {
 
   it("registers the hook under UserPromptSubmit, alongside the SessionStart one", () => {
     const hooks = settings().hooks;
-    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"]);
+    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "SubagentStop", "UserPromptSubmit"]);
     expect(hooks.SessionStart[0].hooks[0].command).toBe('BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/load-memory.sh"');
     expect(hooks.UserPromptSubmit[0].hooks[0]).toEqual({
       type: "command",
