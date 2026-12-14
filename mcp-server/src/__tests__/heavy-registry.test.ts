@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseMemAvailableMb, readAvailableMemory, readCapacity } from "../heavy/capacity";
 import {
+  CHECK_KIND,
   ENTRY_STALE_MS,
   type HeavyJobEntry,
   currentPidSpace,
   isEntryAlive,
+  listJobsOf,
   listLiveJobs,
   markJobStarted,
   registerJob,
@@ -17,6 +19,8 @@ import {
   touchJob,
   withRegistryLock,
 } from "../heavy/registry";
+import { type JobStarter, runHeavy } from "../heavy/run";
+import { DEFAULT_HEAVY_JOB_ESTIMATES } from "../heavy/settings";
 
 let dir: string;
 
@@ -233,5 +237,64 @@ describe("capacity", () => {
     const reading = readCapacity({ registryDir: dir, headroomMb: 4096, readMemory: memory(5000) });
     expect(reading.reservedMb).toBe(2048);
     expect(reading.capacityMb).toBe(0);
+  });
+});
+
+describe("the jobs of a folder", () => {
+  const at = (cwd: string, kind: "test" | typeof CHECK_KIND = "test") => registerJob(dir, { ...job(kind === CHECK_KIND ? 0 : 2048), cwd, kind });
+
+  it("lists the live entries of the folder and of folders inside it, and not those of another folder", () => {
+    const own = at("/work/codebases/shop");
+    const inside = at("/work/codebases/shop/mcp-server");
+    at("/work/codebases/shop-other");
+    at("/work/codebases");
+    expect(listJobsOf(dir, "/work/codebases/shop").map((entry) => entry.id).sort()).toEqual([own.id, inside.id].sort());
+    expect(listJobsOf(dir, "/work/codebases/shop/mcp-server").map((entry) => entry.id)).toEqual([inside.id]);
+    expect(listJobsOf(dir, "/elsewhere")).toEqual([]);
+  });
+
+  it("does not count a dead entry", async () => {
+    const dead = at("/work/codebases/shop");
+    markJobStarted(dir, dead, await deadPid(), null);
+    expect(listJobsOf(dir, "/work/codebases/shop")).toEqual([]);
+    expect(existsSync(join(dir, `${dead.id}.json`))).toBe(false);
+  });
+
+  it("includes a check's entry, which the heavy jobs and the capacity leave out", () => {
+    const check = at("/work/codebases/shop", CHECK_KIND);
+    expect(listJobsOf(dir, "/work/codebases/shop").map((entry) => [entry.id, entry.kind])).toEqual([[check.id, CHECK_KIND]]);
+    expect(listLiveJobs(dir)).toEqual([]);
+    expect(readCapacity({ registryDir: dir, headroomMb: 4096, readMemory: memory(16384) })).toMatchObject({ reservedMb: 0, jobs: [], capacityMb: 12288 });
+  });
+
+  it("lets a heavy job by hand start at once beside a check's entry", async () => {
+    at("/work/codebases/shop", CHECK_KIND);
+    const started: string[][] = [];
+    const startJob: JobStarter = (argv) => {
+      started.push(argv);
+      return { pid: 0, done: Promise.resolve({ exitCode: 0, output: "" }) };
+    };
+    const sleeps: number[] = [];
+    const summary = await runHeavy(
+      { command: ["npx", "tsc", "--noEmit"], cwd: "/work/codebases/shop", timeoutMinutes: 1 },
+      {
+        registryDir: dir,
+        headroomMb: 0,
+        estimates: DEFAULT_HEAVY_JOB_ESTIMATES,
+        readMemory: memory(64_000),
+        totalMemoryMb: 64_000,
+        readPackage: () => null,
+        startJob,
+        now: () => 0,
+        sleep: async (milliseconds) => {
+          sleeps.push(milliseconds);
+        },
+        print: () => undefined,
+        sink: { stdout: () => undefined, stderr: () => undefined },
+      },
+    );
+    expect(summary).toMatchObject({ outcome: "ran", exitCode: 0, waitedMs: 0 });
+    expect(started).toEqual([["npx", "tsc", "--noEmit"]]);
+    expect(sleeps).toEqual([]);
   });
 });

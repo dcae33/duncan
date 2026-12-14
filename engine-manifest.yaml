@@ -81,6 +81,7 @@ engine:
   - "domains/it/personas/**"
   - "domains/it/prompts/**"
   - "domains/it/playbooks/**"
+  - "domains/it/review/**"
   - "domains/it/evals/README.md"
   # The shipped eval corpus (rows, their fixtures and the demonstration trace) is the product's own
   # regression set: eval-rows and eval-trace tests assert it ships. Rows an instance adds later are

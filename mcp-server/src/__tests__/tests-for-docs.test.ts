@@ -48,6 +48,10 @@ describe("the rule agents follow", () => {
     expect(rule).not.toContain("before a release");
   });
 
+  it("says a close is run when the change is at rest, in one sentence", () => {
+    expect(rule).toContain("Run a close when the change is at rest, since a file changed while it runs keeps it open.");
+  });
+
   it("holds no emphasis", () => {
     expect(rule).not.toMatch(/\b(IMPORTANT|MUST|NEVER|ALWAYS)\b/);
   });
@@ -100,6 +104,11 @@ describe("the guide to testing what you changed", () => {
     for (const status of ["picked", "whole", "nothing-to-run", "nothing-changed", "unsupported", "again"]) expect(guide).toContain(`\`${status}\``);
   });
 
+  it("says the tests run without the hook's variables whichever door starts them, and what that means for a test that starts a hook", () => {
+    expect(guide).toContain("The jobs run without the variables a host's hook and Duncan's own hooks add (`CLAUDE_PROJECT_DIR`, `DUNCAN_ROOT` and `DUNCAN_STARTED_SESSION`), whether a person, a close or a hook started them");
+    expect(guide).toContain("A test that starts a hook entry or the built command therefore gets the same result from every door");
+  });
+
   it("says when the whole suite is picked, and that it is not repeated on files unchanged since it passed", () => {
     for (const cause of ["`shared`", "more than half", "`\"all\":true`"]) expect(guide).toContain(cause);
     expect(guide).toContain("not repeated on files that have not changed since it passed");
@@ -113,6 +122,41 @@ describe("the guide to testing what you changed", () => {
     const docs = read("docs", "README.md");
     expect(docs).toContain("targeted-tests.md");
     expect(docs.indexOf("targeted-tests.md")).toBeLessThan(docs.indexOf("└── presentations/"));
+  });
+});
+
+describe("the guide on checks and the judgement", () => {
+  const guide = read("docs", "guides", "secrets-and-checks.md");
+  const judgement = guide.slice(guide.indexOf("### A failure the change did not cause"), guide.indexOf("## Checks when a plan closes"));
+  const hook = guide.slice(guide.indexOf("## Sent back by the host"), guide.indexOf("## Files that hold secrets"));
+
+  it("says no verdict is given when the files changed while the check ran, and the close stays open", () => {
+    expect(judgement).toContain("when a file was added, changed or removed in between it gives no verdict at all");
+    expect(judgement).toContain("the close stays open");
+    expect(judgement).toContain("run the close again when the change is at rest");
+    expect(judgement).toContain("`checks.changedWhileRunning`");
+  });
+
+  it("says two checks of one codebase never run side by side", () => {
+    expect(judgement).toContain("two checks of one codebase never run side by side");
+    expect(judgement).toContain("a check is already running there");
+  });
+
+  it("says a passing whole run takes a package's entries off, and that an entry names its door", () => {
+    expect(judgement).toContain("A whole run of a package that passes, on files that did not change while it ran, takes every entry of that package off the record");
+    expect(judgement).toContain("no longer known failures");
+    for (const door of ["`door`", "`task`", "`plan`", "`hook`"]) expect(judgement).toContain(door);
+  });
+
+  it("says the hook does not check a project while a job runs in its codebase, nor a started session that writes nothing", () => {
+    expect(hook).toContain("does not check a project while a heavy job, a check included, is running in its codebase");
+    expect(hook).toContain("names the job's kind and folder");
+    expect(hook).toContain("writes nothing in its working folder");
+    expect(hook).toContain("is not checked at all");
+  });
+
+  it("holds no dash that machines write", () => {
+    expect(guide).not.toContain("\u2014");
   });
 });
 
@@ -135,6 +179,25 @@ describe("the reference and the night's guide", () => {
     for (const word of ["Invalid tests-for input", "Unknown project", "has no codebase", "The map of x is wrong", "assistant/tests/{project}/passed.json", "test-map.yaml", "tests-for missed:"]) {
       expect(section).toContain(word);
     }
+  });
+
+  it("gives the answers of a close a person or an agent will see, with their wording", () => {
+    const update = tools.slice(tools.indexOf("## update-status\n"), tools.indexOf("\n## ", tools.indexOf("## update-status\n") + 1));
+    const hook = tools.slice(tools.indexOf("## The send-back hook\n"), tools.indexOf("\n## ", tools.indexOf("## The send-back hook\n") + 1));
+    for (const words of [
+      "these files changed while the tests ran, so no failing test was judged: {files}; run the close again when the change is at rest",
+      "`checks.changedWhileRunning`",
+      "the tests were not run because a check is already running in codebases/{project}",
+      "the `door` that judged it (`task` for the close of a task, `plan` for the close of a plan, `hook` for the send-back hook's check",
+      "takes every entry of that package off",
+      "tests-for: {package}: a whole run passed, so these are no longer known failures: {tests}",
+      "A whole run passed, so these are no longer known failures: {package}: {test}",
+      "`cleared`",
+      "run without `CLAUDE_PROJECT_DIR`, `DUNCAN_ROOT` and `DUNCAN_STARTED_SESSION`",
+    ]) expect(update).toContain(words);
+    expect(hook).toContain("The tests of the change of {project} were not run because a job is still running there: {kind} in {folder}.");
+    expect(hook).toContain("`DUNCAN_SESSION_WRITES_NOTHING=1`");
+    expect(hook).toContain("is not checked at all");
   });
 
   it("gives the list of shipped entries a person leaves out", () => {

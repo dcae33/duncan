@@ -2,6 +2,25 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.13 (2026-12-14)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.13 and has nothing else to apply.
+- **The upgrade rewrites the generated settings file once more.** It gains two denials, `Edit(**/assistant/reviews/**)` and `Write(**/assistant/reviews/**)`, for the records of the reviews. A settings file that holds an entry of your own is left as it is and listed as waiting, as since 1.0.12, and the new lines arrive once you move that entry to `.claude/settings.local.json` and run `gen-init-files` again. Until then the sandbox is the only line for the records of a session Duncan starts, and a session you open yourself has none.
+- **A new command, `review-change`,** reads a change with one fresh session and spends model usage only when run with the confirm value of its plan. Nothing in the upgrade starts one. See [`docs/guides/review.md`](docs/guides/review.md).
+
+### What you need to do
+
+- **If the root of your install is a repository,** add this line to its `.gitignore`, since what a review found is machine data:
+
+  ```
+  /assistant/reviews/
+  ```
+
+- **Expect the first whole run of a project's suite after the upgrade to clear entries from its known failures.** A whole run that passes now takes the package's entries off the list and names them. That is intended: those entries had stayed on it after the tests passed.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.12 (2026-12-12)
 
 ### What changed

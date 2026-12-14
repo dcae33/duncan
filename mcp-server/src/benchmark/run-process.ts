@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { HOOK_VARIABLES } from "../tests-for/run.js";
 import { interruption, killGroup, trackGroup, untrackGroup } from "./process-group.js";
 
 /**
@@ -10,10 +11,10 @@ import { interruption, killGroup, trackGroup, untrackGroup } from "./process-gro
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
- * Variables of the operator's shell that would point the run's own CLI and hooks back at the operator's
- * repository: the run finds its root from where its CLI is built, and an override would defeat that.
+ * Variables of the operator's shell or hook that would point the run's own CLI and hooks back at the
+ * operator's repository: the run finds its root from where its CLI is built, and an override would defeat that.
  */
-const INHERITED_UNSET: NodeJS.ProcessEnv = { DUNCAN_ROOT: undefined };
+const INHERITED_UNSET: NodeJS.ProcessEnv = Object.fromEntries(HOOK_VARIABLES.map((name) => [name, undefined]));
 
 export interface ProcessResult {
   stdout: string;

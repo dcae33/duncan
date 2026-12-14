@@ -15,6 +15,7 @@ import {
   planShards,
   runHeavy,
   shardCommand,
+  startJob,
 } from "../heavy/run";
 import { DEFAULT_HEAVY_JOB_ESTIMATES } from "../heavy/settings";
 import { shellCommands } from "../heavy/shell";
@@ -366,6 +367,26 @@ describe("running a job that cannot be split", () => {
     expect(started).toEqual([]);
     expect(summary).toMatchObject({ outcome: "never-fits", exitCode: EXIT_WAIT_FAILED });
     expect(summary.reason).toContain("run its parts separately");
+  });
+});
+
+describe("the environment of a job", () => {
+  it("starts a job with its own environment when none is given", async () => {
+    const printHome = ["node", "-e", "process.stdout.write('HOME=' + process.env.HOME + '\\n')"];
+    const job = startJob(printHome, tmpdir(), { stdout: () => undefined, stderr: () => undefined });
+    expect((await job.done).output).toBe(`HOME=${process.env.HOME}\n`);
+  });
+
+  it("hands the job the environment a caller gives, and only then", async () => {
+    const given: (NodeJS.ProcessEnv | undefined)[] = [];
+    const { deps } = harness({});
+    const recording: JobStarter = (argv, cwd, sink, env) => {
+      given.push(env);
+      return deps.startJob?.(argv, cwd, sink) as StartedJob;
+    };
+    await runHeavy(request(["npx", "ng", "build"], "/web"), { ...deps, startJob: recording });
+    await runHeavy({ ...request(["npx", "ng", "build"], "/web"), env: { ONLY: "this" } }, { ...deps, startJob: recording });
+    expect(given).toEqual([undefined, { ONLY: "this" }]);
   });
 });
 

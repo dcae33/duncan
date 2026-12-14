@@ -15,6 +15,14 @@ export type SignInSetting = Pick<ModelSetting, "signIn" | "address" | "credentia
 /** What a session gets in place of a credential. */
 export type SessionPass = Pick<KeyKeeper, "address" | "pass">;
 
+/** What gives a session tools to read and search files, to write them and a shell. */
+export interface SessionTools {
+  /** The command-line options that name the tools and answer for their use where nobody can. */
+  arguments: string[];
+  /** The settings that allow their use and hold the shell to the guard against a heavy job started bare. */
+  settings: Record<string, unknown>;
+}
+
 export interface HostAdapter {
   /** Where its CLI keeps its own files, as the sandbox's rules ask. */
   files: HostFiles;
@@ -42,6 +50,8 @@ export interface HostAdapter {
   sandboxVariables: Readonly<Record<string, string>>;
   /** The variables that send every connection of the CLI to the door at its address inside the sandbox. */
   doorVariables: (doorAddress: string) => Record<string, string>;
+  /** The tools of a session that reads and searches files, writes them and has a shell, given the script that guards the shell. */
+  sessionTools: (guardScript: string) => SessionTools;
 }
 
 export const CLAUDE_PROGRAM = "claude";
@@ -118,6 +128,10 @@ const CLAUDE_FILES: HostFiles = {
 // The CLI's optional traffic (telemetry, error reports, updates) and the account's connectors go to hosts no door lists.
 const SANDBOXED_VARIABLES = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as const;
 
+const READING_TOOLS = ["Read", "Grep", "Glob"];
+const WRITING_TOOLS = ["Write", "Edit"];
+const SHELL_TOOL = "Bash";
+
 export const claudeAdapter: HostAdapter = {
   files: CLAUDE_FILES,
 
@@ -178,6 +192,18 @@ export const claudeAdapter: HostAdapter = {
 
   // The CLI reads the lowercase form first.
   doorVariables: (doorAddress) => ({ https_proxy: doorAddress, HTTPS_PROXY: doorAddress, ...SANDBOXED_VARIABLES }),
+
+  sessionTools: (guardScript) => {
+    const tools = [...READING_TOOLS, ...WRITING_TOOLS, SHELL_TOOL];
+    return {
+      // Only the settings this session is handed: the working folder is a copy of the repository under review, whose own settings, hooks and instruction files are material and never the session's.
+      arguments: ["--tools", tools.join(","), "--permission-mode", "dontAsk", "--setting-sources", "user"],
+      settings: {
+        permissions: { defaultMode: "dontAsk", allow: tools },
+        hooks: { PreToolUse: [{ matcher: SHELL_TOOL, hooks: [{ type: "command", command: `BASH_ENV= bash "${guardScript}"`, timeout: 5 }] }] },
+      },
+    };
+  },
 };
 
 /** The adapter of the CLI a command starts, known by the program's name; undefined for any other program. */

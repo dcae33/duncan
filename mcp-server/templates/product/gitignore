@@ -106,6 +106,9 @@ Thumbs.db
 # What passed the tests of each project, for the tests-for command: machine data
 /assistant/tests/
 
+# What each review of a change found, with the files its reviewer wrote: machine data
+/assistant/reviews/
+
 # Benchmark run and check records, calibration configurations and the launch registry: machine data
 /assistant/benchmarks/
 /assistant/launch-registry.yaml

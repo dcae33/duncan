@@ -16,7 +16,7 @@ import { CredentialError, hideCredential, readCredential, type Credential } from
 import { holdReason, writeHold } from "./hold.js";
 import { parseAgentOutput } from "../benchmark/usage.js";
 import { secretListDenials } from "../secrets/list.js";
-import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back.js";
+import { STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE } from "../tests-for/send-back.js";
 import { KEEPER_DOOR_PORT, startKeyKeeper, type KeyKeeper } from "./key-keeper.js";
 import { SPENDING_RULE, createSpendingChecker, type SessionEnd, type SpendingAnswer } from "./spending.js";
 import { joinModelSetting, readModelSetting, type ModelClass, type ModelSetting, type SignIn, type WorkspaceFolder } from "./setting.js";
@@ -352,7 +352,7 @@ interface InsideRun {
 /** Run the session's command through the program inside, in bubblewrap, with the environment the description gives and no other. */
 async function runInside(run: InsideRun): Promise<ProcessResult> {
   const { request, sessionFolder, fence } = run;
-  const environment = sandboxEnvironment({ starter: process.env, job: run.job, ...(run.adapterVariables === undefined ? {} : { adapter: run.adapterVariables }), ...(run.takenAway === undefined ? {} : { takenAway: run.takenAway }) });
+  const environment = sandboxEnvironment({ starter: process.env, job: run.job, writesNothing: request.writesWorkingFolder === false, ...(run.adapterVariables === undefined ? {} : { adapter: run.adapterVariables }), ...(run.takenAway === undefined ? {} : { takenAway: run.takenAway }) });
   const facts = machineFacts({ ...process.env, ...run.job }, run.job.HOME ?? homedir(), run.hostFiles);
   const insideProgram = String(fence.insideProgram);
   const description = describeSandbox(
@@ -381,8 +381,8 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
 
 async function run(request: SessionRequest): Promise<SessionResult> {
   const { install, cwd, timeoutMs, pidFile } = request;
-  // The send-back hook knows a session Duncan started by this variable, and leaves a person's own alone.
-  const environment = { ...request.environment, [STARTED_SESSION_VARIABLE]: "1" };
+  // The send-back hook knows a session Duncan started by this variable, and leaves a person's own alone; it does not check one that writes nothing.
+  const environment = { ...request.environment, [STARTED_SESSION_VARIABLE]: "1", ...(request.writesWorkingFolder === false ? { [WRITES_NOTHING_VARIABLE]: "1" } : {}) };
   const setting = settingOf(install);
   const held = install === undefined ? undefined : holdReason(install.rootDir);
   if (held !== undefined) throw new Refused("model-hold", held);

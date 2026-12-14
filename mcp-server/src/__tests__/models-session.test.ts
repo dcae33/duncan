@@ -102,6 +102,13 @@ describe("each sign-in", () => {
     expect(fake.calls()[0].started).toBe("1");
   });
 
+  it("says in an open session's environment that it writes nothing when the job says so, and only then", async () => {
+    const argv = (): string[] => ["node", "-e", "console.log(process.env.DUNCAN_STARTED_SESSION, process.env.DUNCAN_SESSION_WRITES_NOTHING)"];
+    expect(await startSession(request({ argv, writesWorkingFolder: false }))).toMatchObject({ stdout: "1 1\n" });
+    expect(await startSession(request({ argv, writesWorkingFolder: true }))).toMatchObject({ stdout: "1 undefined\n" });
+    expect(await startSession(request({ argv }))).toMatchObject({ stdout: "1 undefined\n" });
+  });
+
   it("gives a subscription session without settings a file of its own, and keeps the rest of the settings it was given whole", async () => {
     await startSession(request());
     expect(fake.calls()[0].settings).toEqual({ env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" }, permissions: { deny: LIST } });

@@ -131,8 +131,10 @@ const TEMPORARY_FOLDER = "/tmp";
  * of activity (and the context sensor's state beside it, written through a file renamed over the old
  * one, so the folder) and the count of the memory reminders said. Everything else the install holds
  * stays read-only, for a reason each: the count of spending and the limit say what a session may
- * spend, the known failures sit beside what the tests passed (assistant/tests), the index of the graph
- * is read back into the person's own sessions, and the settings, hooks and engine run later outside.
+ * spend, the known failures sit beside what the tests passed (assistant/tests), the records of the
+ * reviews (assistant/reviews) are read by the release build, so a session that could write one could
+ * forge one, the index of the graph is read back into the person's own sessions, and the settings,
+ * hooks and engine run later outside.
  */
 /**
  * Files the starter keeps in a session's working folder to know its process, which a stop reads to end

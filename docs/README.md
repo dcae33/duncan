@@ -58,6 +58,7 @@ docs/
 │   ├── workspace-tools.md              # where a tool lives, its packages, and its browser
 │   ├── model-setting.md                # where model sessions sign in, the spending limit, the key keeper
 │   ├── sandbox.md                      # the sandbox of every model session: what it sees, writes and reaches, bubblewrap, the setting that runs sessions open
+│   ├── review.md                       # review a change with a fresh session: what it is for, how to ask, what it reads, its findings and records
 │   ├── secrets-and-checks.md           # checks at a task's and a plan's close, the files of secrets, what the sandbox closes and what stays open
 │   ├── targeted-tests.md               # test what you changed: the tests-for command, its map, its misses
 │   └── upgrading.md                    # take a product release: merge, migrations, drift

@@ -98,7 +98,7 @@ async function repositoryTop(directory: string): Promise<string | null> {
 }
 
 /** The repositories under a project's codebases folder: the folder itself when it is one, else the folders in it that are. */
-async function findRepositories(codebase: string): Promise<string[]> {
+export async function findRepositories(codebase: string): Promise<string[]> {
   const own = await repositoryTop(codebase);
   if (own !== null && resolve(own) === resolve(codebase)) return [codebase];
   const found: string[] = [];

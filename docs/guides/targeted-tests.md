@@ -41,7 +41,7 @@ A removed file is looked for as it was, by name.
 - `command` is the heavy-run line that runs the picks, which is what `run` does for you.
 - `status` is `picked`, `whole` (the whole suite, with its cause), `nothing-to-run` (a change no test was found for), `nothing-changed` (it says when the tests last passed), `unsupported` (another runner) or `again`.
 
-With `run` the output of the runner passes through as heavy-run prints it, and the exit code is the tests'. A pass keeps the state of the files as they were read before the run, so a file you changed while the tests ran is tested the next time. A failure keeps the earlier state, so the same tests stay picked until they pass. `"again":true` runs the picks of the last change once more. A call that names files or a commit never says that the change passed, because it did not test all of it.
+With `run` the output of the runner passes through as heavy-run prints it, and the exit code is the tests'. A pass keeps the state of the files as they were read before the run, so a file you changed while the tests ran is tested the next time. A failure keeps the earlier state, so the same tests stay picked until they pass. The jobs run without the variables a host's hook and Duncan's own hooks add (`CLAUDE_PROJECT_DIR`, `DUNCAN_ROOT` and `DUNCAN_STARTED_SESSION`), whether a person, a close or a hook started them. A test that starts a hook entry or the built command therefore gets the same result from every door, and one that needs such a variable sets it itself. `"again":true` runs the picks of the last change once more. A call that names files or a commit never says that the change passed, because it did not test all of it.
 
 ## Writing a map
 

@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { readState } from "../tests-for/change";
 import { type JudgeDeps, isOutsideTask, judgeFailures } from "../tests-for/judge";
 import { knownFailuresFile, readKnownFailures } from "../tests-for/known-failures";
 import type { JobRunner } from "../tests-for/run";
@@ -20,12 +21,13 @@ interface Call {
 const FAIL_A = "FAIL src/__tests__/a.test.js\n  ● a\n";
 
 /** A runner that answers the second run and the run on the starting code from lists, and notes where each ran. */
-function stub(answers: { exitCode: number; output?: string }[]): { runJob: JobRunner; calls: Call[] } {
+function stub(answers: { exitCode: number; output?: string; during?: () => void }[]): { runJob: JobRunner; calls: Call[] } {
   const calls: Call[] = [];
   const runJob: JobRunner = async (command, cwd, kind) => {
     const source = existsSync(join(cwd, "src/a.js")) ? readFileSync(join(cwd, "src/a.js"), "utf-8") : undefined;
     calls.push({ command, cwd, kind, ...(source === undefined ? {} : { source }) });
     const answer = answers[calls.length - 1] ?? { exitCode: 0 };
+    answer.during?.();
     return { exitCode: answer.exitCode, output: answer.output ?? "" };
   };
   return { runJob, calls };
@@ -36,6 +38,7 @@ function request(project: SmallProject, extra: Record<string, unknown> = {}) {
     rootDir: root,
     project: project.name,
     task: "P1.1",
+    door: "task" as const,
     package: project.name,
     packageDir: project.app,
     repositoryDir: project.app,
@@ -52,7 +55,9 @@ function changed(): SmallProject {
   return project;
 }
 
-const judge = (project: SmallProject, deps: JudgeDeps, extra: Record<string, unknown> = {}) => judgeFailures(request(project, extra), deps);
+/** The judgement with the state of the files read now, as the first run read it. */
+const judge = async (project: SmallProject, deps: JudgeDeps, extra: Record<string, unknown> = {}) =>
+  judgeFailures({ state: await readState(project.app), ...request(project, extra) }, deps);
 
 describe("judging a failing test", () => {
   it("calls a test that passes on the second run flaky, and records it", async () => {
@@ -193,5 +198,70 @@ describe("judging a failing test", () => {
     await judge(project, { runJob: stub([{ exitCode: 0 }]).runJob });
     expect(existsSync(knownFailuresFile(root, project.name))).toBe(true);
     expect(await readKnownFailures(root, project.name)).toHaveLength(1);
+  });
+});
+
+describe("the door in an entry", () => {
+  it("writes the door of the check that asked", async () => {
+    const project = changed();
+    await judge(project, { runJob: stub([{ exitCode: 0 }]).runJob }, { door: "hook", task: undefined });
+    expect((await readKnownFailures(root, project.name))[0]).toMatchObject({ judgement: "flaky", door: "hook" });
+  });
+
+  it("reads an entry written before doors were named", async () => {
+    const project = changed();
+    const old = { package: project.name, test: "src/__tests__/a.test.js", names: ["a"], judgement: "flaky", task: "P2.2", commit: "a71a116", at: "2026-12-14T12:59:20.000Z" };
+    put(root, `assistant/tests/${project.name}/known-failures.json`, JSON.stringify({ format: 1, failures: [old] }));
+    const [entry] = await readKnownFailures(root, project.name);
+    expect(entry).toEqual(old);
+    expect(entry).not.toHaveProperty("door");
+  });
+});
+
+describe("judging when the files moved while the tests ran", () => {
+  const expectNoVerdict = async (project: SmallProject, judgement: Awaited<ReturnType<typeof judge>>, changed: string[]) => {
+    expect(judgement).toMatchObject({ started: false, changed });
+    expect(judgement.started === false && judgement.reason).toContain("these files changed while the tests ran, so no failing test was judged");
+    expect(judgement.started === false && judgement.reason).toContain("run the close again when the change is at rest");
+    expect(isOutsideTask(judgement)).toBe(false);
+    expect(await readKnownFailures(root, project.name)).toEqual([]);
+  };
+
+  it("gives no verdict when a file changed between the first and the second run, though the second run passed", async () => {
+    const project = changed();
+    const runner = stub([{ exitCode: 0, during: () => put(project.app, "src/a.js", 'module.exports = "taken back";\n') }]);
+    const judgement = await judge(project, { runJob: runner.runJob });
+    await expectNoVerdict(project, judgement, ["src/a.js"]);
+    expect(judgement.started === false && judgement.reason).toContain(": src/a.js;");
+  });
+
+  it("gives no verdict when a file changed during the run on the starting code", async () => {
+    const project = changed();
+    const runner = stub([{ exitCode: 1, output: FAIL_A }, { exitCode: 1, output: FAIL_A, during: () => put(project.app, "src/b.js", 'module.exports = "moved";\n') }]);
+    const judgement = await judge(project, { runJob: runner.runJob });
+    expect(runner.calls).toHaveLength(2);
+    await expectNoVerdict(project, judgement, ["src/b.js"]);
+    expect(readdirSync(join(root, ".ai", "scratch"))).toEqual([]);
+  });
+
+  it("gives no verdict when a file was added", async () => {
+    const project = changed();
+    const judgement = await judge(project, { runJob: stub([{ exitCode: 0, during: () => put(project.app, "src/new.js", "module.exports = 1;\n") }]).runJob });
+    await expectNoVerdict(project, judgement, ["src/new.js"]);
+  });
+
+  it("gives no verdict when a file was removed", async () => {
+    const project = changed();
+    const judgement = await judge(project, { runJob: stub([{ exitCode: 0, during: () => rmSync(join(project.app, "src/c.js")) }]).runJob });
+    await expectNoVerdict(project, judgement, ["src/c.js"]);
+  });
+
+  it("names the first ten files with the count when more changed", async () => {
+    const project = changed();
+    const addTwelve = () => Array.from({ length: 12 }, (_, at) => put(project.app, `src/new${String(at).padStart(2, "0")}.js`, "module.exports = 1;\n"));
+    const judgement = await judge(project, { runJob: stub([{ exitCode: 0, during: addTwelve }]).runJob });
+    expect(judgement.started === false && judgement.changed).toHaveLength(12);
+    expect(judgement.started === false && judgement.reason).toContain("src/new09.js (the first 10 of 12)");
+    expect(judgement.started === false && judgement.reason).not.toContain("src/new10.js");
   });
 });

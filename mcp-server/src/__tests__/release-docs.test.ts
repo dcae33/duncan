@@ -999,3 +999,61 @@ describe("version 1.0.12 and its notes", () => {
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
   });
 });
+
+describe("version 1.0.13 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.12 with a date, a summary line and the new, fixed and changed parts", () => {
+    const section = entry(changelog, "1.0.13");
+    expect(section).toMatch(/^## 1\.0\.13 \(\d{4}-\d{2}-\d{2}\)\n\nA change can be reviewed by a fresh session before a release, and the judgement of failing tests no longer speaks when it cannot know\.\n/);
+    for (const heading of ["### New", "### Fixed", "### Changes", "### Guides and reference"]) expect(section).toContain(heading);
+    expect(changelog.indexOf("## 1.0.13 (")).toBeLessThan(changelog.indexOf("## 1.0.12 ("));
+    expect(section).not.toContain("—");
+  });
+
+  it("names the review, its plan, confirm value and record, the copy, the playbook, the field of the build and the guide", () => {
+    const section = entry(changelog, "1.0.13");
+    for (const phrase of ["`review-change`", "confirm value", "`assistant/reviews/{project}/`", "works in a copy", "`heavy-run`", "`/review-change`", "`review` field", "never stops a build", "`docs/guides/review.md`"]) expect(section).toContain(phrase);
+  });
+
+  it("names each fix in a person's words, and the two changes", () => {
+    const section = entry(changelog, "1.0.13");
+    for (const phrase of [
+      "called flaky when you took the change back while a close ran",
+      "called broken before the task when a hook had started the check",
+      "each time a sub-agent paused",
+      "every session Duncan started that could change nothing",
+      "Known failures stayed on the list for good",
+      "A whole run that passes clears the package's known failures and names them",
+      "A close stays open when a file changes while it runs",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("has an upgrade section with no migration, the one rewrite of the settings, the entry of your own waiting and the first whole run", () => {
+    const section = entry(upgrade, "1.0.13");
+    for (const phrase of [
+      "**Nothing to migrate.**",
+      "rewrites the generated settings file once more",
+      "`Edit(**/assistant/reviews/**)`",
+      "`Write(**/assistant/reviews/**)`",
+      "holds an entry of your own is left as it is and listed as waiting, as since 1.0.12",
+      "`.claude/settings.local.json`",
+      "/assistant/reviews/",
+      "first whole run of a project's suite after the upgrade to clear entries from its known failures",
+      "That is intended",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+    expect(upgrade.indexOf("## 1.0.13 (")).toBeLessThan(upgrade.indexOf("## 1.0.12 ("));
+    expect(section).not.toContain("—");
+    expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});

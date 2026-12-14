@@ -170,7 +170,7 @@ Commands:
   browser-check   Say whether the one supported browser driver (playwright-core) will start a browser in a workspace (optional: workspace, default the default workspace): the driver's presence and version in the workspace's node_modules, each browser build the driver's own installer names in its dry run with its folder and whether the folder exists, ready (the driver is installed and every build is present) and next, the command lines that make it ready (the tools-install line when the driver is missing, the browser-install line when a build is missing); reads only, writes nothing and starts nothing but the driver's dry run; exit 1 for an unknown workspace
   browser-install Fetch the browser builds of the workspace's copy of the driver, by the driver's own installer (optional: workspace, default the default workspace; dryRun, default true): the dry run answers the driver, the builds and the command line, and starts no install; with dryRun false it starts the installer once from the workspace's node_modules and answers as browser-check does; the download goes to the driver's own cache, never into the workspace; refuses an unknown workspace and a workspace without the driver (the message gives the tools-install line), exit 1 with the installer's last lines when it fails; nothing else ever starts it, and it needs the network
   workspaces      List the mounted workspaces (no input): mode instance|legacy, the default, and per workspace its sphere, boundary, path and project count, plus any project name held by two workspaces, and the engine in use (its folder, version and layout root|own-folder, and the release version and commit its release.yaml names when it has one); read-only
-  release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and smoke (the archive is unpacked into a temporary install and used from the command inside its own engine folder: install-init, workspaces, setup, a project, both generators, the launcher and a night dry run, with the network off where the system allows, and engine-verify must find the engine folder unchanged); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer ends with the commands to publish the two files; needs the package registry, and nothing it produces does
+  release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and smoke (the archive is unpacked into a temporary install and used from the command inside its own engine folder: install-init, workspaces, setup, a project, both generators, the launcher and a night dry run, with the network off where the system allows, and engine-verify must find the engine folder unchanged); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer carries a review field (no review on record, or the last review and whether the files of the tree are the ones it read; it never stops a build) and ends with the commands to publish the two files; needs the package registry, and nothing it produces does
   install-init    Make the folder that holds this engine an install (requires: name kebab-case, boundary never-leaves|may-sync; optional sphere, default the name, and description): run from the command inside engine/{version}/ of a folder with no instance.yaml, it writes instance.yaml with the engine version and every shipped migration recorded, the first workspace, config.json from the engine's template, the folders the product ships empty, a .gitignore for an install, a setup state marked incomplete so the first-run steps apply, and the generated files of every supported host; refuses a folder that holds an instance.yaml or an mcp-server folder and a command that does not sit in engine/{version}/; writes nothing inside the engine folder, runs no git and prints the git command that would make the folder a repository
   migrate-instance  Turn an instance with the engine at its root into an install in a new folder (requires: from, the old root, or a staging copy of it; optional dryRun default true, check, placements, report, livedAt, the absolute path the instance lived at when the source is a copy, keepName, true when the new folder keeps its own name at the switch): run from the command inside engine/{version}/ of the new folder, which holds an unpacked release archive and no instance.yaml; the default is a dry run that gives every file of the old root one answer (engine, changed engine, left by the release's rule, generated, copied or carried to its destination, left behind with its reason), lists the trees copied whole, the content written new, the changed engine files by folder, the placements and the conflicts, and writes nothing; a file that matches no rule stops the plan and is named; refuses a new folder that already holds an instance.yaml unless the receipt of its own unfinished run lies there, an old root that is not an instance with the engine at its root, a new folder inside the old root or the other way round, a livedAt that is not an absolute path or that lies inside the new folder or holds it, a keepName that is not true or false, and an engine folder with no release record; placements are a list of {path, destination} or {path, leave} (a reason) or {settingsEntry, leave}; report names a file outside the old root that receives the full plan; reads the old root and never writes it, never writes inside the engine folder, runs no git
   engine-verify   Compare an engine folder with the release record at its top, release.yaml (no input): the folder the command sits in when it lies in the root's engine folder (so a later version is checked before the upgrade), the folder in use otherwise; reports the folder, inUse (whether it is the one instance.yaml records), recorded (that version, in an install), the version and commit the record names and the missing, changed and added files, exit 0 when the folder equals the record and 1 when it does not; where the engine folder has no record (the engine is the root, or a checkout) it says there is nothing to compare with and exits 0; read-only
@@ -207,6 +207,7 @@ Commands:
   memory-compact-apply Apply a compaction plan to one workspace: refuses the whole plan if anything is wrong, leaves anything major unapplied, commits inside the workspace (requires: workspace, plan path or object; optional firstPass)
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
+  review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name) — spends model tokens only with confirm
   models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
   models-limit    Set the spending limit of an install that pays per use: the dollars per month, per day and per session, and the share at which it warns (optional month, day, session, warnShare; the first time month, day and session are all needed; the others keep their values) — shows the old and the new amounts side by side and writes spending-limit.yaml only after a person types yes in a terminal; refuses, changing nothing, with no terminal or when CLAUDE_CODE_CHILD_SESSION says an agent runs it, and answers with the line to run
   models-status   What the next model session would use, one line each: the sign-in, the address, the credential file, the model names, a hold, and the names of variables here that a session does not get, and the sandbox (whether this machine can build it with bubblewrap's version or the reason it cannot and the line that installs it, the setting session-sandbox.yaml sandboxed or open, and what the next session would be; a wrong value of the setting is among the problems); on a key and a gateway also the limit's amounts, what is spent and left today and this month, what sessions with no end hold and the warning (optional check true: asks a gateway for its key's budget) — read-only, starts nothing and sends nothing unless check is given
@@ -2016,13 +2017,27 @@ async function cmdReleaseBuild(data: unknown): Promise<void> {
     if (input[flag] !== undefined && typeof input[flag] !== "boolean") fail(`Invalid release-build input: ${flag} must be true or false`);
   }
   const { config } = await import("./config.js");
-  const { resolve } = await import("node:path");
+  const { relative, resolve, sep } = await import("node:path");
   const { loadDenyList } = await import("./product/scan.js");
   const { releaseBuild, ReleaseBuildError } = await import("./release/build.js");
+  const tree = resolve(config.rootDir, (input.tree as string | undefined) ?? ".");
+  // The project is the first folder of the tree's place under the codebases; any other tree has no project.
+  const lastReview = async () => {
+    const [project] = relative(config.codebasesDir, tree).split(sep);
+    const { findProject } = await import("./workspaces/resolve.js");
+    if (project === "" || project === ".." || findProject(config.instance, project) === null) return null;
+    const { readLastReviewRecord } = await import("./review/record.js");
+    const last = await readLastReviewRecord(config.rootDir, project);
+    // A review of another repository of the project says nothing of this tree.
+    if (last === null || resolve(config.codebasesDir, last.record.repository) !== tree) return null;
+    const { record } = last;
+    return { at: record.at, model: record.model, outcome: record.outcome, findings: record.findings.length, proven: record.findings.filter((finding) => finding.certainty === "proven").length, shown: record.findings.filter((finding) => finding.certainty === "shown").length, state: record.state };
+  };
   try {
     succeed(
       await releaseBuild({
-        tree: resolve(config.rootDir, (input.tree as string | undefined) ?? "."),
+        tree,
+        lastReview,
         target: resolve(config.rootDir, input.target),
         dryRun: (input.dryRun as boolean | undefined) ?? true,
         trial: (input.trial as boolean | undefined) ?? false,
@@ -3230,6 +3245,56 @@ async function cmdMemoryRecallEval(data: unknown): Promise<void> {
   }
 }
 
+/** Without confirm, the plan of a review and nothing else; with the plan's confirm value, one session; with show, a record printed. */
+async function cmdReviewChange(data: unknown): Promise<void> {
+  const input = onlyFields(data, "review-change", ["project", "from", "model", "repository", "paths", "spec", "plan", "milestone", "confirm", "show"]);
+  const { confirm, show, ...given } = input;
+  if (confirm !== undefined && typeof confirm !== "string") fail("Invalid review-change input: confirm must be the plan's confirm value");
+  if (show !== undefined && show !== true && typeof show !== "string") fail("Invalid review-change input: show must be true, or the name of a record");
+  const { config } = await import("./config.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  try {
+    if (show !== undefined) {
+      const others = Object.keys(given).filter((field) => field !== "project");
+      if (typeof given.project !== "string" || given.project === "" || others.length > 0 || confirm !== undefined) fail("Invalid review-change input: show takes the project and nothing else");
+      const { readLastReviewRecord, readReviewRecord, printReviewRecord } = await import("./review/record.js");
+      const found = show === true ? await readLastReviewRecord(config.rootDir, given.project) : await readReviewRecord(config.rootDir, given.project, show).then((record) => (record === null ? null : { name: show, record }));
+      if (found === null) {
+        if (show === true) succeed({ project: given.project, message: `No review of ${given.project} is on record` });
+        fail(`No review named ${String(show)} is on record for ${given.project}`);
+      }
+      succeed({ project: given.project, record: found.name, outcome: found.record.outcome, findings: printReviewRecord(found.record) });
+    }
+    const { planReviewChange, ReviewChangeError } = await import("./review/plan.js");
+    const { runReviewChange } = await import("./review/run.js");
+    const { ReviewCopyError } = await import("./review/copy.js");
+    const { createClock } = await import("./night/clock.js");
+    const context = {
+      codebasesDir: config.codebasesDir,
+      projectDir: (project: string) => findProject(config.instance, project)?.dir ?? null,
+      install: config.instance,
+      environment: process.env,
+    };
+    try {
+      if (confirm === undefined) succeed(await planReviewChange(given, context));
+      const result = await runReviewChange(given, confirm as string, {
+        ...context,
+        // The brief and the guard are the running command's own, of its own version, whichever engine the install records.
+        engineDir: commandEngineDir(fileURLToPath(import.meta.url)),
+        cliPath: fileURLToPath(import.meta.url),
+        now: createClock()(),
+        progress: (line) => process.stderr.write(`${line}\n`),
+      });
+      succeed({ record: result.record, outcome: result.outcome, ...(result.reason === undefined ? {} : { reason: result.reason }), findings: result.lines, tokens: result.tokens, session: result.session, keptFiles: result.keptFiles, changeFolder: result.changeFolder });
+    } catch (error) {
+      if (error instanceof ReviewChangeError || error instanceof ReviewCopyError) fail(error.message);
+      throw error;
+    }
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
 /** Set where the install's models come from: the sign-in is tested with no model run, and written only when the test passes. */
 async function cmdModelsSetup(data: unknown): Promise<void> {
   const { SETUP_FIELDS, setUpModels } = await import("./models/setup.js");
@@ -3503,6 +3568,7 @@ async function main(): Promise<void> {
     "memory-compact-apply": cmdMemoryCompactApply,
     "memory-fold": cmdMemoryFold,
     "memory-recall-eval": cmdMemoryRecallEval,
+    "review-change": cmdReviewChange,
     "models-setup": cmdModelsSetup,
     "models-limit": cmdModelsLimit,
     "models-status": cmdModelsStatus,

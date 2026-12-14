@@ -7,9 +7,10 @@ import { dirname, join, sep } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { unpackArchive, runProgram, type Runner } from "../release/archive";
-import { ReleaseBuildError, lowestNode, releaseBuild, type ReleaseBuildDeps, type ReleaseBuildOptions } from "../release/build";
+import { ReleaseBuildError, lowestNode, releaseBuild, type ReleaseBuildDeps, type ReleaseBuildOptions, type ReviewOnRecord } from "../release/build";
 import { RELEASE_FILE, readRecord } from "../release/record";
 import { parseDenyList } from "../product/scan";
+import { readState } from "../tests-for/change";
 import { fingerprint } from "./helpers/install-fixture";
 import { watchReleaseFolders } from "./helpers/temporary-folders";
 
@@ -249,6 +250,29 @@ describe("release-build", () => {
     expect(existsSync(join(again, "archive"))).toBe(true);
   });
 
+  it("installs and builds the tree without the hook's variables, keeping the rest of the environment", async () => {
+    const environments: NodeJS.ProcessEnv[] = [];
+    const inner = stubbedRunner();
+    const seeing: Runner = (command, args, options) => {
+      if (command === "npm" && options?.env !== undefined) environments.push(options.env);
+      return inner(command, args, options);
+    };
+    const saved = { ...process.env };
+    Object.assign(process.env, { CLAUDE_PROJECT_DIR: "/the/host/folder", DUNCAN_ROOT: "/the/root", DUNCAN_STARTED_SESSION: "1", BESIDE_THEM: "kept" });
+    try {
+      await build({}, { run: seeing });
+    } finally {
+      process.env = saved;
+    }
+    expect(environments).toHaveLength(2);
+    for (const environment of environments) {
+      expect(environment).not.toHaveProperty("CLAUDE_PROJECT_DIR");
+      expect(environment).not.toHaveProperty("DUNCAN_ROOT");
+      expect(environment).not.toHaveProperty("DUNCAN_STARTED_SESSION");
+      expect(environment.BESIDE_THEM).toBe("kept");
+    }
+  });
+
   it("leaves the archive and its checksum file in the target and the source tree unchanged", async () => {
     const calls: string[][] = [];
     const before = fingerprint(tree);
@@ -305,6 +329,91 @@ describe("release-build", () => {
     const error = await failure(build());
     expect(error.step).toBe("archive");
     expect(error.message).toContain("never overwrites");
+  });
+});
+
+describe("release-build, the review field", () => {
+  const review = (overrides: Partial<ReviewOnRecord> = {}): ReviewOnRecord => ({ at: "2026-12-14T20:16:10.953Z", model: "stand-in-model", outcome: "read", findings: 4, proven: 2, shown: 1, state: {}, ...overrides });
+  const readingTree = async (overrides: Partial<ReviewOnRecord> = {}) => review({ state: await readState(tree), ...overrides });
+
+  it("says no review is on record when there is none, in a dry run and in a build", async () => {
+    const dry = await releaseBuild({ tree, target, denyList: DENY, lastReview: async () => null }, { run: stubbedRunner() });
+    expect(dry.review).toEqual({ onRecord: false, says: "No review is on record." });
+    const built = await build({ lastReview: async () => null });
+    expect(built.review).toEqual(dry.review);
+  });
+
+  it("says no review is on record for a tree that is no project's codebase, which gives it no way to read one", async () => {
+    const dry = await releaseBuild({ tree, target, denyList: DENY }, { run: stubbedRunner() });
+    expect(dry.review).toEqual({ onRecord: false, says: "No review is on record." });
+  });
+
+  it("says that a failing reading of the record is no record, and does not stop the build", async () => {
+    const built = await build({ lastReview: async () => Promise.reject(new Error("two workspaces hold the project")) });
+    expect(built.review.onRecord).toBe(false);
+    expect(existsSync(built.archive as string)).toBe(true);
+  });
+
+  it("gives the time, the model and the figures of a review of exactly these files, and says the files are the same", async () => {
+    const lastReview = await readingTree();
+    const dry = await releaseBuild({ tree, target, denyList: DENY, lastReview: async () => lastReview }, { run: stubbedRunner() });
+    expect(dry.review).toEqual({
+      onRecord: true,
+      at: "2026-12-14T20:16:10.953Z",
+      model: "stand-in-model",
+      outcome: "read",
+      findings: 4,
+      proven: 2,
+      shown: 1,
+      sameFiles: true,
+      says: "The last review ran at 2026-12-14T20:16:10.953Z with stand-in-model and had 4 findings, 2 of them proven and 1 shown. The files of this tree are the ones it read.",
+    });
+  });
+
+  it("gives the number of files that differ and the first five names after a review when three files changed", async () => {
+    const lastReview = await readingTree();
+    put("README.md", "changed\n");
+    put("mcp-server/src/a.ts", "export const a = 2;\n");
+    put("mcp-server/src/b.ts", "export const b = 1;\n");
+    const dry = await releaseBuild({ tree, target, denyList: DENY, lastReview: async () => lastReview }, { run: stubbedRunner() });
+    expect(dry.review).toMatchObject({ onRecord: true, sameFiles: false, differing: { count: 3, first: ["README.md", "mcp-server/src/a.ts", "mcp-server/src/b.ts"] } });
+    expect(dry.review.says).toContain("Files of this tree that differ from the ones it read: 3, the first 3: README.md, mcp-server/src/a.ts, mcp-server/src/b.ts.");
+  });
+
+  it("names five of the files when more differ, counting a removed file", async () => {
+    const lastReview = await readingTree();
+    for (const name of ["c", "d", "e", "f", "g"]) put(`mcp-server/src/${name}.ts`, `export const ${name} = 1;\n`);
+    rmSync(join(tree, "LICENSE"));
+    const dry = await releaseBuild({ tree, target, denyList: DENY, lastReview: async () => lastReview }, { run: stubbedRunner() });
+    expect(dry.review).toMatchObject({ sameFiles: false, differing: { count: 6, first: ["LICENSE", "mcp-server/src/c.ts", "mcp-server/src/d.ts", "mcp-server/src/e.ts", "mcp-server/src/f.ts"] } });
+  });
+
+  it("reports a review whose answer was unread, or that ended early, as one that found nothing readable", async () => {
+    for (const [outcome, words] of [["unread", "was unread"], ["ended-early", "ended early"]] as const) {
+      const lastReview = await readingTree({ outcome, findings: 0, proven: 0, shown: 0 });
+      const dry = await releaseBuild({ tree, target, denyList: DENY, lastReview: async () => lastReview }, { run: stubbedRunner() });
+      expect(dry.review).toMatchObject({ onRecord: true, outcome, findings: 0, sameFiles: true });
+      expect(dry.review.says).toContain(`and ${words}: a review that found nothing readable.`);
+    }
+  });
+
+  it("carries the same field in a real build, and does not stop it when the files differ", async () => {
+    const lastReview = await readingTree({ state: { "README.md": "other" } });
+    const built = await build({ lastReview: async () => lastReview });
+    expect(built.review).toMatchObject({ onRecord: true, sameFiles: false });
+    expect(built.archive).toBeDefined();
+  });
+
+  it("writes the same record into the archive with a review and without one", async () => {
+    const lastReview = await readingTree();
+    const withReview = await build({ trial: true, lastReview: async () => lastReview });
+    const second = join(base, "second");
+    const without = await build({ trial: true, target: second });
+    const [first, again] = [join(base, "unpacked-with"), join(base, "unpacked-without")];
+    await unpackArchive(withReview.archive as string, first);
+    await unpackArchive(without.archive as string, again);
+    expect(readRecord(again)).toEqual(readRecord(first));
+    expect(JSON.stringify(readRecord(first))).not.toContain("review");
   });
 });
 

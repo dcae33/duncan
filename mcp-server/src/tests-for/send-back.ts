@@ -1,3 +1,4 @@
+import type { HeavyJobEntry } from "../heavy/registry.js";
 import type { CloseChecked } from "../tasks/close-checks.js";
 
 /**
@@ -6,17 +7,23 @@ import type { CloseChecked } from "../tasks/close-checks.js";
  * Duncan started does, the tests of the change run through tests-for, and a failure outside the
  * judgement of the change is sent back once: on the continuation the host flags, the turn ends, so
  * an agent that cannot fix a test does not loop. A person's own session is never touched, and a
- * runner that cannot start lets the turn end and says why.
+ * runner that cannot start lets the turn end and says why. A project with a job still running in its
+ * codebase is not checked: the agent waits on a job of its own, or someone else is at work there.
  */
 
 /** The variable the session starter sets in the sessions Duncan starts, which the hook reads. */
 export const STARTED_SESSION_VARIABLE = "DUNCAN_STARTED_SESSION";
+
+/** Set beside the mark in a started session that writes nothing in its working folder, which therefore cannot have changed anything. */
+export const WRITES_NOTHING_VARIABLE = "DUNCAN_SESSION_WRITES_NOTHING";
 
 export interface SendBackDeps {
   /** The projects whose codebase may hold a change. */
   projects: () => Promise<string[]>;
   /** The tests of a project's change, judged. */
   check: (project: string) => Promise<CloseChecked>;
+  /** A live job in the project's codebase, a check's own entry included, or undefined when there is none. */
+  runningJob?: (project: string) => Promise<HeavyJobEntry | undefined>;
   /** Notes the state of the files when a sub-agent starts. */
   recordStart?: (agentId: string) => Promise<void>;
   /** Whether a sub-agent changed any file since it started; undefined when its start was not noted. */
@@ -56,13 +63,20 @@ export async function decideSendBack(input: string, env: Record<string, string |
     return allow();
   }
   if (!belongsToDuncan(parsed.hook_event_name, env)) return allow();
+  if (env[STARTED_SESSION_VARIABLE] === "1" && env[WRITES_NOTHING_VARIABLE] === "1") return allow();
   if (parsed.stop_hook_active === true) return allow("The tests were already sent back once; the decision is left to the person.");
   // A sub-agent that changed nothing, one that only read or searched, is not answerable for the tests.
   if (parsed.hook_event_name === "SubagentStop" && agentId !== undefined && (await deps.changedSinceStart?.(agentId)) === false) return allow();
 
   const failures: string[] = [];
   const unchecked: string[] = [];
+  const busy: string[] = [];
   for (const project of await deps.projects()) {
+    const job = await deps.runningJob?.(project);
+    if (job !== undefined) {
+      busy.push(`The tests of the change of ${project} were not run because a job is still running there: ${job.kind} in ${job.cwd}.`);
+      continue;
+    }
     const checked = await deps.check(project);
     if (checked.closes) continue;
     (checked.checks.notStarted === undefined ? failures : unchecked).push(checked.message);
@@ -70,7 +84,7 @@ export async function decideSendBack(input: string, env: Record<string, string |
   if (failures.length > 0) {
     return { exit: 2, message: `The tests of your change fail. Fix them before you report.\n${failures.join("\n")}` };
   }
-  return allow(unchecked.length === 0 ? "" : `The tests of the change were not run: ${unchecked.join(" ")}`);
+  return allow([...busy, ...(unchecked.length === 0 ? [] : [`The tests of the change were not run: ${unchecked.join(" ")}`])].join(" "));
 }
 
 /** The decision with the real checks, the entry's one call: the projects with a codebase and their tests through heavy-run. */
@@ -82,6 +96,7 @@ export async function sendBackFromHook(input: string, env: Record<string, string
   const { existsSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { readState } = await import("./change.js");
+  const { listJobsOf } = await import("../heavy/registry.js");
   const { PASSED_FOLDER } = await import("./passed.js");
   const context = {
     rootDir: config.rootDir,
@@ -115,6 +130,7 @@ export async function sendBackFromHook(input: string, env: Record<string, string
   return decideSendBack(input, env, {
     projects,
     check: (project) => checkChange(project, deps),
+    runningJob: async (project) => listJobsOf(config.heavyJobsDir, join(config.codebasesDir, project))[0],
     recordStart: async (agentId) => {
       await mkdir(startsFolder, { recursive: true });
       await writeFile(startFile(agentId), JSON.stringify(await snapshotOf()));

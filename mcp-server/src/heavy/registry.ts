@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 
 /**
  * The machine-wide registry of running heavy jobs: one JSON file per job in a directory under the
@@ -35,6 +35,14 @@ export function currentPidSpace(): string | null {
 export const HEAVY_KINDS = ["test", "build", "typecheck", "lint", "other"] as const;
 export type HeavyKind = (typeof HEAVY_KINDS)[number];
 
+/**
+ * The kind of the entry a check of a close or of a hook holds for its whole length, between and
+ * around its own runs. It takes no memory and makes no job wait: only a reader asking for the jobs
+ * of a folder sees it.
+ */
+export const CHECK_KIND = "check";
+export type EntryKind = HeavyKind | typeof CHECK_KIND;
+
 export interface HeavyJobEntry {
   /** The entry's file name without .json. */
   id: string;
@@ -48,7 +56,7 @@ export interface HeavyJobEntry {
   pidSpace: string | null;
   argv: string[];
   cwd: string;
-  kind: HeavyKind;
+  kind: EntryKind;
   estimatedPeakMb: number;
   startedAt: string;
   /** "i/n" for one shard of a split test run; null for a job run whole. */
@@ -187,7 +195,7 @@ function parseEntry(text: string): HeavyJobEntry | null {
       pidSpace: typeof value.pidSpace === "string" ? value.pidSpace : null,
       argv: Array.isArray(value.argv) ? value.argv.map(String) : [],
       cwd: typeof value.cwd === "string" ? value.cwd : "",
-      kind: HEAVY_KINDS.includes(value.kind as HeavyKind) ? (value.kind as HeavyKind) : "other",
+      kind: value.kind === CHECK_KIND || HEAVY_KINDS.includes(value.kind as HeavyKind) ? (value.kind as EntryKind) : "other",
       estimatedPeakMb: value.estimatedPeakMb,
       startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
       shard: typeof value.shard === "string" ? value.shard : null,
@@ -198,7 +206,7 @@ function parseEntry(text: string): HeavyJobEntry | null {
 }
 
 /** Every entry whose job is still running, oldest first; entries for gone jobs are deleted on the way. */
-export function listLiveJobs(dir: string, isAlive: LivenessCheck = isEntryAlive): HeavyJobEntry[] {
+function listLiveEntries(dir: string, isAlive: LivenessCheck): HeavyJobEntry[] {
   let names: string[];
   try {
     names = readdirSync(dir).filter((name) => name.endsWith(JSON_SUFFIX) && !name.startsWith("."));
@@ -225,6 +233,21 @@ export function listLiveJobs(dir: string, isAlive: LivenessCheck = isEntryAlive)
     else rmSync(join(dir, name), { force: true });
   }
   return live.sort((left, right) => left.startedAt.localeCompare(right.startedAt));
+}
+
+/** The heavy jobs still running, oldest first, which hold memory and make a job wait: a check's entry is not one. */
+export function listLiveJobs(dir: string, isAlive: LivenessCheck = isEntryAlive): HeavyJobEntry[] {
+  return listLiveEntries(dir, isAlive).filter((entry) => entry.kind !== CHECK_KIND);
+}
+
+const isWithin = (folder: string, path: string): boolean => {
+  const fromFolder = relative(folder, path);
+  return fromFolder !== ".." && !fromFolder.startsWith(`..${sep}`) && !isAbsolute(fromFolder);
+};
+
+/** The live entries of a folder, a check's included: those whose folder is the given one or inside it. */
+export function listJobsOf(dir: string, folder: string, isAlive: LivenessCheck = isEntryAlive): HeavyJobEntry[] {
+  return listLiveEntries(dir, isAlive).filter((entry) => isWithin(folder, entry.cwd));
 }
 
 const pause = (milliseconds: number): void => {

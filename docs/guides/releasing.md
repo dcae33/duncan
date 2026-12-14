@@ -44,6 +44,8 @@ Each step is a gate. A failure stops the build and names the step. The working f
 
 A clean run leaves two files in the target, `duncan-{version}.tar.gz` and `duncan-{version}.tar.gz.sha256`, and changes nothing in the product tree. Its report ends with the commands to publish them.
 
+The answer holds the version and the commit, the steps, the archive and its checksum file, the suite's figures, the scan's findings, what the smoke step ran, the commands to publish and a review field. The review field says that no review is on record, or the time and model of the last review of the project whose codebase holds the tree, how many findings it had, how many of them were proven and how many shown, and whether the files of the tree are the ones it read; when they are not, it gives how many differ and the first five names. It is there in a dry run too. It never stops a build, and the record inside the archive does not hold it. How a review is asked for and what it leaves is in [`review.md`](review.md).
+
 ## 4. Publish on GitHub
 
 The report prints these, for the real version and paths. Run them yourself:

@@ -1,16 +1,21 @@
 import { stat } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { ROOT_OVERRIDE_ENV } from "../config-root.js";
 import { type HeavyRunDeps, formatSummary, runHeavy } from "../heavy/run.js";
 import { matchesAny } from "./map.js";
 import { type PackageAnswer, type PackagePlan, type TestsForAnswer, type TestsForContext, type TestsForPlan, answerFor, parseTestsForInput, planTestsFor, runCommand } from "./command.js";
+import { filesChangedSince } from "./judge.js";
+import { clearKnownFailures } from "./known-failures.js";
 import { type MissedTests, findMissed, missedLine } from "./missed.js";
 import { updatePassed } from "./passed.js";
+import { STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE } from "./send-back.js";
 
 /**
  * Running what tests-for picked: through the heavy-job runner, after the build where the map names
  * one and a file it builds from is newer than the last build this command made. Packages run one
  * after the other. A pass keeps the state of the files as it was read before the run, so a file
- * changed while the tests ran is tested the next time; a failure keeps the earlier state.
+ * changed while the tests ran is tested the next time; a failure keeps the earlier state. A whole run
+ * that passes on files that did not change while it ran takes the package's known failures off.
  */
 
 export interface RunnerResult {
@@ -42,6 +47,8 @@ export interface PackageOutcome {
   passed: boolean;
   /** After a whole run that failed: the failing test files no pick had chosen. */
   missed?: MissedTests;
+  /** After a whole run that passed: the test files taken off the known failures. */
+  cleared?: string[];
 }
 
 export interface RunOutcome {
@@ -49,8 +56,22 @@ export interface RunOutcome {
   packages: PackageOutcome[];
 }
 
+/**
+ * The variables a hook's environment adds and a person's terminal lacks: the host's folder of the
+ * project, the root Duncan's hooks export from it, and the two marks of a session Duncan started. The jobs
+ * of tests-for and of a close run without them, so a test gives the same result from every door.
+ */
+export const HOOK_VARIABLES = ["CLAUDE_PROJECT_DIR", ROOT_OVERRIDE_ENV, STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE] as const;
+
+/** An environment as given, less the hook's variables. */
+export function withoutHookVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const kept = { ...env };
+  for (const name of HOOK_VARIABLES) delete kept[name];
+  return kept;
+}
+
 /** The job runner of the command: the heavy-job runner's own function, its output passed through and kept. */
-export function heavyJobRunner(deps: HeavyRunDeps, write: (text: string) => void): JobRunner {
+export function heavyJobRunner(deps: HeavyRunDeps, write: (text: string) => void, env: NodeJS.ProcessEnv = process.env): JobRunner {
   return async (command, cwd, kind) => {
     let output = "";
     const take = (text: string): void => {
@@ -58,7 +79,7 @@ export function heavyJobRunner(deps: HeavyRunDeps, write: (text: string) => void
       write(text);
     };
     const summary = await runHeavy(
-      { command, cwd, kind, timeoutMinutes: 30 },
+      { command, cwd, kind, timeoutMinutes: 30, env: withoutHookVariables(env) },
       { ...deps, print: (line) => take(`${line}\n`), sink: { stdout: take, stderr: take } },
     );
     take(`${formatSummary(summary)}\n`);
@@ -113,22 +134,32 @@ export async function runPackage(plan: PackagePlan, project: string, context: Ru
   const pickedSince = [...plan.memory.picksSinceWhole, ...(plan.picks?.picks.map((entry) => entry.test) ?? [])];
   const missed = toRun === "all" && !passed ? findMissed({ package: plan.path, output: result.output, pickedSince, lastWhole: plan.memory.whole?.files, current: plan.state }) : null;
   if (missed !== null) context.say?.(missedLine(missed));
-  await rememberPicks(plan, project, context, passed);
-  return { outcome: { ...head, ran: toRun === "all" ? "whole" : "picks", build, exitCode: result.exitCode, passed, ...(missed === null ? {} : { missed }) }, output: result.output };
+  const cleared = await rememberPicks(plan, project, context, passed);
+  if (cleared.length > 0) context.say?.(`tests-for: ${plan.path}: a whole run passed, so these are no longer known failures: ${cleared.join(", ")}`);
+  return {
+    outcome: { ...head, ran: toRun === "all" ? "whole" : "picks", build, exitCode: result.exitCode, passed, ...(missed === null ? {} : { missed }), ...(cleared.length === 0 ? {} : { cleared }) },
+    output: result.output,
+  };
 }
 
-/** Keep what a run teaches, read before it started: the picks, and on a pass the state of the files. */
-async function rememberPicks(plan: PackagePlan, project: string, context: RunContext, passed: boolean): Promise<void> {
+/**
+ * Keep what a run teaches, read before it started: the picks, and on a pass the state of the files. A
+ * whole run that passed counts only when the files did not change while it ran, and then takes the
+ * package's known failures off; the answer is the test files taken off.
+ */
+async function rememberPicks(plan: PackagePlan, project: string, context: RunContext, passed: boolean): Promise<string[]> {
   const at = (context.now ?? (() => new Date()))().toISOString();
   const whole = plan.toRun === "all";
+  const counts = passed && plan.coversChange && (!whole || (await filesChangedSince(plan.repositoryDir, plan.state))?.length === 0);
   const picked = plan.picks?.picks.map((entry) => entry.test) ?? (Array.isArray(plan.toRun) ? plan.toRun : []);
   await updatePassed(context.rootDir, project, plan.path, (memory) => {
     const since = [...new Set([...memory.picksSinceWhole, ...picked])].sort();
     const next = { ...memory, lastPicks: plan.toRun === "all" ? null : plan.toRun, picksSinceWhole: since };
-    if (!passed || !plan.coversChange) return next;
+    if (!counts) return next;
     const state = { at, files: plan.state };
     return { ...next, passed: state, ...(whole ? { whole: state, picksSinceWhole: [] } : {}) };
   });
+  return counts && whole ? clearKnownFailures(context.rootDir, project, plan.path) : [];
 }
 
 /** Run the plan's packages one after the other; the exit code is the first failure's. */

@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, rm, mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -396,5 +397,25 @@ describe("skill wrappers", () => {
     it("is a no-op when the wrapper is already absent", async () => {
       await expect(removeWrapper(dir, "never-existed")).resolves.toBeUndefined();
     });
+  });
+});
+
+describe("the product's own wrappers", () => {
+  const productRoot = join(__dirname, "..", "..", "..");
+  const playbooks = readdirSync(join(productRoot, "domains", "it", "playbooks"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(productRoot, "domains", "it", "playbooks", entry.name, "SKILL.md"))).map((entry) => entry.name);
+
+  it("has a wrapper for each host for every playbook, the review's included", () => {
+    expect(playbooks).toContain("review-change");
+    for (const name of playbooks) {
+      for (const wrapper of [join(".claude", "skills", name, "SKILL.md"), join(".gemini", "commands", `${name}.toml`), join(".cursor", "commands", `${name}.md`)]) {
+        expect(existsSync(join(productRoot, wrapper))).toBe(true);
+      }
+    }
+  });
+
+  it("lists the review in the skills map with its line", async () => {
+    const map = await readFile(join(productRoot, "domains", "it", "playbooks", "SKILLS.md"), "utf-8");
+    expect(map).toContain("- **review-change** (`skill:review-change`) [judgement");
+    expect(map.split("\n").filter((line) => line.startsWith("- **")).length).toBe(playbooks.length);
   });
 });

@@ -47,6 +47,8 @@ export interface HeavyRunRequest {
   cwd: string;
   kind?: HeavyKind;
   timeoutMinutes: number;
+  /** The job's environment, in place of the runner's own when a caller gives one. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export const DEFAULT_WAIT_TIMEOUT_MINUTES = 30;
@@ -88,7 +90,7 @@ export interface StartedJob {
   done: Promise<{ exitCode: number; output: string }>;
 }
 
-export type JobStarter = (argv: string[], cwd: string, sink: OutputSink) => StartedJob;
+export type JobStarter = (argv: string[], cwd: string, sink: OutputSink, env?: NodeJS.ProcessEnv) => StartedJob;
 
 export interface SignalSource {
   on: (signal: "SIGINT" | "SIGTERM", handler: () => void) => unknown;
@@ -240,8 +242,8 @@ function keepTail(text: string): string {
   return text.length > OUTPUT_KEPT_CHARS ? text.slice(text.length - OUTPUT_KEPT_CHARS) : text;
 }
 
-export const startJob: JobStarter = (argv, cwd, sink) => {
-  const child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+export const startJob: JobStarter = (argv, cwd, sink, env) => {
+  const child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
   let output = "";
   const take = (write: (chunk: string) => void) => (chunk: Buffer): void => {
     const text = chunk.toString("utf-8");
@@ -264,12 +266,12 @@ export const startJob: JobStarter = (argv, cwd, sink) => {
 };
 
 /** Count the files Jest would run by asking it to list them; null for Vitest or when listing fails. */
-export function listJestTests(job: HeavyJobShape): (argv: string[], cwd: string) => Promise<number | null> {
+export function listJestTests(job: HeavyJobShape, env?: NodeJS.ProcessEnv): (argv: string[], cwd: string) => Promise<number | null> {
   return (argv, cwd) => {
     if (job.shardableRunner !== "jest") return Promise.resolve(null);
     const listing = withRunnerArgs(argv, job, ["--listTests"]);
     return new Promise((resolve) => {
-      execFile(listing[0], listing.slice(1), { cwd, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+      execFile(listing[0], listing.slice(1), { cwd, timeout: 120_000, maxBuffer: 32 * 1024 * 1024, env }, (error, stdout) => {
         if (error !== null) return resolve(null);
         const files = new Set(stdout.split(/\r?\n/).filter((line) => line.startsWith("/")));
         resolve(files.size > 0 ? files.size : null);
@@ -420,7 +422,7 @@ class Runner {
 
   async runOne(argv: string[], entry: HeavyJobEntry | null): Promise<{ exitCode: number; output: string; durationMs: number }> {
     const started = this.now();
-    const job = (this.deps.startJob ?? startJob)(argv, this.request.cwd, this.sink);
+    const job = (this.deps.startJob ?? startJob)(argv, this.request.cwd, this.sink, this.request.env);
     this.currentPid = job.pid;
     if (entry !== null && job.pid > 0) this.held.set(entry.id, markJobStarted(this.deps.registryDir, entry, job.pid, job.pid));
     try {
@@ -519,7 +521,7 @@ async function run(request: HeavyRunRequest, deps: HeavyRunDeps, runner: Runner)
 
   const planning = await runner.acquire({ estimateMb: deps.estimates.testInBandMb, whole: false, register: null });
   if (!planning.ok) return notRun(planning, 0);
-  const fileCount = await (deps.listTests ?? listJestTests(shape))(request.command, request.cwd);
+  const fileCount = await (deps.listTests ?? listJestTests(shape, request.env))(request.command, request.cwd);
   const plan = planShards({
     capacityMb: planning.reading.capacityMb,
     estimates: deps.estimates,

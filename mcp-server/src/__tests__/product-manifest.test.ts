@@ -219,8 +219,18 @@ describe("loadManifest", () => {
       "assistant/benchmarks/checks/task.json",
       "assistant/benchmarks/configs/calibration-a.yaml",
       "assistant/launch-registry.yaml",
+      "assistant/reviews/duncan/2026-12-14T10-20-30Z-01.json",
+      "assistant/reviews/duncan/2026-12-14T10-20-30Z-01.kept/a.test.ts",
     ]) {
       expect(classifyPath(manifest, path).class).toBe("instance");
+    }
+  });
+
+  it("ships the reviewer's brief and keeps the reviews' records out of git", async () => {
+    const manifest = await loadManifest(repoRoot);
+    expect(classifyPath(manifest, "domains/it/review/brief.md").class).toBe("engine");
+    for (const file of [".gitignore", join(TEMPLATE_DIR, "gitignore")]) {
+      expect(readFileSync(join(repoRoot, file), "utf-8").split("\n")).toContain("/assistant/reviews/");
     }
   });
 

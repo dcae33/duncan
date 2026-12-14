@@ -196,3 +196,16 @@ describe("the CLI's own files", () => {
     expect(without.environment).not.toHaveProperty("CLAUDE_CONFIG_DIR");
   });
 });
+
+describe("the tools of a session that reviews", () => {
+  const tools = claudeAdapter.sessionTools("/engine/.claude/hooks/heavy-guard.sh");
+
+  it("names the tools that read and search files, the ones that write them and a shell, and answers for their use", () => {
+    expect(tools.arguments).toEqual(["--tools", "Read,Grep,Glob,Write,Edit,Bash", "--permission-mode", "dontAsk", "--setting-sources", "user"]);
+    expect(tools.settings).toMatchObject({ permissions: { defaultMode: "dontAsk", allow: ["Read", "Grep", "Glob", "Write", "Edit", "Bash"] } });
+  });
+
+  it("holds the shell to the guard against a heavy job started bare, by the script's path", () => {
+    expect(tools.settings).toMatchObject({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'BASH_ENV= bash "/engine/.claude/hooks/heavy-guard.sh"' }] }] } });
+  });
+});

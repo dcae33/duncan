@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { decideScratchpadGuard, runScratchpadGuard } from "../scratchpad/guard";
+import { withoutHookVariables } from "../tests-for/run";
 import { hasBuild, installEngineFolder } from "./helpers/hook-fixture";
 
 const SCRATCH = "/repo/.ai/scratch";
@@ -137,7 +138,7 @@ describe("the hook entry", () => {
   }
 
   const run = (entry: string, input: string): string =>
-    execFileSync("node", ["--import", tsxLoader, entry], { input, encoding: "utf-8", cwd: tmpdir(), env: { ...process.env, NODE_OPTIONS: "" } });
+    execFileSync("node", ["--import", tsxLoader, entry], { input, encoding: "utf-8", cwd: tmpdir(), env: { ...withoutHookVariables(process.env), NODE_OPTIONS: "" } });
 
   const writeInput = (path: string) => JSON.stringify({ tool_name: "Write", tool_input: { file_path: path, content: "x" }, cwd: "/nowhere" });
 

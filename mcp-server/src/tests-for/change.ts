@@ -31,7 +31,7 @@ export class ChangeError extends Error {}
 const READ_AT_ONCE = 32;
 
 /** A file's fingerprint, or null when it is not a file git would track (a folder, a submodule, a nested repository). */
-async function fingerprint(path: string): Promise<string | null> {
+export async function fingerprint(path: string): Promise<string | null> {
   try {
     const entry = await lstat(path);
     if (entry.isSymbolicLink()) return `link:${await readlink(path)}`;

@@ -15,7 +15,13 @@ Both must pass. If one fails, the task stays as it was, the command exits 1 and 
 
 A failing test does not always come from the work. Duncan tells for itself: it runs the failing test once more, and a pass means the test is flaky. It then runs the test on the code the work started from, the last commit, taken out of git into a folder under `.ai/scratch/` and removed again, and a failure there too means the test was broken before the task. In either case the task closes, the answer names the test with its evidence under `checks.outside`, and the test is recorded in `assistant/tests/{project}/known-failures.json` so that the night report shows it and the next close does not run it again against the same commit. A test that fails only with the change keeps the task open, and so does any doubt: no starting commit, a test file the starting commit does not hold, a build that fails there, a failure that names no test.
 
-Agents cannot write the record: the generated settings deny it, and only the judgement writes it. Read it to see what is broken and fix it as a job of its own.
+The judgement speaks only of the files the first run tested. After the second run and after the run on the starting code it reads the repository's files again, and when a file was added, changed or removed in between it gives no verdict at all: nothing is recorded, the close stays open, and its answer names the files that changed (the first ten, with the count when there are more) and says to run the close again when the change is at rest. The files are listed under `checks.changedWhileRunning`. This holds for the close of a task, the close of a plan and the hook's check.
+
+A check holds an entry of its own in the registry of heavy jobs from its first run to the end of its judgement, so two checks of one codebase never run side by side: the second stays open and says that the tests were not run because a check is already running there. The entry takes no memory and makes no heavy job wait.
+
+Each entry of the record names the check that wrote it, in `door`: `task`, `plan` or `hook`. A whole run of a package that passes, on files that did not change while it ran, takes every entry of that package off the record, and its answer says on a line of its own that a whole run passed and which tests are no longer known failures. This is how a wrong entry leaves the record.
+
+Agents cannot write the record: the generated settings deny it, and only the judgement and a passing whole run change it. Read it to see what is broken and fix it as a job of its own.
 
 ## Checks when a plan closes
 
@@ -23,7 +29,7 @@ Agents cannot write the record: the generated settings deny it, and only the jud
 
 ## Sent back by the host
 
-On Claude Code, when a sub-agent that changed a file, or a session Duncan started, ends its turn, a hook runs the tests of the change and, if one fails with the change, sends the agent back with the failures. It does so once: the continuation the host flags ends the turn, so an agent that cannot fix a test does not loop. A session you opened yourself is never touched. Gemini CLI and Cursor have no such hook; the checks at a task's and a plan's close hold for them all the same.
+On Claude Code, when a sub-agent that changed a file, or a session Duncan started, ends its turn, a hook runs the tests of the change and, if one fails with the change, sends the agent back with the failures. It does so once: the continuation the host flags ends the turn, so an agent that cannot fix a test does not loop. A session you opened yourself is never touched. The hook does not check a project while a heavy job, a check included, is running in its codebase: the agent may be waiting on a job of its own, or another session is at work there. The turn ends with a line that names the job's kind and folder, and the one send-back is not spent. A session Duncan started that writes nothing in its working folder, such as each session of the recall eval, is not checked at all. Gemini CLI and Cursor have no such hook; the checks at a task's and a plan's close hold for them all the same.
 
 ## Files that hold secrets
 

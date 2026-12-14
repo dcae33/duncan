@@ -126,7 +126,7 @@ describe("the description of each kind of session Duncan starts", () => {
     expect(accessOf(description, join(root, "assistant", "activity", "events.jsonl"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "activity", "context-budget.json.1.tmp"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "self-improving", "reminder-uses.jsonl"))).toBe("writable");
-    const protectedRecords = ["spending-limit.yaml", "session-sandbox.yaml", "assistant/models/spent.json", "assistant/tests/billing/known-failures.json", "assistant/tests/sub-agents/a1.json", "assistant/graph/graph.db", "assistant/self-improving/telemetry.db", "assistant/metrics/snapshots.jsonl", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "engine/1.0.0/mcp-server/dist/cli.js", "workspaces/main/memory/MEMORY.md"];
+    const protectedRecords = ["spending-limit.yaml", "session-sandbox.yaml", "assistant/models/spent.json", "assistant/tests/billing/known-failures.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.kept/a.test.ts", "assistant/graph/graph.db", "assistant/self-improving/telemetry.db", "assistant/metrics/snapshots.jsonl", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "engine/1.0.0/mcp-server/dist/cli.js", "workspaces/main/memory/MEMORY.md"];
     for (const path of protectedRecords) expect([path, accessOf(description, join(root, path))]).toEqual([path, "read-only"]);
   });
 

@@ -1,6 +1,6 @@
 import { claudeAdapter } from "../models/claude-adapter";
 import { sandboxEnvironment } from "../sandbox/environment";
-import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back";
+import { STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE } from "../tests-for/send-back";
 
 const STARTER: NodeJS.ProcessEnv = {
   PATH: "/opt/node/bin:/usr/bin:/bin",
@@ -72,5 +72,17 @@ describe("a sandboxed session's environment", () => {
     const environment = sandboxEnvironment({ starter: STARTER, job: { TZ: undefined, [STARTED_SESSION_VARIABLE]: "0" } });
     expect(environment).not.toHaveProperty("TZ");
     expect(environment[STARTED_SESSION_VARIABLE]).toBe("1");
+  });
+
+  it("says beside the marker that a session writes nothing, and adds nothing else", () => {
+    const writing = sandboxEnvironment({ starter: STARTER });
+    const reading = sandboxEnvironment({ starter: STARTER, writesNothing: true });
+    expect(reading).toEqual({ ...writing, [WRITES_NOTHING_VARIABLE]: "1" });
+    expect(sandboxEnvironment({ starter: STARTER, writesNothing: false })).toEqual(writing);
+    expect(writing).not.toHaveProperty(WRITES_NOTHING_VARIABLE);
+  });
+
+  it("does not take the variable from the starter's environment", () => {
+    expect(sandboxEnvironment({ starter: { ...STARTER, [WRITES_NOTHING_VARIABLE]: "1" } })).not.toHaveProperty(WRITES_NOTHING_VARIABLE);
   });
 });

@@ -1,8 +1,11 @@
-import { utimesSync } from "node:fs";
+import { mkdtempSync, readFileSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_HEAVY_JOB_ESTIMATES } from "../heavy/settings";
 import { planTestsFor } from "../tests-for/command";
+import { knownFailuresFile, readKnownFailures } from "../tests-for/known-failures";
 import { readPassed } from "../tests-for/passed";
-import { type JobRunner, type RunContext, runPlan, testsForRun } from "../tests-for/run";
+import { HOOK_VARIABLES, type JobRunner, type RunContext, heavyJobRunner, runPlan, testsForRun } from "../tests-for/run";
 import { type SmallProject, makeInstall, put, removeRoots } from "./tests-for-fixture";
 
 const { root, makeProject } = makeInstall("tests-for-run");
@@ -222,5 +225,79 @@ describe("the plan alone", () => {
     expect(await readPassed(root, project.name)).toEqual({});
     const outcome = await runPlan(plan, { rootDir: root, cliPath: "/x", ...stub() });
     expect(outcome.exitCode).toBe(0);
+  });
+});
+
+describe("the known failures after a whole run", () => {
+  const entry = (packagePath: string, test: string) => ({ package: packagePath, test, names: [], judgement: "flaky", task: "P1.1", commit: "a71a116", at: "2026-12-14T11:11:04.000Z" });
+
+  /** A project whose list holds two entries of its package and one of another package. */
+  function listed(): Project {
+    const project = makeProject();
+    put(root, `assistant/tests/${project.name}/known-failures.json`, JSON.stringify({ format: 1, failures: [entry(project.name, "src/__tests__/a.test.js"), entry("other-package", "src/x.test.js"), entry(project.name, "src/__tests__/b.test.js")] }));
+    return project;
+  }
+
+  const runWhole = (project: Project, runner: ReturnType<typeof stub>, said: string[] = []) =>
+    testsForRun({ project: project.name, run: true, all: true }, project.context, { runJob: runner.runJob, say: (line) => said.push(line) });
+
+  it("takes every entry of the package off when the whole run passes, and names them in a line of its own", async () => {
+    const project = listed();
+    const said: string[] = [];
+    const answer = await runWhole(project, stub(), said);
+    expect(answer.packages[0].outcome).toMatchObject({ ran: "whole", passed: true, cleared: ["src/__tests__/a.test.js", "src/__tests__/b.test.js"] });
+    expect(said).toContain(`tests-for: ${project.name}: a whole run passed, so these are no longer known failures: src/__tests__/a.test.js, src/__tests__/b.test.js`);
+    expect((await readKnownFailures(root, project.name)).map((kept) => kept.package)).toEqual(["other-package"]);
+  });
+
+  it("leaves a file with an empty list when the last entry goes", async () => {
+    const project = makeProject();
+    put(root, `assistant/tests/${project.name}/known-failures.json`, JSON.stringify({ format: 1, failures: [entry(project.name, "src/__tests__/a.test.js")] }));
+    await runWhole(project, stub());
+    expect(JSON.parse(readFileSync(knownFailuresFile(root, project.name), "utf-8"))).toEqual({ format: 1, failures: [] });
+  });
+
+  it("takes nothing off after a whole run that fails, or a run of picks that passes", async () => {
+    const project = listed();
+    const failed = await runWhole(project, stub({ test: 1 }));
+    expect(failed.packages[0].outcome).not.toHaveProperty("cleared");
+    put(project.app, "src/a.js", 'module.exports = "a2";\n');
+    const picks = await run(project, {}, stub());
+    expect(picks.packages[0].outcome).toMatchObject({ ran: "picks", passed: true });
+    expect(picks.packages[0].outcome).not.toHaveProperty("cleared");
+    expect(await readKnownFailures(root, project.name)).toHaveLength(3);
+  });
+
+  it("takes nothing off and remembers no whole pass when a file changed while the whole run went on", async () => {
+    const project = listed();
+    const said: string[] = [];
+    const answer = await runWhole(project, stub({}, () => put(project.app, "src/c.js", 'module.exports = "c2";\n')), said);
+    expect(answer.packages[0].outcome).toMatchObject({ ran: "whole", passed: true });
+    expect(answer.packages[0].outcome).not.toHaveProperty("cleared");
+    expect(said.some((line) => line.includes("no longer known failures"))).toBe(false);
+    expect(await readKnownFailures(root, project.name)).toHaveLength(3);
+    expect((await readPassed(root, project.name))[project.name].whole).toBeUndefined();
+  });
+});
+
+describe("the environment of the jobs", () => {
+  it("starts a job without the hook's variables and with everything else", async () => {
+    const registryDir = mkdtempSync(join(tmpdir(), "tests-for-run-registry-"));
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: "/the/host/folder", DUNCAN_ROOT: "/the/root", DUNCAN_STARTED_SESSION: "1", DUNCAN_SESSION_WRITES_NOTHING: "1", BESIDE_THEM: "kept" };
+    const heavy = {
+      registryDir,
+      headroomMb: 0,
+      estimates: DEFAULT_HEAVY_JOB_ESTIMATES,
+      readMemory: () => ({ availableMb: 64_000, source: "meminfo" as const }),
+      totalMemoryMb: 64_000,
+    };
+    const runJob = heavyJobRunner(heavy, () => undefined, env);
+    const result = await runJob(["node", "-e", "process.stdout.write('ENV=' + JSON.stringify(process.env) + '\\n')"], tmpdir(), "build");
+    expect(result.exitCode).toBe(0);
+    const seen = JSON.parse(/ENV=(.*)/.exec(result.output)?.[1] ?? "{}") as Record<string, string>;
+    expect(HOOK_VARIABLES).toEqual(["CLAUDE_PROJECT_DIR", "DUNCAN_ROOT", "DUNCAN_STARTED_SESSION", "DUNCAN_SESSION_WRITES_NOTHING"]);
+    for (const name of HOOK_VARIABLES) expect(seen[name]).toBeUndefined();
+    expect(seen.BESIDE_THEM).toBe("kept");
+    expect(seen.PATH).toBe(process.env.PATH);
   });
 });

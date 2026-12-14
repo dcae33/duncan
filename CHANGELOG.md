@@ -2,6 +2,32 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.13 (2026-12-14)
+
+A change can be reviewed by a fresh session before a release, and the judgement of failing tests no longer speaks when it cannot know.
+
+### New
+- **`review-change` has one fresh session read a change.** With the project, the point the change starts from and a model, it starts nothing and answers with its plan: the repository, the two commits, whether work not yet committed is part of it, the files and lines, the size of the change's text, the documents and the kind of sign-in, with a confirm value. Run with that value, it starts one session in the sandbox, counted against the spending limit, and leaves a record under `assistant/reviews/{project}/` with the findings, each marked proven, shown or suspected. With `show` it prints a record again and starts nothing.
+- **The reviewer works in a copy.** It reads the change and the repository, and may write a test or a script of its own and run it through `heavy-run` to prove a finding or drop one. The repository under review is read-only to it, it can install and fetch nothing, and the files it wrote are kept in a folder beside the record. The copy lies outside the install, so no instruction file of the install reaches the reviewer. A review is refused where sessions run open or the sandbox cannot be built.
+- **A playbook, `/review-change`,** leads a session through it: it asks which model, shows what would be reviewed, waits for your yes, runs it, gives the findings in plain language and fixes on your word.
+- **The release build says whether the commit was reviewed.** The answer of `release-build`, in a dry run and in a build, has a `review` field: that no review is on record, or the time and model of the last review, how many findings it had, and whether the files of the tree are the ones it read, with the number that differ and the first five names when they are not. It never stops a build, and the archive's record is the same with and without a review.
+- **A guide,** `docs/guides/review.md`, says what a review is for, how to ask for one, what the reviewer is given and not given, what a finding is, what it costs and where the records are.
+
+### Fixed
+- **A test was called flaky when you took the change back while a close ran, and the task closed.** A close now gives no verdict and stays open when a file changed while its tests ran, names the files and asks you to run it again when the change is at rest.
+- **A test was called broken before the task when a hook had started the check.** The hook's own environment, the folder variable of the host, Duncan's root variable and the marks of a started session, made a test fail that passes from a terminal. The jobs of a check now run without those three, whichever door starts them.
+- **The hook that sends an agent back to its tests checked when it should not.** It ran the tests of a project each time a sub-agent paused while a job was still running in that project's codebase, and it checked every session Duncan started that could change nothing. It now skips both. A check in progress also counts as a job, so a second check of the same codebase does not start beside it.
+- **Known failures stayed on the list for good.** Nothing took an entry off, so a test that was flaky once was named as known after it had long passed.
+
+### Changes
+- **A whole run that passes clears the package's known failures and names them.** `tests-for` prints the line, and a close of a plan carries it. A whole run during which a file changed clears nothing. Each new entry names the door that wrote it: task, plan or hook.
+- **A close stays open when a file changes while it runs,** as above, and the rule on tests in the agent rules says to run a close when the change is at rest.
+- **The agent rules gain a rule:** a review starts only when you ask for it in the conversation and confirm its plan, and the release build only reads the record.
+- **The generated settings deny an agent's edit of a review's record,** and the sandbox shows the records read-only.
+
+### Guides and reference
+- The guide on releasing lists what the build's answer holds, the review field included. The guide on the sandbox lists the reviews' records among those a session cannot write, and the guides on checks and on targeted tests describe the new judgement. The command reference describes `review-change`, the review field of `release-build`, the new answers of `update-status` and the send-back hook.
+
 ## 1.0.12 (2026-12-12)
 
 Every model session Duncan starts runs in a sandbox, and three small things the last release left are fixed.

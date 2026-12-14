@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { CHECK_KIND, type HeavyJobEntry, listJobsOf, registerJob, removeJob, startHeartbeat, withRegistryLock } from "../heavy/registry.js";
 import { EXIT_WAIT_FAILED, type HeavyRunDeps } from "../heavy/run.js";
 import { parseTestOutput } from "../heavy/results.js";
 import { type TestsForContext, type TestsForInput, TestsForRefusal, planTestsFor } from "../tests-for/command.js";
 import { type JudgeDeps, type Verdict, isOutsideTask, judgeFailures } from "../tests-for/judge.js";
+import type { KnownFailureDoor } from "../tests-for/known-failures.js";
 import { failingTestFiles } from "../tests-for/missed.js";
 import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../tests-for/run.js";
 
@@ -13,7 +15,9 @@ import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../t
  * pass, and a milestone only when the whole suite does. A failing test that Duncan judges as not
  * caused by the work (flaky, or broken before it) does not hold the close, and the answer names it.
  * Nothing here decides alone: the runners and the judgement are passed in, so a test stands in for
- * them. A runner that cannot start leaves the close open, since a close is never unchecked.
+ * them. A runner that cannot start leaves the close open, since a close is never unchecked. A check
+ * holds an entry in the registry of heavy jobs for its whole length, so no moment between its runs
+ * reads as free, and a second check of the same codebase does not start beside it.
  */
 
 export type CheckKind = "verify" | "tests" | "suite";
@@ -47,6 +51,10 @@ export interface ChecksField {
   outside: OutsideFailure[];
   /** Why nothing could be checked, when the runner could not start or the tests could not be picked. */
   notStarted?: string;
+  /** The files that changed while the tests ran, which kept the judgement from giving a verdict. */
+  changedWhileRunning?: string[];
+  /** The test files a whole run that passed took off the known failures, with their package. */
+  cleared?: string[];
 }
 
 export interface CloseChecked {
@@ -81,6 +89,8 @@ export interface CloseChecksDeps {
   /** Runs a verify command line from the root. */
   runVerify: (command: string, cwd: string) => Promise<RunnerResult>;
   runJob: JobRunner;
+  /** The registry of heavy jobs the check's own entry is held in; without one, as for a test's stand-in runners, none is held. */
+  registryDir?: string;
   /** The folder the judgement takes the starting code out under. */
   scratchDir: string;
   say?: (line: string) => void;
@@ -97,8 +107,37 @@ async function hasCodebase(deps: CloseChecksDeps, project: string): Promise<bool
   return stat(join(deps.context.codebasesDir, project)).then((entry) => entry.isDirectory(), () => false);
 }
 
+const describeCheck = (entry: HeavyJobEntry): string => `${entry.argv.join(" ")}, started at ${entry.startedAt}`;
+
+/** The check's own entry for its codebase, or the entry of another check already running there. */
+function holdCheck(registryDir: string, codebase: string, argv: string[]): { held: HeavyJobEntry } | { running: HeavyJobEntry } {
+  return withRegistryLock(registryDir, () => {
+    const running = listJobsOf(registryDir, codebase).find((entry) => entry.kind === CHECK_KIND);
+    if (running !== undefined) return { running };
+    return { held: registerJob(registryDir, { argv, cwd: codebase, kind: CHECK_KIND, estimatedPeakMb: 0, shard: null }) };
+  });
+}
+
+/** The tests under the check's own entry, which is removed on every way out. */
+async function runTests(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField): Promise<void> {
+  if (deps.registryDir === undefined) return runAndJudge(check, input, door, task, deps, checks);
+  const registryDir = deps.registryDir;
+  const hold = holdCheck(registryDir, join(deps.context.codebasesDir, input.project), [`the ${check} of ${task === undefined ? input.project : `task ${task}`}`]);
+  if ("running" in hold) {
+    checks.notStarted = `the tests were not run because a check is already running in codebases/${input.project}: ${describeCheck(hold.running)}`;
+    return;
+  }
+  const stopHeartbeat = startHeartbeat(registryDir, () => [hold.held]);
+  try {
+    await runAndJudge(check, input, door, task, deps, checks);
+  } finally {
+    stopHeartbeat();
+    removeJob(registryDir, hold.held.id);
+  }
+}
+
 /** Runs the package's picks or the whole suite, judges what failed, and adds the result to the checks. */
-async function runTests(check: "tests" | "suite", input: TestsForInput, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField): Promise<void> {
+async function runAndJudge(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField): Promise<void> {
   const entry: CheckedCommand = { check, command: testsForCommand(deps, input) };
   let plan: Awaited<ReturnType<typeof planTestsFor>>;
   try {
@@ -109,6 +148,8 @@ async function runTests(check: "tests" | "suite", input: TestsForInput, task: st
     return;
   }
   const outcome = await runPlan(plan, { rootDir: deps.context.rootDir, cliPath: deps.context.cliPath, runJob: deps.runJob, say: deps.say });
+  const cleared = outcome.packages.flatMap((candidate) => (candidate.cleared ?? []).map((test) => `${candidate.package}: ${test}`));
+  if (cleared.length > 0) checks.cleared = cleared;
   // Nothing ran: when the files are unchanged since the tests passed, that pass stands.
   if (outcome.packages.every((candidate) => candidate.ran === "nothing" && candidate.passed)) {
     if (plan.packages.some((candidate) => candidate.nothingChanged?.since != null)) checks.passed.push(entry);
@@ -138,10 +179,12 @@ async function runTests(check: "tests" | "suite", input: TestsForInput, task: st
         rootDir: deps.context.rootDir,
         project: plan.project,
         ...(task === undefined ? {} : { task }),
+        door,
         package: result.package,
         packageDir: package_.packageDir,
         repositoryDir: package_.repositoryDir,
         failed: files.map((test) => ({ test, ...(files.length === 1 ? { names } : {}) })),
+        state: package_.state,
         ...(package_.map?.build === undefined ? {} : { build: package_.map.build }),
         scratchDir: deps.scratchDir,
       },
@@ -149,6 +192,7 @@ async function runTests(check: "tests" | "suite", input: TestsForInput, task: st
     );
     if (!judgement.started) {
       checks.notStarted = judgement.reason;
+      if (judgement.changed !== undefined) checks.changedWhileRunning = judgement.changed;
       return;
     }
     for (const test of judgement.tests) {
@@ -165,15 +209,18 @@ async function runTests(check: "tests" | "suite", input: TestsForInput, task: st
 const describeOutside = (checks: ChecksField): string =>
   checks.outside.length === 0 ? "" : ` ${checks.outside.length} failing test file(s) are not the work's: ${checks.outside.map((entry) => `${entry.test} (${entry.verdict})`).join(", ")}.`;
 
+const describeCleared = (checks: ChecksField): string =>
+  checks.cleared === undefined ? "" : `\nA whole run passed, so these are no longer known failures: ${checks.cleared.join(", ")}.`;
+
 /** The answer of a check run: it closes when nothing failed and nothing was left unchecked. */
 function answer(subject: string, checks: ChecksField): CloseChecked {
   if (checks.notStarted !== undefined) return { closes: false, checks, message: `${subject} stays open: ${checks.notStarted}.` };
   if (checks.failed.length > 0) {
     const lines = checks.failed.map((entry) => `${entry.check} failed (exit ${entry.exitCode}${entry.failing.length > 0 ? `: ${entry.failing.join(", ")}` : ""}${entry.missed === undefined ? "" : `; the picks had missed ${entry.missed.join(", ")}`}); run it again with: ${entry.command}`);
-    return { closes: false, checks, message: `${subject} stays open: ${lines.join(" | ")}.${describeOutside(checks)}` };
+    return { closes: false, checks, message: `${subject} stays open: ${lines.join(" | ")}.${describeOutside(checks)}${describeCleared(checks)}` };
   }
   const what = checks.passed.length === 0 ? "nothing to run" : `${checks.passed.map((entry) => entry.check).join(" and ")} passed`;
-  return { closes: true, checks, message: `${subject} closes: ${what}.${describeOutside(checks)}` };
+  return { closes: true, checks, message: `${subject} closes: ${what}.${describeOutside(checks)}${describeCleared(checks)}` };
 }
 
 export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDeps): Promise<CloseChecked> {
@@ -187,14 +234,14 @@ export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDep
     if (result.exitCode !== 0) return answer(subject, { ...checks, failed: [{ ...entry, exitCode: result.exitCode, failing: parseTestOutput(result.output).failingTests }] });
     checks.passed.push(entry);
   }
-  if (await hasCodebase(deps, request.project)) await runTests("tests", { project: request.project }, request.taskId, deps, checks);
+  if (await hasCodebase(deps, request.project)) await runTests("tests", { project: request.project }, "task", request.taskId, deps, checks);
   return answer(subject, checks);
 }
 
 /** The tests of a project's change, as at a close but with no task: what a hook runs before an agent reports. */
 export async function checkChange(project: string, deps: CloseChecksDeps): Promise<CloseChecked> {
   const checks = emptyChecks();
-  if (await hasCodebase(deps, project)) await runTests("tests", { project }, undefined, deps, checks);
+  if (await hasCodebase(deps, project)) await runTests("tests", { project }, "hook", undefined, deps, checks);
   return answer(`The change of ${project}`, checks);
 }
 
@@ -202,7 +249,7 @@ export async function checkMilestone(request: MilestoneChecksRequest, deps: Clos
   const subject = `Milestone ${request.milestone}`;
   const checks = emptyChecks();
   if (request.files.length > 0 && (await hasCodebase(deps, request.project))) {
-    await runTests("suite", { project: request.project, all: true }, undefined, deps, checks);
+    await runTests("suite", { project: request.project, all: true }, "plan", undefined, deps, checks);
   }
   return answer(subject, checks);
 }
@@ -213,6 +260,7 @@ export function closeDepsFor(context: TestsForContext, heavy: HeavyRunDeps, writ
     context,
     runVerify: (command, cwd) => runShell(command, cwd, write),
     runJob: heavyJobRunner(heavy, write),
+    registryDir: heavy.registryDir,
     scratchDir: join(context.rootDir, ".ai", "scratch"),
     say: (line) => write(`${line}\n`),
   };

@@ -77,6 +77,7 @@ A session that works in the install runs the install's hooks inside, and some of
 - the spending limit and its count (`spending-limit.yaml`, `assistant/models`);
 - the setting of the sandbox (`session-sandbox.yaml`);
 - the known failures of the tests and what the tests passed (`assistant/tests`);
+- the records of the reviews of a change and the tests their reviewers wrote (`assistant/reviews`), which the release build reads;
 - the generated settings and hooks (`.claude`) and the engine;
 - the graph's index, the rest of the loop's records, the metrics and the workspaces.
 

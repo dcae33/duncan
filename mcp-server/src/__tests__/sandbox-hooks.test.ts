@@ -28,6 +28,7 @@ let emptyFile: string;
 let cli: string;
 
 const SPENT = '{"sessions":[]}\n';
+const REVIEW = '{"format":1}\n';
 const KNOWN = '{"format":1,"failures":[]}\n';
 
 function put(path: string, content: string): string {
@@ -60,6 +61,7 @@ beforeEach(async () => {
   put(join(root, "assistant", "models", "spent.json"), SPENT);
   put(join(root, "assistant", "tests", "billing", "known-failures.json"), KNOWN);
   put(join(root, "assistant", "tests", "billing", "passed.json"), "{}\n");
+  put(join(root, "assistant", "reviews", "billing", "2026-12-14T10-20-30Z-01.json"), REVIEW);
   mkdirSync(join(root, "assistant", "tests", "sub-agents"), { recursive: true });
   put(join(root, "assistant", "self-improving", "telemetry.db"), "x");
   put(join(root, "assistant", "metrics", "snapshots.jsonl"), "x\n");
@@ -158,6 +160,7 @@ describe("what a session cannot write, with no rule in its settings", () => {
     ["the count of spending", "assistant/models/spent.json"],
     ["the known failures of the tests", "assistant/tests/billing/known-failures.json"],
     ["what the tests passed", "assistant/tests/billing/passed.json"],
+    ["the record of a review", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json"],
     ["the generated settings", ".claude/settings.json"],
     ["a generated hook", ".claude/hooks/turn-marker.sh"],
     ["a hook of the engine", "engine/1.0.0/.claude/hooks/turn-marker.sh"],
@@ -179,10 +182,18 @@ describe("what a session cannot write, with no rule in its settings", () => {
   }
 
   itInSandbox("no new record can be made beside the protected ones either", () => {
-    const made = ["assistant/models/new-count.json", "assistant/tests/billing/known-failures-2.json", "assistant/tests/sub-agents/a1.json", "assistant/graph/other.db", "assistant/metrics/new.jsonl", "assistant/self-improving/other.jsonl", "engine/1.0.0/new-file"];
+    const made = ["assistant/models/new-count.json", "assistant/tests/billing/known-failures-2.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-31Z-01.json", "assistant/graph/other.db", "assistant/metrics/new.jsonl", "assistant/self-improving/other.jsonl", "engine/1.0.0/new-file"];
     const ran = script(made.map((path) => `( echo x > '${join(root, path)}' ) 2>&1`).join("; "));
     expect(ran.stdout.match(/Read-only file system/g)).toHaveLength(made.length);
     for (const path of made) expect(existsSync(join(root, path))).toBe(false);
+  }, 60_000);
+
+  itInSandbox("the record of a review is read inside, and a forged one cannot be made", () => {
+    const record = join(root, "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json");
+    const ran = script(`cat '${record}'; ( echo forged > '${join(root, "assistant/reviews/billing/forged.json")}' ) 2>&1`);
+    expect(ran.stdout).toContain('{"format":1}');
+    expect(ran.stdout).toContain("Read-only file system");
+    expect(existsSync(join(root, "assistant/reviews/billing/forged.json"))).toBe(false);
   }, 60_000);
 
   itInSandbox("what the hooks write is the only part of the install that takes a write", () => {

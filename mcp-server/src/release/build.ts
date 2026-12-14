@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { ExportError, exportProduct } from "../product/export.js";
 import type { DenyList } from "../product/scan.js";
+import { diffStates, readState } from "../tests-for/change.js";
+import { withoutHookVariables } from "../tests-for/run.js";
 import { archiveName, packArchive, runProgram, type Runner } from "./archive.js";
 import type { ReleaseRecord } from "./record.js";
 import { smokeArchive, type SmokeReport } from "./smoke.js";
@@ -41,7 +43,40 @@ export interface ReleaseBuildOptions {
   workDir?: string;
   /** The command line entry that runs the suite as a heavy job; needed unless the suite step is replaced. */
   cliPath?: string;
+  /** Reads the last review of the project whose codebase holds the tree; none when there is no such project or no review. The build knows nothing of projects. */
+  lastReview?: () => Promise<ReviewOnRecord | null>;
 }
+
+/** What the build needs of a review's record. */
+export interface ReviewOnRecord {
+  at: string;
+  model: string;
+  outcome: "read" | "unread" | "ended-early";
+  findings: number;
+  /** How many findings are marked proven: something the reviewer ran shows them. */
+  proven: number;
+  /** How many findings are marked shown, the certainty between proven and suspected. */
+  shown: number;
+  /** The hash of each file the review read. */
+  state: Record<string, string>;
+}
+
+/** The review field of the report; it informs and never stops a build. */
+export type ReviewField =
+  | { onRecord: false; says: string }
+  | {
+      onRecord: true;
+      at: string;
+      model: string;
+      outcome: ReviewOnRecord["outcome"];
+      findings: number;
+      proven: number;
+      shown: number;
+      sameFiles: boolean;
+      /** When the files differ: how many, and the first five names. */
+      differing?: { count: number; first: string[] };
+      says: string;
+    };
 
 export interface ReleaseBuildDeps {
   run?: Runner;
@@ -65,6 +100,7 @@ export interface ReleaseBuildReport {
   version: string;
   commit: string;
   steps: BuildStep[];
+  review: ReviewField;
   archive?: string;
   checksum?: string;
   size?: number;
@@ -113,6 +149,32 @@ function readTree(run: Runner, tree: string): { version: string; commit: string;
   return { version, commit };
 }
 
+const NAMES_SHOWN = 5;
+
+/** Whether the files of the tree are the ones the last review read; a tree with no project, or a project with no review, has none on record. */
+async function reviewField(tree: string, lastReview: ReleaseBuildOptions["lastReview"]): Promise<ReviewField> {
+  const none: ReviewField = { onRecord: false, says: "No review is on record." };
+  let review: ReviewOnRecord | null = null;
+  try {
+    review = (await lastReview?.()) ?? null;
+  } catch {
+    // A record that cannot be read counts as none: the build is never held up by it.
+    return none;
+  }
+  if (review === null) return none;
+  const description = `The last review ran at ${review.at} with ${review.model}`;
+  const found =
+    review.outcome === "read"
+      ? `${description} and had ${review.findings} findings, ${review.proven} of them proven and ${review.shown} shown.`
+      : `${description} and ${review.outcome === "unread" ? "was unread" : "ended early"}: a review that found nothing readable.`;
+  const { added, changed, removed } = diffStates(review.state, await readState(tree));
+  const differing = [...added, ...changed, ...removed].sort();
+  const base = { onRecord: true as const, at: review.at, model: review.model, outcome: review.outcome, findings: review.findings, proven: review.proven, shown: review.shown };
+  if (differing.length === 0) return { ...base, sameFiles: true, says: `${found} The files of this tree are the ones it read.` };
+  const first = differing.slice(0, NAMES_SHOWN);
+  return { ...base, sameFiles: false, differing: { count: differing.length, first }, says: `${found} Files of this tree that differ from the ones it read: ${differing.length}, the first ${first.length}: ${first.join(", ")}.` };
+}
+
 /** The lowest Node version the release runs on: the highest lower bound among the engine itself and its production packages, read from the lock file. */
 export function lowestNode(lockText: string): string {
   const lock = JSON.parse(lockText) as { packages?: Record<string, { dev?: boolean; engines?: { node?: string } }> };
@@ -133,9 +195,7 @@ export function lowestNode(lockText: string): string {
 async function suiteThroughHeavyRun(run: Runner, cliPath: string | undefined, exportDir: string): Promise<SuiteFigures> {
   if (cliPath === undefined) throw new Error("no command line entry was given to run the suite through the heavy job runner.");
   const request = { command: ["npx", "jest", "--config", "jest.config.cjs"], cwd: join(exportDir, "mcp-server"), kind: "test", format: "json" };
-  const environment = { ...process.env };
-  delete environment.DUNCAN_ROOT;
-  const result = run(process.execPath, [cliPath, "heavy-run", JSON.stringify(request)], { env: environment });
+  const result = run(process.execPath, [cliPath, "heavy-run", JSON.stringify(request)], { env: withoutHookVariables(process.env) });
   let summary: { counts: { passed: number; failed: number; total: number } | null; exitCode: number } | undefined;
   try {
     summary = JSON.parse(result.stdout);
@@ -158,6 +218,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
   if (target === tree || target.startsWith(`${tree}${sep}`)) throw new ReleaseBuildError("tree", `the target ${target} is inside the tree ${tree}; it must be outside it.`);
 
   const { version, commit, problem } = readTree(run, tree);
+  const review = await reviewField(tree, options.lastReview);
   const blocked = problem !== undefined && !trial;
   if (dryRun) {
     return {
@@ -165,6 +226,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
       trial,
       version,
       commit,
+      review,
       steps: STEPS.map((step) => (step.step === "tree" ? { ...step, status: blocked ? "would-refuse" : "would-run", ...(blocked ? { reason: problem } : {}) } : { ...step, status: "would-run" })),
       publish: [],
     };
@@ -190,8 +252,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
     }
 
     // The tree's own packages are installed from the lock file, so what is built is what was locked.
-    const environment = { ...process.env };
-    delete environment.DUNCAN_ROOT;
+    const environment = withoutHookVariables(process.env);
     const mcpDir = join(exportDir, "mcp-server");
     for (const [step, args] of [["install", ["ci", "--no-audit", "--no-fund"]], ["build", ["run", "build"]]] as const) {
       const result = run("npm", [...args], { cwd: mcpDir, env: environment });
@@ -230,6 +291,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
       trial,
       version,
       commit,
+      review,
       steps: STEPS,
       archive: archivePath,
       checksum: `${archivePath}.sha256`,

@@ -3,9 +3,10 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CHECK_KIND, listJobsOf, markJobStarted, registerJob, removeJob } from "../heavy/registry";
 import { type CloseChecked, checkChange } from "../tasks/close-checks";
-import { type SendBackDeps, STARTED_SESSION_VARIABLE, decideSendBack } from "../tests-for/send-back";
-import type { JobRunner, RunnerResult } from "../tests-for/run";
+import { type SendBackDeps, STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE, decideSendBack } from "../tests-for/send-back";
+import { type JobRunner, type RunnerResult, withoutHookVariables } from "../tests-for/run";
 import { hasBuild, installEngineFolder } from "./helpers/hook-fixture";
 import { type SmallProject, makeInstall, put, removeRoots } from "./tests-for-fixture";
 
@@ -144,7 +145,8 @@ describe("when a turn ends", () => {
       input,
       encoding: "utf-8",
       cwd: tmpdir(),
-      env: { ...process.env, NODE_OPTIONS: "", CLAUDE_PROJECT_DIR: join(project.context.rootDir), AI_HEAVY_JOBS_DIR: join(engineRoot, "jobs"), ...env },
+      // Without the marks of a session this test may itself run in, such as a reviewer's: each case sets its own.
+      env: { ...withoutHookVariables(process.env), NODE_OPTIONS: "", CLAUDE_PROJECT_DIR: join(project.context.rootDir), AI_HEAVY_JOBS_DIR: join(engineRoot, "jobs"), ...env },
     });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };
   }
@@ -165,6 +167,19 @@ describe("when a turn ends", () => {
     expect(drive(project, subAgentStops({ stop_hook_active: true })).status).toBe(0);
     expect(drive(project, sessionStops()).status).toBe(0);
     expect(drive(project, "not json", started).status).toBe(0);
+  });
+
+  it("exits 0 and says why for a sub-agent whose project has a job running in its codebase", () => {
+    const project = makeInstall("send-back-entry").makeProject();
+    put(project.app, "src/__tests__/a.test.js", 'require("../a");\ntest("a", () => { throw new Error("broken on purpose"); });\n');
+    const entry = registerJob(join(engineRoot, "jobs"), { argv: ["npx", "jest"], cwd: project.app, kind: "test", estimatedPeakMb: 0, shard: null });
+    try {
+      const result = drive(project, subAgentStops());
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`The tests of the change of ${project.name} were not run because a job is still running there: test in ${project.app}.`);
+    } finally {
+      removeJob(join(engineRoot, "jobs"), entry.id);
+    }
   });
 
   it("exits 0 when the dist is missing, naming nothing", () => {
@@ -200,5 +215,71 @@ describe("a sub-agent that changed nothing", () => {
     const deps: SendBackDeps = { ...failing, recordStart: async (agentId) => void noted.push(agentId) };
     expect(await decideSendBack(JSON.stringify({ hook_event_name: "SubagentStart", agent_id: "agent-7" }), {}, deps)).toEqual({ exit: 0, message: "" });
     expect(noted).toEqual(["agent-7"]);
+  });
+});
+
+describe("a project with a job still running in its codebase", () => {
+  const registryDir = join(root, "heavy-jobs");
+  const job = (cwd: string, kind: "test" | "build" | typeof CHECK_KIND = "test") => registerJob(registryDir, { argv: ["npx", "jest"], cwd, kind, estimatedPeakMb: 0, shard: null });
+
+  /** The decision on a changed fixture project whose tests fail, with the registry asked as the hook asks it. */
+  function busyProject(): { project: SmallProject; deps: SendBackDeps; commands: string[][] } {
+    const project = makeProject();
+    put(project.app, "src/a.js", 'module.exports = "changed";\n');
+    const { deps, commands } = onProject(project, [failedA, failedA, ok]);
+    const runningJob = async (name: string) => listJobsOf(registryDir, join(project.context.codebasesDir, name))[0];
+    return { project, deps: { ...deps, runningJob }, commands };
+  }
+
+  it("is not checked while a job runs in its codebase, and the line names the job's kind and folder", async () => {
+    const { project, deps, commands } = busyProject();
+    job(project.app, "build");
+    const answer = await decideSendBack(subAgentStops(), {}, deps);
+    expect(answer).toEqual({ exit: 0, message: `The tests of the change of ${project.name} were not run because a job is still running there: build in ${project.app}.` });
+    expect(commands).toEqual([]);
+  });
+
+  it("is not checked while a job runs in a folder inside its codebase, or while a check holds its entry there", async () => {
+    const inside = busyProject();
+    job(join(inside.project.app, "packages", "web"));
+    expect((await decideSendBack(subAgentStops(), {}, inside.deps)).exit).toBe(0);
+    expect(inside.commands).toEqual([]);
+    const checking = busyProject();
+    job(checking.project.app, CHECK_KIND);
+    expect((await decideSendBack(subAgentStops(), {}, checking.deps)).message).toContain("a job is still running there: check in");
+    expect(checking.commands).toEqual([]);
+  });
+
+  it("is checked as today when the job runs in another project's codebase, or its entry is dead", async () => {
+    const other = busyProject();
+    job(makeProject().app);
+    expect((await decideSendBack(subAgentStops(), {}, other.deps)).exit).toBe(2);
+    const dead = busyProject();
+    const entry = job(dead.project.app);
+    const gone = spawnSync(process.execPath, ["-e", ""]);
+    markJobStarted(registryDir, entry, gone.pid ?? 999_999, null);
+    expect((await decideSendBack(subAgentStops(), {}, dead.deps)).exit).toBe(2);
+  });
+});
+
+describe("a started session that writes nothing", () => {
+  const failing = (calls: string[]): SendBackDeps => ({ projects: async () => ["demo"], check: async (project) => (calls.push(project), open("fails")) });
+
+  it("is not checked", async () => {
+    const calls: string[] = [];
+    expect(await decideSendBack(sessionStops(), { ...started, [WRITES_NOTHING_VARIABLE]: "1" }, failing(calls))).toEqual({ exit: 0, message: "" });
+    expect(calls).toEqual([]);
+  });
+
+  it("is checked as today when it writes", async () => {
+    const calls: string[] = [];
+    expect((await decideSendBack(sessionStops(), started, failing(calls))).exit).toBe(2);
+    expect(calls).toEqual(["demo"]);
+  });
+
+  it("leaves a person's own session alone whatever it carries", async () => {
+    const calls: string[] = [];
+    expect(await decideSendBack(sessionStops(), { [WRITES_NOTHING_VARIABLE]: "1" }, failing(calls))).toEqual({ exit: 0, message: "" });
+    expect(calls).toEqual([]);
   });
 });
