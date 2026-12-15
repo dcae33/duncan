@@ -29,7 +29,7 @@ export type SessionState = (typeof SESSION_STATES)[number];
 export const RUN_ENDS = ["answered", "stopped", "refused", "failed", "cut"] as const;
 export type RunEnd = (typeof RUN_ENDS)[number];
 
-const waitingMessageSchema = z.object({ id: z.string(), text: z.string(), at: z.string() });
+const waitingMessageSchema = z.object({ id: z.string(), text: z.string(), at: z.string(), by: z.literal("host").optional() });
 export type WaitingMessage = z.infer<typeof waitingMessageSchema>;
 
 const tokensSchema = z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheCreation: z.number() });
@@ -173,6 +173,8 @@ export interface SentMessage {
   run: number;
   at: string;
   text: string;
+  /** Who wrote it when it was the host; a message kept before this was told reads as the person's. */
+  by?: "host";
 }
 
 /** Kept beside the events and not among them, so the places of the events stay as they were. */

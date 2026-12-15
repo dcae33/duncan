@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
@@ -6,6 +6,7 @@ import { writeHold } from "../models/hold";
 import { writeSpendingLimit } from "../models/limit";
 import { createSpendingChecker, spendingFile } from "../models/spending";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
+import { SANDBOX_SETTING_FILE, TRIAL_HAS, TRIAL_LACKS } from "../sandbox/setting";
 import { machineCheck } from "./helpers/sandbox-fixture";
 import { modelsStatus, modelsStatusChecked, type ModelsStatus, type SpendingStatus } from "../models/status";
 import { startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
@@ -48,7 +49,7 @@ describe("the status of the models", () => {
       models: ["light: haiku", "standard: sonnet", "frontier: opus"],
       hold: "none",
       environment: "nothing set here would interfere",
-      sandbox: expect.objectContaining({ machine: expect.any(String), setting: "sandboxed, as nothing is set (session-sandbox.yaml is not there)" }),
+      sandbox: expect.objectContaining({ install: expect.any(String), machine: expect.any(String), sessions: expect.any(String) }),
       problems: [],
     });
     set({ signIn: "subscription" });
@@ -207,44 +208,44 @@ describe("the sandbox part of the status", () => {
   const noBubblewrapDir = (): string => join(base, "bin-without");
   const withPath = (path: string): ReturnType<typeof status> => status({ PATH: path });
 
-  it("says a machine with bubblewrap can build the sandbox, with its version, and that the next session is sandboxed", () => {
+  it("says a full install where the machine can build the sandbox, with bubblewrap's version, and that the next session is sandboxed", () => {
     if (!machineCheck.available) return;
     const result = status({ PATH: process.env.PATH });
     expect(result.sandbox).toEqual({
+      install: "full: this machine can build the sandbox, and the sessions Duncan starts run in it",
       machine: `can build the sandbox: bubblewrap ${machineCheck.version}`,
-      setting: "sandboxed, as nothing is set (session-sandbox.yaml is not there)",
       sessions: "sandboxed",
     });
-    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: sandboxed\n");
-    expect(status({ PATH: process.env.PATH }).sandbox.setting).toBe(`sandboxed, set in ${join(root, "session-sandbox.yaml")}`);
   });
 
-  it("says a machine without it cannot, why, and the line that installs it, and that the next session would be refused in the words of the refusal", () => {
+  it("says a trial where it cannot: why, what a trial has and lacks, the line that makes it full, and that the next session would be refused in the trial's sentence", () => {
     mkdirSync(noBubblewrapDir());
     const { sandbox, problems } = withPath(noBubblewrapDir());
-    expect(sandbox.machine).toBe(`cannot build the sandbox: bubblewrap is not installed: there is no bwrap on the path. Install bubblewrap with: ${INSTALL_LINE}`);
-    expect(sandbox.sessions).toBe(`would be refused: sessions run in the sandbox and this machine cannot build one: bubblewrap is not installed: there is no bwrap on the path. Install bubblewrap with: ${INSTALL_LINE}`);
+    const why = "bubblewrap is not installed: there is no bwrap on the path";
+    const full = `The install becomes full once bubblewrap is installed. Install bubblewrap with: ${INSTALL_LINE}`;
+    expect(sandbox).toEqual({
+      install: `trial: this machine cannot build the sandbox: ${why}. A trial has ${TRIAL_HAS}. It lacks ${TRIAL_LACKS}. ${full}`,
+      machine: `cannot build the sandbox: ${why}. Install bubblewrap with: ${INSTALL_LINE}`,
+      sessions: `would be refused: This install is a trial of Duncan, since this machine cannot build the sandbox: ${why}. The workflow works here; what Duncan starts by itself, a model session, does not. ${full}`,
+    });
+    expect(TRIAL_HAS).toMatch(/^the workflow: specs, plans and tasks/);
+    expect(TRIAL_LACKS).toMatch(/^everything Duncan starts by itself/);
     expect(problems).toEqual([]);
   });
 
-  it("says an open setting makes the next session open, with or without bubblewrap", () => {
-    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: open\n");
+  it("tells an install that still holds the old file that it is no longer read and may be removed, whatever it says, and leaves it in place", () => {
     mkdirSync(noBubblewrapDir());
-    for (const path of [noBubblewrapDir(), process.env.PATH ?? ""]) {
-      const { sandbox, problems } = withPath(path);
-      expect(sandbox.setting).toBe(`open, set in ${join(root, "session-sandbox.yaml")}: sessions run outside the sandbox`);
-      expect(sandbox.sessions).toBe("open, outside the sandbox, by this install's setting");
-      expect(problems).toEqual([]);
+    for (const text of ["sessions: open\n", "sessions: pasted-secret-like-value\n"]) {
+      writeFileSync(join(root, SANDBOX_SETTING_FILE), text);
+      for (const path of [noBubblewrapDir(), process.env.PATH ?? ""]) {
+        const { sandbox, problems } = withPath(path);
+        expect(sandbox.oldSetting).toBe(`${join(root, SANDBOX_SETTING_FILE)} is no longer read, whatever it says: the sessions Duncan starts run in the sandbox, or are refused on a trial. It may be removed; Duncan leaves it in place.`);
+        expect(sandbox.sessions).not.toContain("open");
+        expect(problems).toEqual([]);
+        expect(JSON.stringify(sandbox)).not.toContain("pasted-secret");
+      }
+      expect(readFileSync(join(root, SANDBOX_SETTING_FILE), "utf-8")).toBe(text);
     }
-  });
-
-  it("lists a wrong value of the setting among the problems, never repeats the value, and says no session would start", () => {
-    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: pasted-secret-like-value\n");
-    const { sandbox, problems } = status({ PATH: process.env.PATH });
-    expect(problems).toEqual([`${join(root, "session-sandbox.yaml")}: sessions: must be sandboxed or open`]);
-    expect(sandbox.setting).toContain("wrong, so no session starts until it is mended");
-    expect(sandbox.sessions).toBe("would be refused: the setting that says whether sessions run in the sandbox is wrong");
-    expect(JSON.stringify(sandbox)).not.toContain("pasted-secret");
   });
 
   it("leaves the install as it found it", () => {

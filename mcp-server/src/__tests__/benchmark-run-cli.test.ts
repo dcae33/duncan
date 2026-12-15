@@ -1,20 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { stringify } from "yaml";
 import { benchmarkRun, runRound, type PlanResult, type RoundResult, type BenchmarkRunContext } from "../benchmark/runner";
 import type { Grade } from "../benchmark/grade";
 import { benchmarkPlaces } from "../benchmark/places";
 import { readRecords, writeRecord } from "../benchmark/records";
+import { builtCommand } from "./helpers/built-command";
 import { makeInstallFixture } from "./helpers/install-fixture";
 import { FIXTURE_PILLARS, git, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
-import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
+import { openInstall } from "./helpers/open-sessions";
+import { machineCheck } from "./helpers/sandbox-fixture";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
-const mcpRoot = join(__dirname, "..", "..");
-const tsxLoader = pathToFileURL(join(mcpRoot, "node_modules", "tsx", "dist", "loader.mjs")).href;
 
 let fx: BenchmarkFixture;
 let benchmarksDir: string;
@@ -240,8 +239,7 @@ describe("running a confirmed plan", () => {
 
 describe("the benchmark-run command", () => {
   function runCli(args: unknown) {
-    setSessionsOpen(fx.harnessDir);
-    return spawnSync("node", ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "benchmark-run", JSON.stringify(args)], {
+    return spawnSync("node", [builtCommand(), "benchmark-run", JSON.stringify(args)], {
       encoding: "utf-8",
       cwd: fx.harnessDir,
       env: {
@@ -256,7 +254,16 @@ describe("the benchmark-run command", () => {
     });
   }
 
-  it("plans without an agent, then runs the plan it printed", () => {
+  /** The stand-in program inside the install, which the run sees read-only: nothing outside it is reachable in the sandbox. */
+  async function standInInInstall(): Promise<void> {
+    const program = join(fx.harnessDir, "agent-bin", "stub-agent.mjs");
+    await mkdir(join(program, ".."), { recursive: true });
+    await copyFile(STUB, program);
+    await writeFile(join(benchmarksDir, "configs", "stub.yaml"), stringify({ name: "stub", description: "stub", off: [], agentCommand: ["node", program, "{instruction}"] }));
+  }
+
+  it("plans without an agent, then runs the plan it printed inside the sandbox, which nothing given to the command opens, and grades it, or stops on a trial with the trial's sentence", async () => {
+    if (machineCheck.available) await standInInInstall();
     const planned = runCli({ tasks: ["find-port"], configs: ["stub"], repeats: 1 });
     expect(planned.status).toBe(0);
     expect(agentCalls()).toBe(0);
@@ -264,10 +271,12 @@ describe("the benchmark-run command", () => {
 
     const ran = runCli({ planId: printed.planId });
     expect(ran.status).toBe(0);
-    expect(JSON.parse(ran.stdout).runs).toEqual([
-      { task: "find-port", configuration: "stub", repeat: 1, outcome: "graded", pass: true, tokens: 650 },
-    ]);
-    expect(agentCalls()).toBe(1);
+    const result = JSON.parse(ran.stdout) as RoundResult;
+    if (machineCheck.available) {
+      expect(result).toMatchObject({ runs: [{ task: "find-port", configuration: "stub", repeat: 1, outcome: "graded", pass: true, tokens: 650 }], sandbox: "sandboxed" });
+      const [record] = await readRecords(benchmarksDir);
+      expect((record.grade as Grade).properties.map((verdict) => verdict.passed)).toEqual([true, true]);
+    } else expect(result.stopped?.reason).toMatch(/^This install is a trial of Duncan/);
   });
 
   it("exits 1 with a JSON error for an unknown configuration and a missing plan", () => {

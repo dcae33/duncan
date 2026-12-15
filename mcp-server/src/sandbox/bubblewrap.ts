@@ -21,6 +21,8 @@ export interface SandboxCheck {
   available: boolean;
   program?: string;
   version?: string;
+  /** The oldest version that would do, where the one found is older. */
+  versionNeeded?: string;
   /** Why this machine cannot build a sandbox, in plain words. */
   reason?: string;
   installLine: string;
@@ -138,7 +140,7 @@ export function checkSandbox(environment: NodeJS.ProcessEnv = process.env, platf
   const version = versionOf(asked.stdout ?? "");
   if (version === undefined) return refused(`${program} did not say its version${asked.error === undefined ? "" : ` (${asked.error.message})`}`, { program });
   const found = { program, version: version.join(".") };
-  if (isOlder(version, OLDEST_VERSION)) return refused(`bubblewrap ${found.version} is older than ${OLDEST_VERSION.join(".")}, the first that can stop a session from building a namespace of its own`, found);
+  if (isOlder(version, OLDEST_VERSION)) return refused(`bubblewrap ${found.version} is older than ${OLDEST_VERSION.join(".")}, the first that can stop a session from building a namespace of its own`, { ...found, versionNeeded: OLDEST_VERSION.join(".") });
 
   const trueProgram = ["/usr/bin/true", "/bin/true"].find((path) => existsSync(path)) ?? "true";
   const system = ["/usr", "/bin", "/lib", "/lib64", "/sbin"].filter((path) => existsSync(path)).flatMap((path) => (lstatSync(path).isSymbolicLink() ? [] : ["--ro-bind", path, path]));

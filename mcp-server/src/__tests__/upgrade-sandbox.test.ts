@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // run -> mount -> skill-wrappers -> metadata/files -> config (import.meta).
@@ -9,9 +9,11 @@ import { readEngineState } from "../upgrade/state";
 import { upgrade, type UpgradeReport } from "../upgrade/run";
 import type { Migration } from "../upgrade/registry";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
+import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
+import { sandboxStatus } from "../models/status";
 import { machineCheck } from "./helpers/sandbox-fixture";
 
-/** The upgrade's report on a machine with bubblewrap, one without, and an install whose setting is open or wrong. */
+/** The upgrade's report on a full install, on a trial, and on an install that still holds the old file. */
 
 let root: string;
 let withBubblewrap: NodeJS.ProcessEnv;
@@ -48,28 +50,32 @@ const marker: Migration = {
 };
 
 const run = (environment: NodeJS.ProcessEnv, dryRun = true): Promise<UpgradeReport> => upgrade({ rootDir: root, domain: "it", engineVersion: "1.1.0", migrations: [marker], notesText: "# Upgrade notes\n\n## 1.1.0\n\nRead this first.\n", dryRun, environment });
-const setting = (text: string): void => writeFileSync(join(root, "session-sandbox.yaml"), text);
+const oldFile = (): string => join(root, SANDBOX_SETTING_FILE);
 
-describe("on a machine with bubblewrap", () => {
-  (machineCheck.available ? it : it.skip)("says it can build the sandbox, has no finding and adds nothing to what the operator must do", async () => {
+describe("on a full install", () => {
+  (machineCheck.available ? it : it.skip)("says full in the status's words, has no finding and adds nothing to what the operator must do", async () => {
     const report = await run(withBubblewrap);
     expect(report.status).toBe("pending");
+    expect(report.sandbox).toEqual(sandboxStatus(root, withBubblewrap));
     expect(report.sandbox).toEqual({
+      install: "full: this machine can build the sandbox, and the sessions Duncan starts run in it",
       machine: `can build the sandbox: bubblewrap ${machineCheck.version}`,
-      setting: "sandboxed, as nothing is set (session-sandbox.yaml is not there)",
       sessions: "sandboxed",
     });
     expect(report.needsOperator).toEqual([]);
   });
 });
 
-describe("on a machine without bubblewrap", () => {
-  it("tells before anything is applied that sessions will be refused until it is installed, with the line, and that the setting is the other way, kept and not endorsed", async () => {
+describe("on a trial", () => {
+  it("says before anything is applied that the install is a trial, in the status's words: why, what it has and lacks, and the line that makes it full", async () => {
     const report = await run(withoutBubblewrap);
     expect(report.status).toBe("pending");
     expect(report.dryRun).toBe(true);
-    const finding = `The sessions Duncan starts will be refused until bubblewrap is installed: this machine cannot build the sandbox: bubblewrap is not installed: there is no bwrap on the path. Install bubblewrap with: ${INSTALL_LINE}. The other way is the setting ${join(root, "session-sandbox.yaml")} with sessions: open, which Duncan keeps and does not endorse: sessions then run outside the sandbox.`;
-    expect(report.sandbox).toMatchObject({ sessions: expect.stringContaining("would be refused") as string, finding });
+    const status = sandboxStatus(root, withoutBubblewrap);
+    const finding = `This install is a ${status.install}`;
+    expect(finding).toMatch(/^This install is a trial: this machine cannot build the sandbox: bubblewrap is not installed/);
+    expect(finding).toContain(`Install bubblewrap with: ${INSTALL_LINE}`);
+    expect(report.sandbox).toEqual({ ...status, finding });
     expect(report.needsOperator[0]).toBe(finding);
     expect(readEngineState(root)).toEqual({ version: "1.0.0", migrations: [] });
   });
@@ -91,25 +97,23 @@ describe("on a machine without bubblewrap", () => {
   });
 });
 
-describe("an install whose setting is open", () => {
-  it("is told so by name, as kept and not endorsed, with or without bubblewrap, and is not told sessions will be refused", async () => {
-    setting("sessions: open\n");
-    for (const environment of [withBubblewrap, withoutBubblewrap]) {
-      const report = await run(environment);
-      expect(report.sandbox.finding).toBe(`This install's setting ${join(root, "session-sandbox.yaml")} is open, so the sessions Duncan starts run outside the sandbox. Duncan keeps that setting and does not endorse it.`);
-      expect(report.sandbox.sessions).toBe("open, outside the sandbox, by this install's setting");
-      expect(report.needsOperator).toEqual([]);
+describe("an install that still holds the old file", () => {
+  it("is told the file is no longer read and may be removed, among what is left to the person, whatever it says, full or trial, and the file stays", async () => {
+    for (const text of ["sessions: open\n", "sessions: pasted-secret-like-value\n"]) {
+      writeFileSync(oldFile(), text);
+      for (const environment of [withBubblewrap, withoutBubblewrap]) {
+        const report = await run(environment);
+        const told = `${oldFile()} is no longer read, whatever it says: the sessions Duncan starts run in the sandbox, or are refused on a trial. It may be removed; Duncan leaves it in place.`;
+        expect(report.sandbox.oldSetting).toBe(told);
+        expect(report.needsOperator).toContain(told);
+        expect(report.sandbox.sessions).not.toContain("open");
+        expect(JSON.stringify(report)).not.toContain("pasted-secret");
+      }
+      await run(withoutBubblewrap, false);
+      expect(readFileSync(oldFile(), "utf-8")).toBe(text);
+      rmSync(join(root, "001-a.marker"), { force: true });
+      writeFileSync(join(root, "instance.yaml"), "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\nengine:\n  version: 1.0.0\n  migrations: []\n");
     }
-  });
-});
-
-describe("an install whose setting is wrong", () => {
-  it("is told no session runs until it is mended, and the value is not repeated", async () => {
-    setting("sessions: pasted-secret-like-value\n");
-    const report = await run(withBubblewrap);
-    expect(report.sandbox.finding).toBe(`The setting ${join(root, "session-sandbox.yaml")} is wrong, so no session Duncan starts runs until it is mended: ${join(root, "session-sandbox.yaml")}: sessions: must be sandboxed or open`);
-    expect(JSON.stringify(report)).not.toContain("pasted-secret");
-    expect(report.needsOperator[0]).toBe(report.sandbox.finding);
   });
 });
 
@@ -117,7 +121,7 @@ describe("every other report", () => {
   it("carries the same part when nothing is pending, and when the tree is older than the recorded version", async () => {
     const current = await upgrade({ rootDir: root, domain: "it", engineVersion: "1.0.0", migrations: [], environment: withoutBubblewrap });
     expect(current.status).toBe("current");
-    expect(current.sandbox.finding).toContain("will be refused");
+    expect(current.sandbox.finding).toMatch(/^This install is a trial/);
     const refused = await upgrade({ rootDir: root, domain: "it", engineVersion: "0.9.0", migrations: [], environment: withoutBubblewrap });
     expect(refused.status).toBe("refused");
     expect(refused.sandbox.machine).toContain("cannot build the sandbox");

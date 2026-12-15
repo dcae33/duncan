@@ -6,7 +6,7 @@ import { shellQuote } from "../heavy/shell.js";
 import { git, resolveCommit } from "../knowledge/git.js";
 import { type ModelInstall } from "../models/session.js";
 import { readModelSetting, type ModelSetting, type SignIn } from "../models/setting.js";
-import { sandboxStatus, type SandboxStatus } from "../models/status.js";
+import { installStanding, trialSentence, type InstallStanding } from "../sandbox/setting.js";
 import { findRepositories } from "../tests-for/command.js";
 import { readState } from "../tests-for/change.js";
 import type { FileState } from "../tests-for/passed.js";
@@ -41,11 +41,11 @@ export interface ReviewChangeContext {
   codebasesDir: string;
   /** The folder of a project of a mounted workspace, or null when there is none. */
   projectDir: (project: string) => string | null;
-  /** The install whose setting says where the models come from and whether sessions are sandboxed. */
+  /** The install whose setting says where the models come from. */
   install: ModelInstall;
   environment: NodeJS.ProcessEnv;
-  /** Replaces the check models-status makes of the sandbox: the tests give a fixed one. */
-  sandbox?: (rootDir: string, environment: NodeJS.ProcessEnv) => { status: SandboxStatus; problems: string[] };
+  /** Replaces the machine's answer, full or trial: the tests give a fixed one. */
+  standing?: (environment: NodeJS.ProcessEnv) => InstallStanding;
 }
 
 export interface ReviewChangePlan {
@@ -79,8 +79,6 @@ export interface PreparedReview {
   /** The state of the repository's files as it was read. */
   state: FileState;
 }
-
-const GUIDE_LINE = "Sessions run sandboxed with sessions: sandboxed in session-sandbox.yaml at the root of the install, or with no such file, on a machine that can build the sandbox (docs/guides/sandbox.md, Running sessions open).";
 
 const CONTEXT_LINES = 3;
 const LINE_PREFIX: Record<ChangeLine["kind"], string> = { added: "+", removed: "-", unchanged: " " };
@@ -189,9 +187,9 @@ export async function prepareReview(data: unknown, context: ReviewChangeContext)
   if (!(await stat(codebase).then((entry) => entry.isDirectory(), () => false))) throw new ReviewChangeError(`Project "${input.project}" has no codebase: codebases/${input.project} does not exist`);
 
   const setting = modelSettingOf(context.install);
-  // A review gives its session a shell, so it is never planned where sessions run open or cannot be sandboxed.
-  const { status, problems } = (context.sandbox ?? sandboxStatus)(context.install.rootDir, context.environment);
-  if (status.sessions !== "sandboxed") throw new ReviewChangeError(`Refusing to plan: a review needs the sandbox, and sessions here ${status.sessions.startsWith("would be refused") ? "" : "are "}${status.sessions}${problems.length > 0 ? ` (${problems.join("; ")})` : ""}. ${GUIDE_LINE}`);
+  // A review gives its session a shell, so it is never planned where no sandbox can be built.
+  const standing = (context.standing ?? installStanding)(context.environment);
+  if (standing.kind === "trial") throw new ReviewChangeError(trialSentence(standing));
 
   const repositoryDir = await repositoryOf(input, codebase, context.codebasesDir);
   for (const path of input.paths ?? []) {

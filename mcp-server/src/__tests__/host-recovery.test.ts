@@ -7,10 +7,11 @@ import { currentPidSpace } from "../heavy/registry";
 import { askingFoldersOf, writeRequest } from "../host/asking";
 import { ASKED_LOST_AT_START, INTERRUPTED_AT_START, LINE_LOST_AT_START, goOnMessage, openStepOf, recoverSessions } from "../host/recovery";
 import { INTERRUPTED_BY_HOST_END, createHostRuns, type HostRuns } from "../host/runs";
-import { appendEvent, createSession, readEvents, readSession, sessionFolder, updateSession, type HostSessionRecord, type SessionEvent } from "../host/sessions";
+import { readSessionItems } from "../host/reading";
+import { appendEvent, createSession, readEvents, readSent, readSession, sessionFolder, updateSession, type HostSessionRecord, type SessionEvent } from "../host/sessions";
 import { startTimeOf } from "../models/session";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 let base: string;
 let root: string;
@@ -20,7 +21,7 @@ let runs: HostRuns;
 const strays: ChildProcess[] = [];
 
 const hostRuns = (environment: NodeJS.ProcessEnv = {}): HostRuns =>
-  createHostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => undefined }, program: [fake.program], environment: { FAKE_HOLD: hold, ...environment } });
+  createHostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX }, program: [fake.program], environment: { FAKE_HOLD: hold, ...environment } });
 
 beforeEach(() => {
   base = realpathSync(mkdtempSync(join(tmpdir(), "host-recovery-")));
@@ -28,7 +29,7 @@ beforeEach(() => {
   hold = join(base, "hold");
   mkdirSync(root);
   mkdirSync(hold);
-  setSessionsOpen(root);
+  mkdirSync(root, { recursive: true });
   fake = makeFakeClaude(base);
   runs = hostRuns();
 });
@@ -115,7 +116,7 @@ describe("an orderly end of the host", () => {
   });
 
   it("takes every session out of its line, its messages kept", async () => {
-    runs = createHostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => undefined }, program: [fake.program], environment: { FAKE_HOLD: hold }, atOnce: { count: 1 } });
+    runs = createHostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX }, program: [fake.program], environment: { FAKE_HOLD: hold }, atOnce: { count: 1 } });
     runs.start({ project: null, words: "One." });
     await held();
     const second = runs.start({ project: null, words: "Two." });
@@ -246,6 +247,8 @@ describe("going on", () => {
     expect(readSession(root, id)).toMatchObject({ state: "done", lastEnd: { how: "answered" } });
     expect(readSession(root, id)).not.toHaveProperty("waited");
     expect(runs.goOn(id)).toEqual({ refused: "The session was not interrupted: send it a message to go on." });
+    expect(readSent(root, id).at(-1)).toMatchObject({ by: "host" });
+    expect(readSessionItems(root, id)?.items.filter((item) => item.kind === "sent").at(-1)).toMatchObject({ by: "host" });
   });
 
   it("sends the host's message first when the person sends a message to an interrupted session, and theirs after it", async () => {
@@ -264,5 +267,9 @@ describe("going on", () => {
     expect(said[1]).toBe("Do the other thing instead.");
     expect(readSession(root, id)).toMatchObject({ state: "done", waiting: [], lastEnd: { how: "answered" } });
     expect(readSession(root, id)).not.toHaveProperty("waited");
+    const sent = readSent(root, id);
+    expect(sent.slice(-2)).toMatchObject([{ text: said[0], by: "host" }, { text: "Do the other thing instead." }]);
+    expect(sent.at(-1)).not.toHaveProperty("by");
+    expect(readSessionItems(root, id)?.items.filter((item) => item.kind === "sent").slice(-2)).toMatchObject([{ by: "host" }, { text: "Do the other thing instead." }]);
   });
 });

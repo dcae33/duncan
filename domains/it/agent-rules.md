@@ -236,6 +236,8 @@ Asked where the models come from, what is left to spend, or to change either, ru
 
 The sessions Duncan starts run in a sandbox (`docs/guides/sandbox.md`). An agent whose command the sandbox refuses reports that and does not look for a way round.
 
+On a machine that cannot build the sandbox the install is a trial: the workflow works, and nothing Duncan starts by itself runs. Asked for something that starts a session, such as a review, a benchmark, the recall check or a session of the console, an agent on a trial says that the install is a trial, why, and what makes it full, in the words of `models-status`, and looks for no way round. No setting runs a session outside the sandbox.
+
 ## The Console Is the Person's
 
 Asked to open the console or to start a session there, give the person the command to run in their own terminal, `node mcp-server/dist/cli.js serve '{}'`, and the address, `http://127.0.0.1:7317` unless a port is given, and tell them to open the link the host prints there. An agent does not start the host itself: the link is for the person's eyes, and an agent's output is kept on disk, where another agent could read it. An agent that finds a host already running gives its address and says that the person opens the link from the terminal they started it in. One host runs per install, so a second `serve` only says where the first one is. An agent never opens that link, never sends a write to the console and never looks for the pass, since the pass is what tells the person's browser from an agent.

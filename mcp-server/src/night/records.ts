@@ -11,7 +11,7 @@ import { NightError, type NightPaths } from "./paths.js";
 
 export type JobKind = "probe" | "benchmark" | "compaction" | "free";
 
-/** How a model job's sessions ran: all inside the sandbox, all open by the person's setting, or some of each. */
+/** How a model job's sessions ran: all inside the sandbox, all open, outside it, or some of each. */
 export type JobSandbox = "sandboxed" | "open" | "mixed";
 
 export type JobOutcome = "completed" | "failed" | "timed-out" | "interrupted" | "skipped" | "stale" | "cut";

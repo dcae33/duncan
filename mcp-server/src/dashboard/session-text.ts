@@ -58,7 +58,7 @@ function webAddress(address: string): string | undefined {
   }
 }
 
-const INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*/g;
+export const INLINE = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*/g;
 
 /** One line of what the agent said: code, links and strong words read, everything else escaped. */
 function inline(text: string): string {

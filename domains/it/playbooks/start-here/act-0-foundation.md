@@ -21,7 +21,12 @@ Open by telling the user, in your own words: *"I'll walk you through setup, but 
    node mcp-server/dist/cli.js milestones '{"project":"any"}'
    ```
    An empty or "project not found" result is success here — the point is the binary runs and answers. (Read-only commands, and everything the tutorial needs, are exempt from the setup gate, so this works before setup completes.)
-4. **Name what just happened:** the CLI is the workflow engine; your LLM calls it. Swap the LLM later and the engine — and everything it stored — stays.
+4. **Say once whether the install is full or a trial.** Read `install` in the answer of:
+   ```
+   node mcp-server/dist/cli.js setup '{"action":"status"}'
+   ```
+   On a full install, say in one sentence that the sessions Duncan starts by itself run in a sandbox. On a trial, say that it is a trial, why, what it has and lacks and what makes it full, in the answer's own words, and go on: the workflow is whole on a trial, so every act of this setup works. Say it here and not again in the later acts.
+5. **Name what just happened:** the CLI is the workflow engine; your LLM calls it. Swap the LLM later and the engine — and everything it stored — stays.
 
 ## Stamp
 

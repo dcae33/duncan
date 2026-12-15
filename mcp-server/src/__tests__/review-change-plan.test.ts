@@ -6,6 +6,7 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: { rootDir: "/nonexistent", domain: "it", projectsDir: "/nonexistent/projects", codebasesDir: "/nonexistent/codebases" } }));
 
 import { readChanges } from "../what-changed/change";
+import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
 import { changeText, planReviewChange, ReviewChangeError, type ReviewChangeContext, type ReviewChangePlan } from "../review/plan";
 
 let root: string;
@@ -14,7 +15,7 @@ let projectDir: string;
 let repository: string;
 let first: string;
 
-const sandboxed = { status: { machine: "can build", setting: "sandboxed", sessions: "sandboxed" }, problems: [] };
+const full = { kind: "full" } as const;
 
 function git(folder: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd: folder, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
@@ -40,7 +41,7 @@ const contextOf = (overrides: Partial<ReviewChangeContext> = {}): ReviewChangeCo
   projectDir: (project) => (project === "demo" ? projectDir : null),
   install: { rootDir: root, workspaces: [] },
   environment: { PATH: process.env.PATH },
-  sandbox: () => sandboxed,
+  standing: () => full,
   ...overrides,
 });
 
@@ -159,19 +160,12 @@ describe("the plan of a review", () => {
     expect((await plan()).confirm).not.toBe(base);
   });
 
-  it("is refused where sessions run open and where the machine cannot build a sandbox", async () => {
-    const open = contextOf({ sandbox: () => ({ status: { machine: "", setting: "", sessions: "open, outside the sandbox, by this install's setting" }, problems: [] }) });
-    const message = await refusal({}, open);
-    expect(message).toContain("a review needs the sandbox");
-    expect(message).toContain("open, outside the sandbox");
-    expect(message).toContain("sessions: sandboxed");
-    writeFileSync(join(root, "session-sandbox.yaml"), "sessions: open\n");
-    expect(await refusal({}, contextOf({ sandbox: undefined }))).toContain("open, outside the sandbox");
-    rmSync(join(root, "session-sandbox.yaml"));
-    const unable = await refusal({}, contextOf({ sandbox: undefined, environment: { PATH: "" } }));
-    expect(unable).toContain("would be refused");
-    expect(unable).toContain("bubblewrap is not installed");
+  it("is refused on a trial with the trial's sentence, which the old file saying open does not change", async () => {
+    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: open\n");
+    const unable = await refusal({}, contextOf({ standing: undefined, environment: { PATH: "" } }));
+    expect(unable).toMatch(/^This install is a trial of Duncan, since this machine cannot build the sandbox: bubblewrap is not installed/);
     expect(unable).toContain("sudo apt install bubblewrap");
+    expect(await plan()).toHaveProperty("confirm");
   });
 
   it("writes no file", async () => {

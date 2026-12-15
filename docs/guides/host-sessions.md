@@ -34,15 +34,15 @@ The static pages that the `dashboard` command writes show no sessions.
 
 ## Start a session
 
-The first page lists the sessions, and under them is the form "Start a session". Pick a project, or "No project", write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded.
+The first page lists the sessions, and under them is the form "Start a session". Pick a project, or "No project", write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded. The first page follows its list by itself: every few seconds it asks the console which sessions there are and in which state, and when that has changed it loads again. It does not load again while you have written something in the form, while the form is being sent, or while the tab is hidden. A session's last line is shown as its words, without the marks of a link, strong words or code. Where the form is, the page says when this browser holds no second value of the pass: that it cannot change things here yet, and that the link the console printed in its terminal makes it able to. The line goes when the browser holds the value. On a trial the form is not there: one card in its place says that the install is a trial and cannot start sessions, why, and what makes it full.
 
 A session you start with a project is told that the work is in that project. A session with none works at the install's root and finds its own way.
 
-If the session cannot start, it is still in the list, as "Not started", with the reason in the starter's own words. The spending limit, the sign-in and a sandbox that cannot be built are the usual ones. Your message stays, and it is sent again with the next message you send to that session.
+If the session cannot start, it is still in the list, as "Not started", with the reason in the starter's own words. The spending limit, the sign-in and, on a trial, the trial's sentence are the usual ones. Your message stays, and it is sent again with the next message you send to that session.
 
 ## What a session of the console is
 
-It is a session opened at the root of the install, as one you open by hand would be. It has the install's memory, rules and hooks, and the same sign-in and spending limit as every session Duncan starts, which [`model-setting.md`](model-setting.md) describes. It names no model, so the command line chooses its own default. It starts through the one place that starts every model session, so it runs in the sandbox. A machine that cannot build the sandbox starts no session, and the page says why, as [`sandbox.md`](sandbox.md) does. Where you have set the install's sessions to run open, the sandbox and its guard on writes do not apply to them.
+It is a session opened at the root of the install, as one you open by hand would be. It has the install's memory, rules and hooks, and the same sign-in and spending limit as every session Duncan starts, which [`model-setting.md`](model-setting.md) describes. It names no model, so the command line chooses its own default. It starts through the one place that starts every model session, so it runs in the sandbox. A machine that cannot build the sandbox starts no session: the install is a trial, and the page says why, as [`sandbox.md`](sandbox.md) does.
 
 The install's memory is loaded when the session starts and not again at each message: the memory hook prints nothing when it sees a conversation continued.
 
@@ -63,7 +63,7 @@ It writes where its work is, as one at the root by hand would:
 
 It cannot write, by any tool and any route:
 - the engine, every folder of it;
-- the files at the top of the install, so it cannot make a spending limit or a sandbox setting where there is none;
+- the files at the top of the install, so it cannot make a spending limit where there is none;
 - the rest of `assistant/`, the host's own record and the index of sessions among it, and the answers you give;
 - the hooks and settings of the install, and in every workspace and codebase the folders of the hosts (`.claude`, `.gemini` and `.cursor`);
 - each repository's git hooks and its git configuration, which run later outside the sandbox.
@@ -101,7 +101,7 @@ At most three sessions run at once. A fourth waits its turn: its page and the li
 
 Ctrl-C ends every run first, with its programs, and then the console. A session that was running is then listed as "Interrupted". A console that was killed, or a machine that stopped, leaves the same: the next console finds the run that was going, ends what is left of its programs when it can tell they are the run's own, and calls the session interrupted. A session that was waiting for its turn is "Done", with its messages kept. It starts again only when you send a message.
 
-Open an interrupted session and press "Go on". The page shows beforehand the words that it will send to the agent. They say which step was open, whether it had been taken or was still waiting for your answer, that its outcome is unknown, and that the agent must look at what was done before it goes on and ask again for whatever needs asking. The command line itself neither asks again nor repeats a step after an interruption, so the host says it in those words. A step that needs asking is asked again before it is taken. A message you send to an interrupted session, without pressing "Go on", goes on first with those same words and then sends yours, so the agent is never left without them.
+Open an interrupted session and press "Go on". The page shows beforehand the words that it will send to the agent. They say which step was open, whether it had been taken or was still waiting for your answer, that its outcome is unknown, and that the agent must look at what was done before it goes on and ask again for whatever needs asking. The command line itself neither asks again nor repeats a step after an interruption, so the host says it in those words. A step that needs asking is asked again before it is taken. A message you send to an interrupted session, without pressing "Go on", goes on first with those same words and then sends yours, so the agent is never left without them. The page shows that message under "Sent by the host", apart from the messages you sent.
 
 Closing every tab changes nothing for a session. A tab that comes back, or loses its connection and finds it again, shows everything, with nothing missing and nothing twice. A conversation that the command line lost, which can happen when a run is ended in its first moments, is started anew with the same message, and the page says so.
 
@@ -131,8 +131,6 @@ You can read them and nothing else. A desk session has no button and no box, and
 - **A session's own requests.** A session can write a request of its own into the folder where it writes what it asks, and so put it before you. The page shows it whole, as it shows any, and it can be answered only by you. It cannot answer for you. Read what you allow: what the page shows is what is approved.
 - **The reads.** The pages and the addresses that read ask for no pass. A page of another site cannot read them, but a program on the machine can, as it can read the files they come from. They hold what the sessions said and did. The credential hidden on the pages is the one of the install's model setting: a token a session prints in some other form is not recognised.
 - **A repository the session makes itself.** The guard holds the hooks, settings and git hooks of the repositories that are there when a run starts. A repository a session creates during a run, in a workspace or a codebase, has none yet for the guard to hold, and its hooks run later, outside.
-- **Sessions that run open.** Where the install's setting runs sessions open, the sandbox does not apply, and what a session may write is as [`sandbox.md`](sandbox.md) says for them. The pass is still not in the session.
-
 ## Beside the vendor's own apps
 
 The sessions you open in a terminal, in VS Code or in the desktop app are the desk sessions above. The console reads their transcripts and nothing of the vendor's cloud: it reads and changes no session of another install and none of your account's remote sessions.
@@ -151,7 +149,6 @@ A session whose folder is damaged is left out of the list alone, and the first p
 
 - A button that allows a step always.
 - The phone and other devices: the console listens on this machine only.
-- Following the list live. The first page and the other pages show a new waiting session when they are loaded again. Only a session's own page follows its session as it goes.
 - A sound or a notice of the system when a session waits. The page's title says "Waits for you" and the note at the top of the pages shows it.
 - Paging a long conversation: a page is drawn whole.
 - Showing an image from a tool's answer.

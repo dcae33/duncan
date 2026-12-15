@@ -10,6 +10,16 @@ jest.mock("../config.js", () => ({
   },
 }));
 
+// The machine's check: full where these tests draw the form, a trial where they say so.
+let mockTrial = false;
+jest.mock("../sandbox/bubblewrap", () => ({
+  ...jest.requireActual<typeof import("../sandbox/bubblewrap")>("../sandbox/bubblewrap"),
+  checkSandbox: () =>
+    mockTrial
+      ? { available: false, reason: "bubblewrap is not installed: there is no bwrap on the path", installLine: "sudo apt install bubblewrap" }
+      : { available: true, program: "/usr/bin/bwrap", version: "0.9.0", installLine: "sudo apt install bubblewrap" },
+}));
+
 import { startServer, type ServeHandle } from "../dashboard/server";
 import { buildDashboardModel } from "../dashboard/model";
 import { renderDashboard, renderPortfolioPage, renderProjectPage } from "../dashboard/templates";
@@ -21,6 +31,9 @@ import { PASS_HEADER, PASS_STORAGE, makeHostPass, type HostPass } from "../host/
 import { openLink } from "./helpers/open-link";
 import { appendEvent, appendSent, createSession, sessionsFolder, updateSession, type HostSessionRecord } from "../host/sessions";
 import { sessionPageStyleElement } from "../dashboard/session-view";
+import { createHostRuns } from "../host/runs";
+import { readSession } from "../host/sessions";
+import { makeFakeClaude } from "./helpers/fake-claude";
 
 /** The pages of the host's sessions, as the server draws them. */
 
@@ -36,6 +49,7 @@ function writeProject(slug: string): void {
 }
 
 beforeEach(async () => {
+  mockTrial = false;
   TEST_ROOT = await mkdtemp(join(tmpdir(), "serve-session-pages-"));
   vendorFolder = join(TEST_ROOT, "vendor");
   writeProject("alpha");
@@ -114,6 +128,13 @@ describe("the sessions on the first page", () => {
     expect(body).not.toContain("<img");
   });
 
+  it("shows a last line as its words: a link as the words of the link, strong words and code without their marks, and no element", async () => {
+    session({ state: "done", lastLine: "See [the report](https://example.com/r) for **all** of `npm test` and [odd](javascript:x) <b>no</b>." }, 1);
+    const part = sessionsPart((await get("/")).body);
+    expect(part).toContain('<span class="text-line">See the report for all of npm test and odd &lt;b&gt;no&lt;/b&gt;.</span>');
+    expect(part).not.toMatch(/<a href="https|<strong>|<code>|\*\*|\]\(/);
+  });
+
   it("says so when there is no session at all", async () => {
     const { status, body } = await get("/");
     expect(status).toBe(200);
@@ -148,10 +169,26 @@ describe("the form that starts a session", () => {
 
   it("sends the second value this browser keeps, under the names the pass's module gives, with the form's write", async () => {
     const script = (await get("/scripts/first-page.js")).body;
-    expect(script).toContain(`window.localStorage.getItem(${JSON.stringify(PASS_STORAGE)})`);
-    expect(script).toContain(`headers[${JSON.stringify(PASS_HEADER)}] = kept`);
+    expect(script).toContain(`var WRITE_PASS = ${JSON.stringify({ header: PASS_HEADER, storage: PASS_STORAGE })};`);
+    expect(script).toContain("window.localStorage.getItem(WRITE_PASS.storage)");
+    expect(script).toContain("headers[WRITE_PASS.header] = held");
     expect(script).toContain('fetch("/api/session-start", { method: "POST", headers: headers,');
     expect(() => new Function(script)).not.toThrow();
+  });
+});
+
+describe("the line about the pass beside the form", () => {
+  it("is in the page's form, hidden until the script decides it, and says what makes the browser able", async () => {
+    const { body } = await get("/");
+    const form = body.slice(body.indexOf('<form id="start-form"'), body.indexOf("</form>"));
+    expect(form).toContain('<p class="muted" id="start-no-pass" hidden>This browser cannot change things here yet. Open the link the host printed in its terminal to make it able.</p>');
+    expect(form).not.toContain("—");
+  });
+
+  it("is shown by the script when the browser's storage holds no second value, and goes when it does", async () => {
+    const script = (await get("/scripts/first-page.js")).body;
+    expect(script).toContain("noPass.hidden = !lacksPass(kept())");
+    expect(script).toContain("function lacksPass(");
   });
 });
 
@@ -280,6 +317,19 @@ describe("the session's page", () => {
     expect(top).toContain("6,600 tokens, $0.46 counted");
     expect(top).toContain("1,200 in, 340 out, 5,000 read from the cache, 60 written to it");
     expect(top).toContain("2 runs.");
+  });
+
+  it("shows the host's message under a label of its own, and the person's as sent", async () => {
+    const { id } = session({ state: "done", runs: 2 }, 1);
+    appendSent(TEST_ROOT, id, { run: 1, at, text: "The person's words." });
+    appendSent(TEST_ROOT, id, { run: 2, at, text: "Your last run was interrupted.", by: "host" });
+    appendEvent(TEST_ROOT, id, { run: 1, at, host: "x" });
+    appendEvent(TEST_ROOT, id, { run: 2, at, host: "y" });
+    const { body } = await get(`/sessions/${id}`);
+    expect(body).toMatch(/<p class="who muted">Sent<\/p><p class="sent-text"><span class="text-line">The person's words\.<\/span>/);
+    expect(body).toMatch(/<p class="who muted">Sent by the host<\/p><p class="sent-text"><span class="text-line">Your last run was interrupted\.<\/span>/);
+    const items = (await get(`/sessions/${id}/items?after=0`)).body;
+    expect(items).toContain("Sent by the host");
   });
 
   it("draws each state with its word", async () => {
@@ -422,5 +472,49 @@ describe("the session's page", () => {
     expect(/<style>([\s\S]*)<\/style>/.exec(body)?.[1]).toBe(sessionPageStyleElement());
     expect(body).not.toMatch(/\sstyle="|\son[a-z]+="/);
     expect(body).toContain(`<div class="wrap"><p class="card" id="waiting-mark" role="status"><b>A session waits for you.</b> <a href="/sessions/${waiting.id}">Open it</a></p>`);
+  });
+});
+
+describe("the first page on a trial", () => {
+  const SENTENCE =
+    "This install is a trial of Duncan, since this machine cannot build the sandbox: bubblewrap is not installed: there is no bwrap on the path. The workflow works here; what Duncan starts by itself, a model session, does not. The install becomes full once bubblewrap is installed. Install bubblewrap with: sudo apt install bubblewrap";
+
+  it("shows one card in place of the form: a trial, why, and what makes it full, in the look of the other cards", async () => {
+    mockTrial = true;
+    session({ state: "done", lastEnd: { how: "answered", at: "x" }, lastLine: "The totals add up now.", runs: 1 }, 1);
+    const { body } = await get("/");
+    expect(body).not.toContain('<form id="start-form"');
+    const card = body.slice(body.indexOf("<h2>This install is a trial</h2>") - '<div class="card">\n      '.length, body.indexOf("<h2>Opened elsewhere</h2>"));
+    expect(card).toContain('<div class="card">\n      <h2>This install is a trial</h2>');
+    expect(card).toContain("<p>It cannot start sessions, since this machine cannot build the sandbox: bubblewrap is not installed: there is no bwrap on the path.</p>");
+    expect(card).toContain('<p class="muted">The install becomes full once bubblewrap is installed. Install bubblewrap with: sudo apt install bubblewrap</p>');
+    expect(card).not.toMatch(/\sstyle="|<script/);
+    expect(body).toContain("The totals add up now.");
+    expect(body).toContain("<h2>Opened elsewhere</h2>");
+    expect(/<style>([\s\S]*)<\/style>/.exec(body)?.[1]).toBe(firstPageStyleElement());
+  });
+
+  it("says no session yet without asking to start one, and a full install still draws the form", async () => {
+    mockTrial = true;
+    expect((await get("/")).body).toContain('<p class="muted">No session yet.</p>');
+    mockTrial = false;
+    const { body } = await get("/");
+    expect(body).toContain("No session yet. Start one below.");
+    expect(body).toContain('<form id="start-form"');
+    expect(body).not.toContain("This install is a trial");
+  });
+
+  it("refuses a start sent to the address anyway with the starter's sentence, and starts nothing", async () => {
+    mockTrial = true;
+    await handle.close();
+    const fake = makeFakeClaude(TEST_ROOT);
+    const runs = createHostRuns({ install: { rootDir: TEST_ROOT, workspaces: [], checkSpending: () => undefined }, program: [fake.program] });
+    handle = await startServer(0, { pass: (pass = makeHostPass()), runs, vendorFolder });
+    const browser = await openLink(pass.link(`http://127.0.0.1:${handle.port}`));
+    const answer = await fetch(`http://127.0.0.1:${handle.port}/api/session-start`, { method: "POST", headers: { ...browser, "content-type": "application/json" }, body: JSON.stringify({ project: null, words: "Hello." }) });
+    const { session: started } = (await answer.json()) as { session: HostSessionRecord };
+    await runs.idle();
+    expect(readSession(TEST_ROOT, started.id)?.lastEnd).toEqual({ how: "refused", at: expect.any(String) as string, reason: SENTENCE });
+    expect(fake.calls()).toEqual([]);
   });
 });

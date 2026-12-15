@@ -165,7 +165,7 @@ describe("running the stub agent", () => {
 });
 
 describe("how the run's session ran", () => {
-  it("says open when the install's setting lets sessions run open, and names no refused host", async () => {
+  it("says open when the tests run the install's sessions outside the sandbox, and names no refused host", async () => {
     const run = await runAgent(request());
     expect(run.sandbox).toBe("open");
     expect(run).not.toHaveProperty("refusedHosts");

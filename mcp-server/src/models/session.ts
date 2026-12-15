@@ -4,12 +4,12 @@ import { connect, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { runProcess, type OutputFollower, type ProcessResult } from "../benchmark/run-process.js";
-import { bubblewrapCommand, checkSandbox, makeEmptyFile } from "../sandbox/bubblewrap.js";
+import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap.js";
 import { sandboxEnvironment } from "../sandbox/environment.js";
 import { withHidden } from "../sandbox/hidden.js";
 import { INSIDE_PROGRAM, insideArguments } from "../sandbox/inside.js";
 import { describeSandbox, machineFacts, makeSandboxFolders, realPathOf, removePlacedFolders, type HostFiles, type PlacedFolder, type SandboxDoor } from "../sandbox/rules.js";
-import { readSandboxSetting } from "../sandbox/setting.js";
+import { installStanding, trialSentence } from "../sandbox/setting.js";
 import { startVendorDoor, type VendorDoor } from "../sandbox/vendor-door.js";
 import { adapterFor, type HostAdapter, type SessionPass, type SignInFinding } from "./claude-adapter.js";
 import { CredentialError, hideCredential, readCredential, type Credential } from "./credential.js";
@@ -49,6 +49,8 @@ export interface ModelInstall {
   observe?: (result: SessionResult) => void;
   /** Replaces the vendor's address: the tests give a stand-in's. */
   vendorAddress?: string;
+  /** For the product's own tests only, which start a stand-in program on machines that may have no sandbox: set in code, never by a file, a setting or the environment. */
+  outsideSandboxForTests?: boolean;
 }
 
 export interface SessionCommandValues {
@@ -106,7 +108,7 @@ export interface SessionResult extends ProcessResult {
   spendingWarning?: string;
   /** Set when the session was not started. */
   notStarted?: SessionRefusal;
-  /** How a session that started ran: inside the sandbox, or open by a person's setting. */
+  /** How a session that started ran: inside the sandbox, or open, as only the product's own tests ask. */
   sandbox?: "sandboxed" | "open";
   /** Each host the session asked the door for and was refused. */
   refusedHosts?: string[];
@@ -325,15 +327,13 @@ export function engineFolder(): string | undefined {
 
 /** Whether the session runs inside, and how; a session that should and cannot is refused, before anything is set aside. */
 function fenceOf(install: ModelInstall | undefined): Fence {
-  const setting = install === undefined ? undefined : readSandboxSetting(install.rootDir);
-  if (setting?.state === "wrong") throw new Refused("model-sandbox", `the setting that says whether sessions run in the sandbox is wrong, and no session starts until it is mended: ${setting.problems.join("; ")}`);
-  if (setting?.state === "open") return { sandboxed: false };
-  const check = checkSandbox();
-  if (!check.available) throw new Refused("model-sandbox", `sessions run in the sandbox and this machine cannot build one: ${check.reason}. Install bubblewrap with: ${check.installLine}`);
+  if (install?.outsideSandboxForTests === true) return { sandboxed: false };
+  const standing = installStanding();
+  if (standing.kind === "trial") throw new Refused("model-sandbox", trialSentence(standing));
   const folder = engineFolder();
   const insideProgram = folder === undefined ? undefined : join(folder, INSIDE_PROGRAM);
   if (insideProgram === undefined || !existsSync(insideProgram)) throw new Refused("model-sandbox", `the program that runs a session inside the sandbox is not there${insideProgram === undefined ? "" : ` at ${insideProgram}`}: build the engine again`);
-  return { sandboxed: true, ...(check.program === undefined ? {} : { program: check.program }), insideProgram };
+  return { sandboxed: true, ...(standing.program === undefined ? {} : { program: standing.program }), insideProgram };
 }
 
 /** A door to the tests' stand-in for the vendor, on this machine: inside, the session reaches it at the same address. */

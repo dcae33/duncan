@@ -303,8 +303,8 @@ const RAN_WORDS: Record<JobSandbox, string> = { sandboxed: "inside the sandbox",
 
 /** Said once at the top of a night whose sessions did not all run inside the sandbox. */
 const OPEN_NIGHT_WORDS: Partial<Record<JobSandbox, string>> = {
-  open: "This night's sessions ran open: the setting session-sandbox.yaml of this install lets them run outside the sandbox, so no model job of tonight was sandboxed.",
-  mixed: "Some of this night's sessions ran open and some inside the sandbox: the setting session-sandbox.yaml of this install changed during the night.",
+  open: "This night's sessions ran open, so no model job of tonight was sandboxed.",
+  mixed: "Some of this night's sessions ran open and some inside the sandbox.",
 };
 
 const SIGN_IN_NAMES: Record<SignIn, string> = { subscription: "the subscription", key: "an API key", gateway: "a gateway" };

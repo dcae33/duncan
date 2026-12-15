@@ -17,7 +17,7 @@ import {
   type UsageStep,
 } from "./helpers/night-fixture";
 import { git } from "./helpers/benchmark-fixture";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 let fx: NightFixture;
 let argvLog: string;
@@ -267,9 +267,9 @@ describe("a dry run with a queued plan", () => {
 /** An install of its own, with the names or none, whose check on spending the test gives. */
 function installWith(names?: Record<string, string>, checkSpending?: SpendingCheck): ModelInstall {
   const rootDir = join(fx.benchmark.base, "install");
-  setSessionsOpen(rootDir);
+  mkdirSync(rootDir, { recursive: true });
   if (names !== undefined) writeFileSync(join(rootDir, "config.json"), JSON.stringify({ models: { signIn: "subscription", names } }));
-  return { rootDir, workspaces: [], ...(checkSpending === undefined ? {} : { checkSpending }) };
+  return { rootDir, workspaces: [], ...OUTSIDE_SANDBOX, ...(checkSpending === undefined ? {} : { checkSpending }) };
 }
 
 describe("the install's model setting", () => {

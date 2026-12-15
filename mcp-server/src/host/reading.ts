@@ -34,7 +34,7 @@ export interface StepAsked {
 }
 
 export type ReadingItem =
-  | (ItemBase & { kind: "sent"; text: string })
+  | (ItemBase & { kind: "sent"; text: string; by?: "host" })
   | (ItemBase & { kind: "said"; text: string })
   | (ItemBase & { kind: "step"; id: string; tool: string; what: string; input: Record<string, unknown>; result?: StepResult; asked?: StepAsked })
   | (ItemBase & { kind: "host"; text: string })
@@ -119,7 +119,7 @@ export function readingOf(events: PlacedEvent[], sent: readonly SentMessage[] = 
     if (!runsSeen.has(event.run)) {
       runsSeen.add(event.run);
       sent.forEach((message, index) => {
-        if (message.run === event.run) items.push({ ...base, key: `sent-${message.run}-${index}`, kind: "sent", at: message.at, text: message.text });
+        if (message.run === event.run) items.push({ ...base, key: `sent-${message.run}-${index}`, kind: "sent", at: message.at, text: message.text, ...(message.by === undefined ? {} : { by: message.by }) });
       });
     }
     if ("host" in event) {

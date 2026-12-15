@@ -58,6 +58,8 @@ The setup gate holds back the project commands (`init`, `create-spec`, `create-p
 ./duncan setup '{"action":"status"}'
 ```
 
+Its answer also says, in `install`, whether this install is full or a trial: a trial is an install on a machine that cannot build the sandbox, which has the workflow and none of the sessions Duncan starts by itself. The first act of the setup tells you once, and [the sandbox guide](sandbox.md) says what makes a trial full.
+
 ## The launcher
 
 `duncan` at the root starts the command of the engine version `instance.yaml` names, and passes its arguments and exit code through:

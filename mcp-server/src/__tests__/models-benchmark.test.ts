@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
@@ -7,7 +7,7 @@ import { planRound, runRound, type BenchmarkRunContext } from "../benchmark/runn
 import type { ModelInstall, SpendingCheck } from "../models/session";
 import { FIXTURE_PILLARS, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 const ADDRESS = "https://gateway.example.com";
 
@@ -20,7 +20,7 @@ beforeEach(async () => {
   fake = makeFakeClaude(fx.base);
   root = join(fx.base, "install");
   const credentialFile = join(fx.base, "credential");
-  setSessionsOpen(root);
+  mkdirSync(root, { recursive: true });
   await writeFile(credentialFile, "invented-credential", { mode: 0o600 });
   const models = { signIn: "gateway", credentialFile, credentialKind: "bearer", address: ADDRESS, confirmedAddress: ADDRESS, names: { light: "small", standard: "medium", frontier: "large" } };
   await writeFile(join(root, "config.json"), JSON.stringify({ models }));
@@ -51,7 +51,7 @@ afterEach(() => fx.cleanup());
 const benchmarksDir = (): string => join(fx.harnessDir, "domains", "it", "benchmarks");
 
 function context(checkSpending?: SpendingCheck): BenchmarkRunContext {
-  const install: ModelInstall = { rootDir: root, workspaces: [], ...(checkSpending === undefined ? {} : { checkSpending }) };
+  const install: ModelInstall = { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX, ...(checkSpending === undefined ? {} : { checkSpending }) };
   return { benchmarksDir: benchmarksDir(), harnessDir: fx.harnessDir, codebasesDir: fx.codebasesDir, runsRoot: fx.runsRoot, transcriptRoot: join(fx.base, "transcripts"), install };
 }
 

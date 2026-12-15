@@ -41,7 +41,7 @@ The copy is made outside the install, under `/var/tmp`, so that none of the inst
 
 ## When there is no review
 
-There is no review on an install whose sessions run open, and none on a machine that cannot build a sandbox. A reviewer has a shell and writes files, and without the sandbox nothing would keep it from the rest of the machine and its secrets. The plan is refused with the reason and with what would let it run, and nothing is copied or started. On the subscription, a review also refuses to start while a variable holding an API key is set in the environment. The sandbox itself is described in [`sandbox.md`](sandbox.md).
+There is no review on a trial, an install on a machine that cannot build a sandbox. A reviewer has a shell and writes files, and without the sandbox nothing would keep it from the rest of the machine and its secrets. The plan is refused with the trial's sentence, which says why and what makes the install full, and nothing is copied or started. On the subscription, a review also refuses to start while a variable holding an API key is set in the environment. The sandbox itself is described in [`sandbox.md`](sandbox.md).
 
 ## Checking a finding
 

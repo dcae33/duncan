@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ import { INTERRUPTED_BY_HOST_END } from "../host/runs";
 import { createSession, readEvents, readSession, updateSession } from "../host/sessions";
 import { isGroupAlive } from "../benchmark/process-group";
 import { makeFakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 import * as registryModule from "../heavy/registry";
 import { currentPidSpace } from "../heavy/registry";
 import * as sessionModule from "../models/session";
@@ -83,7 +83,7 @@ describe("one host for an install", () => {
       const second = await start(port);
       expect(second).toMatchObject({ started: false, running: { address: `http://127.0.0.1:${first.handle.port}`, pid: process.pid } });
       if (second.started) continue;
-      expect(second.sentence).toBe(`A host of this install is running at http://127.0.0.1:${first.handle.port}, started ${second.running.startedAt} as process ${process.pid}: open that one, or stop it before starting another.`);
+      expect(second.sentence).toBe(`A host of this install is running at http://127.0.0.1:${first.handle.port}, started ${second.running.startedAt} as process ${process.pid}: its pages can be read there, its buttons need the link its own terminal printed, and it is to be stopped before another is started.`);
     }
     expect(await isListening(first.handle.port + 1)).toBe(false);
     expect(readFileSync(hostRecordPath(TEST_ROOT), "utf-8")).toBe(recordBefore);
@@ -154,11 +154,11 @@ describe("the host and its sessions", () => {
   });
 
   it("ends its runs first at an orderly end, each whole group, records them interrupted and takes its record away", async () => {
-    setSessionsOpen(TEST_ROOT);
+    mkdirSync(TEST_ROOT, { recursive: true });
     const fake = makeFakeClaude(join(TEST_ROOT, "stand-in"));
     const hold = join(TEST_ROOT, "hold");
     await mkdir(hold);
-    const result = await startHost(TEST_ROOT, 0, { runs: { program: [fake.program], environment: { FAKE_HOLD: hold }, install: { workspaces: [], checkSpending: () => undefined } } });
+    const result = await startHost(TEST_ROOT, 0, { runs: { program: [fake.program], environment: { FAKE_HOLD: hold }, install: { workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX } } });
     if (!result.started) throw new Error(result.sentence);
     const answer = result.runs.start({ project: null, words: "Work." });
     if (!("session" in answer)) throw new Error(answer.refused);
@@ -220,7 +220,7 @@ describe("the command serve", () => {
 
     const second = serve(Number(new URL(String(address)).port) + 1);
     expect(await second.ended).toBe(1);
-    expect(JSON.parse(second.stderr()).error).toMatch(new RegExp(`^A host of this install is running at ${address}, started \\S+ as process ${String(first.child.pid)}: open that one, or stop it before starting another\\.$`));
+    expect(JSON.parse(second.stderr()).error).toMatch(new RegExp(`^A host of this install is running at ${address}, started \\S+ as process ${String(first.child.pid)}: its pages can be read there, its buttons need the link its own terminal printed, and it is to be stopped before another is started\\.$`));
 
     first.child.kill("SIGINT");
     expect(await first.ended).toBe(0);

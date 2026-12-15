@@ -17,7 +17,7 @@ import { NOT_THE_PERSONS_BROWSER, PASS_HEADER, makeHostPass, type HostPass } fro
 import { createHostRuns, type HostRuns } from "../host/runs";
 import { listSessions, readSession, sessionFolder, sessionsFolder } from "../host/sessions";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 import { openLink, type PassHeaders } from "./helpers/open-link";
 
 /**
@@ -41,11 +41,11 @@ beforeEach(async () => {
   hold = join(TEST_ROOT, "hold");
   mkdirSync(join(root, "workspaces", "main", "projects", "billing"), { recursive: true });
   mkdirSync(hold);
-  setSessionsOpen(root);
+  mkdirSync(root, { recursive: true });
   fake = makeFakeClaude(TEST_ROOT);
   for (const name of Object.keys(environment)) delete environment[name];
   environment.FAKE_HOLD = hold;
-  runs = createHostRuns({ install: { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }], checkSpending: () => undefined }, program: [fake.program], environment, approvalProgram: ["/usr/bin/node", "/engine/index.js"] });
+  runs = createHostRuns({ install: { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }], checkSpending: () => undefined, ...OUTSIDE_SANDBOX }, program: [fake.program], environment, approvalProgram: ["/usr/bin/node", "/engine/index.js"] });
   pass = makeHostPass();
   handle = await startServer(0, { pass, runs });
   browser = await openLink(pass.link(`http://127.0.0.1:${handle.port}`));

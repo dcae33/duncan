@@ -1036,6 +1036,15 @@ describe("version 1.0.13 and its notes", () => {
     }
   });
 
+  it("says in one line each that the first page follows its list, shows a last line as words and says when there is no pass, that the host's message is its own and what a second start says", () => {
+    const section = entry(changelog, "1.0.15");
+    for (const phrase of ["**The first page follows its list.**", "**A session's last line is shown as its words**", "**The first page says when this browser holds no pass,**", "**The host's own message is shown as the host's.**", "\"Sent by the host\"", "**A second start says how the first is used:**"]) {
+      expect(section).toContain(phrase);
+    }
+    expect(section).not.toContain("\u2014");
+    expect(changelog.match(/^## 1\.0\.15 \(/gm)).toHaveLength(1);
+  });
+
   it("has an upgrade section with no migration, the one rewrite of the settings, the entry of your own waiting and the first whole run", () => {
     const section = entry(upgrade, "1.0.13");
     for (const phrase of [
@@ -1055,6 +1064,61 @@ describe("version 1.0.13 and its notes", () => {
     expect(section).not.toContain("—");
     expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});
+
+describe("version 1.0.15 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.14 with a date, a summary line and the new and changed parts", () => {
+    const section = entry(changelog, "1.0.15");
+    expect(section).toMatch(/^## 1\.0\.15 \(2026-12-15\)\n\nAn install on a machine that cannot build the sandbox is a trial of Duncan, and no setting runs a session outside the sandbox\.\n/);
+    for (const heading of ["### New", "### Changes", "### Guides and reference"]) expect(section).toContain(heading);
+    expect(changelog.indexOf("## 1.0.15 (")).toBeLessThan(changelog.indexOf("## 1.0.14 ("));
+    expect(section).not.toContain("—");
+  });
+
+  it("names the trial, what it has and lacks, its sentence and where the install says it", () => {
+    const section = entry(changelog, "1.0.15");
+    for (const phrase of ["**A trial.**", "The machine alone decides", "A trial has the workflow", "It lacks everything Duncan starts by itself", "`This install is a trial of Duncan, since this machine cannot build the sandbox: <reason>. ...`", "`sandbox.install`", "`finding`", "one card in place of the form that starts a session"]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("names what changed: the setting removed and named while it is there, the three lines, the review, the night's report, the rules and the guides", () => {
+    const section = entry(changelog, "1.0.15");
+    for (const phrase of ["**The setting that ran sessions open is removed.**", "`session-sandbox.yaml` at the root is no longer read", "nothing removes it", "no longer has the line `setting`", "lose the three lines that guarded that file", "A review on a trial is refused with the trial's sentence", "`This night's sessions ran open, so no model job of tonight was sandboxed.`", "looks for no way round", "`docs/guides/sandbox.md`", "`mcp-server/TOOLS.md`"]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("has an upgrade section with no migration, the file no longer read, the three lines and the entry of your own, the status's line and how to make a trial full", () => {
+    const section = entry(upgrade, "1.0.15");
+    for (const phrase of [
+      "**Nothing to migrate.**",
+      "`session-sandbox.yaml` is no longer read",
+      "now starts the sessions Duncan starts inside the sandbox, or, where the machine cannot build one, refuses them",
+      "It may be removed, and nothing removes it.",
+      "`Edit(**/session-sandbox.yaml)`",
+      "`Write(**/session-sandbox.yaml)`",
+      "`Bash(*session-sandbox.yaml*)`",
+      "holds an entry of your own is left as it is and listed as waiting, as since 1.0.12",
+      "`.claude/settings.local.json`",
+      "no longer has the line `setting`",
+      "`sandbox.finding`",
+      "`sudo apt install bubblewrap`",
+      "`models-status '{}'`, which then says `full`",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+    expect(upgrade.indexOf("## 1.0.15 (")).toBeLessThan(upgrade.indexOf("## 1.0.14 ("));
+    expect(section).not.toContain("—");
+    expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
   });
 });
 

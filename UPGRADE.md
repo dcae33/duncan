@@ -2,6 +2,22 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.15 (2026-12-15)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.15 and has nothing else to apply.
+- **`session-sandbox.yaml` is no longer read.** An install that held it saying open now starts the sessions Duncan starts inside the sandbox, or, where the machine cannot build one, refuses them: the install is then a trial, which has the workflow and no session Duncan starts by itself. The upgrade's report and `models-status` name the file while it is there. It may be removed, and nothing removes it.
+- **The settings file loses three lines when it is generated again:** `Edit(**/session-sandbox.yaml)`, `Write(**/session-sandbox.yaml)` and `Bash(*session-sandbox.yaml*)`. A settings file that holds an entry of your own is left as it is and listed as waiting, as since 1.0.12, and the lines go once you move that entry to `.claude/settings.local.json` and run `gen-init-files` again.
+- **`models-status` no longer has the line `setting`.** It has `install`: full, or trial with the reason, what a trial has and lacks, and what makes it full.
+
+### What you need to do
+
+- **Read `sandbox.finding` in the upgrade's report.** It is set only on a trial, and it says why and what makes the install full.
+- **To make a trial full,** install bubblewrap 0.8.0 or later, on Debian and Ubuntu with `sudo apt install bubblewrap`, and check with `models-status '{}'`, which then says `full`. A system that is not Linux has no way to be full yet.
+- **Remove `session-sandbox.yaml` from the root** when you like: it does nothing now.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.14 (2026-12-15)
 
 ### What changed

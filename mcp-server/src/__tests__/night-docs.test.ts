@@ -142,11 +142,12 @@ describe("the night's documents on the sandbox", () => {
   const playbook = read("domains", "it", "playbooks", "night", "SKILL.md");
   const sandbox = readme.slice(readme.indexOf("## The sandbox"), readme.indexOf("## Installing the night"));
 
-  it("says the night's model jobs run in the sandbox and what a machine that cannot build one does", () => {
-    for (const phrase of ["The probe, each queued benchmark run and each memory compaction start their session in the sandbox", "`sessions: open`", "does no model work", "`model-sandbox`", "`model work was stopped earlier tonight by model-sandbox`", "and the free jobs run as on any night", "Install bubblewrap with: sudo apt install bubblewrap"]) {
+  it("says the night's model jobs run in the sandbox and what a trial does", () => {
+    for (const phrase of ["The probe, each queued benchmark run and each memory compaction start their session in the sandbox, and no setting runs them outside it", "the install is a trial and does no model work", "`model-sandbox` and the trial's sentence", "`This install is a trial of Duncan, since this machine cannot build the sandbox`", "`model work was stopped earlier tonight by model-sandbox`", "and the free jobs run as on any night", "Install bubblewrap with: sudo apt install bubblewrap"]) {
       expect(sandbox).toContain(phrase);
     }
-    expect(readme).toMatch(/\| `model-sandbox` \| Every sign-in\./);
+    expect(readme).toMatch(/\| `model-sandbox` \| Every sign-in\. The install is a trial/);
+    expect(readme).not.toMatch(/session-sandbox|sessions: open/);
   });
 
   it("explains each word of the morning report about the sandbox, as the report prints them", () => {
@@ -155,18 +156,27 @@ describe("the night's documents on the sandbox", () => {
       "`inside the sandbox`",
       "`open, outside the sandbox`",
       "`some inside, some open`",
-      "This night's sessions ran open: the setting session-sandbox.yaml of this install lets them run outside the sandbox, so no model job of tonight was sandboxed.",
-      "Some of this night's sessions ran open and some inside the sandbox: the setting session-sandbox.yaml of this install changed during the night.",
+      "`This night's sessions ran open, so no model job of tonight was sandboxed.`",
+      "`Some of this night's sessions ran open and some inside the sandbox.`",
       "the door of the sandbox refused this host, which a session asked for: <host>.",
     ]) {
       expect(readme).toContain(phrase);
     }
   });
 
-  it("tells the playbook's reader the same, and keeps the setting the operator's", () => {
-    for (const phrase of ["Model jobs run in the sandbox of every session Duncan starts", "the night does no model work and the free jobs run", "The setting is the operator's alone", "`inside the sandbox`", "`open, outside the sandbox`", "`some inside, some open`"]) {
+  it("tells the playbook's reader the same: on a trial the model jobs are refused with the trial's sentence, the free jobs run, and there is no way round", () => {
+    for (const phrase of [
+      "Model jobs run in the sandbox of every session Duncan starts, and no setting runs them outside it",
+      "the install is a trial: the night does no model work and the free jobs run",
+      "The first model job is refused with the trial's sentence",
+      "say that the install is a trial and what makes it full, and look for no way round",
+      "`inside the sandbox`",
+      "`open, outside the sandbox`",
+      "`some inside, some open`",
+    ]) {
       expect(playbook).toContain(phrase);
     }
+    expect(playbook).not.toMatch(/session-sandbox|sessions to run open|The setting is the operator's alone/);
   });
 
   it("is plain", () => {

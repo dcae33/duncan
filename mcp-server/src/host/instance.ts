@@ -49,10 +49,10 @@ export function isRunningHost(record: HostRecord, rootDir: string): boolean {
   return (startTimeOf(record.pid) ?? null) === record.processStarted;
 }
 
-/** The one sentence a second start answers with. */
+/** The one sentence a second start answers with: the link opens once, so the address alone does not make a browser able to act. */
 export function alreadyRunningSentence(record: HostRecord): string {
   const where = record.address === null ? "is starting" : `is running at ${record.address}`;
-  return `A host of this install ${where}, started ${record.startedAt} as process ${record.pid}: open that one, or stop it before starting another.`;
+  return `A host of this install ${where}, started ${record.startedAt} as process ${record.pid}: its pages can be read there, its buttons need the link its own terminal printed, and it is to be stopped before another is started.`;
 }
 
 const ownRecord = (rootDir: string, address: string | null, startedAt: string): HostRecord => ({

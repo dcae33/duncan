@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,10 +8,13 @@ import { stringify } from "yaml";
 import { runAgent } from "../benchmark/agent";
 import { runGraderCommand } from "../benchmark/grade-code";
 import { listLiveRuns, stopLiveRuns } from "../benchmark/live-runs";
+import { isGroupAlive } from "../benchmark/process-group";
 import { readRecords } from "../benchmark/records";
 import { benchmarkRun, type PlanResult } from "../benchmark/runner";
 import { FIXTURE_PILLARS, makeBenchmarkFixture, configurationOf, type BenchmarkFixture } from "./helpers/benchmark-fixture";
-import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
+import { builtCommand } from "./helpers/built-command";
+import { openInstall } from "./helpers/open-sessions";
+import { itInSandbox } from "./helpers/sandbox-fixture";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
 const mcpRoot = join(__dirname, "..", "..");
@@ -28,9 +31,9 @@ afterEach(async () => {
 
 const sleep = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function waitFor(condition: () => boolean, milliseconds = 15000): Promise<void> {
+async function waitFor(condition: () => boolean | Promise<boolean>, milliseconds = 15000): Promise<void> {
   const deadline = Date.now() + milliseconds;
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > deadline) throw new Error("timed out waiting for a condition");
     await sleep(50);
   }
@@ -169,13 +172,21 @@ describe("an interrupted round", () => {
     )) as PlanResult;
 
     const childFile = join(fx.base, "child.pid");
-    setSessionsOpen(fx.harnessDir);
-    const runner = spawn("node", ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "benchmark-run", JSON.stringify({ planId: plan.planId })], {
+    // A round of its own process, as the command runs one, with the install whose sessions the tests run outside the sandbox.
+    const context = { benchmarksDir, harnessDir: fx.harnessDir, codebasesDir: fx.codebasesDir, runsRoot: fx.runsRoot, transcriptRoot: home, install: openInstall(fx.harnessDir) };
+    const round = join(fx.base, "round.mjs");
+    await writeFile(
+      round,
+      [
+        `import { benchmarkRun } from ${JSON.stringify(pathToFileURL(join(mcpRoot, "src", "benchmark", "runner.ts")).href)};`,
+        `const progress = (line) => process.stderr.write(line + "\\n");`,
+        `benchmarkRun({ planId: ${JSON.stringify(plan.planId)} }, { ...${JSON.stringify(context)}, progress }).then((result) => process.stdout.write(JSON.stringify(result)), (error) => { process.stderr.write(error.message); process.exitCode = 1; });`,
+      ].join("\n"),
+    );
+    const runner = spawn("node", ["--import", tsxLoader, round], {
       cwd: fx.harnessDir,
       env: {
         ...process.env,
-        DUNCAN_ROOT: fx.harnessDir,
-        AI_BENCHMARK_RUNS_DIR: fx.runsRoot,
         HOME: home,
         STUB_MODE: "spawn-child",
         STUB_CHILD_PID: childFile,
@@ -200,4 +211,60 @@ describe("an interrupted round", () => {
     expect(records).toHaveLength(1);
     expect(records[0].outcome).toBe("interrupted");
   }, 90000);
+
+  itInSandbox("ends the built command's own round inside the sandbox on SIGINT, records the run as interrupted and leaves nothing running", async () => {
+    // The stand-in lives in the install, which the run sees read-only; the environment does not reach inside, so the hanging one is its own file.
+    const agentBin = join(fx.harnessDir, "agent-bin");
+    await mkdir(agentBin, { recursive: true });
+    await copyFile(STUB, join(agentBin, "stub-agent.mjs"));
+    await writeFile(join(agentBin, "hang.mjs"), 'import { join } from "node:path";\nprocess.env.STUB_MODE = "spawn-child";\nprocess.env.STUB_CHILD_PID = join(process.cwd(), "child.pid");\nawait import("./stub-agent.mjs");\n');
+    const benchmarksDir = join(fx.harnessDir, "domains", "it", "benchmarks");
+    const files: Record<string, unknown> = {
+      "pillars.yaml": { pillars: FIXTURE_PILLARS },
+      "configs/stub.yaml": { name: "stub", description: "stub", off: [], agentCommand: ["node", join(agentBin, "hang.mjs"), "{instruction}"] },
+      "tasks/find-port.yaml": {
+        id: "find-port",
+        kind: "question",
+        description: "d",
+        instruction: "Where?",
+        sources: [{ repo: "harness", commit: fx.harnessCommit, at: "." }],
+        tags: ["smoke"],
+        grader: { properties: [{ kind: "contains", text: "8080" }] },
+      },
+    };
+    for (const [path, value] of Object.entries(files)) {
+      await mkdir(join(benchmarksDir, path, ".."), { recursive: true });
+      await writeFile(join(benchmarksDir, path), stringify(value));
+    }
+    const home = join(fx.base, "home");
+    await mkdir(home, { recursive: true });
+    const environment = { ...process.env, DUNCAN_ROOT: fx.harnessDir, AI_BENCHMARK_RUNS_DIR: fx.runsRoot, HOME: home, NODE_OPTIONS: "" };
+    const command = (args: unknown) => spawn("node", [builtCommand(), "benchmark-run", JSON.stringify(args)], { cwd: fx.harnessDir, env: environment, stdio: ["ignore", "pipe", "pipe"] });
+
+    const planning = command({ tasks: ["find-port"], configs: ["stub"], repeats: 1 });
+    let planned = "";
+    planning.stdout.on("data", (chunk: Buffer) => (planned += chunk.toString()));
+    expect(await new Promise<number | null>((resolve) => planning.on("close", resolve))).toBe(0);
+    const { plan } = JSON.parse(planned) as PlanResult;
+
+    const runner = command({ planId: plan.planId });
+    let stderr = "";
+    runner.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const exited = new Promise<number | null>((resolve) => runner.on("close", resolve));
+
+    await waitFor(async () => (await listLiveRuns(fx.runsRoot)).length === 1, 60000);
+    const [live] = await listLiveRuns(fx.runsRoot);
+    await waitFor(async () => existsSync(join(fx.runsRoot, live.round, live.run, "child.pid")), 30000);
+    expect(isGroupAlive(live.pid)).toBe(true);
+    runner.kill("SIGINT");
+
+    expect(await exited).toBe(1);
+    await waitFor(async () => !isGroupAlive(live.pid));
+    expect(await listLiveRuns(fx.runsRoot)).toEqual([]);
+    expect(stderr).toContain("interrupted");
+
+    const records = await readRecords(benchmarksDir);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ outcome: "interrupted", sandbox: "sandboxed" });
+  }, 120000);
 });

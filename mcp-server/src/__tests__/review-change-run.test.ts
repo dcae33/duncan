@@ -23,7 +23,7 @@ let behave: (request: SessionRequest) => SessionResult;
 
 const engineDir = join(__dirname, "..", "..", "..");
 const NOW = new Date("2026-12-14T10:20:30.456Z");
-const sandboxed = { status: { machine: "", setting: "", sessions: "sandboxed" }, problems: [] };
+const full = { kind: "full" } as const;
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: repository, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
@@ -46,7 +46,7 @@ const context = (overrides: Partial<ReviewRunContext> = {}): ReviewRunContext =>
   projectDir: () => join(root, "workspaces", "main", "projects", "demo"),
   install: { rootDir: root, workspaces: [] },
   environment: { PATH: process.env.PATH },
-  sandbox: () => sandboxed,
+  standing: () => full,
   engineDir,
   cliPath: "/engine/mcp-server/dist/cli.js",
   agentCommand: ["reviewer-stub"],
@@ -212,10 +212,10 @@ describe("what starts nothing", () => {
     expect(reviewFolders()).toEqual([]);
   });
 
-  it("refuses where sessions run open, also when the setting changed after the plan, with no copy made", async () => {
+  it("refuses on a trial with the trial's sentence, also when the machine changed after the plan, with no copy made", async () => {
     const confirm = await confirmOf();
-    const open = context({ sandbox: () => ({ status: { machine: "", setting: "", sessions: "open, outside the sandbox, by this install's setting" }, problems: [] }) });
-    await expect(runReviewChange(input(), confirm, open)).rejects.toThrow("a review needs the sandbox");
+    const trial = context({ standing: () => ({ kind: "trial", reason: "invented reason", fullLine: "invented line" }) });
+    await expect(runReviewChange(input(), confirm, trial)).rejects.toThrow("This install is a trial of Duncan, since this machine cannot build the sandbox: invented reason.");
     expect(requests).toEqual([]);
     expect(reviewFolders()).toEqual([]);
     expect(existsSync(reviewsFolder(root, "demo"))).toBe(false);
@@ -275,7 +275,7 @@ describe("the review in the real sandbox, with a stub program in place of the ho
       put(join(repository, "a.ts"), "one\n2\nthree\n");
       put(join(root, "workspaces", "main", "projects", "demo", "specs", "feature.md"), "# feature\n");
       put(join(root, "agent-bin", "stub.js"), stubSource(join(repository, "written-by-the-reviewer.txt")));
-      const real = context({ start: undefined, sandbox: undefined, agentCommand: ["node", join(root, "agent-bin", "stub.js")], environment: { PATH: process.env.PATH, HOME: join(base, "home") } });
+      const real = context({ start: undefined, standing: undefined, agentCommand: ["node", join(root, "agent-bin", "stub.js")], environment: { PATH: process.env.PATH, HOME: join(base, "home") } });
       mkdirSync(join(base, "home"));
       const result = await runReviewChange(input(), await planReviewChange(input(), real).then((plan) => plan.confirm), real);
       const [first] = JSON.parse(readFileSync(result.record, "utf-8")).findings as { wrong: string }[];

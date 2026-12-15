@@ -2,6 +2,29 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.15 (2026-12-15)
+
+An install on a machine that cannot build the sandbox is a trial of Duncan, and no setting runs a session outside the sandbox.
+
+### New
+- **A trial.** An install on a machine that cannot build the sandbox is a trial: a system that is not Linux, or Linux without bubblewrap 0.8.0 or later, or a kernel that does not let an ordinary user build one. The machine alone decides. A trial has the workflow: specs, plans and tasks with their closes and checks, memory, conventions, knowledge, the console's pages, heavy jobs and the tests of a change, and the night's jobs that start no model. It lacks everything Duncan starts by itself: a review, a benchmark, the recall check, the night's model jobs and the console's sessions. Each is refused with one sentence, `This install is a trial of Duncan, since this machine cannot build the sandbox: <reason>. ...`, which says why and what makes the install full, and nothing is started.
+- **The install says what it is.** `models-status` gains `sandbox.install`: full, or trial with what it has and lacks and what makes it full. The upgrade's report says the same, and on a trial its `finding` is the first thing left to you. The first run's setup says it once: `setup` with the action `status` gains `install`, and the first act of `/start-here` tells it to the person. On a trial the console's first page shows one card in place of the form that starts a session.
+
+### Changes
+- **The setting that ran sessions open is removed.** `session-sandbox.yaml` at the root is no longer read: a session starts inside the sandbox or does not start, whatever the file says. `models-status` and the upgrade's report name the file while it is there and say it may be removed; nothing removes it. `models-status` no longer has the line `setting`.
+- **The generated settings lose the three lines that guarded that file,** and so do the settings of the night's jobs and of a benchmark run.
+- **The first page follows its list.** A new waiting session shows without a reload, which the page does not make while you have written in the form, while the form is sent or while the tab is hidden.
+- **A session's last line is shown as its words** on the first page, without the marks of a link, strong words or code.
+- **The first page says when this browser holds no pass,** beside the form, before any button is pressed.
+- **The host's own message is shown as the host's.** The words it sends to go on with are labelled "Sent by the host" on the session's page.
+- **A second start says how the first is used:** its pages can be read at its address, its buttons need the link its own terminal printed, and it is stopped before another is started.
+- **A review on a trial is refused with the trial's sentence.**
+- **The night's report** says `This night's sessions ran open, so no model job of tonight was sandboxed.` of a night that ran open, which only a night of 1.0.14 or earlier can have.
+- **The agent rules say what an agent does on a trial:** asked for something that starts a session, it says that the install is a trial, why and what makes it full, and looks for no way round.
+
+### Guides and reference
+- The guide on the sandbox, `docs/guides/sandbox.md`, has a section on the trial in place of the one on running sessions open. The guides on the console's sessions, the review, the model setting and secrets and checks, the night's playbook and the reference in `mcp-server/TOOLS.md` say what is true now.
+
 ## 1.0.14 (2026-12-15)
 
 The console starts, follows, answers and stops agent sessions from your browser.

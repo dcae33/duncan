@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { findTranscript } from "../benchmark/agent";
 import { killGroup } from "../benchmark/process-group";
 import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
-import { removeLeftSessionFolders, startSession, type ModelInstall, type SessionRequest } from "../models/session";
+import { removeLeftSessionFolders, startSession, type ModelInstall, type SessionRequest, type SessionResult } from "../models/session";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
 import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
 import { assertBuildFresh } from "./helpers/built-command";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 import { startModelStandIn, type ModelStandIn } from "./helpers/model-stand-in";
 import { itInSandbox, machineCheck, sandboxTestRoot } from "./helpers/sandbox-fixture";
 
@@ -253,14 +254,14 @@ describe("ending and following a session", () => {
   }, 30_000);
 });
 
-describe("refused or open", () => {
-  it("is refused with the reason and the line that installs bubblewrap where there is none, before the check on spending", async () => {
+describe("refused, inside or outside", () => {
+  it("is refused with the trial's sentence, the reason and the line that installs bubblewrap where there is none, before the check on spending", async () => {
     const path = process.env.PATH;
     process.env.PATH = join(base, "empty");
     try {
       const result = await startSession(request());
       expect(result.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining(INSTALL_LINE) as string });
-      expect(result.notStarted?.reason).toContain("bubblewrap is not installed");
+      expect(result.notStarted?.reason).toMatch(/^This install is a trial of Duncan, since this machine cannot build the sandbox: bubblewrap is not installed/);
     } finally {
       process.env.PATH = path;
     }
@@ -268,28 +269,38 @@ describe("refused or open", () => {
     expect(fake.calls()).toEqual([]);
   });
 
-  it("is refused while the setting is wrong, and the setting is never read as open", async () => {
-    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: opened\n");
-    const result = await startSession(request());
-    expect(result.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining("sessions: must be sandboxed or open") as string });
-    expect(checked).not.toHaveBeenCalled();
-    expect(fake.calls()).toEqual([]);
-  });
+  /** Inside where this machine can build the sandbox, and refused with the trial's sentence where it cannot. */
+  const insideOrRefused = (result: SessionResult): void => {
+    if (machineCheck.available) expect(result).toMatchObject({ exitCode: 0, sandbox: "sandboxed" });
+    else expect(result.notStarted?.reason).toMatch(/^This install is a trial of Duncan/);
+  };
 
-  it("an open session is given neither the sandbox's variables nor a door", async () => {
-    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: open\n");
-    await startSession(request());
+  it.each([
+    ["the old file saying open", () => writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: open\n")],
+    ["the old file saying something wrong", () => writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: opened\n")],
+    ["the install's settings file naming the value", () => writeFileSync(join(root, "config.json"), JSON.stringify({ outsideSandboxForTests: true }))],
+    ["a variable of the environment named for the value", () => (process.env.outsideSandboxForTests = "true")],
+  ])("runs inside or is refused with %s, which no code reads", async (_name, arrange) => {
+    arrange();
+    try {
+      insideOrRefused(await startSession(request({ environment: { outsideSandboxForTests: "true" } })));
+    } finally {
+      delete process.env.outsideSandboxForTests;
+    }
+  }, 30_000);
+
+  it("runs inside or is refused when the value handed in code is anything but true", async () => {
+    insideOrRefused(await startSession(request({ install: { ...install, outsideSandboxForTests: "true" as unknown as boolean } })));
+  }, 30_000);
+
+  it("runs outside only with the value handed in code, and is then given neither the sandbox's variables nor a door, and the result says open", async () => {
+    const result = await startSession(request({ install: { ...install, ...OUTSIDE_SANDBOX }, environment: { FAKE_FIND: Buffer.from(OUTSIDE).toString("hex") } }));
+    expect(result).toMatchObject({ exitCode: 0, sandbox: "open" });
+    expect(fake.calls()[0].found).toEqual(["DUNCAN_TEST_OUTSIDE"]);
     expect(fake.calls()[0].quiet).toBeNull();
   });
 
-  it("runs open as it did before when a person's setting says so, and the result says open", async () => {
-    writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: open\n");
-    const result = await startSession(request({ environment: { FAKE_FIND: Buffer.from(OUTSIDE).toString("hex") } }));
-    expect(result).toMatchObject({ exitCode: 0, sandbox: "open" });
-    expect(fake.calls()[0].found).toEqual(["DUNCAN_TEST_OUTSIDE"]);
-  });
-
-  it("is sandboxed with no install at all, where nothing says open", async () => {
+  it("is sandboxed with no install at all", async () => {
     const result = await startSession({ ...request(), install: undefined });
     if (machineCheck.available) expect(result.sandbox).toBe("sandboxed");
     else expect(result.notStarted?.rule).toBe("model-sandbox");

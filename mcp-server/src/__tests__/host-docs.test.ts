@@ -54,7 +54,7 @@ describe("the reference of serve", () => {
 
   it("says one host runs per install and what a second start answers", () => {
     expect(reference).toContain("A second `serve` of the same install, on the same port or another, starts nothing and ends with exit 1");
-    expect(reference).toContain("A host of this install is running at http://127.0.0.1:{port}, started {time} as process {pid}: open that one, or stop it before starting another.");
+    expect(reference).toContain("A host of this install is running at http://127.0.0.1:{port}, started {time} as process {pid}: its pages can be read there, its buttons need the link its own terminal printed, and it is to be stopped before another is started.");
   });
 
   it("says where the record is, what it holds, and that no session can write it", () => {
@@ -175,9 +175,22 @@ describe("the guide on the host's sessions", () => {
   });
 
   it("says how a session starts, what it is, and that no sandbox means no session", () => {
-    for (const phrase of ["Start a session", "No project", "opened at the root of the install", "A machine that cannot build the sandbox starts no session", "Not started"]) {
+    for (const phrase of ["Start a session", "No project", "opened at the root of the install", "A machine that cannot build the sandbox starts no session: the install is a trial", "Not started"]) {
       expect(guide).toContain(phrase);
     }
+  });
+
+  it("says that the first page follows its list, shows a last line as words and says when the browser holds no pass, and that the host's message is shown as the host's", () => {
+    for (const phrase of ["The first page follows its list by itself", "while you have written something in the form", "while the tab is hidden", "shown as its words", "holds no second value of the pass", "under \"Sent by the host\""]) {
+      expect(guide).toContain(phrase);
+    }
+    expect(guide).not.toContain("Following the list live");
+  });
+
+  it("says that on a trial a card stands in place of the form, and offers no way to run sessions open", () => {
+    expect(guide).toContain("On a trial the form is not there: one card in its place says that the install is a trial and cannot start sessions, why, and what makes it full.");
+    expect(guide).toContain("on a trial, the trial's sentence");
+    expect(guide).not.toMatch(/run open|runs open|sessions to run open|sandbox setting/);
   });
 
   it("says what a session may write and the empty folders seen while a run goes", () => {

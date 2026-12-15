@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { loadSettings } from "../config-root.js";
 import { ensureDir, fileExists, readMarkdown, writeMarkdown } from "../utils/files.js";
 import { secretDenials } from "../secrets/list.js";
+import { SANDBOX_SETTING_DENIALS } from "../sandbox/setting.js";
 import { HOST_SETTINGS_FILE } from "./host-folders.js";
 import { enginePathFromRoot } from "./paths.js";
 
@@ -52,7 +53,7 @@ function pointIntoEngine(settings: Json, rootDir: string, engineDir: string): Js
 const isGeneratedHook = (entry: string): boolean => entry.includes(HOOKS_FOLDER);
 
 // Entries an earlier release shipped and this one does not: the file of an install still holds them, and they are the engine's, not the person's.
-const RETIRED_ENTRIES = new Set(['permissions.allow: "Bash(curl:*)"', 'permissions.allow: "Bash(wget:*)"']);
+const RETIRED_ENTRIES = new Set(['permissions.allow: "Bash(curl:*)"', 'permissions.allow: "Bash(wget:*)"', ...SANDBOX_SETTING_DENIALS.map((rule) => `permissions.deny: ${JSON.stringify(rule)}`)]);
 
 export interface SettingsEntry {
   /** One line: the dotted path and the JSON of the value, as the reports print it and a placement names it. */

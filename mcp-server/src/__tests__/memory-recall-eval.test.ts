@@ -7,7 +7,7 @@ import { parseStanding } from "../night/schema";
 import { buildCompactionSettings, buildNightSettings } from "../night/settings";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { makeFakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 let root: string;
 let workspace: LoadedWorkspace;
@@ -35,7 +35,7 @@ beforeEach(() => {
   writeFileSync(join(dir, "evals", "memory-recall.yaml"), SET);
   workspace = { name: "work", sphere: "work", boundary: "never-leaves", path: "workspaces/work", dir, projectsDir: join(dir, "projects"), personalDir: dir };
   instance = { mode: "instance", rootDir: root, default: "work", workspaces: [workspace] };
-  setSessionsOpen(root);
+  mkdirSync(root, { recursive: true });
   calls = join(root, "calls.log");
   stub = join(root, "stub.mjs");
   // Answers by what the prompt asks, and leaves a transcript as the host would.
@@ -65,7 +65,7 @@ const transcriptRoot = (): string => join(root, "home", ".claude", "projects");
 const transcripts = (): string => join(transcriptRoot(), root.replace(/[^A-Za-z0-9]/g, "-"));
 const context = (environment: NodeJS.ProcessEnv = {}) => ({
   agentCommand: ["node", stub],
-  install: { rootDir: root, workspaces: [workspace] },
+  install: { rootDir: root, workspaces: [workspace], ...OUTSIDE_SANDBOX },
   transcriptRoot: transcriptRoot(),
   environment: { STUB_TRANSCRIPTS: transcripts(), STUB_CALLS: calls, ...environment },
   now: NOW,
@@ -135,7 +135,7 @@ describe("memory-recall-eval", () => {
   describe("with a model setting", () => {
     const set = (models: unknown): ModelInstall => {
       writeFileSync(join(root, "config.json"), JSON.stringify({ models }));
-      return { rootDir: root, workspaces: [workspace], checkSpending: () => undefined };
+      return { rootDir: root, workspaces: [workspace], checkSpending: () => undefined, ...OUTSIDE_SANDBOX };
     };
     const run = (install: ModelInstall, extra: Partial<RecallEvalContext> = {}) =>
       runRecallEval(instance, workspace, {}, planRecallEval(workspace, {}, install).confirm, { ...context(), install, ...extra });

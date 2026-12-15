@@ -61,10 +61,11 @@ describe("the guide on reviewing a change", () => {
     expect(can).toContain("none of the install's instruction files");
   });
 
-  it("says that there is no review where sessions run open or the machine cannot build a sandbox, and why", () => {
+  it("says that there is no review on a trial, and why", () => {
     const none = section(guide, "## When there is no review", "## Checking a finding");
-    expect(none).toContain("an install whose sessions run open");
-    expect(none).toContain("a machine that cannot build a sandbox");
+    expect(none).toContain("There is no review on a trial, an install on a machine that cannot build a sandbox.");
+    expect(none).toContain("refused with the trial's sentence");
+    expect(none).not.toContain("run open");
     expect(none).toContain("A reviewer has a shell and writes files");
   });
 

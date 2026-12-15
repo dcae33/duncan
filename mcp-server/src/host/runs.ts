@@ -178,7 +178,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       now(),
     );
     if (anew !== undefined) appendEvent(root, id, { run: number, at: now().toISOString(), host: anew });
-    appendSent(root, id, { run: number, at: now().toISOString(), text: message.text });
+    appendSent(root, id, { run: number, at: now().toISOString(), text: message.text, ...(message.by === undefined ? {} : { by: message.by }) });
 
     const asking = makeAskingFolders(root, id);
     // A record written before the conversation's total was kept holds the cost its conversation reported so far.
@@ -317,7 +317,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     ask(id);
   }
 
-  const newMessage = (text: string): WaitingMessage => ({ id: randomBytes(8).toString("hex"), text, at: now().toISOString() });
+  const newMessage = (text: string, by?: "host"): WaitingMessage => ({ id: randomBytes(8).toString("hex"), text, at: now().toISOString(), ...(by === undefined ? {} : { by }) });
 
   return {
     start: ({ project, words }) => {
@@ -333,7 +333,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       if (before === undefined) return { refused: noSession(id) };
       // A message to an interrupted session goes on first: the agent is told what was open before it reads the person's words.
       const isInterrupted = before.state === "interrupted";
-      const first = isInterrupted ? [newMessage(goOnMessage(before, readEvents(root, id)))] : [];
+      const first = isInterrupted ? [newMessage(goOnMessage(before, readEvents(root, id)), "host")] : [];
       updateSession(
         root,
         id,
@@ -379,7 +379,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       const record = readSession(root, id);
       if (record === undefined) return { refused: noSession(id) };
       if (record.state !== "interrupted") return { refused: NOT_INTERRUPTED };
-      const message = newMessage(goOnMessage(record, readEvents(root, id)));
+      const message = newMessage(goOnMessage(record, readEvents(root, id)), "host");
       updateSession(root, id, ({ waited: _waited, ...present }) => ({ ...present, state: "done", waiting: [message, ...present.waiting] }), now());
       ask(id);
       return { message, waits: !going.has(id) };

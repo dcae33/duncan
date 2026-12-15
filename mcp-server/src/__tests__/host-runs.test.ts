@@ -7,15 +7,21 @@ import type { SessionEnd } from "../models/spending";
 import { isGroupAlive } from "../benchmark/process-group";
 import { loadSettings } from "../config-root";
 import * as session from "../models/session";
-import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
+import * as bubblewrap from "../sandbox/bubblewrap";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 jest.mock("../models/session", () => {
   const actual = jest.requireActual<typeof session>("../models/session");
   return { ...actual, startSession: jest.fn(actual.startSession) };
 });
 const started = jest.mocked(session.startSession);
+
+jest.mock("../sandbox/bubblewrap", () => {
+  const actual = jest.requireActual<typeof bubblewrap>("../sandbox/bubblewrap");
+  return { ...actual, checkSandbox: jest.fn(actual.checkSandbox) };
+});
+const checkSandbox = jest.mocked(bubblewrap.checkSandbox);
 
 let base: string;
 let root: string;
@@ -25,7 +31,7 @@ let runs: HostRuns;
 
 function hostRuns(extra: Partial<HostRunsContext> = {}, environment: NodeJS.ProcessEnv = {}): HostRuns {
   return createHostRuns({
-    install: { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }], checkSpending: () => undefined },
+    install: { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }], checkSpending: () => undefined, ...OUTSIDE_SANDBOX },
     program: [fake.program],
     environment: { FAKE_HOLD: hold, ...environment },
     ...extra,
@@ -41,7 +47,6 @@ beforeEach(() => {
   mkdirSync(join(root, ".claude"), { recursive: true });
   writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["Bash(ls:*)"], deny: ["Bash(git push:*)"] } }));
   mkdirSync(hold);
-  setSessionsOpen(root);
   fake = makeFakeClaude(base);
   runs = hostRuns();
 });
@@ -160,7 +165,7 @@ describe("a session starts with one run", () => {
 describe("the cost of a conversation", () => {
   const ends: SessionEnd[] = [];
   const counting = (cost: string): HostRuns =>
-    hostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => ({ allowed: true, ended: async (end: SessionEnd) => void ends.push(end) }) } }, { FAKE_COST: cost });
+    hostRuns({ install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX, checkSpending: () => ({ allowed: true, ended: async (end: SessionEnd) => void ends.push(end) }) } }, { FAKE_COST: cost });
 
   beforeEach(() => {
     ends.length = 0;
@@ -238,7 +243,7 @@ describe("a start the starter refuses leaves a session that says so in the start
   }
 
   it("by the limit", async () => {
-    const record = await refusedWith(() => undefined, { install: { rootDir: root, workspaces: [], checkSpending: () => "The day's limit of 5 dollars is reached." } });
+    const record = await refusedWith(() => undefined, { install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX, checkSpending: () => "The day's limit of 5 dollars is reached." } });
     expect(record).toMatchObject({ state: "done", lastEnd: { reason: "The day's limit of 5 dollars is reached." } });
   });
 
@@ -247,9 +252,10 @@ describe("a start the starter refuses leaves a session that says so in the start
     expect(record?.lastEnd?.reason).toEqual(expect.any(String));
   });
 
-  it("by a machine that cannot build the sandbox, or a setting of it that is wrong", async () => {
-    const record = await refusedWith(() => writeFileSync(join(root, SANDBOX_SETTING_FILE), "sessions: opened\n"));
-    expect(record?.lastEnd?.reason).toContain("the setting that says whether sessions run in the sandbox is wrong");
+  it("by a machine that cannot build the sandbox, in the trial's sentence", async () => {
+    checkSandbox.mockReturnValueOnce({ available: false, reason: "invented reason", installLine: bubblewrap.INSTALL_LINE });
+    const record = await refusedWith(() => undefined, { install: { rootDir: root, workspaces: [], checkSpending: () => undefined } });
+    expect(record?.lastEnd?.reason).toMatch(/^This install is a trial of Duncan, since this machine cannot build the sandbox: invented reason\./);
   });
 });
 
@@ -330,7 +336,7 @@ describe("a second message, and one sent during a run", () => {
 
   it("keeps waiting, and loses none, the messages of a session whose run the starter refused, and runs them in order once it may", async () => {
     let refusing = true;
-    runs = hostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => (refusing ? "The day's limit is reached." : undefined) } });
+    runs = hostRuns({ install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX, checkSpending: () => (refusing ? "The day's limit is reached." : undefined) } });
     const { id } = startedSession(runs.start({ project: null, words: "First." }));
     await runs.idle();
     expect(readSession(root, id)).toMatchObject({ state: "done", lastEnd: { how: "refused", reason: "The day's limit is reached." }, waiting: [{ text: "First." }] });

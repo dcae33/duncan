@@ -139,7 +139,7 @@ function heldBody(session: string, held: HeldStep, hidden: readonly string[]): s
 /** One item of the conversation, the same drawing on the page drawn whole and for the page followed live. */
 export function drawItem(item: ReadingItem, context: DrawContext, session = ""): string {
   const key = `data-key="${esc(item.key)}" data-last="${item.last}"`;
-  if (item.kind === "sent") return `<div class="item sent" ${key}><p class="who muted">Sent</p><p class="sent-text">${textLine(item.text, context.hidden)}</p></div>`;
+  if (item.kind === "sent") return `<div class="item sent" ${key}><p class="who muted">${item.by === "host" ? "Sent by the host" : "Sent"}</p><p class="sent-text">${textLine(item.text, context.hidden)}</p></div>`;
   if (item.kind === "said") return `<div class="item agent" ${key}><p class="who muted">Agent</p>${agentText(item.text, context.hidden)}</div>`;
   if (item.kind === "host") return `<p class="item host muted" ${key}>${textLine(item.text, context.hidden)}</p>`;
   if (item.kind === "end") {

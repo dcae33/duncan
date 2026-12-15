@@ -1,6 +1,6 @@
 # The sandbox for model sessions
 
-Every model session Duncan starts runs inside a sandbox built with bubblewrap: the night's probe and memory compaction, a benchmark run, the recall eval, a review and a session of the console's host. The session sees only the folders its job needs, finds the files of secrets empty, and reaches no address but the one door Duncan holds for it. This guide says what a session can see, write and reach, how to install bubblewrap and check that it works, what a refusal looks like, how to run sessions open on your own instance, and what the sandbox does not cover. What it leaves open about secrets is in [`secrets-and-checks.md`](secrets-and-checks.md).
+Every model session Duncan starts runs inside a sandbox built with bubblewrap: the night's probe and memory compaction, a benchmark run, the recall eval, a review and a session of the console's host. The session sees only the folders its job needs, finds the files of secrets empty, and reaches no address but the one door Duncan holds for it. This guide says what a session can see, write and reach, how to install bubblewrap and check that it works, what a refusal looks like, what an install is on a machine that cannot build the sandbox, and what the sandbox does not cover. What it leaves open about secrets is in [`secrets-and-checks.md`](secrets-and-checks.md).
 
 ## What a session sees, writes and reaches
 
@@ -50,21 +50,23 @@ node mcp-server/dist/cli.js models-status '{}'
 ```
 
 The answer holds a part `sandbox` with three lines:
-- `machine`: `can build the sandbox: bubblewrap 0.9.0`, or `cannot build the sandbox: ` with the reason (not installed, not Linux, a version that is too old, or the kernel's refusal) and `Install bubblewrap with: sudo apt install bubblewrap`.
-- `setting`: what `session-sandbox.yaml` says. With no such file it reads `sandboxed, as nothing is set (session-sandbox.yaml is not there)`.
-- `sessions`: `sandboxed`, `open, outside the sandbox, by this install's setting`, or `would be refused: ` with the reason and the line to install.
+- `install`: `full: this machine can build the sandbox, and the sessions Duncan starts run in it`, or `trial: ` with the reason, what a trial has and lacks, and what makes it full (see [A trial](#a-trial)).
+- `machine`: `can build the sandbox: bubblewrap 0.9.0`, or `cannot build the sandbox: ` with the reason (not installed, not Linux, a version that is too old, or the kernel's refusal) and, on Linux where it is not installed, `Install bubblewrap with: sudo apt install bubblewrap`.
+- `sessions`: `sandboxed`, or `would be refused: ` with the trial's sentence.
 
-The dry run of `upgrade` carries the same part in its report, under `sandbox`, before the migrations and the notes; read `sandbox.finding` first. The part is always there, and `finding` is set only when the machine cannot build the sandbox, the setting is open or the setting is wrong. Without a finding there is nothing to do.
+The dry run of `upgrade` carries the same part in its report, under `sandbox`, before the migrations and the notes; read `sandbox.finding` first. The part is always there, and `finding` is set only on a trial. Without a finding there is nothing to do.
 
 ## What a refusal looks like
 
-Where the sandbox cannot be built, the session is not started, and nothing is counted against the spending limit. The refusal is the rule `model-sandbox` and reads:
+Where the sandbox cannot be built, the install is a trial: the session is not started, and nothing is counted against the spending limit. The refusal is the rule `model-sandbox` and reads, on Linux:
 
 ```
-sessions run in the sandbox and this machine cannot build one: <reason>. Install bubblewrap with: sudo apt install bubblewrap
+This install is a trial of Duncan, since this machine cannot build the sandbox: <reason>. The workflow works here; what Duncan starts by itself, a model session, does not. The install becomes full once bubblewrap is installed. Install bubblewrap with: sudo apt install bubblewrap
 ```
 
-In the night's report the job is skipped with the rule `model-sandbox`, the model work of the night ends there, and the free jobs still run. A benchmark round stops, names the runs not started and writes no record for them, so the plan can still run after bubblewrap is installed. A setting that is wrong also refuses every session, with the problem named and never the value, until you mend it.
+On a system that is not Linux its last sentence is `An install becomes full on Linux with bubblewrap installed.` Where the bubblewrap installed is too old, the sentence names the version needed and says that `sudo apt install bubblewrap` brings the one the system's packages hold, so a system whose packages are older needs a newer release. Where bubblewrap is there and the kernel does not let an ordinary user build a sandbox, or the program does not say its version, the sentence names the program: the reason before it says what to put right.
+
+In the night's report the job is skipped with the rule `model-sandbox`, the model work of the night ends there, and the free jobs still run. A benchmark round stops, names the runs not started and writes no record for them, so the plan can still run after bubblewrap is installed.
 
 ## A session that is cut
 
@@ -76,7 +78,6 @@ The session's folder lies under the system's lasting temporary folder, `/var/tmp
 
 A session that works in the install runs the install's hooks inside, and some of what they record is written. It can write `assistant/activity`, where the hooks log each turn, and `assistant/self-improving/reminder-uses.jsonl`, the count of reminders said. It cannot write, from any tool and by any route:
 - the spending limit and its count (`spending-limit.yaml`, `assistant/models`);
-- the setting of the sandbox (`session-sandbox.yaml`);
 - the known failures of the tests and what the tests passed (`assistant/tests`);
 - the host's record and the index of its sessions (`assistant/host`), which a session of the host can read and write only through its own folder;
 - the records of the reviews of a change and the tests their reviewers wrote (`assistant/reviews`), which the release build reads;
@@ -87,21 +88,24 @@ The settings' denials stay beside this as a second line. It costs two things: a 
 
 The registry of heavy jobs is seen and written by every sandboxed session. A heavy job started inside is counted outside, in other sandboxes and in your own shell, and theirs by it. The price is that a session can read other jobs' command lines and folders there, and could make a job wait for nothing or let one start too soon. Duncan counts heavy jobs across the whole machine for the sake of its memory, and this is what that takes.
 
-## Running sessions open
+## A trial
 
-One setting, kept beside the model setting, runs the sessions Duncan starts outside the sandbox. Write this line in `session-sandbox.yaml` at the root of the install:
+An install is full or a trial, and the machine alone decides: full where it can build the sandbox (Linux, bubblewrap 0.8.0 or later, and a kernel that lets an ordinary user build one), a trial where it cannot. Nothing you or an agent write changes the answer, and no session runs outside the sandbox.
 
-```
-sessions: open
-```
+A trial has the workflow: specs, plans and tasks with their closes and checks, memory, conventions, knowledge, the console's pages, heavy jobs and the tests of a change, and the night's jobs that start no model.
 
-`sessions: sandboxed` is the other word, and a missing file means the same. A file that says anything else is wrong, and no session starts until it is mended. You change the file by hand: the generated settings deny an agent's edit and write of it, and a shell command that names it.
+A trial lacks everything Duncan starts by itself, a model session: a review, a benchmark, the recall check, the night's model jobs (the probe, a queued round and the memory compaction) and the console's sessions. Each is refused with the trial's sentence under [What a refusal looks like](#what-a-refusal-looks-like), and nothing is started.
 
-Duncan keeps this setting and does not endorse it. A session run open runs as your user with your whole home and the environment of the process that starts it, and reaches the network. The file of secrets then stays out of its reach only by the settings' denials and the guard on shell commands, which stop the three routes that [`secrets-and-checks.md`](secrets-and-checks.md) says stay open without the sandbox: a script that opens the file itself, a name the shell puts together, and a file reached through its folder. A session in the sandbox is the one the machine can vouch for.
+Where it says so:
+- `models-status`: `sandbox.install` begins `trial: `, and `sandbox.sessions` is `would be refused: ` with the sentence.
+- The first run's setup: `setup` with the action `status` gives `install` in the same words, and the first act of `/start-here` says it once.
+- The upgrade's report: `sandbox.finding` begins `This install is a trial: `, and it is the first line of what is left to you.
+- The console's first page: one card in place of the form that starts a session, saying that the install is a trial and cannot start sessions, why, and what makes it full. The sessions already listed and those opened elsewhere are shown as before.
+- Each refusal: the night's report, a benchmark round's `stopped`, the review, and a session of the console, which says `Not started` with the sentence.
 
-Every report then says open: the session's result, each job of the night's records and the morning report (`open, outside the sandbox`), a benchmark run's record, `models-status`, and the upgrade's report, which names the setting.
+To make the install full, install bubblewrap as under [Install bubblewrap and check that it works](#install-bubblewrap-and-check-that-it-works); `models-status` then says `full`. A system that is not Linux has no way to be full yet.
 
-Where bubblewrap cannot be built, such as a system that is not Linux, the setting is the only way sessions run.
+Until 1.0.14 a file `session-sandbox.yaml` at the root could run sessions outside the sandbox; it is no longer read, and `models-status` and the upgrade's report say so while it is there, and leave it for you to remove.
 
 ## What the sandbox does not cover
 

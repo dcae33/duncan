@@ -30,6 +30,7 @@ import { readCredential } from "../models/credential.js";
 import { readModelSetting } from "../models/setting.js";
 import { sessionPageHeaders } from "./session-text.js";
 import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, firstPageStyleElement, renderFirstPage } from "./sessions-view.js";
+import { installStanding } from "../sandbox/setting.js";
 import { z } from "zod";
 
 /** Best-effort card-answered emission — never lets a broken store break the response. */
@@ -411,9 +412,10 @@ function sendSessionPage(res: ServerResponse, status: number, html: string, styl
 /** The scripts the pages of sessions and the link's page run, served by the host as their policies ask. */
 const SCRIPTS: Record<string, string> = { [FIRST_PAGE_SCRIPT_PATH]: FIRST_PAGE_SCRIPT, [SESSION_SCRIPT_PATH]: SESSION_SCRIPT, [PASS_SCRIPT_PATH]: PASS_SCRIPT };
 
-/** The host's first page: its sessions, the form that starts one and the desk sessions, above the portfolio. */
+/** The host's first page: its sessions, the form that starts one (on a trial, why there is none) and the desk sessions, above the portfolio. */
 async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<void> {
   const model = await buildDashboardModel();
+  const standing = installStanding();
   const html = renderFirstPage({
     model,
     sessions: listSessions(config.rootDir),
@@ -421,6 +423,7 @@ async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<vo
     projects: model.projects.map((project) => project.slug),
     hidden: knownCredentials(),
     now: new Date(),
+    ...(standing.kind === "trial" ? { trial: standing } : {}),
   });
   sendSessionPage(res, 200, html, firstPageStyleElement());
 }

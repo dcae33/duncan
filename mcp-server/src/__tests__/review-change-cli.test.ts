@@ -118,9 +118,11 @@ describe("review-change through the built command", () => {
     expect(existsSync(join(fixture.root, ".ai", "scratch", "review-change"))).toBe(false);
   });
 
-  it("refuses to plan where sessions run open", () => {
+  it("plans as on any install where the old file says open, or refuses with the trial's sentence where no sandbox can be built", () => {
     writeFileSync(join(fixture.root, "session-sandbox.yaml"), "sessions: open\n");
-    expect(review(base).error.error).toContain("a review needs the sandbox");
+    const { status, answer, error } = review(base);
+    if (machineCheck.available) expect({ status, confirm: typeof answer?.confirm }).toEqual({ status: 0, confirm: "string" });
+    else expect(error.error).toMatch(/^This install is a trial of Duncan/);
   });
 });
 

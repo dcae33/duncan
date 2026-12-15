@@ -9,7 +9,7 @@ import { readEvents, readSession, sessionFolder, type HostSessionRecord } from "
 import * as session from "../models/session";
 import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "../tools/approve";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 jest.mock("../models/session", () => {
   const actual = jest.requireActual<typeof session>("../models/session");
@@ -36,9 +36,9 @@ beforeEach(() => {
   hold = join(base, "hold");
   mkdirSync(join(root, "workspaces", "main", "projects", "billing"), { recursive: true });
   mkdirSync(hold);
-  setSessionsOpen(root);
+  mkdirSync(root, { recursive: true });
   fake = makeFakeClaude(base);
-  runs = createHostRuns({ install: { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }], checkSpending: () => undefined }, program: [fake.program], environment: { FAKE_HOLD: hold }, approvalProgram: SERVER });
+  runs = createHostRuns({ install: { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }], checkSpending: () => undefined, ...OUTSIDE_SANDBOX }, program: [fake.program], environment: { FAKE_HOLD: hold }, approvalProgram: SERVER });
 });
 
 afterEach(async () => {

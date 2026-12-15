@@ -49,6 +49,16 @@ describe("each kind of item", () => {
     ]);
   });
 
+  it("tells the host's message from the person's, and reads a message kept before it was told as the person's", () => {
+    appendSent(root, id, { run: 1, at, text: "The host's words.", by: "host" });
+    appendSent(root, id, { run: 1, at, text: "The person's words." });
+    appendSent(root, id, { run: 1, at, text: "Kept before it was told." });
+    line(1, said("Going on."));
+    const sent = items().filter((item) => item.kind === "sent");
+    expect(sent).toMatchObject([{ text: "The host's words.", by: "host" }, { text: "The person's words." }, { text: "Kept before it was told." }]);
+    expect(sent.map((item) => "by" in item)).toEqual([true, false, false]);
+  });
+
   it("leaves out the hooks' events and the lines that only say the run started, so a run of those alone gives only its message", () => {
     appendSent(root, id, { run: 1, at, text: "Hello." });
     line(1, { type: "system", subtype: "hook_started" });

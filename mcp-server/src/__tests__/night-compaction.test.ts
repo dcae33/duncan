@@ -8,7 +8,7 @@ import type { JobRecord } from "../night/records";
 import { buildCompactionSettings } from "../night/settings";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { NIGHT_DATE, STUB_AGENT, makeNightFixture, nodeJob, seedBenchmarks, queuePlan, writeUsageSequence, type NightFixture, type UsageStep } from "./helpers/night-fixture";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 let fx: NightFixture;
 let workspace: LoadedWorkspace;
@@ -255,14 +255,14 @@ describe("the install's model setting", () => {
     playbookPath: join(__dirname, "..", "..", "..", "domains", "it", "playbooks", "compact-memory", "SKILL.md"),
     agentCommand: ["node", agent, "{model}"],
   });
-  beforeEach(() => setSessionsOpen(rootDir()));
+  beforeEach(() => mkdirSync(rootDir(), { recursive: true }));
 
   it.each<[string, Record<string, string> | undefined, string]>([
     ["today's model", undefined, "sonnet"],
     ["the name set for its class", { light: "small", standard: "medium" }, "medium"],
   ])("gives the compaction %s", async (_name, names, expected) => {
     if (names !== undefined) writeFileSync(join(rootDir(), "config.json"), JSON.stringify({ models: { signIn: "subscription", names } }));
-    await night([{ five: 0.1 }, { five: 0.15 }], planFor(), { compaction: compaction(), install: { rootDir: rootDir(), workspaces: [] } });
+    await night([{ five: 0.1 }, { five: 0.15 }], planFor(), { compaction: compaction(), install: { rootDir: rootDir(), workspaces: [], ...OUTSIDE_SANDBOX } });
     expect(agentCalls().at(-1)).toEqual([expected]);
   });
 
@@ -270,7 +270,7 @@ describe("the install's model setting", () => {
     await fx.writeStanding([nodeJob("after", "0")]);
     const before = git(workspace.dir, "rev-parse", "HEAD");
     let asked = 0;
-    const install = { rootDir: rootDir(), workspaces: [], checkSpending: () => (++asked > 1 ? "nothing is left" : undefined) };
+    const install = { rootDir: rootDir(), workspaces: [], ...OUTSIDE_SANDBOX, checkSpending: () => (++asked > 1 ? "nothing is left" : undefined) };
     const result = await night([{ five: 0.1 }], planFor(), { install });
     expect(byId(result.records, "probe").outcome).toBe("completed");
     expect(byId(result.records, "compact-work")).toMatchObject({ outcome: "skipped", skipRule: "model-spending", detail: "nothing is left" });

@@ -64,7 +64,11 @@ describe("the guide to the model setting", () => {
 
   it("says the sandbox stops a command bent on the credential file for the sessions Duncan starts, and where the keeper listens for them", () => {
     const keeper = guide.slice(guide.indexOf("## The key keeper"), guide.indexOf("## A hold"));
-    for (const phrase of ["the sandbox does", "the credential file is never visible inside", "a socket in a folder only your user can enter", "`http://127.0.0.1:4100`", "nothing listens on a port of the machine", "`sessions: open`"]) expect(keeper).toContain(phrase);
+    for (const phrase of ["the sandbox does", "the credential file is never visible inside", "a socket in a folder only your user can enter", "`http://127.0.0.1:4100`", "nothing listens on a port of the machine"]) expect(keeper).toContain(phrase);
+  });
+
+  it("speaks of no session run open, which no setting allows now", () => {
+    expect(guide).not.toMatch(/sessions: open|run open/);
   });
 
   it("says what a hold is and how to clear it", () => {

@@ -12,7 +12,7 @@ import { NIGHT_DATE, STUB_AGENT, makeNightFixture, nodeJob, queuePlan, seedBench
 import { execFileSync } from "node:child_process";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { CREDENTIAL_REFUSED, startModelStandIn, type KeyBudget, type ModelStandIn } from "./helpers/model-stand-in";
-import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX, openInstall } from "./helpers/open-sessions";
 
 /** The night under each sign-in, with an agent of the test's own that is named like the CLI and prints what the test says. */
 
@@ -52,7 +52,7 @@ beforeEach(async () => {
   chmodSync(claude, 0o755);
   agentLog = join(base, "agent.jsonl");
   installRoot = join(base, "install");
-  setSessionsOpen(installRoot);
+  mkdirSync(installRoot, { recursive: true });
   credentialFile = join(base, "credential");
   writeFileSync(credentialFile, `${SECRET}\n`, { mode: 0o600 });
   // The queued plans run the test's agent, named like the CLI.
@@ -67,7 +67,7 @@ afterEach(async () => {
 const setModels = (models: Record<string, unknown>): void => writeFileSync(join(installRoot, "config.json"), JSON.stringify({ models }));
 const asKey = (): void => setModels({ signIn: "key", credentialFile });
 const asGateway = (address: string): void => setModels({ signIn: "gateway", credentialFile, credentialKind: "bearer", address, confirmedAddress: address });
-const install = (): ModelInstall => ({ rootDir: installRoot, workspaces: [], ...(standIn === undefined ? {} : { vendorAddress: standIn.address }) });
+const install = (): ModelInstall => ({ rootDir: installRoot, workspaces: [], ...OUTSIDE_SANDBOX, ...(standIn === undefined ? {} : { vendorAddress: standIn.address }) });
 const calls = (): { argv: string[]; hasKey: boolean }[] => (existsSync(agentLog) ? readFileSync(agentLog, "utf-8").trim().split("\n").map((line) => JSON.parse(line)) : []);
 const byId = (records: JobRecord[], jobId: string): JobRecord => {
   const found = records.find((record) => record.jobId === jobId);

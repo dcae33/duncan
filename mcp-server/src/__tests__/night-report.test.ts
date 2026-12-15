@@ -585,7 +585,7 @@ describe("how each job ran", () => {
     for (const entry of records) await writeJobRecord(fx.paths, date, entry);
   }
 
-  it("is recorded for each model job of a night run on this install's setting, which says open", async () => {
+  it("is recorded for each model job of a night whose install the tests run outside the sandbox", async () => {
     const { done, result } = await richNight().then((night) => ({ done: night.done, result: night.result }));
     expect(result.records.filter((entry) => entry.kind !== "free" && entry.outcome !== "skipped").map((entry) => [entry.jobId, entry.sandbox])).toEqual([
       ["probe", "open"],
@@ -596,7 +596,7 @@ describe("how each job ran", () => {
     expect(report.sessions).toBe("open");
     expect(report.jobs.find((job) => job.jobId === done)).toMatchObject({ sandbox: "open" });
     const text = renderNightReportText(report);
-    expect(text.split("\n")[2]).toBe("This night's sessions ran open: the setting session-sandbox.yaml of this install lets them run outside the sandbox, so no model job of tonight was sandboxed.");
+    expect(text.split("\n")[2]).toBe("This night's sessions ran open, so no model job of tonight was sandboxed.");
     expect(text).toContain("| job | kind | start | end | outcome | ran | tokens |");
     expect(text).toMatch(new RegExp(`\\| \\[${done}\\]\\(jobs/${done}\\.json\\)[^\\n]* \\| completed \\| open, outside the sandbox \\|`));
     expect(text).toMatch(/\| \[free-edits\][^\n]* \| completed \| - \|/);
@@ -624,7 +624,7 @@ describe("how each job ran", () => {
     expect(text.match(/open, outside the sandbox/g)).toHaveLength(2);
   });
 
-  it("says a night mixed when the setting changed during it", async () => {
+  it("says a night mixed when some of its sessions ran open", async () => {
     await nightOf([record("probe", { kind: "probe", sandbox: "sandboxed" }), record("compact-main", { sandbox: "open" })]);
     const report = await buildNightReport(fx.paths, DATE);
     expect(report.sessions).toBe("mixed");

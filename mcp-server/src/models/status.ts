@@ -1,6 +1,6 @@
-import { checkSandbox } from "../sandbox/bubblewrap.js";
-import { readSandboxSetting, SANDBOX_SETTING_FILE } from "../sandbox/setting.js";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { SANDBOX_SETTING_FILE, TRIAL_HAS, TRIAL_LACKS, becomingFull, installStanding, trialSentence } from "../sandbox/setting.js";
 import { claudeAdapter } from "./claude-adapter.js";
 import { CredentialError, readCredential } from "./credential.js";
 import { readBudgetOfSetting } from "./gateway-budget.js";
@@ -20,19 +20,21 @@ export interface ModelsStatus {
   environment: string;
   /** The lines on money: on a key and a gateway only, never on the subscription. */
   spending?: SpendingStatus;
-  /** Whether the sessions of this install would be sandboxed, refused or open. */
+  /** Whether this install is full or a trial, and whether its sessions would be sandboxed or refused. */
   sandbox: SandboxStatus;
   problems: string[];
 }
 
 /** What the next session would be, in the words the starter refuses a session in. */
 export interface SandboxStatus {
+  /** Full, or a trial with why, what it has and lacks, and what makes it full. */
+  install: string;
   /** Whether this machine can build the sandbox: bubblewrap's version, or the reason it cannot with the line that installs it. */
   machine: string;
-  /** What session-sandbox.yaml says, or that nothing is set. */
-  setting: string;
   /** What the next session would be. */
   sessions: string;
+  /** Only where the file that ran sessions open until 1.0.14 is still there. */
+  oldSetting?: string;
 }
 
 export interface SpendingStatus {
@@ -96,21 +98,18 @@ function spendingStatus(rootDir: string, signIn: "key" | "gateway", now: Date): 
   }
 }
 
-/** The sandbox part of the status, and the setting's problems, for the commands that say how this machine stands. */
-export function sandboxStatus(rootDir: string, environment: NodeJS.ProcessEnv): { status: SandboxStatus; problems: string[] } {
-  const check = checkSandbox(environment);
-  const reading = readSandboxSetting(rootDir);
-  const machine = check.available ? `can build the sandbox: bubblewrap ${check.version}` : `cannot build the sandbox: ${check.reason}. Install bubblewrap with: ${check.installLine}`;
-  const refusal = `would be refused: sessions run in the sandbox and this machine cannot build one: ${check.reason}. Install bubblewrap with: ${check.installLine}`;
-  if (reading.state === "wrong") {
-    return {
-      status: { machine, setting: `wrong, so no session starts until it is mended: ${reading.problems.join("; ")}`, sessions: "would be refused: the setting that says whether sessions run in the sandbox is wrong" },
-      problems: reading.problems,
-    };
-  }
-  const setting = reading.state === "open" ? `open, set in ${reading.path}: sessions run outside the sandbox` : existsSync(reading.path) ? `sandboxed, set in ${reading.path}` : `sandboxed, as nothing is set (${SANDBOX_SETTING_FILE} is not there)`;
-  const sessions = reading.state === "open" ? "open, outside the sandbox, by this install's setting" : check.available ? "sandboxed" : refusal;
-  return { status: { machine, setting, sessions }, problems: [] };
+/** The sandbox part of the status, for the commands that say how this install stands. It reads no setting. */
+export function sandboxStatus(rootDir: string, environment: NodeJS.ProcessEnv): SandboxStatus {
+  const standing = installStanding(environment);
+  const oldFile = join(rootDir, SANDBOX_SETTING_FILE);
+  const oldSetting = existsSync(oldFile) ? { oldSetting: `${oldFile} is no longer read, whatever it says: the sessions Duncan starts run in the sandbox, or are refused on a trial. It may be removed; Duncan leaves it in place.` } : {};
+  if (standing.kind === "full") return { install: "full: this machine can build the sandbox, and the sessions Duncan starts run in it", machine: `can build the sandbox: bubblewrap ${standing.version}`, sessions: "sandboxed", ...oldSetting };
+  return {
+    install: `trial: this machine cannot build the sandbox: ${standing.reason}. A trial has ${TRIAL_HAS}. It lacks ${TRIAL_LACKS}. ${becomingFull(standing)}`,
+    machine: `cannot build the sandbox: ${standing.reason}${standing.fullLine === undefined ? "" : `. Install bubblewrap with: ${standing.fullLine}`}`,
+    sessions: `would be refused: ${trialSentence(standing)}`,
+    ...oldSetting,
+  };
 }
 
 export function modelsStatus(rootDir: string, workspaces: readonly WorkspaceFolder[], environment: NodeJS.ProcessEnv, now: Date = new Date()): ModelsStatus {
@@ -127,8 +126,8 @@ export function modelsStatus(rootDir: string, workspaces: readonly WorkspaceFold
     ...(setting === null || setting.signIn === "subscription"
       ? {}
       : { spending: { ...spendingStatus(rootDir, setting.signIn, now), ...(setting.signIn === "gateway" ? { budget: "not asked: the command is run with check to ask the gateway" } : {}) } }),
-    sandbox: sandbox.status,
-    problems: [...problems, ...sandbox.problems],
+    sandbox,
+    problems,
   };
 }
 

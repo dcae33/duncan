@@ -69,7 +69,7 @@ The guard reads the text of a command and nothing more, so three routes were ope
 
 For every session Duncan starts, the sandbox ([`sandbox.md`](sandbox.md)) closes all three. A file with a listed name inside a folder the session can see reads as empty and cannot be written, whatever opens it: a script, a name put together or a folder walked. The home's folders of secrets are not there at all, and the credential file of your model setting is never visible. The check with the installed CLI inside the sandbox, against a stand-in that spends nothing, saw each route refused. The guard and the denials stay as a second line.
 
-The three routes are still open to a session run open by your own setting (`sessions: open`), to a session you open yourself and to the night's free jobs, which the sandbox does not cover.
+The three routes are still open to a session you open yourself and to the night's free jobs, which the sandbox does not cover. No setting runs a session Duncan starts outside the sandbox: on a trial, where this machine cannot build it, the night's jobs that start a model are refused with the trial's sentence, and the ones that start none run.
 
 What stays open inside the sandbox:
 

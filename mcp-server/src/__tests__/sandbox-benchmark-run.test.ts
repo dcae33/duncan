@@ -9,9 +9,10 @@ import { AGENT_PID_FILE } from "../benchmark/grade-code";
 import { readRecords, recordPath } from "../benchmark/records";
 import { STARTER_FILES_IN_WORKING_FOLDER } from "../sandbox/rules";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 import { planRound, runRound, type BenchmarkRunContext } from "../benchmark/runner";
 import { transcriptFolderName } from "../models/claude-adapter";
+import type { ModelInstall } from "../models/session";
 import { assertBuildFresh } from "./helpers/built-command";
 import { FIXTURE_PILLARS, configurationOf, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
 import { itInSandbox, machineCheck } from "./helpers/sandbox-fixture";
@@ -82,13 +83,13 @@ afterEach(() => fx.cleanup());
 const benchmarksDir = (): string => join(fx.harnessDir, "domains", "it", "benchmarks");
 const transcriptRoot = (): string => join(home, ".claude", "projects");
 
-const context = (environment: NodeJS.ProcessEnv = {}, installRoot: string = root): BenchmarkRunContext => ({
+const context = (environment: NodeJS.ProcessEnv = {}, install: ModelInstall = { rootDir: root, workspaces: [] }): BenchmarkRunContext => ({
   benchmarksDir: benchmarksDir(),
   harnessDir: fx.harnessDir,
   codebasesDir: fx.codebasesDir,
   runsRoot: fx.runsRoot,
   transcriptRoot: transcriptRoot(),
-  install: { rootDir: installRoot, workspaces: [] },
+  install,
   agentEnvironment: { HOME: home, INSTALL_TARGET: join(root, "keep.txt"), ...environment },
 });
 
@@ -133,11 +134,11 @@ describe("a benchmark run inside the sandbox", () => {
 });
 
 describe("how a round's runs ran, in the record and the result", () => {
-  it("says open in the record and the round when the install's setting lets sessions run open, and reads a record written before it was recorded as before", async () => {
-    const openRoot = join(fx.base, "open-install");
-    setSessionsOpen(openRoot);
-    const { plan } = await planRound({ tasks: ["find-port"], configs: ["stub"], repeats: 1 }, context({}, openRoot));
-    const result = await runRound(plan.planId, context({}, openRoot));
+  it("says open in the record and the round when the tests run their sessions outside the sandbox, and reads a record written before it was recorded as before", async () => {
+    const openInstall: ModelInstall = { rootDir: join(fx.base, "open-install"), workspaces: [], ...OUTSIDE_SANDBOX };
+    mkdirSync(openInstall.rootDir);
+    const { plan } = await planRound({ tasks: ["find-port"], configs: ["stub"], repeats: 1 }, context({}, openInstall));
+    const result = await runRound(plan.planId, context({}, openInstall));
     expect(result.sandbox).toBe("open");
     const [record] = await readRecords(benchmarksDir());
     expect(record.sandbox).toBe("open");

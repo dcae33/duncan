@@ -111,7 +111,7 @@ export interface AgentRun {
   failure?: string;
   /** Which sign-in the run was found to use. */
   signInFound: SessionResult["signInFound"];
-  /** How the session ran: inside the sandbox, or open by the person's setting. Absent when none was started. */
+  /** How the session ran: inside the sandbox, or open, outside it. Absent when none was started. */
   sandbox?: "sandboxed" | "open";
   /** Each host the door refused the session. */
   refusedHosts?: string[];

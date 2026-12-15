@@ -13,6 +13,7 @@ jest.mock("../config.js", () => ({
 
 import { startServer, type ServeHandle } from "../dashboard/server";
 import { addressesOf, isNewlyWaiting, placeDrawn, placesOf, SESSION_SCRIPT, writeOf } from "../dashboard/session-script";
+import { LIST_POLL_MS, FIRST_PAGE_SCRIPT, lacksPass, listSignature, mayReload } from "../dashboard/sessions-view";
 import { PASS_HEADER, PASS_STORAGE, makeHostPass, type HostPass } from "../host/pass";
 import type { HostRuns } from "../host/runs";
 import { appendEvent, createSession, updateSession, type HostSessionRecord } from "../host/sessions";
@@ -251,5 +252,45 @@ describe("the script", () => {
     expect(headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(body.match(/<script\b[^>]*>/g)).toEqual(['<script src="/scripts/session.js">']);
     expect(body).not.toMatch(/\son[a-z]+=|javascript:/i);
+  });
+});
+
+describe("the first page's script follows the list", () => {
+  const idle = { typed: false, writing: false, hidden: false };
+
+  it("compares which sessions there are and in which state, whatever their order or last line", () => {
+    const one = { id: "a", state: "running" };
+    const two = { id: "b", state: "done" };
+    expect(listSignature({ sessions: [one, two] })).toBe(listSignature({ sessions: [two, { ...one }] }));
+    expect(listSignature({ sessions: [one, two] })).not.toBe(listSignature({ sessions: [one, { ...two, state: "waiting-for-person" }] }));
+    expect(listSignature({ sessions: [one] })).not.toBe(listSignature({ sessions: [one, two] }));
+    expect(listSignature({ sessions: [] })).toBe("");
+    for (const notAList of [null, undefined, {}, { error: "x" }]) expect(listSignature(notAList)).toBeUndefined();
+  });
+
+  it("reloads when the list says something else, and never while the form is typed in, a write is under way or the tab is hidden", () => {
+    expect(mayReload("a:running", "a:waiting-for-person", idle)).toBe(true);
+    expect(mayReload("a:running", "a:running", idle)).toBe(false);
+    expect(mayReload("a:running", "a:waiting-for-person", { ...idle, typed: true })).toBe(false);
+    expect(mayReload("a:running", "a:waiting-for-person", { ...idle, writing: true })).toBe(false);
+    expect(mayReload("a:running", "a:waiting-for-person", { ...idle, hidden: true })).toBe(false);
+    expect(mayReload(undefined, "a:running", idle)).toBe(false);
+    expect(mayReload("a:running", undefined, idle)).toBe(false);
+  });
+
+  it("says no pass when the browser's storage holds no second value, and nothing when it does", () => {
+    for (const none of [null, undefined, ""]) expect(lacksPass(none)).toBe(true);
+    expect(lacksPass("a-second-value")).toBe(false);
+  });
+
+  it("is the one file the host serves, with these functions as they are, asking every few seconds and not while the tab is hidden", async () => {
+    const script = await get("/scripts/first-page.js");
+    expect(script.body).toBe(FIRST_PAGE_SCRIPT);
+    for (const name of ["listSignature", "mayReload", "lacksPass"]) expect(script.body).toContain(`function ${name}(`);
+    expect(script.body).toContain('fetch("/host/sessions"');
+    expect(script.body).toContain(`setInterval(follow, ${LIST_POLL_MS})`);
+    expect(script.body).toContain("if (document.hidden) return;");
+    expect(script.body).toContain("location.reload()");
+    expect(() => new Function(script.body)).not.toThrow();
   });
 });

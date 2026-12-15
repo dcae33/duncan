@@ -16,7 +16,7 @@ import { makeHostPass } from "../host/pass";
 import { createHostRuns, type HostRuns } from "../host/runs";
 import { appendEvent, createSession, readSession, sessionFolder, updateSession } from "../host/sessions";
 import { makeFakeClaude } from "./helpers/fake-claude";
-import { setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 
 /** The reads of the host's sessions and the stream a page follows, from the files alone. */
 
@@ -202,9 +202,9 @@ describe("the stream", () => {
     const hold = join(root, "hold");
     mkdirSync(join(root, "workspaces", "main", "projects"), { recursive: true });
     mkdirSync(hold);
-    setSessionsOpen(root);
+    mkdirSync(root, { recursive: true });
     const fake = makeFakeClaude(root);
-    const runs: HostRuns = createHostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => undefined }, program: [fake.program], environment: { FAKE_HOLD: hold }, approvalProgram: ["/usr/bin/node", "/engine/index.js"] });
+    const runs: HostRuns = createHostRuns({ install: { rootDir: root, workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX }, program: [fake.program], environment: { FAKE_HOLD: hold }, approvalProgram: ["/usr/bin/node", "/engine/index.js"] });
     const started = runs.start({ project: null, words: "Work." });
     if (!("session" in started)) throw new Error(started.refused);
     const reader = follow(started.session.id);

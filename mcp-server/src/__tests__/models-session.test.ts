@@ -11,7 +11,7 @@ import { writeSpendingLimit } from "../models/limit";
 import { secretListDenials } from "../secrets/list";
 import { readStanding, spendingDir } from "../models/spending";
 import { makeFakeClaude, type FakeClaude, type FakeClaudeCall } from "./helpers/fake-claude";
-import { openInstall, setSessionsOpen } from "./helpers/open-sessions";
+import { OUTSIDE_SANDBOX, openInstall } from "./helpers/open-sessions";
 import { CREDENTIAL_REFUSED, VENDOR_CREDIT_SPENT, startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
 
 jest.mock("../models/key-keeper", () => {
@@ -45,8 +45,7 @@ beforeEach(() => {
   credentialFile = join(base, "credential");
   writeFileSync(credentialFile, `${SECRET}\n`, { mode: 0o600 });
   fake = makeFakeClaude(base);
-  install = { rootDir: root, workspaces: [], checkSpending: () => undefined };
-  setSessionsOpen(root);
+  install = { rootDir: root, workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX };
 });
 afterEach(async () => {
   for (const keeper of await keepers()) await expect(fetch(keeper.address)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
@@ -414,7 +413,7 @@ describe("a session that is refused", () => {
     ["a problem in the setting", "model-setting", () => (set({ signIn: "other" }), {})],
     ["a hold, also one that cannot be read", "model-hold", () => (mkdirSync(join(root, "assistant", "models"), { recursive: true }), writeFileSync(holdPath(root), "not JSON"), {})],
     ["the check on spending", "model-spending", () => (set(key()), { install: { ...install, checkSpending: () => "nothing is left" } })],
-    ["a key with no amounts set", "spending-limit", () => (set(key()), { install: { rootDir: root, workspaces: [] } })],
+    ["a key with no amounts set", "spending-limit", () => (set(key()), { install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX } })],
     ["no credential file", "model-credential", () => (rmSync(credentialFile), set(key()), {})],
     ["a credential in a workspace", "model-credential", () => (set(key()), { install: { ...install, workspaces: [{ name: "work", dir: base }] } })],
     ["a settings file that cannot be read", "model-settings-file", () => (set(key()), writeFileSync(join(base, "broken.json"), "{"), { settingsPath: join(base, "broken.json") })],
@@ -432,9 +431,9 @@ describe("a session that is refused", () => {
     set(gateway("bearer"));
     await startSession(request({ capUsd: 2, install: { ...install, checkSpending: (spending) => (asked.push(spending), undefined) } }));
     expect(asked).toEqual([{ signIn: "gateway", capUsd: 2, purpose: "a model session" }]);
-    expect((await startSession(request({ install: { rootDir: root, workspaces: [] } }))).exitCode).toBe(0);
+    expect((await startSession(request({ install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX } }))).exitCode).toBe(0);
     set(undefined);
-    expect((await startSession(request({ install: { rootDir: root, workspaces: [] } }))).exitCode).toBe(0);
+    expect((await startSession(request({ install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX } }))).exitCode).toBe(0);
   });
 });
 
@@ -486,7 +485,7 @@ describe("the limit", () => {
 
   // The install's own check on spending, not the test's.
   beforeEach(() => {
-    install = { rootDir: root, workspaces: [] };
+    install = { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX };
     writeSpendingLimit(root, amounts);
   });
 
@@ -580,7 +579,7 @@ describe("the limit", () => {
     await startSession(request({ environment: { FAKE_COST: "1" } }));
     expect(ends).toEqual([{ costUsd: 0.75 }, { costUsd: 1, conversation: expect.stringMatching(/^fake-\d+$/) as string }]);
     set(key());
-    install = { rootDir: root, workspaces: [] };
+    install = { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX };
     await startSession(request({ environment: { FAKE_COST: "0.37" } }));
     await startSession(request({ environment: { FAKE_COST: "0.5" } }));
     expect(counted().day.spentUsd).toBeCloseTo(0.87, 6);

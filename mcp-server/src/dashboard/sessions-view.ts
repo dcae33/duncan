@@ -2,14 +2,15 @@ import type { DeskSession } from "../host/desk.js";
 import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
 import { whatOf } from "../host/recovery.js";
 import type { HostSessionRecord, SessionList } from "../host/sessions.js";
+import { becomingFull, type TrialStanding } from "../sandbox/setting.js";
 import type { DashboardModel } from "./model.js";
-import { SESSION_TEXT_STYLE, textLine } from "./session-text.js";
+import { INLINE, SESSION_TEXT_STYLE, textLine } from "./session-text.js";
 import { esc, page, portfolioBody, THEME } from "./templates.js";
 
 /**
- * The host's first page: its sessions, those waiting for the person first, the form that starts one, and
- * the desk sessions apart, above the portfolio the console shows today. Drawn whole by the server; its
- * script only sends the form. Pure: a view in, HTML out.
+ * The host's first page: its sessions, those waiting for the person first, the form that starts one (on a
+ * trial, the card that says why there is none), and the desk sessions apart, above the portfolio the
+ * console shows today. Drawn whole by the server; its script only sends the form. Pure: a view in, HTML out.
  */
 
 export const FIRST_PAGE_SCRIPT_PATH = "/scripts/first-page.js";
@@ -23,6 +24,8 @@ export interface FirstPageView {
   /** The credentials the host knows, hidden wherever a session's words are shown. */
   hidden: readonly string[];
   now: Date;
+  /** Set on a trial, which shows why no session starts in place of the form. */
+  trial?: TrialStanding;
 }
 
 /** A state as a word and a pill of the theme's colours, so it never rests on colour alone. */
@@ -65,6 +68,14 @@ export function figuresOf(record: Pick<HostSessionRecord, "tokens" | "costUsd">)
 /** Cents when there are cents, more places when the cost is less than one. */
 export const costOf = (usd: number): string => (usd === 0 || usd >= 0.01 ? usd.toFixed(2) : usd.toFixed(4));
 
+/** A line the agent said as its words: a link as its words, strong words and code without their marks. Still text, never an element. */
+export function wordsOf(line: string): string {
+  return line.replace(INLINE, (_whole, code?: string, words?: string, _address?: string, strong?: string) => code ?? strong ?? String(words));
+}
+
+/** A last line as text, its marks taken off before the credentials are hidden so no mark can split one. */
+const lastWords = (line: string, hidden: readonly string[]): string => textLine(wordsOf(line), hidden);
+
 /** What the line under a session says: why it waits or stopped, or the last line the agent said. */
 function lineOf(record: HostSessionRecord, hidden: readonly string[]): string {
   const [step] = record.held ?? [];
@@ -75,7 +86,7 @@ function lineOf(record: HostSessionRecord, hidden: readonly string[]): string {
   if (record.state === "waiting-turn") return `Waits for a free place: number ${record.place ?? "?"} in the line.`;
   if (record.state === "interrupted") return "The host stopped while it ran. Open it to go on.";
   if (record.lastEnd !== undefined && record.lastEnd.how !== "answered" && record.lastEnd.reason !== undefined) return textLine(record.lastEnd.reason, hidden);
-  return textLine(record.lastLine ?? record.firstWords, hidden);
+  return record.lastLine === undefined ? textLine(record.firstWords, hidden) : lastWords(record.lastLine, hidden);
 }
 
 function sessionLine(record: HostSessionRecord, view: FirstPageView): string {
@@ -102,16 +113,25 @@ function startForm(projects: string[]): string {
       <label for="start-words">What is wanted</label>
       <textarea id="start-words" name="words" rows="4" required></textarea>
       <p class="needs-script muted" id="start-needs-script">Starting a session needs the page's script, which has not loaded. Reload the page.</p>
+      <p class="muted" id="start-no-pass" hidden>This browser cannot change things here yet. Open the link the host printed in its terminal to make it able.</p>
       <p class="refusal" id="start-refusal" role="alert"></p>
       <div class="actions"><button type="submit" id="start-button" disabled>Start</button></div>
     </form>`;
+}
+
+function trialCard(trial: TrialStanding): string {
+  return `<div class="card">
+      <h2>This install is a trial</h2>
+      <p>It cannot start sessions, since this machine cannot build the sandbox: ${esc(trial.reason)}.</p>
+      <p class="muted">${esc(becomingFull(trial))}</p>
+    </div>`;
 }
 
 function deskLine(session: DeskSession, view: FirstPageView): string {
   return `<a class="card session-line" href="/desk/${esc(session.id)}">
       <span class="line-head"><span class="pill">Read only</span><span class="muted">${esc(agoOf(session.changedAt, view.now))}</span></span>
       <span class="line-text">${textLine(session.firstWords, view.hidden)}</span>${session.lastLine === undefined ? "" : `
-      <span class="muted">${textLine(session.lastLine, view.hidden)}</span>`}
+      <span class="muted">${lastWords(session.lastLine, view.hidden)}</span>`}
     </a>`;
 }
 
@@ -149,9 +169,9 @@ export function renderFirstPage(view: FirstPageView): string {
   const { sessions } = view;
   const body = `
     <h1>Sessions</h1>
-    ${sessions.sessions.length === 0 ? '<p class="muted">No session yet. Start one below.</p>' : `<div class="sessions">${sessions.sessions.map((record) => sessionLine(record, view)).join("")}</div>`}
+    ${sessions.sessions.length === 0 ? `<p class="muted">No session yet.${view.trial === undefined ? " Start one below." : ""}</p>` : `<div class="sessions">${sessions.sessions.map((record) => sessionLine(record, view)).join("")}</div>`}
     ${hiddenLine(sessions)}
-    ${startForm(view.projects)}
+    ${view.trial === undefined ? startForm(view.projects) : trialCard(view.trial)}
     <h2>Opened elsewhere</h2>
     <p class="muted">Sessions of this install opened in a terminal, an editor or the vendor's own app in the last seven days. They can only be read here.</p>
     ${view.desk.length === 0 ? '<p class="muted">None in the last seven days.</p>' : `<div class="sessions">${view.desk.map((session) => deskLine(session, view)).join("")}</div>`}
@@ -163,36 +183,89 @@ export function renderFirstPage(view: FirstPageView): string {
 /** The full text of the first page's style element, for its policy. */
 export const firstPageStyleElement = (): string => THEME + FIRST_PAGE_STYLE;
 
-/** The first page's script, served by the host: it sends the form with the second value of the pass this browser keeps, and shows a refusal where it happened, in the address's own words. */
-export const FIRST_PAGE_SCRIPT = `"use strict";
+/** What the list says that the page shows: which sessions there are and the state of each, one string; none when the answer is not a list. */
+export function listSignature(list: unknown): string | undefined {
+  const sessions = (list as { sessions?: unknown } | null | undefined)?.sessions;
+  if (!Array.isArray(sessions)) return undefined;
+  return (sessions as { id: string; state: string }[]).map((entry) => entry.id + ":" + entry.state).sort().join(",");
+}
+
+/** Whether the page loads again: the list says something else than what was drawn, and the person is not typing, no write is under way and the tab is shown. */
+export function mayReload(drawn: string | undefined, now: string | undefined, busy: { typed: boolean; writing: boolean; hidden: boolean }): boolean {
+  return drawn !== undefined && now !== undefined && drawn !== now && !busy.typed && !busy.writing && !busy.hidden;
+}
+
+/** Whether this browser holds no second value of the pass, so the page says so before any button is pressed. */
+export function lacksPass(kept: string | null | undefined): boolean {
+  return typeof kept !== "string" || kept === "";
+}
+
+/** How often the first page asks the console for the list, in milliseconds. */
+export const LIST_POLL_MS = 5000;
+
+/** The first page's own part: sending the form, saying what the pass lacks and following the list. */
+const FIRST_PAGE_THIN = `
 (function () {
   var form = document.getElementById("start-form");
   if (!form) return;
   var button = document.getElementById("start-button");
   var refusal = document.getElementById("start-refusal");
+  var noPass = document.getElementById("start-no-pass");
+  var writing = false;
+  var drawn;
+  function kept() {
+    try { return window.localStorage.getItem(WRITE_PASS.storage); } catch (error) { return null; }
+  }
+  function sayPass() { noPass.hidden = !lacksPass(kept()); }
+  function follow() {
+    sayPass();
+    if (document.hidden) return;
+    fetch("/host/sessions", { headers: { accept: "application/json" } })
+      .then(function (answer) { return answer.ok ? answer.json() : null; })
+      .then(function (list) {
+        var now = listSignature(list);
+        if (drawn === undefined) drawn = now;
+        if (mayReload(drawn, now, { typed: form.elements.words.value !== "", writing: writing, hidden: document.hidden })) location.reload();
+      })
+      .catch(function () {});
+  }
   document.getElementById("start-needs-script").hidden = true;
   button.disabled = false;
+  sayPass();
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     var project = form.elements.project.value;
     var words = form.elements.words.value;
     if (words.trim() === "") { refusal.textContent = "Say what is wanted first."; return; }
     button.disabled = true;
+    writing = true;
     refusal.textContent = "";
     var headers = { "content-type": "application/json" };
-    try { var kept = window.localStorage.getItem(${JSON.stringify(PASS_STORAGE)}); if (kept) headers[${JSON.stringify(PASS_HEADER)}] = kept; } catch (error) {}
+    var held = kept();
+    if (held) headers[WRITE_PASS.header] = held;
     fetch("/api/session-start", { method: "POST", headers: headers, body: JSON.stringify({ project: project === "" ? null : project, words: words }) })
       .then(function (answer) {
         return answer.json().catch(function () { return {}; }).then(function (body) {
           if (answer.ok && body.session) { location.assign("/sessions/" + encodeURIComponent(body.session.id)); return; }
           refusal.textContent = body.error || "The host answered " + answer.status + " and started nothing.";
           button.disabled = false;
+          writing = false;
         });
       })
       .catch(function () {
         refusal.textContent = "The host could not be reached: it may have stopped. Nothing was started.";
         button.disabled = false;
+        writing = false;
       });
   });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) follow(); });
+  follow();
+  setInterval(follow, ${LIST_POLL_MS});
 })();
 `;
+
+/** The first page's script, served by the host: the functions above as they are, then the page's own part; it sends the form with the second value of the pass this browser keeps and shows a refusal where it happened, in the address's own words. */
+export const FIRST_PAGE_SCRIPT = `"use strict";
+var WRITE_PASS = ${JSON.stringify({ header: PASS_HEADER, storage: PASS_STORAGE })};
+${[listSignature, mayReload, lacksPass].map((decide) => decide.toString()).join("\n")}
+${FIRST_PAGE_THIN}`;
