@@ -363,6 +363,58 @@ describe("the denials of the edit of a review's record", () => {
   });
 });
 
+describe("the denials of the edit of the host's records", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  const HOST_DENIALS = ["Edit(**/assistant/host/**)", "Write(**/assistant/host/**)"];
+  const read = async (path: string): Promise<{ permissions: { deny: string[]; allow: string[] } }> => JSON.parse(await readFile(path, "utf-8"));
+
+  /** The settings file as the release before this one generated it, without the two denials. */
+  async function installWithPreviousSettings(): Promise<void> {
+    const shipped = await read(shippedPath);
+    const previous = { ...shipped, permissions: { ...shipped.permissions, deny: shipped.permissions.deny.filter((rule) => !HOST_DENIALS.includes(rule)) } };
+    const oldEngine = join(root, "engine", "1.0.13");
+    await mkdir(join(oldEngine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine, HOST_SETTINGS_TEMPLATE), text(previous), "utf-8");
+    await generateHostSettings(root, oldEngine);
+    expect((await read(settingsFile())).permissions.deny).not.toContain(HOST_DENIALS[0]);
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+  }
+
+  it("are in the shipped settings and in the tree's own, after the reviews' denials, and nothing allows the folder", async () => {
+    for (const path of [shippedPath, checkoutPath]) {
+      const { permissions } = await read(path);
+      const at = permissions.deny.indexOf("Write(**/assistant/reviews/**)");
+      expect(permissions.deny.slice(at + 1, at + 3)).toEqual(HOST_DENIALS);
+      expect(permissions.allow.filter((rule) => rule.includes("assistant/host"))).toEqual([]);
+    }
+  });
+
+  it("are gained by a file that is the previous release's generated text, in a dry run and for real", async () => {
+    await installWithPreviousSettings();
+    expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect((await read(settingsFile())).permissions.deny).toEqual(expect.arrayContaining(HOST_DENIALS));
+  });
+
+  it("keep a person's own entry: the file is held as it is and names the entry, and gains them once the person moves it", async () => {
+    await installWithPreviousSettings();
+    const generated = await read(settingsFile());
+    generated.permissions.allow.push("Read(/mine/**)");
+    await writeFile(settingsFile(), text(generated), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.allow: "Read(/mine/**)"'] });
+    const held = await read(settingsFile());
+    expect(held.permissions.allow).toContain("Read(/mine/**)");
+    expect(held.permissions.deny).not.toContain(HOST_DENIALS[0]);
+
+    held.permissions.allow = held.permissions.allow.filter((rule) => rule !== "Read(/mine/**)");
+    await writeFile(settingsFile(), text(held), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect((await read(settingsFile())).permissions.deny).toEqual(expect.arrayContaining(HOST_DENIALS));
+  });
+});
+
 describe("shipped entries a person leaves out", () => {
   const ALLOWED = 'permissions.allow: "Bash(ls:*)"';
   const DENIAL = 'permissions.deny: "Bash(git push:*)"';

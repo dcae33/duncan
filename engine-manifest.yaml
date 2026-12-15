@@ -109,7 +109,8 @@ instance:
   # Every project's context, specs, plans, state, decisions and tools: the operator's work.
   - "domains/it/projects/**"
 
-  # The personal assistant layer: profile, memory, decisions, growth, journal, reports, metrics, nights.
+  # The personal assistant layer: profile, memory, decisions, growth, journal, reports, metrics, nights,
+  # and the machine data beside it, the host's record and index of sessions (assistant/host/) among it.
   - "assistant/**"
 
   # Memory, in the repository and at the root; personal files.

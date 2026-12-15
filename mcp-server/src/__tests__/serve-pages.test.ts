@@ -33,7 +33,8 @@ beforeEach(async () => {
   TEST_ROOT = await mkdtemp(join(tmpdir(), "serve-pages-"));
   await writeProject("alpha");
   await writeProject("beta");
-  handle = await startServer(0); // ephemeral port
+  // The desk sessions are looked for in a folder of the test's own, never in this machine's home.
+  handle = await startServer(0, { vendorFolder: join(TEST_ROOT, "vendor") }); // ephemeral port
 });
 afterEach(async () => {
   await handle.close();
@@ -57,6 +58,7 @@ describe("the companion server", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("Portfolio");
+    expect(html).toContain("<h1>Sessions</h1>");
     expect(html).toContain("alpha.html");
     expect(html).toContain("beta.html");
     expect(html).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/); // self-contained (no external hosts)

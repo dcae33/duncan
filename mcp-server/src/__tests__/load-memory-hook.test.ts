@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,13 +28,17 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function runHook(env: NodeJS.ProcessEnv = {}): string {
+function runHook(env: NodeJS.ProcessEnv = {}, input?: string): string {
   // The hook finds the engine from where it sits, so the fixture root carries its own copy.
   return execFileSync("bash", [join(installHooks(root), "load-memory.sh")], {
     encoding: "utf-8",
     env: { ...process.env, CLAUDE_PROJECT_DIR: root, ...env },
+    ...(input === undefined ? {} : { input }),
   });
 }
+
+/** The input the host hands the hook at the start of a session, as its documentation gives it. */
+const startInput = (source: string): string => JSON.stringify({ session_id: "abc123", transcript_path: "/home/someone/.claude/projects/x/abc123.jsonl", cwd: "/home/someone", hook_event_name: "SessionStart", source, model: "claude-opus-5" });
 
 /** A CLI that hands every call to the built one, with the fixture as the root. */
 async function delegatingCli(): Promise<void> {
@@ -270,6 +274,58 @@ describe("an install with the engine in its own folder", () => {
     const out = runFromEngine(await installEngine(true));
     expect(out).toContain("Short answers");
     expect(out).toContain("`node engine/1.0.0/mcp-server/dist/cli.js recall ");
+  });
+});
+
+describe("how the session started", () => {
+  /** A CLI that notes each call beside it before handing it to the built one. */
+  async function notingCli(): Promise<string> {
+    const calls = join(root, "cli-calls.txt");
+    await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
+    await writeFile(join(root, "mcp-server", "dist", "cli.js"), `require("node:fs").appendFileSync(${JSON.stringify(calls)}, process.argv[2] + "\\n"); import(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
+    return calls;
+  }
+
+  it("prints nothing when the run continues a conversation, or copies one", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    expect(runHook()).toContain("## Memory index: workspace work");
+    expect(runHook({}, startInput("resume"))).toBe("");
+    expect(runHook({}, startInput("fork"))).toBe("");
+    expect(runHook({}, JSON.stringify({ hook_event_name: "SessionStart", source: "resume" }, null, 2))).toBe("");
+  });
+
+  withBuild("does none of the work of a start when it continues one: the CLI is not called", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    const calls = await notingCli();
+    expect(runHook({ DUNCAN_ROOT: root }, startInput("resume"))).toBe("");
+    expect(existsSync(calls)).toBe(false);
+    expect(runHook({ DUNCAN_ROOT: root }, startInput("startup"))).toContain("## Memory index: workspace work");
+    expect(readFileSync(calls, "utf-8")).toContain("recall");
+  });
+
+  it("prints at a start, after a compaction, after a clear and on an input it cannot read exactly what it prints with no input", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    const today = runHook();
+    expect(today).toContain("- Quiet hours");
+    for (const input of [startInput("startup"), startInput("compact"), startInput("clear"), "not a hook's input", "", JSON.stringify({ hook_event_name: "SessionStart" }), JSON.stringify({ session_title: 'about "source": "resume"', source: "startup" })]) {
+      expect([input, runHook({}, input)]).toEqual([input, today]);
+    }
+  });
+
+  withBuild("prints the same through the built CLI at a start and after a compaction as with no input", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    await delegatingCli();
+    const today = runHook({ DUNCAN_ROOT: root });
+    expect(today).toContain("_Project-scoped memories load on demand:_");
+    expect(runHook({ DUNCAN_ROOT: root }, startInput("startup"))).toBe(today);
+    expect(runHook({ DUNCAN_ROOT: root }, startInput("compact"))).toBe(today);
+  });
+
+  it("is silent on a continued conversation in legacy mode too, and prints as today at its start", async () => {
+    await mkdir(join(root, "assistant", "memory"), { recursive: true });
+    await writeFile(join(root, "assistant", "memory", "MEMORY.md"), LIFE_INDEX, "utf-8");
+    expect(runHook({}, startInput("resume"))).toBe("");
+    expect(runHook({}, startInput("startup"))).toBe(runHook());
   });
 });
 

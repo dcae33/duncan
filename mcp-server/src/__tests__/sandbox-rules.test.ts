@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
-import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, accessOf, describeSandbox, isPersonsFolder, machineFacts, makeSandboxFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
+import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, accessOf, describeSandbox, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
 
 let root: string;
 let home: string;
@@ -126,7 +126,7 @@ describe("the description of each kind of session Duncan starts", () => {
     expect(accessOf(description, join(root, "assistant", "activity", "events.jsonl"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "activity", "context-budget.json.1.tmp"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "self-improving", "reminder-uses.jsonl"))).toBe("writable");
-    const protectedRecords = ["spending-limit.yaml", "session-sandbox.yaml", "assistant/models/spent.json", "assistant/tests/billing/known-failures.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.kept/a.test.ts", "assistant/graph/graph.db", "assistant/self-improving/telemetry.db", "assistant/metrics/snapshots.jsonl", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "engine/1.0.0/mcp-server/dist/cli.js", "workspaces/main/memory/MEMORY.md"];
+    const protectedRecords = ["spending-limit.yaml", "session-sandbox.yaml", "assistant/models/spent.json", "assistant/tests/billing/known-failures.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.kept/a.test.ts", "assistant/host/host.json", "assistant/host/sessions/index.json", "assistant/graph/graph.db", "assistant/self-improving/telemetry.db", "assistant/metrics/snapshots.jsonl", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "engine/1.0.0/mcp-server/dist/cli.js", "workspaces/main/memory/MEMORY.md"];
     for (const path of protectedRecords) expect([path, accessOf(description, join(root, path))]).toEqual([path, "read-only"]);
   });
 
@@ -169,6 +169,167 @@ describe("the description of each kind of session Duncan starts", () => {
     const entry = description.paths.find((path) => path.path === workingFolder);
     expect(entry).toEqual({ path: workingFolder, access: "writable", within: install.rootDir });
     expect(description.paths.findIndex((path) => path.path === install.rootDir)).toBeLessThan(description.paths.indexOf(entry!));
+  });
+});
+
+describe("a session of the host, at the install's root", () => {
+  const put = (path: string, content = "x\n"): void => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, content);
+  };
+
+  beforeEach(() => {
+    const at = (path: string): string => join(install.rootDir, path);
+    for (const path of ["instance.yaml", "AGENTS.md", "config.json", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "assistant/models/spent.json", "assistant/host/host.json"]) put(at(path));
+    put(at("workspaces/main/projects/billing/project.md"));
+    put(at("workspaces/main/.git/config"));
+    put(at("workspaces/main/.git/hooks/pre-commit"));
+    put(join(root, "elsewhere", "home-workspace", ".claude", "settings.json"));
+    put(at("codebases/orders-api/src/index.ts"));
+    put(at("codebases/orders-api/.claude/settings.json"));
+    put(at("codebases/orders-api/.claude/hooks/check.sh"));
+    put(at("codebases/orders-api/.gemini/commands/plan.toml"));
+    put(at("codebases/orders-api/.git/config"));
+    put(at("codebases/orders-api/.git/hooks/pre-push"));
+    put(at("codebases/duncan/mcp-server/dist/cli.js"));
+    // The engine a link to a checkout among the codebases, as an install made from a checkout has it.
+    mkdirSync(at("engine"));
+    symlinkSync(at("codebases/duncan"), at("engine/1.0.0"));
+  });
+
+  const hostSession = (extra: Partial<SandboxRequest> = {}): SandboxDescription => descriptionFor({ workingFolder: install.rootDir, isHostSession: true, ...extra });
+
+  it("writes the workspaces, the codebases, the scratch folder and what the hooks record", () => {
+    const description = hostSession();
+    const at = (path: string): string => join(install.rootDir, path);
+    for (const path of [at("workspaces/main/projects/billing/project.md"), join(root, "elsewhere", "home-workspace", "notes.md"), at("codebases/orders-api/src/index.ts"), at("codebases/new-one/a.ts"), at(".ai/scratch/draft.md"), at("assistant/activity/events.jsonl"), at("assistant/self-improving/reminder-uses.jsonl")]) {
+      expect([path, accessOf(description, path)]).toEqual([path, "writable"]);
+    }
+    expect(description.paths.find((entry) => entry.path === at(".ai/scratch"))).toMatchObject({ access: "writable", made: true });
+  });
+
+  it("holds read-only, laid over what it writes, everything that guards it", () => {
+    const description = hostSession();
+    const at = (path: string): string => join(install.rootDir, path);
+    const guarded = [
+      install.rootDir,
+      at("instance.yaml"),
+      at("AGENTS.md"),
+      at("config.json"),
+      at("spending-limit.yaml"),
+      at("session-sandbox.yaml"),
+      at(".claude/settings.json"),
+      at(".claude/hooks/turn-marker.sh"),
+      at("assistant/models/spent.json"),
+      at("assistant/host/host.json"),
+      at("assistant/host/sessions/one/record.json"),
+      at("engine/1.0.0/mcp-server/dist/cli.js"),
+      at("codebases/duncan/mcp-server/dist/cli.js"),
+      at("workspaces/main/.git/config"),
+      at("workspaces/main/.git/hooks/pre-commit"),
+      join(root, "elsewhere", "home-workspace", ".claude", "settings.json"),
+      at("codebases/orders-api/.claude/settings.json"),
+      at("codebases/orders-api/.claude/hooks/check.sh"),
+      at("codebases/orders-api/.gemini/commands/plan.toml"),
+      at("codebases/orders-api/.git/config"),
+      at("codebases/orders-api/.git/hooks/pre-push"),
+    ];
+    for (const path of guarded) expect([path, accessOf(description, path)]).toEqual([path, "read-only"]);
+    description.paths.forEach((entry, index) => {
+      if (entry.access !== "read-only" || entry.within === undefined) return;
+      expect(description.paths.slice(0, index).map((other) => other.path)).toContain(entry.within);
+    });
+  });
+
+  it("is not a session that writes nothing, nor one that writes its working folder whole", () => {
+    const description = hostSession();
+    expect(description.paths.find((entry) => entry.path === install.rootDir)).toMatchObject({ access: "read-only" });
+    const elsewhere = descriptionFor({ workingFolder: install.rootDir, writesWorkingFolder: false });
+    expect(accessOf(elsewhere, join(install.rootDir, "codebases", "orders-api", "src", "index.ts"))).toBe("read-only");
+  });
+
+  it("keeps its conversation in the folder it names, at the place the CLI keeps the working folder's transcripts, and nothing else of the CLI's folder", () => {
+    const conversation = join(install.rootDir, "assistant", "host", "sessions", "one", "conversation");
+    const description = hostSession({ transcriptsFolder: conversation });
+    const cli = join(home, ".claude");
+    const transcripts = join(cli, "projects", transcriptFolderName(install.rootDir));
+    expect(description.paths.find((entry) => entry.path === transcripts)).toEqual({ path: transcripts, access: "writable", from: conversation, made: true, within: cli });
+    expect(description.paths.find((entry) => entry.path === cli)).toMatchObject({ from: join(sessionFolder(), "cli") });
+    expect(accessOf(description, conversation)).toBe("read-only");
+    expect(accessOf(description, join(install.rootDir, "assistant", "host", "sessions", "two", "conversation"))).toBe("read-only");
+    expect(description.paths.map((entry) => entry.path)).not.toContain(join(cli, "projects", "-other-project"));
+  });
+
+  it("without a folder named, its conversation goes to the session's own folder as before", () => {
+    const description = hostSession();
+    expect(description.paths.map((entry) => entry.path)).not.toContain(join(home, ".claude", "projects", transcriptFolderName(install.rootDir)));
+  });
+
+  describe("where a repository has no hosts' folder or no git hooks", () => {
+    const at = (path: string): string => join(install.rootDir, path);
+    const elsewhere = (): string => join(root, "elsewhere", "home-workspace");
+    const placedPaths = (description: SandboxDescription): string[] => description.paths.filter((entry) => entry.placed === true).map((entry) => entry.path);
+
+    beforeEach(() => {
+      put(at("codebases/feature/src/a.ts"));
+      // A linked worktree's git is a file that names the repository's.
+      put(at("codebases/feature/.git"), "gitdir: /elsewhere/.git/worktrees/feature\n");
+    });
+
+    it("shows at each such place an empty folder of the session's own, read-only, and places nothing where one is, in the engine's checkout or in a worktree's git", () => {
+      const description = hostSession();
+      expect(placedPaths(description).sort()).toEqual(
+        [
+          at("workspaces/main/.claude"),
+          at("workspaces/main/.gemini"),
+          at("workspaces/main/.cursor"),
+          join(elsewhere(), ".gemini"),
+          join(elsewhere(), ".cursor"),
+          join(elsewhere(), ".git"),
+          at("codebases/orders-api/.cursor"),
+          at("codebases/feature/.claude"),
+          at("codebases/feature/.gemini"),
+          at("codebases/feature/.cursor"),
+        ].sort(),
+      );
+      for (const path of placedPaths(description)) {
+        expect(description.paths.find((entry) => entry.path === path)).toMatchObject({ access: "read-only", from: join(sessionFolder(), "empty"), made: true, placed: true });
+        expect(accessOf(description, join(path, "settings.json"))).toBe("read-only");
+      }
+      expect(accessOf(description, at("codebases/feature/src/a.ts"))).toBe("writable");
+      expect(accessOf(description, at("codebases/new-one/.claude/settings.json"))).toBe("writable");
+    });
+
+    it("places git hooks in a repository whose git folder has none", () => {
+      rmSync(at("workspaces/main/.git/hooks"), { recursive: true });
+      expect(placedPaths(hostSession())).toContain(at("workspaces/main/.git/hooks"));
+    });
+
+    it("places nothing for a session that is not the host's", () => {
+      expect(placedPaths(descriptionFor({ workingFolder: install.rootDir }))).toEqual([]);
+    });
+
+    it("makes the places before the run, takes them away after it while they are empty and its own, and leaves what the person made", async () => {
+      const description = hostSession();
+      // Made by the person between the description and the run: shown empty for the run, never taken away.
+      mkdirSync(at("workspaces/main/.cursor"));
+      const placed = await makeSandboxFolders(description);
+      expect(placed.map((folder) => folder.path)).not.toContain(at("workspaces/main/.cursor"));
+      expect(placed.map((folder) => folder.path).sort()).toEqual(placedPaths(description).filter((path) => path !== at("workspaces/main/.cursor")).sort());
+      for (const path of placedPaths(description)) expect(statSync(path).isDirectory()).toBe(true);
+      expect(statSync(join(sessionFolder(), "empty")).isDirectory()).toBe(true);
+      put(at("codebases/feature/.claude/settings.json"), "{}\n");
+      await removePlacedFolders(placed);
+      expect(placedPaths(description).filter((path) => existsSync(path)).sort()).toEqual([at("codebases/feature/.claude"), at("workspaces/main/.cursor")]);
+      expect(existsSync(at("codebases/feature/.claude/settings.json"))).toBe(true);
+    });
+
+    it("leaves a folder at a placed path that is not the one it made", async () => {
+      const placed = await makeSandboxFolders(hostSession());
+      const [first] = placed;
+      await removePlacedFolders([{ ...first, inode: first.inode + 1 }]);
+      expect(existsSync(first.path)).toBe(true);
+    });
   });
 });
 

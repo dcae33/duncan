@@ -20,7 +20,16 @@
 # the titles get what they leave.
 #
 # When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
+#
+# A run that continues a conversation (the input's source is resume, or fork for a copy of one)
+# already holds what the start printed, so the hook prints nothing and does nothing then. Any other
+# source, an input it cannot read or none is a start.
 set -euo pipefail
+
+if [[ ! -t 0 ]]; then
+  started_as="$(sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' 2>/dev/null | head -n 1 || true)"
+  case "$started_as" in resume | fork) exit 0 ;; esac
+fi
 
 root="${CLAUDE_PROJECT_DIR:-.}"
 source "$(dirname "${BASH_SOURCE[0]}")/engine-dir.sh" 2>/dev/null || exit 0

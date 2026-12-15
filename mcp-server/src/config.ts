@@ -20,6 +20,7 @@ import {
   resolveRootDir,
   rootDirs,
 } from "./config-root.js";
+import { resolveSessionsAtOnce, type SessionsAtOnce } from "./host/setting.js";
 import { loadInstance, type LoadedInstance } from "./workspaces/instance.js";
 import { SETTINGS_FILE, readSettingsFile } from "./workspaces/settings.js";
 import type { MountedWorkspace } from "./workspaces/resolve.js";
@@ -72,6 +73,8 @@ interface Config {
   heavyHeadroomMb: number;
   /** The estimated peak of each kind of heavy job, in MB (see heavy/settings.ts) */
   heavyJobEstimates: HeavyJobEstimates;
+  /** How many sessions the host runs at once, or what is wrong with the setting, which the host refuses to start on (see host/setting.ts) */
+  hostSessionsAtOnce: SessionsAtOnce;
 }
 
 interface ConfigOverrides {
@@ -85,6 +88,7 @@ interface ConfigOverrides {
   heavyJobsDir?: unknown;
   heavyHeadroomMb?: unknown;
   heavyJobEstimates?: unknown;
+  hostSessionsAtOnce?: unknown;
 }
 
 function buildConfig(): Config {
@@ -137,6 +141,7 @@ function buildConfig(): Config {
     ),
     heavyHeadroomMb: resolveHeavyHeadroomMb(overrides.heavyHeadroomMb, process.env[HEAVY_HEADROOM_ENV]),
     heavyJobEstimates: resolveHeavyJobEstimates(overrides.heavyJobEstimates),
+    hostSessionsAtOnce: resolveSessionsAtOnce(overrides.hostSessionsAtOnce),
   };
 }
 

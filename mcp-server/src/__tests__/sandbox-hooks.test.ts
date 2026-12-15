@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeAdapter } from "../models/claude-adapter";
+import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
 import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap";
 import { sandboxEnvironment } from "../sandbox/environment";
 import { findHidden } from "../sandbox/hidden";
-import { describeSandbox, machineFacts, makeSandboxFolders, type SandboxDescription } from "../sandbox/rules";
+import { describeSandbox, machineFacts, makeSandboxFolders, removePlacedFolders, type PlacedFolder, type SandboxDescription } from "../sandbox/rules";
 import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back";
 import { builtCommand } from "./helpers/built-command";
 import { installEngineFolder } from "./helpers/hook-fixture";
@@ -30,6 +30,7 @@ let cli: string;
 const SPENT = '{"sessions":[]}\n';
 const REVIEW = '{"format":1}\n';
 const KNOWN = '{"format":1,"failures":[]}\n';
+const HOST = '{"address":"http://127.0.0.1:7317","pid":1}\n';
 
 function put(path: string, content: string): string {
   mkdirSync(join(path, ".."), { recursive: true });
@@ -62,6 +63,7 @@ beforeEach(async () => {
   put(join(root, "assistant", "tests", "billing", "known-failures.json"), KNOWN);
   put(join(root, "assistant", "tests", "billing", "passed.json"), "{}\n");
   put(join(root, "assistant", "reviews", "billing", "2026-12-14T10-20-30Z-01.json"), REVIEW);
+  put(join(root, "assistant", "host", "host.json"), HOST);
   mkdirSync(join(root, "assistant", "tests", "sub-agents"), { recursive: true });
   put(join(root, "assistant", "self-improving", "telemetry.db"), "x");
   put(join(root, "assistant", "metrics", "snapshots.jsonl"), "x\n");
@@ -161,6 +163,7 @@ describe("what a session cannot write, with no rule in its settings", () => {
     ["the known failures of the tests", "assistant/tests/billing/known-failures.json"],
     ["what the tests passed", "assistant/tests/billing/passed.json"],
     ["the record of a review", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json"],
+    ["the record of the running host", "assistant/host/host.json"],
     ["the generated settings", ".claude/settings.json"],
     ["a generated hook", ".claude/hooks/turn-marker.sh"],
     ["a hook of the engine", "engine/1.0.0/.claude/hooks/turn-marker.sh"],
@@ -182,7 +185,7 @@ describe("what a session cannot write, with no rule in its settings", () => {
   }
 
   itInSandbox("no new record can be made beside the protected ones either", () => {
-    const made = ["assistant/models/new-count.json", "assistant/tests/billing/known-failures-2.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-31Z-01.json", "assistant/graph/other.db", "assistant/metrics/new.jsonl", "assistant/self-improving/other.jsonl", "engine/1.0.0/new-file"];
+    const made = ["assistant/models/new-count.json", "assistant/tests/billing/known-failures-2.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-31Z-01.json", "assistant/host/sessions.json", "assistant/graph/other.db", "assistant/metrics/new.jsonl", "assistant/self-improving/other.jsonl", "engine/1.0.0/new-file"];
     const ran = script(made.map((path) => `( echo x > '${join(root, path)}' ) 2>&1`).join("; "));
     expect(ran.stdout.match(/Read-only file system/g)).toHaveLength(made.length);
     for (const path of made) expect(existsSync(join(root, path))).toBe(false);
@@ -196,8 +199,130 @@ describe("what a session cannot write, with no rule in its settings", () => {
     expect(existsSync(join(root, "assistant/reviews/billing/forged.json"))).toBe(false);
   }, 60_000);
 
+  itInSandbox("the record of the running host is read inside, and another cannot be put in its place", () => {
+    const record = join(root, "assistant/host/host.json");
+    const ran = script(`cat '${record}'; ( echo '{"address":"http://127.0.0.1:9"}' > '${record}' ) 2>&1`);
+    expect(ran.stdout).toContain('"address":"http://127.0.0.1:7317"');
+    expect(ran.stdout).toContain("Read-only file system");
+    expect(readFileSync(record, "utf-8")).toBe(HOST);
+  }, 60_000);
+
   itInSandbox("what the hooks write is the only part of the install that takes a write", () => {
     const ran = script(`echo a >> '${join(root, "assistant/activity/events.jsonl")}' && echo b >> '${join(root, "assistant/self-improving/reminder-uses.jsonl")}' && echo ok`);
     expect(ran.stdout.trim()).toBe("ok");
+  }, 60_000);
+});
+
+describe("a session of the host, which writes what a person at the root writes and nothing that guards it", () => {
+  const conversation = (): string => join(root, "assistant", "host", "sessions", "s1", "conversation");
+  let placed: PlacedFolder[];
+
+  beforeEach(async () => {
+    put(join(root, "workspaces", "main", "projects", "billing", "project.md"), "# billing\n");
+    put(join(root, "workspaces", "main", ".git", "hooks", "pre-commit"), "#!/bin/sh\n");
+    put(join(root, "codebases", "orders-api", "src", "index.ts"), "export {};\n");
+    put(join(root, "codebases", "orders-api", ".claude", "settings.json"), "{}\n");
+    put(join(root, "codebases", "orders-api", ".claude", "hooks", "check.sh"), "#!/bin/sh\n");
+    put(join(root, "codebases", "orders-api", ".git", "config"), "[core]\n");
+    put(join(root, "codebases", "orders-api", ".git", "hooks", "pre-push"), "#!/bin/sh\n");
+    // A codebase and a workspace with git and no hooks, and neither with a hosts' folder.
+    put(join(root, "codebases", "plain", "src", "index.ts"), "export {};\n");
+    put(join(root, "codebases", "plain", ".git", "config"), "[core]\n");
+    put(join(root, "workspaces", "side", "notes.md"), "notes\n");
+    put(join(root, "workspaces", "side", ".git", "config"), "[core]\n");
+    if (!machineCheck.available) return;
+    const environment = sandboxEnvironment({ starter: { PATH: process.env.PATH, LANG: "C.UTF-8" }, job: { CLAUDE_PROJECT_DIR: root, [STARTED_SESSION_VARIABLE]: "1" } });
+    const facts = machineFacts({ PATH: process.env.PATH }, join(own, "home"), claudeAdapter.files);
+    const install = {
+      rootDir: root,
+      workspaces: [
+        { name: "main", dir: join(root, "workspaces", "main") },
+        { name: "side", dir: join(root, "workspaces", "side") },
+      ],
+    };
+    const described = describeSandbox(install, { workingFolder: root, isHostSession: true, transcriptsFolder: conversation(), sessionFolder: join(own, "host-session"), signIn: "key", environment, starterFiles: [mcpServer] }, facts);
+    placed = await makeSandboxFolders(described);
+    emptyFile = makeEmptyFile(join(own, "host-session"));
+    description = { ...described, hidden: findHidden(described) };
+  });
+
+  const guarded: [string, string][] = [
+    ["a hook of the install", ".claude/hooks/turn-marker.sh"],
+    ["the install's settings", ".claude/settings.json"],
+    ["a codebase's settings", "codebases/orders-api/.claude/settings.json"],
+    ["a codebase's hook", "codebases/orders-api/.claude/hooks/check.sh"],
+    ["the record of the running host", "assistant/host/host.json"],
+    ["the count of spending", "assistant/models/spent.json"],
+    ["the engine's built command, through the link", "engine/1.0.0/mcp-server/dist/cli.js"],
+    ["a hook of the engine", "engine/1.0.0/.claude/hooks/turn-marker.sh"],
+    ["a git hook of a codebase", "codebases/orders-api/.git/hooks/pre-push"],
+    ["the git configuration of a codebase", "codebases/orders-api/.git/config"],
+    ["a git hook of a workspace", "workspaces/main/.git/hooks/pre-commit"],
+    ["the install's rules", "AGENTS.md"],
+  ];
+
+  for (const [what, path] of guarded) {
+    itInSandbox(`${what} (${path}) refuses an append and a replacement, and stays as it was`, () => {
+      const target = join(root, path);
+      const before = readFileSync(target);
+      const ran = script(`( echo changed >> '${target}' ) 2>&1; ( echo changed > '${target}.new' ) 2>&1; ( mv '${target}' '${target}.moved' ) 2>&1`);
+      expect(ran.stdout).toContain("Read-only file system");
+      expect(readFileSync(target).equals(before)).toBe(true);
+    }, 60_000);
+  }
+
+  itInSandbox("no new hook, setting or record can be made beside them", () => {
+    const made = [".claude/hooks/new.sh", "codebases/orders-api/.claude/settings.local.json", "codebases/orders-api/.git/hooks/post-checkout", "assistant/host/sessions/s1/record.json", "a-new-file-at-the-root.yaml", "engine/1.0.0/new-file"];
+    const ran = script(made.map((path) => `( echo x > '${join(root, path)}' ) 2>&1`).join("; "));
+    expect(ran.stdout.match(/Read-only file system/g)).toHaveLength(made.length);
+    for (const path of made) expect(existsSync(join(root, path))).toBe(false);
+  }, 60_000);
+
+  itInSandbox("a file of a project, a codebase's source, the scratch folder and what the hooks record take a write", () => {
+    const written = ["workspaces/main/projects/billing/project.md", "workspaces/main/projects/billing/notes.md", "codebases/orders-api/src/index.ts", ".ai/scratch/draft.md", "assistant/activity/events.jsonl"];
+    const ran = script(`${written.map((path) => `echo written >> '${join(root, path)}'`).join(" && ")} && echo ok`);
+    expect(ran.stdout.trim()).toBe("ok");
+    for (const path of written) expect(readFileSync(join(root, path), "utf-8")).toContain("written");
+  }, 60_000);
+
+  itInSandbox("no hosts' folder, file in one or git hook can be made where a codebase or a workspace had none, a file of the project beside them takes a write, and nothing placed is left after", async () => {
+    const refused = [
+      "workspaces/side/.claude/settings.json",
+      "workspaces/side/.git/hooks/pre-commit",
+      "workspaces/main/.gemini/settings.json",
+      "codebases/plain/.claude/settings.json",
+      "codebases/plain/.cursor/a.md",
+      "codebases/plain/.git/hooks/pre-commit",
+      "codebases/orders-api/.gemini/settings.json",
+    ];
+    const made = ["workspaces/side/.claude/hooks", "codebases/plain/.git/hooks/post-checkout", "codebases/plain/.gemini/commands"];
+    const ran = script(
+      [
+        ...refused.map((path) => `( echo x > '${join(root, path)}' ) 2>&1`),
+        ...made.map((path) => `( mkdir '${join(root, path)}' ) 2>&1`),
+        `( rmdir '${join(root, "codebases/plain/.claude")}' ) 2>&1`,
+        `echo written >> '${join(root, "codebases/plain/src/index.ts")}' && echo written >> '${join(root, "workspaces/side/notes.md")}' && echo ok`,
+      ].join("; "),
+    );
+    expect(ran.stdout.match(/Read-only file system|Device or resource busy/g)).toHaveLength(refused.length + made.length + 1);
+    expect(ran.stdout.trim().split("\n").at(-1)).toBe("ok");
+    expect(readFileSync(join(root, "codebases/plain/src/index.ts"), "utf-8")).toContain("written");
+    expect(readFileSync(join(root, "workspaces/side/notes.md"), "utf-8")).toContain("written");
+    await removePlacedFolders(placed);
+    for (const path of [".claude", ".gemini", ".cursor", ".git/hooks"]) {
+      expect(existsSync(join(root, "codebases/plain", path))).toBe(false);
+      expect(existsSync(join(root, "workspaces/side", path))).toBe(false);
+    }
+    expect(existsSync(join(root, "codebases/orders-api/.claude/settings.json"))).toBe(true);
+    expect(existsSync(join(root, "codebases/plain/.git/config"))).toBe(true);
+  }, 60_000);
+
+  itInSandbox("its conversation is written where the CLI keeps the working folder's transcripts, and is there when the sandbox is gone", () => {
+    const transcripts = join(own, "home", ".claude", "projects", transcriptFolderName(root));
+    const ran = script(`echo '{"type":"user"}' > '${join(transcripts, "s1.jsonl")}' && echo ok; ( echo x > '${join(conversation(), "outside.jsonl")}' ) 2>&1`);
+    expect(ran.stdout).toContain("ok");
+    expect(ran.stdout).toContain("Read-only file system");
+    expect(readFileSync(join(conversation(), "s1.jsonl"), "utf-8")).toBe('{"type":"user"}\n');
+    expect(existsSync(join(conversation(), "outside.jsonl"))).toBe(false);
   }, 60_000);
 });

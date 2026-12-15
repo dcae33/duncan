@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { askingFoldersFrom, registerApproveTool } from "./tools/approve.js";
 import { registerGetNextTasksTool } from "./tools/get-next-tasks.js";
 import { registerSyncConventionsTool } from "./tools/sync-conventions.js";
 
@@ -18,6 +19,10 @@ const server = new McpServer({
 // Only complex-output tools remain as MCP — everything else uses CLI (see CLAUDE.md)
 registerGetNextTasksTool(server);
 registerSyncConventionsTool(server);
+
+// Offered only to a session of the host, whose environment names the folders of its asking.
+const askingFolders = askingFoldersFrom(process.env);
+if (askingFolders !== undefined) registerApproveTool(server, askingFolders);
 
 async function main(): Promise<void> {
   const transport = new StdioServerTransport();

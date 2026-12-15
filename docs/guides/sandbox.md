@@ -1,6 +1,6 @@
 # The sandbox for model sessions
 
-Every model session Duncan starts runs inside a sandbox built with bubblewrap: the night's probe and memory compaction, a benchmark run and the recall eval. The session sees only the folders its job needs, finds the files of secrets empty, and reaches no address but the one door Duncan holds for it. This guide says what a session can see, write and reach, how to install bubblewrap and check that it works, what a refusal looks like, how to run sessions open on your own instance, and what the sandbox does not cover. What it leaves open about secrets is in [`secrets-and-checks.md`](secrets-and-checks.md).
+Every model session Duncan starts runs inside a sandbox built with bubblewrap: the night's probe and memory compaction, a benchmark run, the recall eval, a review and a session of the console's host. The session sees only the folders its job needs, finds the files of secrets empty, and reaches no address but the one door Duncan holds for it. This guide says what a session can see, write and reach, how to install bubblewrap and check that it works, what a refusal looks like, how to run sessions open on your own instance, and what the sandbox does not cover. What it leaves open about secrets is in [`secrets-and-checks.md`](secrets-and-checks.md).
 
 ## What a session sees, writes and reaches
 
@@ -16,6 +16,7 @@ Writable:
 - a temporary folder of its own, which is `/tmp` inside and lies on disk;
 - a folder of its own for the CLI's records, which is dropped with the session;
 - the transcripts folder the CLI keeps for the session's working folder, so the night and the benchmark find the transcript afterwards. A session whose working folder is the install or a workspace, such as the recall eval, writes its transcript into its own folder instead, and your conversations kept for that folder are not seen;
+- a session of the console's host, which works at the install's root, writes only the workspaces (wherever they lie), the `codebases` folder, the scratch folder `.ai/scratch`, the two records of the hooks named under [Duncan's records](#duncans-records), and a folder of its own under `assistant/host/` for its conversation and for what it asks the person. The root, the engine, the rest of `assistant/`, the hooks and settings of the install and of every repository in it, and each repository's git hooks and configuration stay read-only. [`host-sessions.md`](host-sessions.md) has the whole list;
 - the registry of heavy jobs, which every session shares;
 - on the subscription, the CLI's sign-in file, the one file of the CLI's folder it writes.
 
@@ -77,6 +78,7 @@ A session that works in the install runs the install's hooks inside, and some of
 - the spending limit and its count (`spending-limit.yaml`, `assistant/models`);
 - the setting of the sandbox (`session-sandbox.yaml`);
 - the known failures of the tests and what the tests passed (`assistant/tests`);
+- the host's record and the index of its sessions (`assistant/host`), which a session of the host can read and write only through its own folder;
 - the records of the reviews of a change and the tests their reviewers wrote (`assistant/reviews`), which the release build reads;
 - the generated settings and hooks (`.claude`) and the engine;
 - the graph's index, the rest of the loop's records, the metrics and the workspaces.

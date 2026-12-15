@@ -2,6 +2,28 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.14 (2026-12-15)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.14 and has nothing else to apply.
+- **The upgrade rewrites the generated settings file once more.** It gains two denials, `Edit(**/assistant/host/**)` and `Write(**/assistant/host/**)`, for the records of the console's host. A settings file that holds an entry of your own is left as it is and listed as waiting, as since 1.0.12, and the new lines arrive once you move that entry to `.claude/settings.local.json` and run `gen-init-files` again. The sandbox holds the folder read-only whatever the file says.
+- **The console's sessions need a new session of your own to start with.** The memory hook changed: it prints nothing when a conversation is continued. Hooks are read when a session starts, so start a new session after the upgrade.
+- **Every write of the console now asks for the pass.** A page that sent a write from a bookmark is refused until you open the link that `serve` prints, once. The link opens once: a browser that lost its pass, or another browser, needs `serve` started again for a new link. The buttons need the pages' scripts. See [`docs/guides/host-sessions.md`](docs/guides/host-sessions.md).
+- **A new setting, `hostSessionsAtOnce`,** in `config.json` at the root, is how many sessions the host runs at once. Without it the count is 3. A value that is not a whole number of at least 1 stops `serve` from starting and says what is wrong. No other command is affected.
+
+### What you need to do
+
+- **If the root of your install is a repository,** add this line to its `.gitignore`, since the host's record and its sessions are machine data:
+
+  ```
+  /assistant/host/
+  ```
+
+- **Start a new agent session** after the upgrade, so that it reads the new hooks.
+- **To use the console's sessions,** start `serve` yourself in your own terminal, and open the link it prints in your browser. It opens once. Sessions run in the sandbox, so bubblewrap must be installed as since 1.0.12.
+- **Otherwise nothing has to be done.**
+
 ## 1.0.13 (2026-12-14)
 
 ### What changed

@@ -1057,3 +1057,58 @@ describe("version 1.0.13 and its notes", () => {
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
   });
 });
+
+describe("version 1.0.14 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string, version: string): string => {
+    const start = text.indexOf(`## ${version} (`);
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.13 with a date, a summary line and the new, fixed and changed parts", () => {
+    const section = entry(changelog, "1.0.14");
+    expect(section).toMatch(/^## 1\.0\.14 \(2026-12-15\)\n\nThe console starts, follows, answers and stops agent sessions from your browser\.\n/);
+    for (const heading of ["### New", "### Fixed", "### Changes", "### Guides and reference"]) expect(section).toContain(heading);
+    expect(changelog.indexOf("## 1.0.14 (")).toBeLessThan(changelog.indexOf("## 1.0.13 ("));
+    expect(section).not.toContain("—");
+  });
+
+  it("names the sessions, the host, the link and the pass, what a session may write, the buttons, the queue, the interrupted session, the desk sessions and the cost", () => {
+    const section = entry(changelog, "1.0.14");
+    for (const phrase of ["starts agent sessions", "One host per install", "A link and a pass make a browser yours", "What a session of the host may write", "Approvals and questions are buttons", "no button that allows always", "At most three sessions run at once", "interrupted", "Sessions opened elsewhere can be read", "What it costs is seen", "shown as text"]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("names what changed: every write asks for the pass, the silent memory hook, the denials and the setting, and the one fix", () => {
+    const section = entry(changelog, "1.0.14");
+    for (const phrase of ["the link opens once", "every write of the console asks for both, so another server on the machine that is sent the cookie can do nothing with it", "does not start the host itself, since the link is for your eyes", "Every write of the console asks for the pass, the writes that existed before among them", "prints nothing when a conversation is continued", "`Edit(**/assistant/host/**)`", "`hostSessionsAtOnce`", "A name such as `constructor` is now an unknown command", "`docs/guides/host-sessions.md`"]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
+  it("has an upgrade section with no migration, the settings denials and the entry of your own, a new session, the bookmark and the setting", () => {
+    const section = entry(upgrade, "1.0.14");
+    for (const phrase of [
+      "**Nothing to migrate.**",
+      "`Edit(**/assistant/host/**)`",
+      "`Write(**/assistant/host/**)`",
+      "holds an entry of your own is left as it is and listed as waiting, as since 1.0.12",
+      "`.claude/settings.local.json`",
+      "start a new session after the upgrade",
+      "A page that sent a write from a bookmark is refused until you open the link",
+      "The link opens once: a browser that lost its pass, or another browser, needs `serve` started again for a new link.",
+      "start `serve` yourself in your own terminal",
+      "`hostSessionsAtOnce`",
+      "Without it the count is 3",
+      "/assistant/host/",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+    expect(upgrade.indexOf("## 1.0.14 (")).toBeLessThan(upgrade.indexOf("## 1.0.13 ("));
+    expect(section).not.toContain("—");
+    expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
+    expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});

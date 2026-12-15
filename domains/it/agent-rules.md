@@ -236,6 +236,12 @@ Asked where the models come from, what is left to spend, or to change either, ru
 
 The sessions Duncan starts run in a sandbox (`docs/guides/sandbox.md`). An agent whose command the sandbox refuses reports that and does not look for a way round.
 
+## The Console Is the Person's
+
+Asked to open the console or to start a session there, give the person the command to run in their own terminal, `node mcp-server/dist/cli.js serve '{}'`, and the address, `http://127.0.0.1:7317` unless a port is given, and tell them to open the link the host prints there. An agent does not start the host itself: the link is for the person's eyes, and an agent's output is kept on disk, where another agent could read it. An agent that finds a host already running gives its address and says that the person opens the link from the terminal they started it in. One host runs per install, so a second `serve` only says where the first one is. An agent never opens that link, never sends a write to the console and never looks for the pass, since the pass is what tells the person's browser from an agent.
+
+The console's sessions are the person's to start, to answer and to stop. An agent never answers a step or a question of a session of the host, never allows or refuses one, never starts or stops one through the console, and never sends a message to one: those are the person's writes, and the pass is what lets them be made. Asked to, it tells the person where the session's page is, which is `/sessions/{id}` on the console's address, and leaves the button to them. A session of the host that is asked for something it may not write is held by the rule on the sandbox above.
+
 ## Effort, Timeline, and Corrections
 
 Effort is derived from the event log at read time, never stored (the `timeline` and `activity` commands): sessionized windows and three labeled clocks — elapsed (claim → done; when it landed, not effort), active (summed windows; the effort number), attention (agent turns vs human signals). Read it honestly:

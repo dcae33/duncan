@@ -324,6 +324,66 @@ describe("a keeper", () => {
   });
 });
 
+describe("a follower and a stop handed by the request", () => {
+  const beats = (file: string): number => (existsSync(file) ? readFileSync(file, "utf-8").split("\n").length : 0);
+  async function until(condition: () => boolean): Promise<void> {
+    const end = Date.now() + 10_000;
+    while (!condition()) {
+      if (Date.now() > end) throw new Error("waited too long");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  it("tells the follower every line in order, with the pass and the credential hidden as in the output", async () => {
+    set(key());
+    const lines: string[] = [];
+    const result = await startSession(request({ follow: (line) => lines.push(line), environment: { FAKE_ECHO: "1" } }));
+    const [keeper] = await keepers();
+    expect(lines).toEqual(result.stdout.trim().split("\n"));
+    expect(lines.map((line) => (JSON.parse(line) as { type: string }).type)).toEqual(["system", "system", "result"]);
+    expect(lines.at(-1)).toContain("bad credential");
+    for (const line of lines) {
+      expect(line).not.toContain(keeper.pass);
+      expect(line).not.toContain(SECRET);
+    }
+  });
+
+  it("tells it every line of a program Duncan does not know too", async () => {
+    const lines: string[] = [];
+    await startSession(request({ argv: () => ["node", "-e", "console.log('one'); console.log('two'); process.stdout.write('three')"], follow: (line) => lines.push(line) }));
+    expect(lines).toEqual(["one", "two", "three"]);
+  });
+
+  it("ends the run and the programs it started when the signal is given, and the result says why", async () => {
+    const heart = join(base, "beats");
+    const stop = new AbortController();
+    const running = startSession(request({ stop: stop.signal, environment: { FAKE_HANG: "1", FAKE_CHILD: heart } }));
+    await until(() => beats(heart) > 2);
+    stop.abort("the person stopped the session");
+    const result = await running;
+    expect(result).toMatchObject({ endedEarly: "the person stopped the session", timedOut: false, interrupted: false });
+    expect(isGroupAlive(fake.calls()[0].pid)).toBe(false);
+    const before = beats(heart);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(beats(heart)).toBe(before);
+  });
+
+  it("ends at once a run whose signal was given before it started, with a reason of its own when the signal gives none", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const started = Date.now();
+    const result = await startSession(request({ stop: stop.signal, environment: { FAKE_HANG: "1" } }));
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result.endedEarly).toBe("the session was stopped");
+  });
+
+  it("runs as before without them", async () => {
+    const result = await startSession(request());
+    expect(result).toMatchObject({ exitCode: 0, timedOut: false, interrupted: false });
+    expect(result).not.toHaveProperty("endedEarly");
+  });
+});
+
 describe("a credential the service refuses", () => {
   it.each<[string, (address: string) => Record<string, unknown>]>([
     ["a key", key],
@@ -502,6 +562,28 @@ describe("the limit", () => {
     await startSession(request({ environment: { FAKE_COST: "5" } }));
     const result = await startSession(request());
     expect(result.spendingWarning).toContain("of the day's 8.00 dollars");
+  });
+
+  it("counts a run that continues a conversation for the increase over what the conversation had reported, and never less than nothing", async () => {
+    set(key());
+    await startSession(request({ environment: { FAKE_COST: "0.37" } }));
+    await startSession(request({ conversationCostUsd: 0.37, environment: { FAKE_COST: "0.5" } }));
+    expect(counted().day.spentUsd).toBeCloseTo(0.5, 6);
+    await startSession(request({ conversationCostUsd: 0.9, environment: { FAKE_COST: "0.5" } }));
+    expect(counted().day.spentUsd).toBeCloseTo(0.5, 6);
+  });
+
+  it("tells the check on spending the increase alone, and counts as today a request that names nothing", async () => {
+    const ends: unknown[] = [];
+    install = { ...install, checkSpending: () => ({ allowed: true, ended: async (end) => void ends.push(end) }) };
+    await startSession(request({ conversationCostUsd: 0.25, environment: { FAKE_COST: "1" } }));
+    await startSession(request({ environment: { FAKE_COST: "1" } }));
+    expect(ends).toEqual([{ costUsd: 0.75 }, { costUsd: 1, conversation: expect.stringMatching(/^fake-\d+$/) as string }]);
+    set(key());
+    install = { rootDir: root, workspaces: [] };
+    await startSession(request({ environment: { FAKE_COST: "0.37" } }));
+    await startSession(request({ environment: { FAKE_COST: "0.5" } }));
+    expect(counted().day.spentUsd).toBeCloseTo(0.87, 6);
   });
 
   it("writes no file for the subscription and adds no cap to its command", async () => {

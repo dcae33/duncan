@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { HostFiles } from "../sandbox/rules.js";
 import type { KeptService, KeyKeeper } from "./key-keeper.js";
@@ -21,6 +22,28 @@ export interface SessionTools {
   arguments: string[];
   /** The settings that allow their use and hold the shell to the guard against a heavy job started bare. */
   settings: Record<string, unknown>;
+}
+
+/** An MCP server that answers for the person when a step would be asked, as the plan of the approvals gives it. */
+export interface ApprovalServer {
+  name: string;
+  /** The server's entry in the CLI's MCP configuration, without its limit. */
+  entry: Record<string, unknown>;
+  /** The tool the CLI asks. */
+  tool: string;
+  /** How long a call of the server may stay quiet, in milliseconds: the person may answer a night later. */
+  quietLimitMs: number;
+}
+
+/** One run of a session of the host: one message of a conversation. */
+export interface HostRunRequest {
+  message: string;
+  /** The conversation the run continues, as the CLI named it in the first run. */
+  conversation?: string;
+  /** Without it nobody answers: a step that would be asked is refused. */
+  approvals?: ApprovalServer;
+  /** The install's own allow rules, which the CLI ignores in a folder it does not hold as trusted. */
+  allow?: readonly string[];
 }
 
 export interface HostAdapter {
@@ -52,6 +75,12 @@ export interface HostAdapter {
   doorVariables: (doorAddress: string) => Record<string, string>;
   /** The tools of a session that reads and searches files, writes them and has a shell, given the script that guards the shell. */
   sessionTools: (guardScript: string) => SessionTools;
+  /** The command-line options and the settings of a run of a session of the host, without the program, the settings file and the model. */
+  hostRun: (request: HostRunRequest) => SessionTools;
+  /** The allow rules of a folder's own settings files, as a session opened there by hand would read them. */
+  folderAllowRules: (folder: string) => string[];
+  /** Whether a run that was to continue a conversation ended because the CLI holds no record of it. */
+  conversationMissing: (errorOutput: string) => boolean;
 }
 
 export const CLAUDE_PROGRAM = "claude";
@@ -132,6 +161,21 @@ const READING_TOOLS = ["Read", "Grep", "Glob"];
 const WRITING_TOOLS = ["Write", "Edit"];
 const SHELL_TOOL = "Bash";
 
+/** What the CLI says when it is asked to continue a conversation it has not written down. */
+const NO_CONVERSATION = "No conversation found with session ID";
+
+/** The settings files of a folder that the project and local sources read, in the CLI's order. */
+const FOLDER_SETTINGS = [join(".claude", "settings.json"), join(".claude", "settings.local.json")];
+
+function allowRulesOf(path: string): string[] {
+  try {
+    const allow = (JSON.parse(readFileSync(path, "utf-8")) as { permissions?: { allow?: unknown } }).permissions?.allow;
+    return Array.isArray(allow) ? allow.filter((rule): rule is string => typeof rule === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export const claudeAdapter: HostAdapter = {
   files: CLAUDE_FILES,
 
@@ -204,6 +248,38 @@ export const claudeAdapter: HostAdapter = {
       },
     };
   },
+
+  hostRun: (request) => {
+    const { approvals } = request;
+    // Nobody to answer is said to the CLI, which then refuses at once what would be asked.
+    const asking = approvals === undefined
+      ? ["--permission-prompts", "none"]
+      : ["--mcp-config", JSON.stringify({ mcpServers: { [approvals.name]: { ...approvals.entry, timeout: approvals.quietLimitMs } } }), "--permission-prompt-tool", `mcp__${approvals.name}__${approvals.tool}`];
+    return {
+      arguments: [
+        "-p",
+        request.message,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-hook-events",
+        // The asking mode: dontAsk would turn every question into a refusal before anyone is asked.
+        "--permission-mode",
+        "default",
+        "--setting-sources",
+        "project,local",
+        // Only the approval server starts: the install's own servers are not the run's.
+        "--strict-mcp-config",
+        ...asking,
+        ...(request.conversation === undefined ? [] : ["--resume", request.conversation]),
+      ],
+      settings: { permissions: { defaultMode: "default", allow: [...(request.allow ?? [])] } },
+    };
+  },
+
+  folderAllowRules: (folder) => [...new Set(FOLDER_SETTINGS.flatMap((file) => allowRulesOf(join(folder, file))))],
+
+  conversationMissing: (errorOutput) => errorOutput.includes(NO_CONVERSATION),
 };
 
 /** The adapter of the CLI a command starts, known by the program's name; undefined for any other program. */

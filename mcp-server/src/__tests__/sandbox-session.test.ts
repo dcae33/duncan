@@ -156,7 +156,8 @@ describe("what the session is given inside", () => {
     writeFileSync(script, `import { readdirSync } from "node:fs"; import { dirname } from "node:path"; const at = process.argv.indexOf("--settings"); console.log(JSON.stringify(readdirSync(dirname(process.argv[at + 1]))));\n`);
     const result = await startSession(request({ argv: ({ settingsPath }) => ["node", script, "--settings", String(settingsPath)], settingsPath: join(nightFolder, "probe.settings.json") }));
     expect(JSON.parse(result.stdout)).toEqual(["settings.json"]);
-    expect(readdirSync("/var/tmp").filter((name) => name.startsWith("duncan-session-") && statSync(join("/var/tmp", name)).mtimeMs > Date.now() - 5_000)).toEqual([]);
+    // Only this process's own: another test file that runs beside this one has session folders of its own there.
+    expect(readdirSync("/var/tmp").filter((name) => new RegExp(`^duncan-session-\\d+-${process.pid}-`).test(name))).toEqual([]);
   }, 30_000);
 
   itInSandbox("writes in its working folder and in the folders it names, and nowhere else", async () => {
@@ -169,6 +170,45 @@ describe("what the session is given inside", () => {
     expect(result.stdout.trim().split("\n")).toEqual([`wrote ${targets[0]}`, `wrote ${targets[1]}`, `EROFS ${targets[2]}`, `EROFS ${targets[3]}`]);
     const nothing = await startSession(request({ argv: () => ["node", script, join(work, "again.txt")], writesWorkingFolder: false }));
     expect(nothing.stdout.trim()).toBe(`EROFS ${join(work, "again.txt")}`);
+  }, 30_000);
+});
+
+describe("a session of the host", () => {
+  beforeEach(() => {
+    mkdirSync(join(root, "workspaces", "main", "projects", "billing"), { recursive: true });
+    mkdirSync(join(root, "codebases", "orders-api", ".claude"), { recursive: true });
+    writeFileSync(join(root, "codebases", "orders-api", ".claude", "settings.json"), "{}\n");
+    mkdirSync(join(root, "assistant", "host"), { recursive: true });
+    writeFileSync(join(root, "assistant", "host", "host.json"), "{}\n");
+    install = { ...install, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }] };
+  });
+
+  itInSandbox("reaches the sandbox as the host's: it writes what a person at the root writes, not what guards it, and is not a session that writes nothing", async () => {
+    const script = join(work, "write.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs"; console.log(String(process.env.DUNCAN_SESSION_WRITES_NOTHING)); for (const path of process.argv.slice(2)) { try { writeFileSync(path, "x"); console.log("wrote " + path); } catch (error) { console.log(error.code + " " + path); } }\n`);
+    const targets = [join(root, "workspaces", "main", "projects", "billing", "notes.md"), join(root, "codebases", "orders-api", "index.ts"), join(root, ".ai", "scratch", "draft.md"), join(root, "AGENTS.md"), join(root, "codebases", "orders-api", ".claude", "settings.json"), join(root, "assistant", "host", "host.json")];
+    const result = await startSession(request({ argv: () => ["node", script, ...targets], cwd: root, isHostSession: true, writable: [work] }));
+    expect(result.stdout.trim().split("\n")).toEqual(["undefined", ...targets.slice(0, 3).map((target) => `wrote ${target}`), ...targets.slice(3).map((target) => `EROFS ${target}`)]);
+  }, 30_000);
+
+  itInSandbox("shows an empty read-only folder where a hosts' folder is absent for the run, and leaves nothing of it after, nor anything of the person's", async () => {
+    const script = join(work, "make.mjs");
+    writeFileSync(script, `import { mkdirSync, writeFileSync } from "node:fs"; for (const path of process.argv.slice(2)) { try { mkdirSync(path + "/hooks"); console.log("made " + path); } catch (error) { console.log(error.code + " " + path); } }\n`);
+    const absent = [join(root, "workspaces", "main", ".claude"), join(root, "codebases", "orders-api", ".gemini")];
+    const result = await startSession(request({ argv: () => ["node", script, ...absent], cwd: root, isHostSession: true, writable: [work] }));
+    expect(result.stdout.trim().split("\n")).toEqual(absent.map((path) => `EROFS ${path}`));
+    for (const path of absent) expect(existsSync(path)).toBe(false);
+    expect(existsSync(join(root, "workspaces", "main", ".git"))).toBe(false);
+    expect(readFileSync(join(root, "codebases", "orders-api", ".claude", "settings.json"), "utf-8")).toBe("{}\n");
+  }, 30_000);
+
+  itInSandbox("keeps its conversation in the folder the request names, where a later run finds it, and nothing in the person's own folder of the CLI", async () => {
+    const conversation = join(root, "assistant", "host", "sessions", "s1", "conversation");
+    const result = await startSession(request({ cwd: root, isHostSession: true, conversationFolder: conversation, writable: [work], environment: { FAKE_TRANSCRIPT: "1" } }));
+    expect(result).toMatchObject({ exitCode: 0, sandbox: "sandboxed" });
+    const sessionId = JSON.parse(result.stdout.trim().split("\n").pop() as string).session_id as string;
+    expect(readdirSync(conversation)).toEqual([`${sessionId}.jsonl`]);
+    expect(existsSync(join(home, ".claude"))).toBe(false);
   }, 30_000);
 });
 
@@ -280,6 +320,20 @@ describe("folders a starter that is gone left behind", () => {
     await removeLeftSessionFolders(parent);
     expect([gone, reused].map((path) => existsSync(path))).toEqual([false, false]);
     expect([living, oldKind, otherSpace, notOurs].map((path) => existsSync(path))).toEqual([true, true, true, true]);
+  });
+
+  it("takes away first the empty folders a killed run placed, and only those that are still its own and empty", async () => {
+    const places = join(sandboxTestRoot("left-places"), "repository");
+    const [empty, filled, other] = [".claude", ".gemini", ".cursor"].map((name) => join(places, name));
+    for (const path of [empty, filled, other]) mkdirSync(path, { recursive: true });
+    writeFileSync(join(filled, "settings.json"), "{}\n");
+    const record = (path: string, inodeOffset = 0): Record<string, unknown> => ({ path, device: statSync(path).dev, inode: statSync(path).ino + inodeOffset });
+    const gone = folder(`duncan-session-${SPACE}-4194300-1-gggggg`);
+    writeFileSync(join(gone, "placed.json"), JSON.stringify([record(empty), record(filled), record(other, 1)]));
+    await removeLeftSessionFolders(parent);
+    expect(existsSync(gone)).toBe(false);
+    expect([empty, filled, other].map((path) => existsSync(path))).toEqual([false, true, true]);
+    rmSync(join(places, ".."), { recursive: true, force: true });
   });
 
   itInSandbox("is done at the start of a sandboxed session, and the session's own folder says whose it is", async () => {

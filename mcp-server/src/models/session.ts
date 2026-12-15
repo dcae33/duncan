@@ -8,7 +8,7 @@ import { bubblewrapCommand, checkSandbox, makeEmptyFile } from "../sandbox/bubbl
 import { sandboxEnvironment } from "../sandbox/environment.js";
 import { withHidden } from "../sandbox/hidden.js";
 import { INSIDE_PROGRAM, insideArguments } from "../sandbox/inside.js";
-import { describeSandbox, machineFacts, makeSandboxFolders, realPathOf, type HostFiles, type SandboxDoor } from "../sandbox/rules.js";
+import { describeSandbox, machineFacts, makeSandboxFolders, realPathOf, removePlacedFolders, type HostFiles, type PlacedFolder, type SandboxDoor } from "../sandbox/rules.js";
 import { readSandboxSetting } from "../sandbox/setting.js";
 import { startVendorDoor, type VendorDoor } from "../sandbox/vendor-door.js";
 import { adapterFor, type HostAdapter, type SessionPass, type SignInFinding } from "./claude-adapter.js";
@@ -74,12 +74,22 @@ export interface SessionRequest {
   capUsd?: number;
   /** What the session is for, as the count records it. */
   purpose?: string;
+  /** What the conversation this run continues had already reported it cost, so that only the increase is counted. */
+  conversationCostUsd?: number;
   /** Without one it is the subscription, with today's models. */
   install?: ModelInstall;
   /** The folders the session writes beside its working folder; in the sandbox it writes nowhere else. */
   writable?: readonly string[];
   /** False for a session that writes nothing in its working folder. */
   writesWorkingFolder?: boolean;
+  /** A session of the host at the install's root, which writes what a person working there writes and nothing that guards it. */
+  isHostSession?: boolean;
+  /** The folder that keeps the session's conversation, so that a later run can continue it. */
+  conversationFolder?: string;
+  /** Told each line of the output as it comes, with the credentials hidden. */
+  follow?: (line: string) => void;
+  /** Ends the run with its whole process group; its reason, when a sentence, is what the result says. */
+  stop?: AbortSignal;
   now?: () => Date;
 }
 
@@ -223,8 +233,22 @@ const SESSION_FOLDERS_PARENT = "/var/tmp";
 
 const SESSION_FOLDER_PREFIX = "duncan-session-";
 
+/** The folders a run placed in the install, kept in its session folder so that the next start takes them away when the run was killed. */
+const PLACED_FILE = "placed.json";
+
+/** Take away what the run placed, as its session folder records it, before the folder itself goes. */
+async function removePlacedOf(sessionFolder: string): Promise<void> {
+  let placed: PlacedFolder[];
+  try {
+    placed = JSON.parse(await readFile(join(sessionFolder, PLACED_FILE), "utf-8")) as PlacedFolder[];
+  } catch {
+    return;
+  }
+  if (Array.isArray(placed)) await removePlacedFolders(placed);
+}
+
 /** A process's start time in the kernel's own ticks: with its number it tells a process from another that took the number later. */
-function startTimeOf(processNumber: number): string | undefined {
+export function startTimeOf(processNumber: number): string | undefined {
   try {
     const stat = readFileSync(`/proc/${processNumber}/stat`, "utf-8");
     return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
@@ -274,6 +298,7 @@ export async function removeLeftSessionFolders(parent: string = SESSION_FOLDERS_
       if (started === match[2]) continue;
       // A process that is there but cannot be read is not judged gone; one with another start time took the number later.
       if (started === undefined && existsSync(`/proc/${match[1]}`)) continue;
+      await removePlacedOf(folder);
       await rm(folder, { recursive: true, force: true });
     } catch {
       // A folder that cannot be judged stays.
@@ -292,7 +317,7 @@ interface Fence {
 }
 
 /** The engine's mcp-server folder: beside the source the tests run, or above the built command that runs. */
-function engineFolder(): string | undefined {
+export function engineFolder(): string | undefined {
   if (typeof __dirname === "string") return join(__dirname, "..", "..");
   const entry = process.argv[1] === undefined ? undefined : realPathOf(process.argv[1]);
   return entry !== undefined && basename(dirname(entry)) === "dist" ? dirname(dirname(entry)) : undefined;
@@ -361,6 +386,8 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
       workingFolder: request.cwd,
       ...(request.writesWorkingFolder === undefined ? {} : { writesWorkingFolder: request.writesWorkingFolder }),
       ...(request.writable === undefined ? {} : { writable: request.writable }),
+      ...(request.isHostSession === true ? { isHostSession: true } : {}),
+      ...(request.conversationFolder === undefined ? {} : { transcriptsFolder: request.conversationFolder }),
       ...(run.settingsPath === undefined || !run.settingsPath.startsWith(`${sessionFolder}/`) ? {} : { settingsFile: run.settingsPath }),
       sessionFolder,
       signIn: run.signIn,
@@ -371,7 +398,8 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
     },
     facts,
   );
-  await makeSandboxFolders(description);
+  const placed = await makeSandboxFolders(description);
+  if (placed.length > 0) await writeFile(join(sessionFolder, PLACED_FILE), JSON.stringify(placed));
   const command = bubblewrapCommand(withHidden(description, run.install), [process.execPath, ...insideArguments(insideProgram, description.doors, run.argv)], {
     program: String(fence.program),
     emptyFile: makeEmptyFile(sessionFolder),
@@ -404,6 +432,9 @@ async function run(request: SessionRequest): Promise<SessionResult> {
   let vendorDoor: VendorDoor | undefined;
   let standInDoor: { door: SandboxDoor; close: () => Promise<void> } | undefined;
   const stop = new AbortController();
+  const stopAsked = (): void => stop.abort(stoppedReason(request.stop));
+  if (request.stop?.aborted === true) stopAsked();
+  request.stop?.addEventListener("abort", stopAsked);
   let credentialRefused = false;
   try {
     if (adapter === undefined) {
@@ -413,11 +444,12 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       let end: SessionEnd = {};
       try {
         const argv = commandWith(settingsPath, admitted.capUsd);
+        const follow = followerOf(request, (line) => line);
         const result =
           sessionFolder === undefined
-            ? await runProcess(argv, cwd, timeoutMs, environment, pidFile)
-            : await runInside({ fence, install, sessionFolder, argv, request, signIn: setting.signIn, settingsPath, doors: [], job: environment });
-        end = endOf(result);
+            ? await runProcess(argv, cwd, timeoutMs, environment, pidFile, follow, stop.signal)
+            : await runInside({ fence, install, sessionFolder, argv, request, signIn: setting.signIn, settingsPath, doors: [], job: environment, ...(follow === undefined ? {} : { follow }), stop: stop.signal });
+        end = endOf(result, request.conversationCostUsd);
         return { ...result, signInFound: "not-proven", sandbox, ...recordOf(admitted) };
       } finally {
         await admitted.ended(end);
@@ -452,9 +484,13 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       let argv = setting.signIn === "subscription" ? commandWith(settingsPath) : withCap(commandWith(settingsPath, admitted.capUsd), admitted.capUsd);
       if (settingsPath !== request.settingsPath && !argv.some((argument) => argument.includes(String(settingsPath)))) argv.push(...adapter.settingsArguments(String(settingsPath)));
 
+      const secrets = [credential?.value, keeper?.pass].filter((secret) => secret !== undefined);
+      const hide = (text: string): string => secrets.reduce(hideCredential, text);
+      const followed = followerOf(request, hide);
       let source: string | null | undefined;
       let signInFound: SignInFinding = "not-proven";
       const follow: OutputFollower = (line, finish) => {
+        followed?.(line, finish);
         if (source !== undefined) return;
         source = adapter.credentialSourceOf(line);
         if (source === undefined) return;
@@ -480,10 +516,8 @@ async function run(request: SessionRequest): Promise<SessionResult> {
               follow,
               stop: stop.signal,
             });
-      end = endOf(result);
+      end = endOf(result, request.conversationCostUsd);
 
-      const secrets = [credential?.value, keeper?.pass].filter((secret) => secret !== undefined);
-      const hide = (text: string): string => secrets.reduce(hideCredential, text);
       if ((signInFound as SignInFinding) === "wrong" && install !== undefined) {
         writeHold(install.rootDir, { at: (request.now?.() ?? new Date()).toISOString(), expected: signInName(setting), found: hide(String(source)), run: cwd });
       }
@@ -504,13 +538,23 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       await admitted.ended(end);
     }
   } finally {
+    request.stop?.removeEventListener("abort", stopAsked);
     await keeper?.close();
     await vendorDoor?.close();
     await standInDoor?.close();
     if (settingsDir !== undefined && sessionFolder === undefined) await rm(settingsDir, { recursive: true, force: true });
-    if (sessionFolder !== undefined) await rm(sessionFolder, { recursive: true, force: true });
+    if (sessionFolder !== undefined) {
+      await removePlacedOf(sessionFolder);
+      await rm(sessionFolder, { recursive: true, force: true });
+    }
   }
 }
+
+/** What a stop asked by the request's signal says in the result. */
+const stoppedReason = (signal: AbortSignal | undefined): string => (typeof signal?.reason === "string" ? signal.reason : "the session was stopped");
+
+/** The request's follower, given each line with what must not be written down hidden. */
+const followerOf = (request: SessionRequest, hide: (text: string) => string): OutputFollower | undefined => (request.follow === undefined ? undefined : (line) => request.follow?.(hide(line)));
 
 /** The job's settings file copied whole into the session's own folder, so that the folder the sandbox shows holds nothing else; a file that is not there stays as it is named. */
 async function ownCopy(settingsPath: string, sessionFolder: string): Promise<string> {
@@ -525,7 +569,13 @@ async function ownCopy(settingsPath: string, sessionFolder: string): Promise<str
 }
 
 /** How a run ended for the count: a process that could not start gives its cap back, and one with no printed cost is counted at its cap. */
-const endOf = (result: ProcessResult): SessionEnd => (result.spawnError !== undefined ? { notStarted: true } : reportedEnd(result.stdout));
+function endOf(result: ProcessResult, conversationCostUsd: number | undefined): SessionEnd {
+  if (result.spawnError !== undefined) return { notStarted: true };
+  const end = reportedEnd(result.stdout);
+  if (conversationCostUsd === undefined || end.costUsd === undefined) return end;
+  // The CLI reports a continued conversation's whole total; the increase is taken here, so the conversation is not named for the count to take it again.
+  return { costUsd: Math.max(0, end.costUsd - conversationCostUsd) };
+}
 
 const recordOf = (admitted: Admitted): Pick<SessionResult, "capUsd" | "spendingWarning"> => ({
   ...(admitted.capUsd === undefined ? {} : { capUsd: admitted.capUsd }),

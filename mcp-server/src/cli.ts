@@ -2872,10 +2872,22 @@ async function cmdTimeline(data: any): Promise<void> {
 // Long-running: starts the local companion server and stays alive (does NOT
 // call succeed/exit). Localhost-only; distinct from the MCP stdio mode.
 async function cmdServe(data: any): Promise<void> {
-  const { startServer, DEFAULT_SERVE_PORT } = await import("./dashboard/server.js");
+  const { DEFAULT_SERVE_PORT } = await import("./dashboard/server.js");
+  const { startHost, endHost } = await import("./host/instance.js");
+  const { config } = await import("./config.js");
   const port = typeof data?.port === "number" ? data.port : DEFAULT_SERVE_PORT;
-  const handle = await startServer(port, { currentVersion: packageVersion() });
-  console.error(`companion server on http://127.0.0.1:${handle.port} (localhost only) — Ctrl-C to stop`);
+  const start = await startHost(config.rootDir, port, { currentVersion: packageVersion(), runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce } });
+  if (!start.started) fail(start.sentence);
+  const { handle } = start;
+  // An interrupt from the terminal too ends the runs first, so none outlives its host.
+  const stop = (): void => {
+    void endHost(config.rootDir, start).finally(() => process.exit(0));
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  console.error(`companion server on http://127.0.0.1:${handle.port} (localhost only), Ctrl-C to stop`);
+  console.error("Open this link in your browser to let that browser change things here. It opens once, and it is printed only now:");
+  console.error(start.link);
   // Resolve never: the process stays up serving until interrupted.
   await new Promise<void>(() => {});
 }

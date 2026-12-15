@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 import { loadSettings } from "../config-root.js";
 import { ensureDir, fileExists, readMarkdown, writeMarkdown } from "../utils/files.js";
 import { secretDenials } from "../secrets/list.js";
+import { HOST_SETTINGS_FILE } from "./host-folders.js";
 import { enginePathFromRoot } from "./paths.js";
 
 /**
@@ -14,8 +15,7 @@ import { enginePathFromRoot } from "./paths.js";
 /** The template, relative to the engine folder. */
 export const HOST_SETTINGS_TEMPLATE = "mcp-server/templates/product/settings.json";
 
-/** The generated file, relative to the root. */
-export const HOST_SETTINGS_FILE = ".claude/settings.json";
+export { HOST_SETTINGS_FILE };
 
 const HOOKS_FOLDER = ".claude/hooks/";
 

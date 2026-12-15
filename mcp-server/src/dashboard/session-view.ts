@@ -1,0 +1,271 @@
+import type { Reading, ReadingItem, StepItem } from "../host/reading.js";
+import type { HeldStep, HostSessionRecord } from "../host/sessions.js";
+import { agentText, SESSION_TEXT_STYLE, textBox, textLine } from "./session-text.js";
+import { agoOf, costOf, figuresOf, SESSIONS_STYLE, statePill } from "./sessions-view.js";
+import { esc, page, THEME } from "./templates.js";
+
+/**
+ * One session of the host, drawn whole by the server from its files: its state and figures, the
+ * conversation in order, what it waits for with the buttons that answer it, and the box, the stop and
+ * the going on. Every word that came from a session goes through session-text. The buttons are sent by
+ * the page's script, a file the host serves; without it the page reads whole and says the buttons need it.
+ */
+
+export const SESSION_SCRIPT_PATH = "/scripts/session.js";
+
+export interface SessionPageView {
+  record: HostSessionRecord;
+  reading: Reading;
+  /** The words the host will send when an interrupted session goes on. */
+  goOnWords?: string;
+  hidden: readonly string[];
+  now: Date;
+}
+
+/** What drawing an item needs besides the item. */
+export interface DrawContext {
+  hidden: readonly string[];
+  /** The steps that wait for the person, by identifier; none on a page that only reads. */
+  held: ReadonlyMap<string, HeldStep>;
+}
+
+const ENDS: Record<string, string> = {
+  success: "answered",
+  error_max_budget_usd: "reached the most a run may spend",
+  error_max_turns: "reached the most turns a run may take",
+  error_during_execution: "failed while it worked",
+};
+
+const tokensIn = (tokens: { input: number; output: number; cacheRead: number; cacheCreation: number }): number => tokens.input + tokens.output + tokens.cacheRead + tokens.cacheCreation;
+
+/** A labelled box of text from a session. */
+const labelled = (label: string, box: string, kind = ""): string => `<div class="part${kind === "" ? "" : ` ${kind}`}"><p class="muted part-label">${label}</p>${box}</div>`;
+
+/** A step's input as the person must see it to answer: a command as the command, a change to a file as what is taken out and what is put in, and the rest whole. */
+export function inputOf(step: Pick<StepItem, "tool" | "input">, hidden: readonly string[]): string {
+  const { input } = step;
+  const used = new Set<string>();
+  const take = (key: string): string | undefined => {
+    if (typeof input[key] !== "string") return undefined;
+    used.add(key);
+    return String(input[key]);
+  };
+  const parts: string[] = [];
+  const file = take("file_path") ?? take("notebook_path");
+  if (file !== undefined) parts.push(labelled("File", textBox(file, hidden)));
+  const command = take("command");
+  if (command !== undefined) parts.push(labelled("Command", textBox(command, hidden)));
+  const takenOut = step.tool === "Edit" ? take("old_string") : undefined;
+  if (takenOut !== undefined) {
+    parts.push(labelled("Taken out", textBox(takenOut, hidden), "taken-out"));
+    parts.push(labelled("Put in", textBox(take("new_string") ?? "", hidden), "put-in"));
+  }
+  if (step.tool === "MultiEdit" && Array.isArray(input.edits)) {
+    used.add("edits");
+    (input.edits as Record<string, unknown>[]).forEach((edit, index) => {
+      parts.push(labelled(`Change ${index + 1}: taken out`, textBox(String(edit.old_string ?? ""), hidden), "taken-out"));
+      parts.push(labelled(`Change ${index + 1}: put in`, textBox(String(edit.new_string ?? ""), hidden), "put-in"));
+    });
+  }
+  const content = step.tool === "Write" ? take("content") : undefined;
+  if (content !== undefined) parts.push(labelled("Put in, the whole file", textBox(content, hidden), "put-in"));
+  const rest = Object.fromEntries(Object.entries(input).filter(([key]) => !used.has(key)));
+  if (Object.keys(rest).length > 0 || parts.length === 0) parts.push(labelled(parts.length === 0 ? "Input" : "The rest of the input", textBox(JSON.stringify(rest, null, 2), hidden)));
+  return parts.join("");
+}
+
+/** What a step was about, in words: a question's own words rather than its input. */
+function aboutOf(step: StepItem): string {
+  const questions = step.input.questions;
+  if (step.tool !== "AskUserQuestion" || !Array.isArray(questions)) return step.what;
+  return questions.map((question: { question?: unknown }) => (typeof question.question === "string" ? question.question : "")).join(" ");
+}
+
+/** The line of a step, which opens: the tool, what it was about, and how it stands. */
+function stepLine(step: StepItem, isHeld: boolean, hidden: readonly string[]): string {
+  const marks: string[] = [];
+  if (isHeld) marks.push('<span class="pill ask">Waits for you</span>');
+  else if (step.result === undefined) marks.push('<span class="pill pend">Open</span>');
+  if (step.result?.failed === true) marks.push('<span class="pill block">Failed</span>');
+  if (step.asked !== undefined && !isHeld) marks.push(step.asked.answer === undefined ? '<span class="pill">Asked</span>' : '<span class="pill">Asked, answered</span>');
+  return `<summary><span class="tool">${esc(step.tool)}</span> ${textLine(aboutOf(step), hidden)}${marks.length === 0 ? "" : ` ${marks.join(" ")}`}</summary>`;
+}
+
+/** The buttons that answer a held step: allow, or refuse with words for the agent. There is no allowing always. */
+function stepAnswer(session: string, held: HeldStep): string {
+  return `<form class="answer" data-answer="step" data-session="${esc(session)}" data-step="${esc(held.id)}">
+        <p class="muted">Your answer to step ${esc(held.id)} of this session: allow it as shown, or refuse it.</p>
+        <label for="words-${esc(held.id)}">Words for the agent, with a refusal</label>
+        <textarea id="words-${esc(held.id)}" name="words" rows="2"></textarea>
+        <p class="refusal" role="alert"></p>
+        <div class="actions"><button type="button" data-decision="refuse" disabled>Refuse</button><button type="button" class="primary" data-decision="allow" disabled>Allow</button></div>
+      </form>`;
+}
+
+/** The answer to a held question: each choice a button with its description, several where it takes several, and words of one's own; all its questions answered together. */
+function questionAnswer(session: string, held: HeldStep, hidden: readonly string[]): string {
+  const questions = (held.questions ?? [])
+    .map((question, index) => {
+      const name = `q${index}-${held.id}`;
+      const kind = question.multiSelect === true ? "checkbox" : "radio";
+      return `<fieldset class="question" data-question="${esc(question.question)}">
+          <legend>${question.header === undefined ? "" : `<span class="pill">${textLine(question.header, hidden)}</span> `}${textLine(question.question, hidden)}</legend>
+          <p class="muted">${question.multiSelect === true ? "Pick one or more." : "Pick one."}</p>
+          ${question.options
+            .map(
+              (option) => `<label class="option"><input type="${kind}" name="${esc(name)}" value="${esc(option.label)}"><span><b>${textLine(option.label, hidden)}</b>${option.description === undefined ? "" : `<br><span class="muted">${textLine(option.description, hidden)}</span>`}</span></label>`,
+            )
+            .join("")}
+          <label for="${esc(name)}-own">Or in your own words</label>
+          <input type="text" id="${esc(name)}-own" name="${esc(name)}-own">
+        </fieldset>`;
+    })
+    .join("");
+  return `<form class="answer" data-answer="question" data-session="${esc(session)}" data-step="${esc(held.id)}">
+        <p class="muted">Your answer to question ${esc(held.id)} of this session${(held.questions ?? []).length > 1 ? ": the questions are answered together" : ""}.</p>
+        ${questions}
+        <label for="words-${esc(held.id)}">Words for the agent, with a refusal</label>
+        <textarea id="words-${esc(held.id)}" name="words" rows="2"></textarea>
+        <p class="refusal" role="alert"></p>
+        <div class="actions"><button type="button" data-decision="refuse" disabled>Refuse to answer</button><button type="button" class="primary" data-decision="answer" disabled>Answer</button></div>
+      </form>`;
+}
+
+/** What a held step is, in full, with the buttons that answer it. */
+function heldBody(session: string, held: HeldStep, hidden: readonly string[]): string {
+  return held.questions === undefined ? `${inputOf(held, hidden)}${stepAnswer(session, held)}` : questionAnswer(session, held, hidden);
+}
+
+/** One item of the conversation, the same drawing on the page drawn whole and for the page followed live. */
+export function drawItem(item: ReadingItem, context: DrawContext, session = ""): string {
+  const key = `data-key="${esc(item.key)}" data-last="${item.last}"`;
+  if (item.kind === "sent") return `<div class="item sent" ${key}><p class="who muted">Sent</p><p class="sent-text">${textLine(item.text, context.hidden)}</p></div>`;
+  if (item.kind === "said") return `<div class="item agent" ${key}><p class="who muted">Agent</p>${agentText(item.text, context.hidden)}</div>`;
+  if (item.kind === "host") return `<p class="item host muted" ${key}>${textLine(item.text, context.hidden)}</p>`;
+  if (item.kind === "end") {
+    const how = ENDS[item.how] ?? item.how;
+    const failed = item.failed && item.how === "success" ? ", with an error" : "";
+    return `<p class="item end muted" ${key}>Run ${item.run} ended: ${esc(how)}${failed}. ${tokensIn(item.tokens).toLocaleString("en-US")} tokens${item.costUsd === undefined ? "" : `, $${costOf(item.costUsd)} reported so far`}.</p>`;
+  }
+  const held = context.held.get(item.id);
+  const inside = held === undefined ? inputOf(item, context.hidden) : heldBody(session, held, context.hidden);
+  const result = item.result === undefined ? "" : labelled(item.result.failed ? "Result, failed" : "Result", textBox(item.result.text, context.hidden));
+  const asked = item.asked?.answer === undefined ? "" : `<p class="muted">${textLine(item.asked.answer, context.hidden)}</p>`;
+  return `<details class="item step" id="step-${esc(item.id)}" ${key}${held === undefined ? "" : " open"}>${stepLine(item, held !== undefined, context.hidden)}<div class="step-body">${inside}${asked}${result}</div></details>`;
+}
+
+/** The held steps no step of the conversation made, shown whole all the same: nothing is approved that is not shown. */
+function unmatchedHeld(record: HostSessionRecord, reading: Reading, hidden: readonly string[]): string {
+  const steps = new Set(reading.items.filter((item) => item.kind === "step").map((item) => (item.kind === "step" ? item.id : "")));
+  return `<div id="held-apart">${(record.held ?? [])
+    .filter((held) => !steps.has(held.id))
+    .map((held) => `<div class="card held" id="step-${esc(held.id)}"><p><span class="pill ask">Waits for you</span> <span class="tool">${esc(held.tool)}</span></p>${heldBody(record.id, held, hidden)}</div>`)
+    .join("")}</div>`;
+}
+
+/** The session's top: project, state, figures as the record has them, and when. */
+function sessionTop(record: HostSessionRecord, now: Date): string {
+  const { tokens } = record;
+  return `<div class="card session-top" id="session-top" data-state="${esc(record.state)}">
+      <p class="line-head">${statePill(record)}<span class="project">${record.project === null ? '<span class="muted">No project</span>' : esc(record.project)}</span></p>
+      <p>${figuresOf(record)}<span class="muted">: ${tokens.input.toLocaleString("en-US")} in, ${tokens.output.toLocaleString("en-US")} out, ${tokens.cacheRead.toLocaleString("en-US")} read from the cache, ${tokens.cacheCreation.toLocaleString("en-US")} written to it. The cost is as the command line counted it, also on a subscription.</span></p>
+      <p class="muted">Started ${esc(agoOf(record.startedAt, now))}, changed ${esc(agoOf(record.changedAt, now))}. ${record.runs} ${record.runs === 1 ? "run" : "runs"}.${record.state === "waiting-turn" && record.place !== undefined ? ` Waits for a free place: number ${record.place} in the line.` : ""}</p>
+    </div>`;
+}
+
+/** Below the conversation: the messages that wait, the box, the stop and the going on. */
+function sessionControls(view: SessionPageView): string {
+  const { record } = view;
+  const id = esc(record.id);
+  const waiting =
+    record.waiting.length === 0
+      ? ""
+      : `<h2>Waiting to be sent</h2><div class="waiting">${record.waiting
+          .map((message) => `<div class="card waiting-message"><p class="sent-text">${textLine(message.text, view.hidden)}</p><div class="actions"><button type="button" data-take-back="${esc(message.id)}" disabled>Take back</button></div></div>`)
+          .join("")}</div>`;
+  const canStop = record.state === "running" || record.state === "waiting-for-person" || record.state === "waiting-turn";
+  const goOn =
+    record.state === "interrupted"
+      ? `<div class="card go-on"><p>The host stopped while this session ran. Going on sends the agent these words:</p>${textBox(view.goOnWords ?? "", view.hidden)}<div class="actions"><button type="button" class="primary" data-go-on disabled>Go on</button></div></div>`
+      : "";
+  return `<div id="controls">${waiting}${goOn}
+    <form class="card message" id="message-form">
+      <label for="message-text">Message to the agent</label>
+      <textarea id="message-text" name="text" rows="3"></textarea>
+      <p class="muted">${record.state === "running" || record.state === "waiting-for-person" ? "A message sent while a run goes waits for it to end." : record.state === "interrupted" ? "A message goes on first with the words above, then sends yours." : "A message starts the next run."}</p>
+      <div class="actions">${canStop ? `<button type="button" data-stop disabled>${record.state === "waiting-turn" ? "Leave the line" : "Stop"}</button>` : ""}<button type="submit" class="primary" disabled>Send</button></div>
+    </form>
+    <p class="refusal" id="session-refusal" role="alert" data-session="${id}"></p></div>`;
+}
+
+/** The rules of a session's page, on the theme's tokens. */
+export const SESSION_STYLE = `
+.conversation { display: flex; flex-direction: column; gap: 10px; margin-bottom: var(--gap); min-width: 0; }
+.item { margin: 0; min-width: 0; }
+.who { margin: 0 0 2px; }
+.sent, .agent { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; }
+.sent { background: var(--soft); }
+.sent-text { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.step { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 14px; }
+.step > summary { cursor: pointer; overflow-wrap: anywhere; }
+.step > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.step[open] > summary { margin-bottom: 8px; }
+.tool { font-weight: 600; }
+.step-body, .held { min-width: 0; }
+.part-label { margin: 6px 0 2px; }
+.taken-out pre.text-box { background: var(--del); color: var(--delt); }
+.put-in pre.text-box { background: var(--add); color: var(--addt); }
+.session-top p { margin: 0 0 4px; }
+.answer { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.answer p { margin: 0; }
+.question { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0; min-width: 0; }
+.question legend { padding: 0 4px; }
+.option { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border: 1px solid var(--border); border-radius: 8px; margin: 6px 0; cursor: pointer; }
+.option:has(input:checked) { border-color: var(--accent); background: var(--soft); }
+input[type="text"] { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; width: 100%; min-width: 0; }
+input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.message { display: flex; flex-direction: column; gap: 6px; }
+.message p, .go-on p { margin: 0 0 6px; }
+.waiting { display: grid; gap: 10px; margin-bottom: var(--gap); }
+.waiting .card { margin: 0; }
+`;
+
+export const SESSION_PAGE_STYLE = SESSIONS_STYLE + SESSION_TEXT_STYLE + SESSION_STYLE;
+
+/** The full text of a session's page's style element, for its policy. */
+export const sessionPageStyleElement = (): string => THEME + SESSION_PAGE_STYLE;
+
+const contextOf = (view: Pick<SessionPageView, "record" | "hidden">): DrawContext => ({ hidden: view.hidden, held: new Map((view.record.held ?? []).map((held) => [held.id, held])) });
+
+/** What the page followed live is handed from a place on: the items that came or changed, each drawn as the whole page draws it, and the parts that follow the state. */
+export function renderSessionPart(view: SessionPageView, everything: Reading): { last: number; state: string; items: { key: string; html: string }[]; "session-top": string; "held-apart": string; controls: string } {
+  const { record, reading } = view;
+  const context = contextOf(view);
+  // A step that comes to wait is given again by the host's sentence that says so, and drawn then with its buttons.
+  return {
+    last: reading.last,
+    state: record.state,
+    items: reading.items.map((entry) => ({ key: entry.key, html: drawItem(entry, context, record.id) })),
+    "session-top": sessionTop(record, view.now),
+    "held-apart": unmatchedHeld(record, everything, view.hidden),
+    controls: sessionControls(view),
+  };
+}
+
+/** A session's page, whole. Pure. */
+export function renderSessionPage(view: SessionPageView): string {
+  const { record, reading } = view;
+  const context = contextOf(view);
+  const body = `
+    <p class="muted"><a href="/">&larr; Console</a></p>
+    <h1>Session</h1>
+    ${sessionTop(record, view.now)}
+    <p class="needs-script muted" id="needs-script">The buttons on this page need its script, which has not loaded. Reload the page.</p>
+    <h2>Conversation</h2>
+    <p class="muted" id="session-news" role="status"></p>
+    <div class="conversation" id="conversation" data-session="${esc(record.id)}" data-last="${reading.last}">${reading.items.map((item) => drawItem(item, context, record.id)).join("")}</div>
+    ${unmatchedHeld(record, reading, view.hidden)}
+    ${sessionControls(view)}
+    <script src="${SESSION_SCRIPT_PATH}"></script>`;
+  return page("Session", body, SESSION_PAGE_STYLE);
+}

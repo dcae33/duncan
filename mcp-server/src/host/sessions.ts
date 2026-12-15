@@ -1,0 +1,230 @@
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { questionSchema } from "./asking.js";
+
+/**
+ * What the host knows of its sessions, as files under assistant/host/sessions/ and nothing else. Each
+ * session has a folder named by its identifier: its record, the events of its runs as lines appended
+ * to one file, and the folder of its conversation, which the sandbox lays writable for that session
+ * alone. A record is written beside and renamed over, so a reader never sees half of one. Nothing here
+ * is removed when the host ends.
+ */
+
+// In the host's folder beside its record; named here, since the module of the record brings the console with it.
+export const SESSIONS_FOLDER = join("assistant", "host", "sessions");
+const RECORD_FILE = "session.json";
+const EVENTS_FILE = "events.jsonl";
+const SENT_FILE = "sent.jsonl";
+const CONVERSATION_FOLDER = "conversation";
+
+/** Made from the system's randomness, and nothing else is a session's identifier, so none can name a folder outside. */
+const SESSION_ID = /^[0-9a-f]{32}$/;
+
+export const SESSION_STATES = ["waiting-for-person", "running", "waiting-turn", "interrupted", "done"] as const;
+export type SessionState = (typeof SESSION_STATES)[number];
+
+/** How a run ended: answered, stopped on the person's word, refused by the starter before it ran, failed, or cut by its time limit. */
+export const RUN_ENDS = ["answered", "stopped", "refused", "failed", "cut"] as const;
+export type RunEnd = (typeof RUN_ENDS)[number];
+
+const waitingMessageSchema = z.object({ id: z.string(), text: z.string(), at: z.string() });
+export type WaitingMessage = z.infer<typeof waitingMessageSchema>;
+
+const tokensSchema = z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheCreation: z.number() });
+export type SessionTokens = z.infer<typeof tokensSchema>;
+
+/** The run that is going: its number, and the host and the process group it runs in, so a later host can tell whether it is left. */
+const runningSchema = z.object({
+  number: z.number(),
+  startedAt: z.string(),
+  host: z.object({ pid: z.number(), processStarted: z.string().nullable(), pidSpace: z.string().nullable() }),
+  group: z.object({ pid: z.number(), processStarted: z.string().nullable() }).optional(),
+});
+export type RunningRun = z.infer<typeof runningSchema>;
+
+/** A step the session asks the person about, held while the run waits for the answer; a question's are read out of its input. */
+const heldSchema = z.object({ id: z.string(), tool: z.string(), input: z.record(z.string(), z.unknown()), at: z.string(), run: z.number(), questions: z.array(questionSchema).optional() });
+export type HeldStep = z.infer<typeof heldSchema>;
+
+const recordSchema = z.object({
+  format: z.literal(1),
+  id: z.string().regex(SESSION_ID),
+  project: z.string().nullable(),
+  firstWords: z.string(),
+  state: z.enum(SESSION_STATES),
+  startedAt: z.string(),
+  changedAt: z.string(),
+  /** The identifier the CLI gave the conversation, from the first event that carried one. */
+  conversation: z.string().nullable(),
+  /** Set when a message started the conversation anew, since there was no earlier conversation to continue. */
+  conversationNote: z.string().optional(),
+  waiting: z.array(waitingMessageSchema),
+  /** Where the session stands in the host's line, while it waits its turn: 1 is next. */
+  place: z.number().optional(),
+  runs: z.number(),
+  tokens: tokensSchema,
+  costUsd: z.number(),
+  /** The last total its conversation reported: the CLI reports a continued conversation's cost since it began. */
+  conversationCostUsd: z.number().optional(),
+  lastEnd: z.object({ how: z.enum(RUN_ENDS), at: z.string(), reason: z.string().optional() }).optional(),
+  lastLine: z.string().optional(),
+  running: runningSchema.optional(),
+  /** What the session asks the person and waits for, in the order it came. */
+  held: z.array(heldSchema).optional(),
+  /** The steps that waited for the person when the run was interrupted, which were not taken, for the message that goes on. */
+  waited: z.array(z.string()).optional(),
+});
+export type HostSessionRecord = z.infer<typeof recordSchema>;
+
+/** One line of the events: a line of a run's output, or one the host wrote. */
+export type SessionEvent = { run: number; at: string } & ({ line: string } | { host: string });
+
+/** An entry of the index that hides itself, and why. */
+export interface HiddenEntry {
+  folder: string;
+  reason: string;
+}
+
+export interface SessionList {
+  sessions: HostSessionRecord[];
+  hidden: HiddenEntry[];
+}
+
+export class SessionIdError extends Error {}
+
+export const sessionsFolder = (rootDir: string): string => join(rootDir, SESSIONS_FOLDER);
+
+export const isSessionId = (id: string): boolean => SESSION_ID.test(id);
+
+export function sessionFolder(rootDir: string, id: string): string {
+  if (!isSessionId(id)) throw new SessionIdError(`${JSON.stringify(id)} is not the identifier of a session`);
+  return join(sessionsFolder(rootDir), id);
+}
+
+export const conversationFolder = (rootDir: string, id: string): string => join(sessionFolder(rootDir, id), CONVERSATION_FOLDER);
+
+const recordPath = (rootDir: string, id: string): string => join(sessionFolder(rootDir, id), RECORD_FILE);
+
+const NO_TOKENS: SessionTokens = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
+
+/** Written beside and renamed over, as the host's own record is. */
+function writeRecord(rootDir: string, record: HostSessionRecord): void {
+  const path = recordPath(rootDir, record.id);
+  const next = `${path}.${process.pid}.next`;
+  writeFileSync(next, `${JSON.stringify(record, null, 2)}\n`);
+  renameSync(next, path);
+}
+
+/** Make a session: its folder, its conversation's folder and its first record. */
+export function createSession(rootDir: string, given: { project: string | null; firstWords: string; state?: SessionState; now?: Date }): HostSessionRecord {
+  const id = randomBytes(16).toString("hex");
+  const at = (given.now ?? new Date()).toISOString();
+  mkdirSync(conversationFolder(rootDir, id), { recursive: true, mode: 0o700 });
+  const record: HostSessionRecord = { format: 1, id, project: given.project, firstWords: given.firstWords, state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
+  writeRecord(rootDir, record);
+  return record;
+}
+
+type ReadRecord = { record: HostSessionRecord } | { reason: string };
+
+function readRecordOf(rootDir: string, id: string): ReadRecord {
+  let text: string;
+  try {
+    text = readFileSync(recordPath(rootDir, id), "utf-8");
+  } catch {
+    return { reason: "it holds no record" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { reason: "its record cannot be read" };
+  }
+  const checked = recordSchema.safeParse(parsed);
+  if (!checked.success) return { reason: "its record is not a session's" };
+  if (checked.data.id !== id) return { reason: "its record is another session's" };
+  return { record: checked.data };
+}
+
+/** The session's record, or undefined when there is none that can be read. */
+export function readSession(rootDir: string, id: string): HostSessionRecord | undefined {
+  if (!isSessionId(id)) return undefined;
+  const read = readRecordOf(rootDir, id);
+  return "record" in read ? read.record : undefined;
+}
+
+/** Change a record whole: read, changed and written in one go, so two changes never mix. Undefined when there is no session. */
+export function updateSession(rootDir: string, id: string, change: (record: HostSessionRecord) => HostSessionRecord, now: Date = new Date()): HostSessionRecord | undefined {
+  const present = readSession(rootDir, id);
+  if (present === undefined) return undefined;
+  const changed = { ...change(present), id, format: 1 as const, changedAt: now.toISOString() };
+  writeRecord(rootDir, changed);
+  return changed;
+}
+
+export function appendEvent(rootDir: string, id: string, event: SessionEvent): void {
+  appendFileSync(join(sessionFolder(rootDir, id), EVENTS_FILE), `${JSON.stringify(event)}\n`);
+}
+
+/** A message as it was sent to the run it started: the CLI's output does not repeat it. */
+export interface SentMessage {
+  run: number;
+  at: string;
+  text: string;
+}
+
+/** Kept beside the events and not among them, so the places of the events stay as they were. */
+export function appendSent(rootDir: string, id: string, sent: SentMessage): void {
+  appendFileSync(join(sessionFolder(rootDir, id), SENT_FILE), `${JSON.stringify(sent)}\n`);
+}
+
+/** The messages sent, in order; a line that cannot be read is left out. */
+export function readSent(rootDir: string, id: string): SentMessage[] {
+  return readLines(join(sessionFolder(rootDir, id), SENT_FILE)) as SentMessage[];
+}
+
+function readLines(path: string): unknown[] {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch {
+    return [];
+  }
+  return text.split("\n").flatMap((line) => {
+    try {
+      return line === "" ? [] : [JSON.parse(line) as unknown];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** The session's events in the order they came; a line that cannot be read is left out. */
+export function readEvents(rootDir: string, id: string): SessionEvent[] {
+  return readLines(join(sessionFolder(rootDir, id), EVENTS_FILE)) as SessionEvent[];
+}
+
+/** Waiting for the person first, then running, then the rest; each newest first. */
+const GROUP: Record<SessionState, number> = { "waiting-for-person": 0, running: 1, "waiting-turn": 2, interrupted: 2, done: 2 };
+
+/** Every session in the spec's order, and beside them each entry that hides itself, so one damaged entry never empties the list. */
+export function listSessions(rootDir: string): SessionList {
+  const folder = sessionsFolder(rootDir);
+  if (!existsSync(folder)) return { sessions: [], hidden: [] };
+  const sessions: HostSessionRecord[] = [];
+  const hidden: HiddenEntry[] = [];
+  for (const name of readdirSync(folder).sort()) {
+    if (!statSync(join(folder, name), { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (!isSessionId(name)) {
+      hidden.push({ folder: name, reason: "its name is not a session's" });
+      continue;
+    }
+    const read = readRecordOf(rootDir, name);
+    if ("record" in read) sessions.push(read.record);
+    else hidden.push({ folder: name, reason: read.reason });
+  }
+  sessions.sort((first, second) => GROUP[first.state] - GROUP[second.state] || second.changedAt.localeCompare(first.changedAt));
+  return { sessions, hidden };
+}

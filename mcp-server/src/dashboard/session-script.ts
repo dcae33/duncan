@@ -1,0 +1,224 @@
+/**
+ * The script of a session's page, one file the host serves. What can be decided without a browser,
+ * what each button sends, the place it follows from and what it replaces, is in the functions below,
+ * which the tests call and which are written into the served file as they are; the rest is thin. It
+ * makes nothing of a session's words itself: it puts in the drawing the host hands it.
+ */
+
+import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
+
+/** The names the pass's module gives, written into the served file under the same name, since the functions below are served as they are. */
+const WRITE_PASS = { header: PASS_HEADER, storage: PASS_STORAGE };
+
+/** A write of the page: the address, the headers and the body it sends, and nothing else. */
+export interface PageWrite {
+  address: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+}
+
+/** One question of a held request as the person answered it on the page. */
+export interface PickedAnswer {
+  question: string;
+  choices: string[];
+  words: string;
+}
+
+/** The headers of every write: its kind, and the second value of the pass this browser keeps, when it keeps one, so a browser without it is refused with the host's own words. */
+export function headersOf(kept: string | null | undefined): Record<string, string> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (typeof kept === "string" && kept !== "") headers[WRITE_PASS.header] = kept;
+  return headers;
+}
+
+/** What a button sends: each takes the session, what the button names and the value this browser keeps, and sends no field its address does not take. */
+export function writeOf(action: string, session: string, values: { step?: string; decision?: string; words?: string; picked?: PickedAnswer[]; text?: string; message?: string }, kept?: string | null): PageWrite | undefined {
+  const sent = bodyOf(action, session, values);
+  return sent === undefined ? undefined : { address: sent.address, headers: headersOf(kept), body: sent.body };
+}
+
+/** The address and the body of what a button sends. */
+export function bodyOf(action: string, session: string, values: { step?: string; decision?: string; words?: string; picked?: PickedAnswer[]; text?: string; message?: string }): Omit<PageWrite, "headers"> | undefined {
+  const words = typeof values.words === "string" && values.words.trim() !== "" ? values.words : undefined;
+  if (action === "step") {
+    if (values.decision === "allow") return { address: "/api/session-answer-step", body: { session, step: values.step, decision: "allow" } };
+    return { address: "/api/session-answer-step", body: words === undefined ? { session, step: values.step, decision: "refuse" } : { session, step: values.step, decision: "refuse", words } };
+  }
+  if (action === "question") {
+    if (values.decision !== "answer") return { address: "/api/session-answer-question", body: words === undefined ? { session, step: values.step, decision: "refuse" } : { session, step: values.step, decision: "refuse", words } };
+    const answers: Record<string, unknown> = {};
+    for (const picked of values.picked ?? []) answers[picked.question] = picked.words.trim() !== "" ? { words: picked.words } : { choices: picked.choices };
+    return { address: "/api/session-answer-question", body: { session, step: values.step, decision: "answer", answers } };
+  }
+  if (action === "send") return { address: "/api/session-send", body: { session, text: values.text } };
+  if (action === "take-back") return { address: "/api/session-take-back", body: { session, message: values.message } };
+  if (action === "stop") return { address: "/api/session-stop", body: { session } };
+  if (action === "go-on") return { address: "/api/session-go-on", body: { session } };
+  return undefined;
+}
+
+/** The place the page was drawn up to, which it follows from: a whole number, 0 when it says none. */
+export function placeDrawn(said: string | null | undefined): number {
+  return typeof said === "string" && /^\d{1,15}$/.test(said) ? Number(said) : 0;
+}
+
+/** Where the page asks for its drawing from a place on, and where it follows the session's events from. */
+export function addressesOf(session: string, after: number): { items: string; stream: string } {
+  const id = encodeURIComponent(session);
+  return { items: `/sessions/${id}/items?after=${after}`, stream: `/host/sessions/${id}/stream?after=${after}` };
+}
+
+/** For each item handed: replace the one shown under the same key, or add it at the end. */
+export function placesOf(shown: readonly string[], handed: readonly { key: string }[]): { key: string; put: "replace" | "append" }[] {
+  const present = new Set(shown);
+  return handed.map((item) => {
+    const put: "replace" | "append" = present.has(item.key) ? "replace" : "append";
+    present.add(item.key);
+    return { key: item.key, put };
+  });
+}
+
+/** Whether a newly waiting session is to be told: only when it was not waiting before. */
+export function isNewlyWaiting(before: string | undefined, now: string): boolean {
+  return now === "waiting-for-person" && before !== "waiting-for-person";
+}
+
+/** The page's own part: following the session, putting in what the host draws, and sending the buttons. */
+const THIN = `
+(function () {
+  var conversation = document.getElementById("conversation");
+  if (!conversation) return;
+  var session = conversation.getAttribute("data-session");
+  var drawn = placeDrawn(conversation.getAttribute("data-last"));
+  var state = document.getElementById("session-top") ? document.getElementById("session-top").getAttribute("data-state") : undefined;
+  var baseTitle = document.title;
+  var asking = false;
+  var again = false;
+  var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function enable(root) {
+    root.querySelectorAll("button[disabled]").forEach(function (button) { if (!button.hasAttribute("data-sent")) button.disabled = false; });
+  }
+  function atEnd() { return window.innerHeight + window.scrollY >= document.body.scrollHeight - 40; }
+  function fromHtml(html) { var holder = document.createElement("template"); holder.innerHTML = html; return holder.content; }
+  var handed = {};
+  // A part is put in again only when the host draws it otherwise, so what the person is typing stays.
+  function replaceById(id, html) {
+    if (handed[id] === html) return null;
+    handed[id] = html;
+    var typed = document.getElementById("message-text") ? document.getElementById("message-text").value : "";
+    var present = document.getElementById(id);
+    if (present) present.replaceWith(fromHtml(html));
+    if (document.getElementById("message-text") && typed !== "") document.getElementById("message-text").value = typed;
+    return document.getElementById(id);
+  }
+
+  function apply(answer) {
+    var wasAtEnd = atEnd();
+    var shown = Array.prototype.map.call(conversation.querySelectorAll("[data-key]"), function (element) { return element.getAttribute("data-key"); });
+    var places = placesOf(shown, answer.items);
+    answer.items.forEach(function (item, index) {
+      var made = fromHtml(item.html);
+      if (places[index].put === "replace") {
+        var present = conversation.querySelector('[data-key="' + CSS.escape(item.key) + '"]');
+        present.replaceWith(made);
+      } else conversation.appendChild(made);
+    });
+    drawn = answer.last;
+    conversation.setAttribute("data-last", String(drawn));
+    ["session-top", "held-apart", "controls"].forEach(function (id) { var made = replaceById(id, answer[id]); if (made) enable(made); });
+    var mark = document.getElementById("waiting-mark");
+    if (mark) mark.remove();
+    if (answer.mark) document.querySelector(".wrap").prepend(fromHtml(answer.mark));
+    enable(conversation);
+    if (isNewlyWaiting(state, answer.state)) {
+      document.getElementById("session-news").textContent = "The session waits for you.";
+    }
+    document.title = answer.state === "waiting-for-person" ? "Waits for you: " + baseTitle : baseTitle;
+    state = answer.state;
+    if (wasAtEnd && answer.items.some(function (item, index) { return places[index].put === "append"; })) {
+      var last = conversation.lastElementChild;
+      if (last) last.scrollIntoView({ block: "end", behavior: still ? "auto" : "smooth" });
+    }
+  }
+
+  function refresh() {
+    if (asking) { again = true; return; }
+    asking = true;
+    fetch(addressesOf(session, drawn).items, { headers: { accept: "application/json" } })
+      .then(function (answer) { return answer.ok ? answer.json() : null; })
+      .then(function (answer) { if (answer) apply(answer); })
+      .catch(function () {})
+      .then(function () { asking = false; if (again) { again = false; refresh(); } });
+  }
+
+  function kept() {
+    try { return window.localStorage.getItem(WRITE_PASS.storage); } catch (error) { return null; }
+  }
+
+  function say(where, text) {
+    var line = where && where.querySelector(".refusal");
+    (line || document.getElementById("session-refusal")).textContent = text;
+  }
+
+  function send(write, button, where) {
+    if (!write || (button && button.hasAttribute("data-sent"))) return;
+    if (button) { button.setAttribute("data-sent", ""); button.disabled = true; }
+    say(where, "");
+    fetch(write.address, { method: "POST", headers: write.headers, body: JSON.stringify(write.body) })
+      .then(function (answer) {
+        return answer.json().catch(function () { return {}; }).then(function (body) {
+          if (!answer.ok) say(where, body.error || "The host answered " + answer.status + ": nothing was done.");
+          else if (write.address === "/api/session-send") { document.getElementById("message-text").value = ""; handed.controls = undefined; }
+        });
+      })
+      .catch(function () { say(where, "The host could not be reached: it may have stopped. Nothing was sent."); })
+      .then(function () { if (button) { button.removeAttribute("data-sent"); button.disabled = false; } refresh(); });
+  }
+
+  function pickedOf(form) {
+    return Array.prototype.map.call(form.querySelectorAll("fieldset.question"), function (fieldset) {
+      return {
+        question: fieldset.getAttribute("data-question"),
+        choices: Array.prototype.map.call(fieldset.querySelectorAll("input:checked"), function (input) { return input.value; }),
+        words: fieldset.querySelector('input[type="text"]').value,
+      };
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (!button) return;
+    var form = button.closest("form.answer");
+    if (form && button.hasAttribute("data-decision")) {
+      send(writeOf(form.getAttribute("data-answer"), session, { step: form.getAttribute("data-step"), decision: button.getAttribute("data-decision"), words: form.querySelector('textarea[name="words"]').value, picked: pickedOf(form) }, kept()), button, form);
+    } else if (button.hasAttribute("data-take-back")) {
+      send(writeOf("take-back", session, { message: button.getAttribute("data-take-back") }, kept()), button);
+    } else if (button.hasAttribute("data-stop")) {
+      send(writeOf("stop", session, {}, kept()), button);
+    } else if (button.hasAttribute("data-go-on")) {
+      send(writeOf("go-on", session, {}, kept()), button);
+    }
+  });
+  document.addEventListener("submit", function (event) {
+    if (event.target.id !== "message-form") return;
+    event.preventDefault();
+    var text = document.getElementById("message-text").value;
+    if (text.trim() === "") { say(null, "Write the message first."); return; }
+    send(writeOf("send", session, { text: text }, kept()), event.target.querySelector('button[type="submit"]'));
+  });
+
+  document.getElementById("needs-script").hidden = true;
+  enable(document);
+  if (state === "waiting-for-person") document.title = "Waits for you: " + baseTitle;
+  var stream = new EventSource(addressesOf(session, drawn).stream);
+  stream.addEventListener("line", refresh);
+  stream.addEventListener("state", refresh);
+})();
+`;
+
+/** The served file: the pass's names, the functions above as they are, then the page's own part. */
+export const SESSION_SCRIPT = `"use strict";
+var WRITE_PASS = ${JSON.stringify(WRITE_PASS)};
+${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting].map((decide) => decide.toString()).join("\n")}
+${THIN}`;

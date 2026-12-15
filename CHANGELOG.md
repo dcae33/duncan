@@ -2,6 +2,35 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.14 (2026-12-15)
+
+The console starts, follows, answers and stops agent sessions from your browser.
+
+### New
+- **The console starts agent sessions.** On the first page of `serve`, pick a project or none, write what you want and press Start. The session is one opened at the root of the install as you would open it by hand, with its memory, rules and hooks, on the model setting's sign-in and inside the spending limit, and it runs in the sandbox. Where the sandbox cannot be built no session starts, and the page says why.
+- **One host per install.** A second `serve` of the same install starts nothing and says where the first one is.
+- **A link and a pass make a browser yours.** `serve` prints a link once, and the link opens once: opened a second time, from a terminal's scrollback or an agent's transcript, it opens nothing. Opening it makes that browser the one that may change things. The browser keeps a cookie for 30 days and a second value for the console's own address with its port, and every write of the console asks for both, so another server on the machine that is sent the cookie can do nothing with it. The link is kept in no file and no session ever has it. A browser that kept the pass of a console that was started again is refused until it opens the new link, and a browser that lost it needs the console started again.
+- **What a session of the host may write.** The workspaces, the codebases and the scratch folder, as a session opened by hand at the root does. It cannot write the engine, the records under `assistant/`, the files at the top of the install, the hooks and settings of the install and of every repository in it, or each repository's git hooks and configuration. While a run goes, an empty folder may show where a repository has no such folder yet.
+- **Approvals and questions are buttons.** A step the install's settings do not allow outright is shown whole, a command or the change to a file, with Allow and Refuse, and a refusal may carry words for the agent. There is no button that allows always. A question is shown with its choices as buttons, several where several may be picked, and a field for your own words. The session waits for as long as it takes, with no tab open too, and a waiting session shows on every page of the console.
+- **Messages, the queue and the stop.** A message sent during a run waits, is shown as waiting and can be taken back. Stop ends the run and the agent's own programs with it, also while the session waits for an approval, and the conversation takes another message. At most three sessions run at once, a setting of the install, and another waits its turn and says its place in the line.
+- **A session that was interrupted goes on at a click.** When the console stops, the session is listed as interrupted. Go on shows the words it will send: which step was open, that its outcome is unknown, and that the agent looks at what was done before it goes on.
+- **Sessions opened elsewhere can be read.** The sessions of this install opened in a terminal, in VS Code or in the desktop app in the last seven days are listed apart and can be read, and nothing about them can be changed from the console.
+- **What it costs is seen.** Each session shows its tokens and its cost as the command line reported them.
+- **What a session says is shown as text.** Headings, lists, tables and code are drawn, and nothing from a session runs in the page. A link opens apart and shows its address, and the install's credential is hidden.
+
+### Fixed
+- **A write address named by a name every object has was taken for an address.** A name such as `constructor` is now an unknown command.
+
+### Changes
+- **Every write of the console asks for the pass, the writes that existed before among them.** A page that sent a write from a bookmark, such as an answer on the cards' page, is refused until you open the link once. The pages and the reads ask for no pass.
+- **The memory hook prints nothing when a conversation is continued.** A session's memory is loaded when it starts and not again at each message. What the hook prints at a start and after a compaction is the same as before.
+- **The generated settings deny an agent's edit of the host's records,** `Edit(**/assistant/host/**)` and `Write(**/assistant/host/**)`, and the sandbox shows the folder read-only.
+- **A new setting, `hostSessionsAtOnce`,** in `config.json` at the root: how many sessions run at once, 3 when it is not set.
+- **The agent rules gain a short section on the console:** an agent asked to open the console gives you the command for your own terminal and does not start the host itself, since the link is for your eyes. An agent never answers a step or a question of a session of the host, and never starts or stops one through the console. Those writes are yours.
+
+### Guides and reference
+- A new guide, `docs/guides/host-sessions.md`, says how to open the console, start and answer a session, what the guard protects against and what it does not, and how these sessions live beside the vendor's own apps. The guide on the sandbox lists what a session of the host may write. The reference of `serve` in `mcp-server/TOOLS.md` lists every address, the setting and the records under `assistant/host/`, and says that the tool `approve` of Duncan's MCP server is offered only to a session of the host.
+
 ## 1.0.13 (2026-12-14)
 
 A change can be reviewed by a fresh session before a release, and the judgement of failing tests no longer speaks when it cannot know.

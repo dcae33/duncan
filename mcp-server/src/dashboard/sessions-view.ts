@@ -1,0 +1,198 @@
+import type { DeskSession } from "../host/desk.js";
+import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
+import { whatOf } from "../host/recovery.js";
+import type { HostSessionRecord, SessionList } from "../host/sessions.js";
+import type { DashboardModel } from "./model.js";
+import { SESSION_TEXT_STYLE, textLine } from "./session-text.js";
+import { esc, page, portfolioBody, THEME } from "./templates.js";
+
+/**
+ * The host's first page: its sessions, those waiting for the person first, the form that starts one, and
+ * the desk sessions apart, above the portfolio the console shows today. Drawn whole by the server; its
+ * script only sends the form. Pure: a view in, HTML out.
+ */
+
+export const FIRST_PAGE_SCRIPT_PATH = "/scripts/first-page.js";
+
+export interface FirstPageView {
+  model: DashboardModel;
+  sessions: SessionList;
+  desk: DeskSession[];
+  /** The projects a session can be started in. */
+  projects: string[];
+  /** The credentials the host knows, hidden wherever a session's words are shown. */
+  hidden: readonly string[];
+  now: Date;
+}
+
+/** A state as a word and a pill of the theme's colours, so it never rests on colour alone. */
+export function stateOf(record: HostSessionRecord): { word: string; tone: string } {
+  if (record.state === "waiting-for-person") return { word: "Waits for you", tone: "ask" };
+  if (record.state === "running") return { word: "Running", tone: "prog" };
+  if (record.state === "waiting-turn") return { word: "Waits its turn", tone: "pend" };
+  if (record.state === "interrupted") return { word: "Interrupted", tone: "block" };
+  const how = record.lastEnd?.how;
+  if (how === "refused") return { word: "Not started", tone: "block" };
+  if (how === "failed") return { word: "Failed", tone: "block" };
+  if (how === "cut") return { word: "Cut off", tone: "block" };
+  if (how === "stopped") return { word: "Stopped", tone: "pend" };
+  return { word: "Done", tone: "done" };
+}
+
+export const statePill = (record: HostSessionRecord): string => {
+  const state = stateOf(record);
+  return `<span class="pill ${state.tone}">${state.word}</span>`;
+};
+
+/** How long ago, in words. */
+export function agoOf(at: string, now: Date): string {
+  const seconds = Math.max(0, Math.round((now.getTime() - Date.parse(at)) / 1000));
+  if (Number.isNaN(seconds)) return "at an unknown time";
+  const unit = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"} ago`;
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return unit(Math.floor(seconds / 60), "minute");
+  if (seconds < 86_400) return unit(Math.floor(seconds / 3600), "hour");
+  return unit(Math.floor(seconds / 86_400), "day");
+}
+
+/** The tokens used, all kinds together, and the cost the command line counted, as the record has them. */
+export function figuresOf(record: Pick<HostSessionRecord, "tokens" | "costUsd">): string {
+  const { input, output, cacheRead, cacheCreation } = record.tokens;
+  const tokens = input + output + cacheRead + cacheCreation;
+  return `${tokens.toLocaleString("en-US")} ${tokens === 1 ? "token" : "tokens"}, $${costOf(record.costUsd)} counted`;
+}
+
+/** Cents when there are cents, more places when the cost is less than one. */
+export const costOf = (usd: number): string => (usd === 0 || usd >= 0.01 ? usd.toFixed(2) : usd.toFixed(4));
+
+/** What the line under a session says: why it waits or stopped, or the last line the agent said. */
+function lineOf(record: HostSessionRecord, hidden: readonly string[]): string {
+  const [step] = record.held ?? [];
+  if (record.state === "waiting-for-person" && step !== undefined) {
+    const asks = step.questions === undefined ? `Asks to use ${step.tool}: ${whatOf(step.input)}` : `Asks: ${step.questions.map((question) => question.question).join(" ")}`;
+    return textLine(asks, hidden);
+  }
+  if (record.state === "waiting-turn") return `Waits for a free place: number ${record.place ?? "?"} in the line.`;
+  if (record.state === "interrupted") return "The host stopped while it ran. Open it to go on.";
+  if (record.lastEnd !== undefined && record.lastEnd.how !== "answered" && record.lastEnd.reason !== undefined) return textLine(record.lastEnd.reason, hidden);
+  return textLine(record.lastLine ?? record.firstWords, hidden);
+}
+
+function sessionLine(record: HostSessionRecord, view: FirstPageView): string {
+  return `<a class="card session-line" href="/sessions/${esc(record.id)}">
+      <span class="line-head">${statePill(record)}<span class="project">${record.project === null ? '<span class="muted">No project</span>' : esc(record.project)}</span><span class="muted">${esc(agoOf(record.changedAt, view.now))}</span></span>
+      <span class="line-text">${lineOf(record, view.hidden)}</span>
+      <span class="muted">${figuresOf(record)}</span>
+    </a>`;
+}
+
+function hiddenLine(sessions: SessionList): string {
+  if (sessions.hidden.length === 0) return "";
+  const named = sessions.hidden.map((entry) => `${textLine(entry.folder)} (${esc(entry.reason)})`).join(", ");
+  return `<p class="muted">${sessions.hidden.length === 1 ? "One entry of the index is not shown, since" : `${sessions.hidden.length} entries of the index are not shown, since`} it cannot be read: ${named}.</p>`;
+}
+
+function startForm(projects: string[]): string {
+  return `<form id="start-form" class="card start-form">
+      <h2>Start a session</h2>
+      <label for="start-project">Project</label>
+      <select id="start-project" name="project">
+        <option value="">No project</option>${projects.map((project) => `<option value="${esc(project)}">${esc(project)}</option>`).join("")}
+      </select>
+      <label for="start-words">What is wanted</label>
+      <textarea id="start-words" name="words" rows="4" required></textarea>
+      <p class="needs-script muted" id="start-needs-script">Starting a session needs the page's script, which has not loaded. Reload the page.</p>
+      <p class="refusal" id="start-refusal" role="alert"></p>
+      <div class="actions"><button type="submit" id="start-button" disabled>Start</button></div>
+    </form>`;
+}
+
+function deskLine(session: DeskSession, view: FirstPageView): string {
+  return `<a class="card session-line" href="/desk/${esc(session.id)}">
+      <span class="line-head"><span class="pill">Read only</span><span class="muted">${esc(agoOf(session.changedAt, view.now))}</span></span>
+      <span class="line-text">${textLine(session.firstWords, view.hidden)}</span>${session.lastLine === undefined ? "" : `
+      <span class="muted">${textLine(session.lastLine, view.hidden)}</span>`}
+    </a>`;
+}
+
+/** The rules of the pages of sessions, on the theme's tokens. */
+export const SESSIONS_STYLE = `
+.pill.ask { color: var(--accent); font-weight: 600; }
+.sessions { display: grid; gap: 10px; margin-bottom: var(--gap); }
+.sessions .card { margin-bottom: 0; }
+.session-line { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text); }
+.session-line:hover { text-decoration: none; border-color: var(--accent); }
+.session-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.line-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.line-text { min-width: 0; overflow-wrap: break-word; }
+.start-form { display: flex; flex-direction: column; gap: 6px; }
+.start-form h2 { margin: 0 0 4px; }
+select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; width: 100%; min-width: 0; }
+textarea { resize: vertical; }
+button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; cursor: pointer; }
+button.primary, .actions button[type="submit"] { color: var(--surface); background: var(--accent); border-color: var(--accent); }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.refusal { color: var(--blocked); margin: 0; }
+.refusal:empty, .needs-script[hidden] { display: none; }
+.needs-script { margin: 0; }
+`;
+
+/** The style element of a page of sessions, whole, which the page's policy allows by its hash. */
+export const FIRST_PAGE_STYLE = SESSIONS_STYLE + SESSION_TEXT_STYLE;
+
+/** The host's first page. Pure. */
+export function renderFirstPage(view: FirstPageView): string {
+  const { sessions } = view;
+  const body = `
+    <h1>Sessions</h1>
+    ${sessions.sessions.length === 0 ? '<p class="muted">No session yet. Start one below.</p>' : `<div class="sessions">${sessions.sessions.map((record) => sessionLine(record, view)).join("")}</div>`}
+    ${hiddenLine(sessions)}
+    ${startForm(view.projects)}
+    <h2>Opened elsewhere</h2>
+    <p class="muted">Sessions of this install opened in a terminal, an editor or the vendor's own app in the last seven days. They can only be read here.</p>
+    ${view.desk.length === 0 ? '<p class="muted">None in the last seven days.</p>' : `<div class="sessions">${view.desk.map((session) => deskLine(session, view)).join("")}</div>`}
+    ${portfolioBody(view.model)}
+    <script src="${FIRST_PAGE_SCRIPT_PATH}"></script>`;
+  return page("Console", body, FIRST_PAGE_STYLE);
+}
+
+/** The full text of the first page's style element, for its policy. */
+export const firstPageStyleElement = (): string => THEME + FIRST_PAGE_STYLE;
+
+/** The first page's script, served by the host: it sends the form with the second value of the pass this browser keeps, and shows a refusal where it happened, in the address's own words. */
+export const FIRST_PAGE_SCRIPT = `"use strict";
+(function () {
+  var form = document.getElementById("start-form");
+  if (!form) return;
+  var button = document.getElementById("start-button");
+  var refusal = document.getElementById("start-refusal");
+  document.getElementById("start-needs-script").hidden = true;
+  button.disabled = false;
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var project = form.elements.project.value;
+    var words = form.elements.words.value;
+    if (words.trim() === "") { refusal.textContent = "Say what is wanted first."; return; }
+    button.disabled = true;
+    refusal.textContent = "";
+    var headers = { "content-type": "application/json" };
+    try { var kept = window.localStorage.getItem(${JSON.stringify(PASS_STORAGE)}); if (kept) headers[${JSON.stringify(PASS_HEADER)}] = kept; } catch (error) {}
+    fetch("/api/session-start", { method: "POST", headers: headers, body: JSON.stringify({ project: project === "" ? null : project, words: words }) })
+      .then(function (answer) {
+        return answer.json().catch(function () { return {}; }).then(function (body) {
+          if (answer.ok && body.session) { location.assign("/sessions/" + encodeURIComponent(body.session.id)); return; }
+          refusal.textContent = body.error || "The host answered " + answer.status + " and started nothing.";
+          button.disabled = false;
+        });
+      })
+      .catch(function () {
+        refusal.textContent = "The host could not be reached: it may have stopped. Nothing was started.";
+        button.disabled = false;
+      });
+  });
+})();
+`;

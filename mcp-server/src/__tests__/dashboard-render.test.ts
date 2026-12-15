@@ -1,4 +1,4 @@
-import { esc, renderDashboard, renderProjectPage, renderPortfolioPage } from "../dashboard/templates";
+import { esc, page, renderDashboard, renderProjectPage, renderPortfolioPage, waitingMark, withTop } from "../dashboard/templates";
 import type { DashboardModel, ProjectView } from "../dashboard/model";
 
 function project(overrides: Partial<ProjectView> = {}): ProjectView {
@@ -68,5 +68,25 @@ describe("page rendering", () => {
     expect(html).not.toContain("Decisions");
     expect(html).not.toContain("History ledger");
     expect(html).not.toContain("Summary");
+  });
+});
+
+describe("the mark of a session that waits", () => {
+  it("is nothing when none waits, and a page handed nothing is the page as drawn", () => {
+    expect(waitingMark(undefined)).toBe("");
+    expect(waitingMark({ count: 0, oldest: "x" })).toBe("");
+    const html = renderProjectPage(project());
+    expect(withTop(html, "")).toBe(html);
+  });
+
+  it("is put first in a page's content, with the classes every page has and no style of its own", () => {
+    const mark = waitingMark({ count: 1, oldest: "0123456789abcdef0123456789abcdef" });
+    expect(mark).toBe('<p class="card" id="waiting-mark" role="status"><b>A session waits for you.</b> <a href="/sessions/0123456789abcdef0123456789abcdef">Open it</a></p>');
+    expect(withTop(page("T", "<h1>T</h1>"), mark)).toContain(`<body><div class="wrap">${mark}<h1>T</h1>`);
+    expect(withTop("<html><body><main>x</main></body></html>", mark)).toBe(`<html><body>${mark}<main>x</main></body></html>`);
+  });
+
+  it("is not on the static pages", () => {
+    for (const html of Object.values(renderDashboard(model([project()])))) expect(html).not.toContain("waiting-mark");
   });
 });

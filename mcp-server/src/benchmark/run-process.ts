@@ -76,6 +76,8 @@ export function runProcess(argv: string[], cwd: string, timeoutMs: number, envir
     };
     const stopEarly = (): void => endEarly(String(stop?.reason));
     stop?.addEventListener("abort", stopEarly);
+    // A stop asked before the process started is not told again.
+    if (stop?.aborted === true) stopEarly();
     const followLines = (chunk: string): void => {
       const lines = `${unfinishedLine}${chunk}`.split("\n");
       unfinishedLine = lines.pop() ?? "";

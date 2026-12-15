@@ -80,6 +80,31 @@ export function page(title: string, body: string, style = "", head = ""): string
 </html>`;
 }
 
+/** The sessions that wait for the person, as the mark at a page's top tells them. */
+export interface WaitingSessions {
+  count: number;
+  /** The one that has waited longest, which the mark leads to. */
+  oldest: string;
+}
+
+/** The mark a page of the host carries at its top while a session waits for the person; nothing when none does. Drawn with the classes every page has. */
+export function waitingMark(waiting: WaitingSessions | undefined): string {
+  if (waiting === undefined || waiting.count === 0) return "";
+  const said = waiting.count === 1 ? "A session waits for you." : `${waiting.count} sessions wait for you.`;
+  const link = waiting.count === 1 ? "Open it" : "Open the one that has waited longest";
+  return `<p class="card" id="waiting-mark" role="status"><b>${said}</b> <a href="/sessions/${esc(waiting.oldest)}">${link}</a></p>`;
+}
+
+/** A page with what a caller hands in for its top, put first in its content; a page handed nothing is the page as drawn, to the character. */
+export function withTop(html: string, top: string): string {
+  if (top === "") return html;
+  const wrap = '<div class="wrap">';
+  const at = html.indexOf(wrap);
+  if (at >= 0) return html.slice(0, at + wrap.length) + top + html.slice(at + wrap.length);
+  const body = html.indexOf("<body>");
+  return body < 0 ? html : html.slice(0, body + 6) + top + html.slice(body + 6);
+}
+
 function tallyBar(tally: TaskTally): string {
   if (tally.total === 0) return "";
   const pct = (n: number) => `${(n / tally.total) * 100}%`;
@@ -141,8 +166,13 @@ export function renderProjectPage(project: ProjectView): string {
 
 /** The portfolio index page. Pure. */
 export function renderPortfolioPage(model: DashboardModel): string {
+  return page("Portfolio", portfolioBody(model));
+}
+
+/** The portfolio's body, which the host's first page draws below its sessions. Pure. */
+export function portfolioBody(model: DashboardModel): string {
   const t = model.totals;
-  const body = `
+  return `
     <h1>Portfolio</h1>
     <p class="muted">Generated ${esc(model.generatedAt)} · read-only snapshot</p>
     <div class="card totals">
@@ -166,7 +196,6 @@ export function renderPortfolioPage(model: DashboardModel): string {
         )
         .join("")}
     </div>`;
-  return page("Portfolio", body);
 }
 
 /** Render the whole model into a filename → HTML map. Pure. */

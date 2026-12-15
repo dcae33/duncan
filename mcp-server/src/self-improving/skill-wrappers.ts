@@ -3,6 +3,7 @@ import { join, dirname, relative, sep } from "node:path";
 import { writeMarkdown, ensureDir, readMarkdown } from "../utils/files.js";
 import { ENGINE_LAYER, SKILL_FILE, resolveLayers, type ResolvedItem, type ResolvedItems } from "../workspaces/layers.js";
 import { splitFrontmatter, joinFrontmatter } from "./metadata.js";
+import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, SKILLS_WRAPPER_HOME } from "./host-folders.js";
 import { PLAYBOOKS_HOME, enginePathFromRoot, installEngineFolder, installReading, playbooksHome, regenerateCommand } from "./paths.js";
 
 /**
@@ -18,14 +19,7 @@ import { PLAYBOOKS_HOME, enginePathFromRoot, installEngineFolder, installReading
  * never a second source of truth — regenerating yields byte-identical output.
  */
 
-/** Where Claude Code looks for skills, relative to the repo root. */
-export const SKILLS_WRAPPER_HOME = ".claude/skills";
-
-/** Where the Gemini CLI looks for custom commands, relative to the repo root. */
-export const GEMINI_COMMANDS_HOME = ".gemini/commands";
-
-/** Where Cursor looks for custom commands, relative to the repo root. */
-export const CURSOR_COMMANDS_HOME = ".cursor/commands";
+export { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, SKILLS_WRAPPER_HOME };
 
 /** How the marker of a generated wrapper begins, whatever its source text said when it was written. */
 const GENERATED_LINE_START = "<!-- GENERATED — do not edit.";

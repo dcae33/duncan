@@ -1,0 +1,141 @@
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import { startServer, type ServeHandle } from "../dashboard/server.js";
+import { currentPidSpace, isPidAlive } from "../heavy/registry.js";
+import { startTimeOf } from "../models/session.js";
+import { makeHostPass } from "./pass.js";
+import { recoverSessions, type Recovered } from "./recovery.js";
+import { createHostRuns, type HostRuns, type HostRunsContext } from "./runs.js";
+
+/**
+ * One host per install. The host that starts writes a record of itself under assistant/host/: its
+ * address, its process and when it started. A second start of the same install finds the record and
+ * starts nothing. A record is the running host's only while its process is alive and is the one that
+ * wrote it, in this install: a process number taken by another process later, one from another space
+ * of process numbers, or a record copied from another install is stale and is replaced. The record
+ * holds nothing that lets a program act as the person. The host owns the sessions it starts: at its
+ * start it reads their index and calls interrupted every run another host left going, and at an orderly
+ * end it ends its own runs first.
+ */
+
+export const HOST_FOLDER = join("assistant", "host");
+const RECORD_FILE = "host.json";
+
+export interface HostRecord {
+  /** Null while the host is starting and has no port yet. */
+  address: string | null;
+  pid: number;
+  /** The process's start time in the kernel's own ticks, which tells it from a later process of the same number. */
+  processStarted: string | null;
+  pidSpace: string | null;
+  root: string;
+  startedAt: string;
+}
+
+export const hostRecordPath = (rootDir: string): string => join(rootDir, HOST_FOLDER, RECORD_FILE);
+
+export function readHostRecord(rootDir: string): HostRecord | undefined {
+  try {
+    return JSON.parse(readFileSync(hostRecordPath(rootDir), "utf-8")) as HostRecord;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the record is the one a host of this install that still runs wrote. */
+export function isRunningHost(record: HostRecord, rootDir: string): boolean {
+  if (record.root !== rootDir || record.pidSpace !== currentPidSpace() || !isPidAlive(record.pid)) return false;
+  // Where the kernel names no space and no start time, on a machine that is not Linux, a live process of that number is the host.
+  return (startTimeOf(record.pid) ?? null) === record.processStarted;
+}
+
+/** The one sentence a second start answers with. */
+export function alreadyRunningSentence(record: HostRecord): string {
+  const where = record.address === null ? "is starting" : `is running at ${record.address}`;
+  return `A host of this install ${where}, started ${record.startedAt} as process ${record.pid}: open that one, or stop it before starting another.`;
+}
+
+const ownRecord = (rootDir: string, address: string | null, startedAt: string): HostRecord => ({
+  address,
+  pid: process.pid,
+  processStarted: startTimeOf(process.pid) ?? null,
+  pidSpace: currentPidSpace(),
+  root: rootDir,
+  startedAt,
+});
+
+/** Written beside and renamed over, so a reader never sees half a record. */
+function replaceRecord(rootDir: string, record: HostRecord): void {
+  const path = hostRecordPath(rootDir);
+  const next = `${path}.${process.pid}.next`;
+  writeFileSync(next, `${JSON.stringify(record, null, 2)}\n`);
+  renameSync(next, path);
+}
+
+/** Take the record for this process, or say which host holds it; made with the file's exclusive creation, so two starts at once cannot both take it. */
+function claimRecord(rootDir: string, startedAt: string): HostRecord | undefined {
+  mkdirSync(join(rootDir, HOST_FOLDER), { recursive: true });
+  const record = ownRecord(rootDir, null, startedAt);
+  try {
+    const file = openSync(hostRecordPath(rootDir), "wx");
+    writeSync(file, `${JSON.stringify(record, null, 2)}\n`);
+    closeSync(file);
+    return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const present = readHostRecord(rootDir);
+  if (present !== undefined && isRunningHost(present, rootDir)) return present;
+  replaceRecord(rootDir, record);
+  return undefined;
+}
+
+/** Remove the record when it is this process's own, and only then. */
+export function releaseHostRecord(rootDir: string): void {
+  const present = readHostRecord(rootDir);
+  if (present?.pid === process.pid && present.root === rootDir) rmSync(hostRecordPath(rootDir), { force: true });
+}
+
+/** `link` carries the pass's secret: printed once in the host's terminal, and kept nowhere. */
+export type HostStart = { started: true; handle: ServeHandle; record: HostRecord; link: string; runs: HostRuns; recovered: Recovered } | { started: false; running: HostRecord; sentence: string };
+
+export interface HostOptions {
+  currentVersion?: string;
+  /** What the host's runs are given besides the install's root: its workspaces, the setting of how many at once, and in tests the stand-in. */
+  runs?: Omit<HostRunsContext, "install"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
+}
+
+/** Start the host of the install, unless one runs already; the caller ends it with endHost at an orderly end. */
+export async function startHost(rootDir: string, port: number, options: HostOptions = {}): Promise<HostStart> {
+  const startedAt = new Date().toISOString();
+  const running = claimRecord(rootDir, startedAt);
+  if (running !== undefined) return { started: false, running, sentence: alreadyRunningSentence(running) };
+  let recovered: Recovered;
+  let runs: HostRuns;
+  try {
+    recovered = await recoverSessions(rootDir);
+    const { install, ...given } = options.runs ?? {};
+    runs = createHostRuns({ ...given, install: { workspaces: [], ...install, rootDir } });
+  } catch (error) {
+    releaseHostRecord(rootDir);
+    throw error;
+  }
+  const pass = makeHostPass();
+  let handle: ServeHandle;
+  try {
+    handle = await startServer(port, { ...(options.currentVersion === undefined ? {} : { currentVersion: options.currentVersion }), pass, runs });
+  } catch (error) {
+    releaseHostRecord(rootDir);
+    throw error;
+  }
+  const record = ownRecord(rootDir, `http://127.0.0.1:${handle.port}`, startedAt);
+  replaceRecord(rootDir, record);
+  return { started: true, handle, record, link: pass.link(String(record.address)), runs, recovered };
+}
+
+/** The orderly end of a host: its runs first, each whole group, then its record and its server. */
+export async function endHost(rootDir: string, start: Extract<HostStart, { started: true }>): Promise<void> {
+  await start.runs.endAll();
+  releaseHostRecord(rootDir);
+  await start.handle.close();
+}

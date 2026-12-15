@@ -6,10 +6,12 @@ import { join } from "node:path";
  * source of its credential as the CLI does, then a result, and logs what it was given. Its environment
  * may hold FAKE_SOURCE (the source to name instead; "absent" leaves the field out), FAKE_HANG (wait after
  * the first event), FAKE_ASK (ask the service for a message, and give its answer as the result), FAKE_ECHO
- * (repeat the pass in the result and on stderr, and fail) FAKE_FAIL_WITH (end as an error with these words as the result), FAKE_COST (the cost it reports, 0.01 when absent) and FAKE_FIND (a word in hexadecimal to look for
+ * (repeat the pass in the result and on stderr, and fail) FAKE_FAIL_WITH (end as an error with these words as the result), FAKE_COST (the cost it reports, 0.01 when absent), FAKE_SUBTYPE (the kind of end its result names, success when absent) and FAKE_FIND (a word in hexadecimal to look for
  * in all it was given), FAKE_TRANSCRIPT (write a transcript where the CLI keeps the working folder's),
  * FAKE_CHILD (start a process that adds a line to this file every tenth of a second), FAKE_REACH (addresses,
- * comma separated, to try and log as reached or not) and FAKE_CONNECT (a host:port to ask the proxy for).
+ * comma separated, to try and log as reached or not), FAKE_CONNECT (a host:port to ask the proxy for), FAKE_HOLD (a folder:
+ * before its result it writes <pid>.held there with its arguments and waits for <pid>.release) and FAKE_USAGE (the usage
+ * its result reports, as JSON) FAKE_NO_SESSION (name no conversation in its events) and FAKE_NO_CONVERSATION (asked to continue a conversation, say as the CLI does that it holds none, and fail).
  */
 const PROGRAM = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -23,7 +25,9 @@ const given = { ...environment, "the arguments": argv.join(" "), "the settings":
 const found = word === undefined ? [] : Object.keys(given).filter((name) => given[name].includes(word));
 fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, argv, environment: kept, started: environment.DUNCAN_STARTED_SESSION ?? null, quiet: environment.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found }) + "\\n");
 const source = environment.FAKE_SOURCE ?? (environment.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none");
-const say = (event) => console.log(JSON.stringify({ session_id: "fake-" + process.pid, ...event }));
+const say = (event) => console.log(JSON.stringify({ ...(environment.FAKE_NO_SESSION ? {} : { session_id: "fake-" + process.pid }), ...event }));
+const resumeAt = argv.indexOf("--resume");
+if (environment.FAKE_NO_CONVERSATION && resumeAt >= 0) { console.error("No conversation found with session ID: " + argv[resumeAt + 1]); say({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }); process.exit(1); }
 say({ type: "system", subtype: "hook_started" });
 say({ type: "system", subtype: "init", ...(source === "absent" ? {} : { apiKeySource: source }) });
 const ask = () => fetch(environment.ANTHROPIC_BASE_URL + "/v1/messages", { method: "POST", headers: { "x-api-key": environment.ANTHROPIC_API_KEY }, body: JSON.stringify({ model: "small" }) }).then((answer) => answer.text());
@@ -31,7 +35,7 @@ const finish = (answer = "The port is 8080, set in src/config.json.") => {
   const secret = environment.FAKE_ECHO ? environment.ANTHROPIC_API_KEY : undefined;
   if (secret) console.error("rejected " + secret);
   const failure = environment.FAKE_FAIL_WITH;
-  say({ type: "result", subtype: "success", is_error: Boolean(secret) || Boolean(failure), result: secret ? "bad credential " + secret : failure ?? answer, total_cost_usd: environment.FAKE_COST ? Number(environment.FAKE_COST) : 0.01, num_turns: 1, usage: { input_tokens: 10, output_tokens: 5 } });
+  say({ type: "result", subtype: environment.FAKE_SUBTYPE ?? "success", is_error: Boolean(secret) || Boolean(failure), result: secret ? "bad credential " + secret : failure ?? answer, total_cost_usd: environment.FAKE_COST ? Number(environment.FAKE_COST) : 0.01, num_turns: 1, usage: environment.FAKE_USAGE ? JSON.parse(environment.FAKE_USAGE) : { input_tokens: 10, output_tokens: 5 } });
   process.exitCode = secret || failure ? 1 : 0;
 };
 if (environment.FAKE_TRANSCRIPT) {
@@ -53,7 +57,13 @@ const checks = Promise.all([
   environment.FAKE_CONNECT ? connectThrough(environment.FAKE_CONNECT) : Promise.resolve(null),
 ]).then(([reached, connected]) => { if (reached.length > 0 || connected !== null) fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, reached: Object.fromEntries(reached), connected }) + "\\n"); });
 const answered = checks.then(() => (environment.FAKE_ASK ? ask() : undefined));
-answered.then((answer) => setTimeout(() => finish(answer), environment.FAKE_HANG ? 600000 : 0));
+const held = () => new Promise((resolve) => {
+  if (!environment.FAKE_HOLD) return resolve();
+  const at = (name) => require("node:path").join(environment.FAKE_HOLD, process.pid + name);
+  fs.writeFileSync(at(".held"), JSON.stringify(argv));
+  const check = setInterval(() => { if (fs.existsSync(at(".release"))) { clearInterval(check); resolve(); } }, 20);
+});
+answered.then((answer) => held().then(() => setTimeout(() => finish(answer), environment.FAKE_HANG ? 600000 : 0)));
 `;
 
 export interface FakeClaudeCall {

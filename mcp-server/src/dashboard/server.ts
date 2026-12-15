@@ -4,7 +4,7 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import { buildDashboardModel, whatChangedFolder, loadKnowledgeIndexView, loadKnowledgePageView, loadKnowledgeSearchView } from "./model.js";
 import { loadBenchmarkIndexView, loadBenchmarkRoundView, renderBenchmarkIndexPage, renderBenchmarkRoundPage } from "./benchmark-view.js";
 import { renderKnowledgeIndexPage, renderKnowledgePage, renderKnowledgeSearchPage } from "./knowledge-view.js";
-import { renderPortfolioPage, renderProjectPage } from "./templates.js";
+import { renderProjectPage, waitingMark, withTop, type WaitingSessions } from "./templates.js";
 import { config } from "../config.js";
 import { projectsDirFor } from "../utils/files.js";
 import { projectsDirs } from "../workspaces/resolve.js";
@@ -16,6 +16,21 @@ import { CommandError, claimTaskCore, updateStatusCore, completeCore, answerCard
 import { renderCardsPage } from "./cards-view.js";
 import { DEFAULT_SERVE_PORT } from "./port.js";
 import { isNamedLocally, writeRefusal } from "../utils/local-request.js";
+import { NOT_THE_PERSONS_BROWSER, PASS_SCRIPT, PASS_SCRIPT_PATH, type HostPass } from "../host/pass.js";
+import type { HostRuns } from "../host/runs.js";
+import { eventsAfter, followSession, placeOf } from "../host/follow.js";
+import { isSessionId, listSessions, readEvents, readSession, type HostSessionRecord } from "../host/sessions.js";
+import { readSessionItems } from "../host/reading.js";
+import { goOnMessage } from "../host/recovery.js";
+import { renderSessionPage, renderSessionPart, SESSION_SCRIPT_PATH, sessionPageStyleElement } from "./session-view.js";
+import { SESSION_SCRIPT } from "./session-script.js";
+import { listDeskSessions, readDeskSession } from "../host/desk.js";
+import { deskPageStyleElement, renderDeskPage } from "./desk-view.js";
+import { readCredential } from "../models/credential.js";
+import { readModelSetting } from "../models/setting.js";
+import { sessionPageHeaders } from "./session-text.js";
+import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, firstPageStyleElement, renderFirstPage } from "./sessions-view.js";
+import { z } from "zod";
 
 /** Best-effort card-answered emission — never lets a broken store break the response. */
 async function emitCardAnswered(result: any): Promise<void> {
@@ -46,10 +61,59 @@ const WRITE_CORES: Record<string, (data: any) => Promise<any>> = {
   "answer-card": answerCardCore,
 };
 
+/** What a write of a session answers: the host's function's answer, or its refusal in its own words. */
+type SessionAnswer = { answer: unknown } | { refused: string };
+
+const sessionId = z.string().min(1);
+const words = z.string().optional();
+const questionAnswer = z.union([z.strictObject({ choices: z.array(z.string()) }), z.strictObject({ words: z.string() })]);
+
+/** A body of one of the session's writes: its form, the sentence that says the form when a body is not of it, and the host's function it calls. */
+function sessionWrite<T>(form: z.ZodType<T>, says: string, act: (runs: HostRuns, body: T) => Promise<SessionAnswer> | SessionAnswer): (runs: HostRuns, body: unknown) => Promise<SessionAnswer> {
+  return async (runs, body) => {
+    const checked = form.safeParse(body);
+    return checked.success ? act(runs, checked.data) : { refused: `The request is not of the form this address takes: send ${says}.` };
+  };
+}
+
+/** Whatever a function answers that is not a refusal is its answer. */
+const answered = (result: object): SessionAnswer => ("refused" in result && typeof result.refused === "string" ? { refused: result.refused } : { answer: result });
+
+/** The writes that act on the host's sessions, each calling the host's own function. */
+const SESSION_WRITES: Record<string, (runs: HostRuns, body: unknown) => Promise<SessionAnswer>> = {
+  "session-start": sessionWrite(z.strictObject({ project: z.string().nullable(), words: z.string().min(1) }), '{"project": the name of a project or null, "words": what is wanted}', (runs, body) => answered(runs.start(body))),
+  "session-send": sessionWrite(z.strictObject({ session: sessionId, text: z.string().min(1) }), '{"session": its identifier, "text": the message}', (runs, body) => answered(runs.send(body.session, body.text))),
+  "session-take-back": sessionWrite(z.strictObject({ session: sessionId, message: z.string().min(1) }), '{"session": its identifier, "message": the identifier of the waiting message}', (runs, body) => answered(runs.takeBack(body.session, body.message))),
+  "session-stop": sessionWrite(z.strictObject({ session: sessionId }), '{"session": its identifier}', async (runs, body) => {
+    const stopped = await runs.stop(body.session);
+    return stopped.stopped ? { answer: stopped } : { refused: stopped.sentence };
+  }),
+  "session-go-on": sessionWrite(z.strictObject({ session: sessionId }), '{"session": its identifier}', (runs, body) => answered(runs.goOn(body.session))),
+  "session-answer-step": sessionWrite(
+    z.strictObject({ session: sessionId, step: z.string().min(1), decision: z.enum(["allow", "refuse"]), words }),
+    '{"session": its identifier, "step": the identifier of the step, "decision": "allow" or "refuse", "words": for the agent, with a refusal only}',
+    (runs, body) => answered(runs.approvals.answerStep(body.session, body.step, body.decision === "allow" ? { decision: "allow" } : { decision: "refuse", ...(body.words === undefined ? {} : { words: body.words }) })),
+  ),
+  "session-answer-question": sessionWrite(
+    z.union([
+      z.strictObject({ session: sessionId, step: z.string().min(1), decision: z.literal("answer"), answers: z.record(z.string(), questionAnswer) }),
+      z.strictObject({ session: sessionId, step: z.string().min(1), decision: z.literal("refuse"), words }),
+    ]),
+    '{"session": its identifier, "step": the identifier of the question, "decision": "answer" with "answers" (for each question, {"choices": [labels]} or {"words": your own}), or "refuse" with "words" for the agent}',
+    (runs, body) => answered(runs.approvals.answerQuestion(body.session, body.step, body.decision === "answer" ? { decision: "answer", answers: body.answers } : { decision: "refuse", ...(body.words === undefined ? {} : { words: body.words }) })),
+  ),
+};
+
 export interface ServeContext {
   broadcaster?: Broadcaster;
   /** package version, injected by the caller (server stays import.meta-free) — for complete's decay. */
   currentVersion?: string;
+  /** The host's pass: every write asks for it, and a server without one takes no write. Its link is answered here. */
+  pass?: HostPass;
+  /** The host's runs, with its approvals: the sessions the addresses of sessions act on. */
+  runs?: HostRuns;
+  /** The command line's own folder, where the desk sessions' transcripts are; its variable or the home's when absent. */
+  vendorFolder?: string;
 }
 
 /** Collect a request body and parse it as JSON ({} for an empty body). */
@@ -135,8 +199,15 @@ export function routeForPath(pathname: string):
   | { kind: "what-changed"; slug: string; name: string }
   | { kind: "benchmarks" }
   | { kind: "benchmark-round"; round: string }
+  | { kind: "session"; id: string }
+  | { kind: "session-items"; id: string }
+  | { kind: "desk"; id: string }
   | { kind: "none" } {
   if (pathname === "/" || pathname === "/index.html") return { kind: "portfolio" };
+  const sessionMatch = pathname.match(/^\/sessions\/([^/]+)(\/items)?$/);
+  if (sessionMatch) return sessionMatch[2] === undefined ? { kind: "session", id: sessionMatch[1] } : { kind: "session-items", id: sessionMatch[1] };
+  const deskMatch = pathname.match(/^\/desk\/([^/]+)$/);
+  if (deskMatch) return { kind: "desk", id: deskMatch[1] };
   // Search is the index route with a query (decided by the handler), so every topic name is routable.
   const knowledgeMatch = pathname.match(/^\/knowledge\/([A-Za-z0-9._-]+)(?:\/([A-Za-z0-9._-]+))?$/);
   if (knowledgeMatch) {
@@ -199,7 +270,7 @@ type Broadcaster = ReturnType<typeof createBroadcaster>;
  * emits the SSE invalidation — the write changes a file, the watcher sees it.
  */
 async function handleWrite(req: IncomingMessage, res: ServerResponse, command: string, ctx: ServeContext): Promise<void> {
-  const core = WRITE_CORES[command];
+  const core = Object.hasOwn(WRITE_CORES, command) ? WRITE_CORES[command] : undefined;
   if (!core) {
     send(res, 404, JSON.stringify({ error: `Unknown command: ${command}` }), "application/json");
     return;
@@ -233,6 +304,171 @@ async function handleWrite(req: IncomingMessage, res: ServerResponse, command: s
   }
 }
 
+/** One write of a session: the body read and checked, the host's own function called, its refusal answered in its own words as the other writes' refusals are. */
+async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, write: (runs: HostRuns, body: unknown) => Promise<SessionAnswer>, runs: HostRuns | undefined): Promise<void> {
+  if (runs === undefined) {
+    send(res, 404, JSON.stringify({ error: "This console runs no sessions: they are started by the host that serve starts." }), "application/json");
+    return;
+  }
+  let body: unknown;
+  try {
+    body = await readJsonBody(req);
+  } catch {
+    send(res, 400, JSON.stringify({ error: "Invalid JSON body" }), "application/json");
+    return;
+  }
+  let answer: SessionAnswer;
+  try {
+    answer = await write(runs, body);
+  } catch (error) {
+    send(res, 500, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }), "application/json");
+    return;
+  }
+  if ("refused" in answer) send(res, 400, JSON.stringify({ error: answer.refused }), "application/json");
+  else send(res, 200, JSON.stringify(answer.answer), "application/json");
+}
+
+const NOT_A_PLACE = "The place named is not of the form: a whole number, the place of the last event read, 0 for none.";
+
+/** Sent as data a page shows as text, never as a page a browser would read for markup. */
+function sendData(res: ServerResponse, status: number, value: unknown): void {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+/**
+ * The reads of the host's sessions, which change nothing and ask for no pass: the list, one session's
+ * record, its events after a place, and the stream of its events as they are written. All of it comes
+ * from the files under assistant/host, so it is right after the host started again too.
+ */
+function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, part: string | undefined): void {
+  const root = config.rootDir;
+  if (id === undefined) {
+    sendData(res, 200, listSessions(root));
+    return;
+  }
+  const record = isSessionId(id) ? readSession(root, id) : undefined;
+  if (record === undefined) {
+    send(res, 404, "Session not found", "text/plain");
+    return;
+  }
+  if (part === undefined) {
+    sendData(res, 200, record);
+    return;
+  }
+  const named = part === "stream" && req.headers["last-event-id"] !== undefined ? String(req.headers["last-event-id"]) : (url.searchParams.get("after") ?? "0");
+  const after = placeOf(named);
+  if (after === undefined) {
+    sendData(res, 400, { error: NOT_A_PLACE });
+    return;
+  }
+  if (part === "events") {
+    const events = eventsAfter(root, id, after);
+    sendData(res, 200, { events, last: events.at(-1)?.place ?? after });
+    return;
+  }
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-content-type-options": "nosniff" });
+  res.write(": following\n\n");
+  const stop = followSession(root, id, after, {
+    event: (placed) => res.write(`id: ${placed.place}\nevent: line\ndata: ${JSON.stringify(placed.event)}\n\n`),
+    state: (now) => res.write(`event: state\ndata: ${JSON.stringify(now)}\n\n`),
+  });
+  res.on("close", stop);
+}
+
+/** The credential of the install's model setting, which the pages hide wherever a session's words are shown; none when there is none to read. */
+function knownCredentials(): string[] {
+  const root = config.rootDir;
+  const workspaces = config.workspaces ?? [];
+  try {
+    const { setting } = readModelSetting(root, workspaces);
+    if (setting?.credentialFile === undefined) return [];
+    return [readCredential(setting.credentialFile, [root, ...workspaces.map((workspace) => workspace.dir)]).value];
+  } catch {
+    return [];
+  }
+}
+
+/** The sessions that wait for the person, for the mark at the top of every page the host draws: how many, and the one that has waited longest. */
+function waitingNow(): WaitingSessions | undefined {
+  const waiting = listSessions(config.rootDir).sessions.filter((record) => record.state === "waiting-for-person");
+  const since = (record: HostSessionRecord): string => record.held?.[0]?.at ?? record.changedAt;
+  const oldest = waiting.reduce<HostSessionRecord | undefined>((first, record) => (first === undefined || since(record) < since(first) ? record : first), undefined);
+  return oldest === undefined ? undefined : { count: waiting.length, oldest: oldest.id };
+}
+
+/** A page the server draws, with the mark at its top while a session waits for the person. */
+function sendPage(res: ServerResponse, html: string): void {
+  send(res, 200, withTop(html, waitingMark(waitingNow())));
+}
+
+/** A page of sessions, with the policy it is sent with and the mark at its top. */
+function sendSessionPage(res: ServerResponse, status: number, html: string, styleElement: string): void {
+  res.writeHead(status, sessionPageHeaders(styleElement));
+  res.end(withTop(html, waitingMark(waitingNow())));
+}
+
+/** The scripts the pages of sessions and the link's page run, served by the host as their policies ask. */
+const SCRIPTS: Record<string, string> = { [FIRST_PAGE_SCRIPT_PATH]: FIRST_PAGE_SCRIPT, [SESSION_SCRIPT_PATH]: SESSION_SCRIPT, [PASS_SCRIPT_PATH]: PASS_SCRIPT };
+
+/** The host's first page: its sessions, the form that starts one and the desk sessions, above the portfolio. */
+async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<void> {
+  const model = await buildDashboardModel();
+  const html = renderFirstPage({
+    model,
+    sessions: listSessions(config.rootDir),
+    desk: await listDeskSessions(config.rootDir, ctx.vendorFolder === undefined ? {} : { vendorFolder: ctx.vendorFolder }),
+    projects: model.projects.map((project) => project.slug),
+    hidden: knownCredentials(),
+    now: new Date(),
+  });
+  sendSessionPage(res, 200, html, firstPageStyleElement());
+}
+
+/** One session's page, drawn whole from its files at the moment it is asked for. */
+function sendHostSessionPage(res: ServerResponse, id: string): void {
+  const root = config.rootDir;
+  const record = readSession(root, id);
+  const reading = record === undefined ? undefined : readSessionItems(root, id);
+  if (record === undefined || reading === undefined) {
+    send(res, 404, "Session not found", "text/plain");
+    return;
+  }
+  const goOnWords = record.state === "interrupted" ? goOnMessage(record, readEvents(root, id)) : undefined;
+  const html = renderSessionPage({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), hidden: knownCredentials(), now: new Date() });
+  sendSessionPage(res, 200, html, sessionPageStyleElement());
+}
+
+/** A session's page from a place on, for the page that follows it: the same drawing as the whole page, as data, with the mark of a waiting session. */
+function sendHostSessionPart(res: ServerResponse, id: string, url: URL): void {
+  const root = config.rootDir;
+  const after = placeOf(url.searchParams.get("after") ?? "0");
+  if (after === undefined) {
+    sendData(res, 400, { error: NOT_A_PLACE });
+    return;
+  }
+  const record = readSession(root, id);
+  const reading = record === undefined ? undefined : readSessionItems(root, id, after);
+  const everything = record === undefined ? undefined : readSessionItems(root, id);
+  if (record === undefined || reading === undefined || everything === undefined) {
+    send(res, 404, "Session not found", "text/plain");
+    return;
+  }
+  const goOnWords = record.state === "interrupted" ? goOnMessage(record, readEvents(root, id)) : undefined;
+  const part = renderSessionPart({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), hidden: knownCredentials(), now: new Date() }, everything);
+  sendData(res, 200, { ...part, mark: waitingMark(waitingNow()) });
+}
+
+/** A desk session's page, to be read only; a name that is not one of the install's desk sessions of the last seven days is not there. */
+async function sendDeskPage(res: ServerResponse, id: string, ctx: ServeContext): Promise<void> {
+  const read = await readDeskSession(config.rootDir, id, ctx.vendorFolder === undefined ? {} : { vendorFolder: ctx.vendorFolder });
+  if (read === undefined) {
+    send(res, 404, "Session not found", "text/plain");
+    return;
+  }
+  sendSessionPage(res, 200, renderDeskPage({ ...read, hidden: knownCredentials(), now: new Date() }), deskPageStyleElement());
+}
+
 /** The request handler — exported so tests can exercise routing without a socket. */
 export async function handleRequest(
   req: IncomingMessage,
@@ -252,14 +488,20 @@ export async function handleRequest(
       send(res, 405, JSON.stringify({ error: "Use POST for write endpoints" }), "application/json");
       return;
     }
-    const refusal = writeRefusal(req);
+    // A server started without a pass takes no write: no caller can open the writes to every program on the machine.
+    const refusal = writeRefusal(req) ?? (ctx.pass?.carries(req) === true ? null : NOT_THE_PERSONS_BROWSER);
     if (refusal !== null) {
       send(res, 403, JSON.stringify({ error: refusal }), "application/json");
       return;
     }
-    await handleWrite(req, res, apiMatch[1], ctx);
+    // Only a name of its own: a name every object has, such as toString, is no address.
+    const sessionWrite = Object.hasOwn(SESSION_WRITES, apiMatch[1]) ? SESSION_WRITES[apiMatch[1]] : undefined;
+    if (sessionWrite !== undefined) await handleSessionWrite(req, res, sessionWrite, ctx.runs);
+    else await handleWrite(req, res, apiMatch[1], ctx);
     return;
   }
+
+  if (ctx.pass?.answerLink(req, res) === true) return;
 
   // Live-read stream: browsers subscribe here for coarse per-view invalidations.
   if (url.pathname === "/events" && ctx.broadcaster) {
@@ -274,9 +516,31 @@ export async function handleRequest(
     return;
   }
 
+  const sessionMatch = url.pathname.match(/^\/host\/sessions(?:\/([^/]+)(?:\/(events|stream))?)?$/);
   try {
+    if (sessionMatch) {
+      handleSessionRead(req, res, url, sessionMatch[1], sessionMatch[2]);
+      return;
+    }
+    if (Object.hasOwn(SCRIPTS, url.pathname)) {
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" });
+      res.end(SCRIPTS[url.pathname]);
+      return;
+    }
     if (route.kind === "portfolio") {
-      send(res, 200, renderPortfolioPage(await buildDashboardModel()));
+      await sendFirstPage(res, ctx);
+      return;
+    }
+    if (route.kind === "session") {
+      sendHostSessionPage(res, route.id);
+      return;
+    }
+    if (route.kind === "session-items") {
+      sendHostSessionPart(res, route.id, url);
+      return;
+    }
+    if (route.kind === "desk") {
+      await sendDeskPage(res, route.id, ctx);
       return;
     }
     if (route.kind === "project") {
@@ -286,7 +550,7 @@ export async function handleRequest(
         send(res, 404, "Project not found", "text/plain");
         return;
       }
-      send(res, 200, renderProjectPage(project));
+      sendPage(res, renderProjectPage(project));
       return;
     }
     if (route.kind === "what-changed") {
@@ -294,38 +558,38 @@ export async function handleRequest(
       return;
     }
     if (route.kind === "cards") {
-      send(res, 200, await renderCards(route.slug, route.milestone));
+      sendPage(res, await renderCards(route.slug, route.milestone));
       return;
     }
     if (route.kind === "timeline") {
-      send(res, 200, await renderTimeline(route.slug, route.milestone));
+      sendPage(res, await renderTimeline(route.slug, route.milestone));
       return;
     }
     if (route.kind === "benchmarks") {
-      send(res, 200, renderBenchmarkIndexPage(await loadBenchmarkIndexView(benchmarksDirectory())));
+      sendPage(res, renderBenchmarkIndexPage(await loadBenchmarkIndexView(benchmarksDirectory())));
       return;
     }
     if (route.kind === "benchmark-round") {
       const view = await loadBenchmarkRoundView(benchmarksDirectory(), config.benchmarkRoundBudgetTokens ?? null, route.round);
       if (view === null) send(res, 404, "Round not found", "text/plain");
-      else send(res, 200, renderBenchmarkRoundPage(view));
+      else sendPage(res, renderBenchmarkRoundPage(view));
       return;
     }
     if (route.kind === "knowledge-index" && url.searchParams.has("q")) {
       const view = await loadKnowledgeSearchView(route.slug, url.searchParams.get("q") ?? "");
       if (view === null) send(res, 404, "Project not found", "text/plain");
-      else send(res, 200, renderKnowledgeSearchPage(view));
+      else sendPage(res, renderKnowledgeSearchPage(view));
       return;
     }
     if (route.kind === "knowledge-index") {
       const view = await loadKnowledgeIndexView(route.slug);
       if (view === null) send(res, 404, "Project not found", "text/plain");
-      else send(res, 200, renderKnowledgeIndexPage(view));
+      else sendPage(res, renderKnowledgeIndexPage(view));
       return;
     }
     if (route.kind === "knowledge-page") {
       const load = await loadKnowledgePageView(route.slug, route.topic);
-      if (load.found) send(res, 200, renderKnowledgePage(load.view));
+      if (load.found) sendPage(res, renderKnowledgePage(load.view));
       else send(res, 404, load.missing === "project" ? "Project not found" : "Topic not found", "text/plain");
       return;
     }
@@ -342,10 +606,16 @@ export async function handleRequest(
  */
 export function startServer(
   port: number = DEFAULT_SERVE_PORT,
-  options: { currentVersion?: string } = {},
+  options: { currentVersion?: string; pass?: HostPass; runs?: HostRuns; vendorFolder?: string } = {},
 ): Promise<ServeHandle> {
   const broadcaster = createBroadcaster();
-  const ctx: ServeContext = { broadcaster, currentVersion: options.currentVersion };
+  const ctx: ServeContext = {
+    broadcaster,
+    currentVersion: options.currentVersion,
+    ...(options.pass === undefined ? {} : { pass: options.pass }),
+    ...(options.runs === undefined ? {} : { runs: options.runs }),
+    ...(options.vendorFolder === undefined ? {} : { vendorFolder: options.vendorFolder }),
+  };
   const server = createServer((req, res) => {
     void handleRequest(req, res, ctx);
   });

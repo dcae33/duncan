@@ -13,7 +13,9 @@ jest.mock("../config.js", () => ({
 
 import { startProxy, type ProxyHandle } from "../annotate/proxy";
 import { startServer, type ServeHandle } from "../dashboard/server";
+import { makeHostPass } from "../host/pass";
 import { isNamedLocally, writeRefusal } from "../utils/local-request";
+import { openLink, type PassHeaders } from "./helpers/open-link";
 
 const asked = (headers: Record<string, string>): IncomingMessage => ({ headers }) as unknown as IncomingMessage;
 const OWN = { host: "localhost:7317", "content-type": "application/json" };
@@ -70,12 +72,20 @@ describe("the servers", () => {
   let proxy: ProxyHandle;
   let app: Server;
   let marksDir: string;
+  let browser: PassHeaders;
+  let appWasSent: (string | undefined)[];
 
   beforeEach(async () => {
     TEST_ROOT = await mkdtemp(join(tmpdir(), "local-request-"));
     marksDir = join(TEST_ROOT, "marks");
-    console_ = await startServer(0);
-    app = createServer((_request, response) => response.end("app"));
+    const pass = makeHostPass();
+    console_ = await startServer(0, { pass });
+    browser = await openLink(pass.link(`http://127.0.0.1:${console_.port}`));
+    appWasSent = [];
+    app = createServer((request, response) => {
+      appWasSent.push(request.headers.cookie);
+      response.end("app");
+    });
     await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
     proxy = await startProxy({ target: `http://127.0.0.1:${(app.address() as AddressInfo).port}`, port: 0, project: "demo", marksDir });
   });
@@ -93,7 +103,7 @@ describe("the servers", () => {
     for (const command of ["claim-task", "update-status", "complete", "answer-card"]) {
       expect(await send(console_.port, "POST", `/api/${command}`, FORM, body)).toMatchObject({ status: 403 });
     }
-    const own = await send(console_.port, "POST", "/api/claim-task", { "content-type": "application/json" }, body);
+    const own = await send(console_.port, "POST", "/api/claim-task", { "content-type": "application/json", ...browser }, body);
     expect(own).toMatchObject({ status: 400, body: expect.stringContaining("Missing required") });
   });
 
@@ -107,6 +117,13 @@ describe("the servers", () => {
   it("show the console's pages under no other name", async () => {
     expect(await send(console_.port, "GET", "/", { host: "evil.example.com" })).toMatchObject({ status: 403 });
     expect(await send(console_.port, "GET", "/", { host: "localhost" })).toMatchObject({ status: 200 });
+  });
+
+  it("let a server behind the proxy that is sent the person's cookie change nothing at the console with it", async () => {
+    expect(await send(proxy.port, "GET", "/", { cookie: browser.cookie })).toMatchObject({ status: 200, body: "app" });
+    expect(appWasSent).toEqual([browser.cookie]);
+    const body = JSON.stringify({ project: "demo" });
+    expect(await send(console_.port, "POST", "/api/claim-task", { "content-type": "application/json", cookie: String(appWasSent[0]) }, body)).toMatchObject({ status: 403 });
   });
 
   it("leave the app behind the proxy as it was", async () => {

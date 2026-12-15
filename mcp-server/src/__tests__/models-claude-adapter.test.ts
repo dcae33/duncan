@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adapterFor, claudeAdapter, transcriptFolderName, type SignInFinding, type SignInSetting } from "../models/claude-adapter";
 import { describeSandbox, machineFacts } from "../sandbox/rules";
@@ -207,5 +209,62 @@ describe("the tools of a session that reviews", () => {
 
   it("holds the shell to the guard against a heavy job started bare, by the script's path", () => {
     expect(tools.settings).toMatchObject({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'BASH_ENV= bash "/engine/.claude/hooks/heavy-guard.sh"' }] }] } });
+  });
+});
+
+describe("a run of a session of the host", () => {
+  const approvals = { name: "approvals", tool: "approve", entry: { type: "stdio", command: "/usr/bin/node", args: ["/engine/approvals.js"] }, quietLimitMs: 43_200_000 };
+  const COMMON = ["-p", "Write the notes.", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--permission-mode", "default", "--setting-sources", "project,local", "--strict-mcp-config"];
+
+  it("runs with no terminal, its output as lines of events with the hooks', in the asking mode, the install's settings read as by hand", () => {
+    const run = claudeAdapter.hostRun({ message: "Write the notes.", approvals });
+    expect(run.arguments.slice(0, COMMON.length)).toEqual(COMMON);
+    expect(run.arguments).not.toContain("dontAsk");
+    expect(run.arguments).not.toContain("--resume");
+    expect(run.settings).toEqual({ permissions: { defaultMode: "default", allow: [] } });
+  });
+
+  it("asks the approval server's tool, with the server's limit on staying quiet in its entry", () => {
+    const run = claudeAdapter.hostRun({ message: "Write the notes.", approvals });
+    expect(run.arguments.slice(COMMON.length)).toEqual(["--mcp-config", JSON.stringify({ mcpServers: { approvals: { ...approvals.entry, timeout: 43_200_000 } } }), "--permission-prompt-tool", "mcp__approvals__approve"]);
+    expect(run.arguments).not.toContain("--permission-prompts");
+  });
+
+  it("has nobody answer without an approval server, so that a step that would be asked is refused", () => {
+    const run = claudeAdapter.hostRun({ message: "Write the notes." });
+    expect(run.arguments.slice(COMMON.length)).toEqual(["--permission-prompts", "none"]);
+    expect(run.arguments).not.toContain("--mcp-config");
+    expect(run.arguments).not.toContain("--permission-prompt-tool");
+  });
+
+  it("continues a conversation by its identifier", () => {
+    const run = claudeAdapter.hostRun({ message: "And the summary.", conversation: "4f1c0a52-0000-4000-8000-000000000001", approvals });
+    expect(run.arguments.slice(-2)).toEqual(["--resume", "4f1c0a52-0000-4000-8000-000000000001"]);
+    expect(run.arguments[1]).toBe("And the summary.");
+  });
+
+  it("hands the install's allow rules in the session's own settings", () => {
+    expect(claudeAdapter.hostRun({ message: "x", allow: ["Bash(ls:*)", "Read(../**)"] }).settings).toEqual({ permissions: { defaultMode: "default", allow: ["Bash(ls:*)", "Read(../**)"] } });
+  });
+
+  describe("the allow rules of a folder", () => {
+    let folder: string;
+    beforeEach(() => {
+      folder = mkdtempSync(join(tmpdir(), "adapter-allow-"));
+      mkdirSync(join(folder, ".claude"));
+    });
+    afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+    it("reads the shared settings and the local ones, once each rule, and nothing else of them", () => {
+      writeFileSync(join(folder, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["Bash(ls:*)", "Read(../**)"], deny: ["Bash(git push:*)"] }, hooks: {} }));
+      writeFileSync(join(folder, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: ["Bash(ls:*)", "Bash(make:*)", 3] } }));
+      expect(claudeAdapter.folderAllowRules(folder)).toEqual(["Bash(ls:*)", "Read(../**)", "Bash(make:*)"]);
+    });
+
+    it("gives none for a folder with no settings or with settings that cannot be read", () => {
+      expect(claudeAdapter.folderAllowRules(folder)).toEqual([]);
+      writeFileSync(join(folder, ".claude", "settings.json"), "{ not json");
+      expect(claudeAdapter.folderAllowRules(folder)).toEqual([]);
+    });
   });
 });

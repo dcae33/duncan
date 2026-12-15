@@ -142,7 +142,9 @@
       "Bash(*session-sandbox.yaml*)",
       "Edit(**/assistant/tests/**/known-failures.json)",
       "Edit(**/assistant/reviews/**)",
-      "Write(**/assistant/reviews/**)"
+      "Write(**/assistant/reviews/**)",
+      "Edit(**/assistant/host/**)",
+      "Write(**/assistant/host/**)"
     ],
     "additionalDirectories": [
       ".."

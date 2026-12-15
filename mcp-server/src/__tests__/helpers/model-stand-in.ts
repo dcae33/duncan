@@ -18,8 +18,8 @@ export interface StandInTokens {
 /** One answer to a message: a text, or the use of a tool; `open` leaves its stream without an end. */
 export type StandInReply = ({ text: string } | { tool: string; input: Record<string, unknown> }) & { tokens?: StandInTokens; open?: boolean };
 
-/** A reply that depends on the text of the conversation's first user message, such as the paths a request names. */
-export type StandInReplyOf = (firstUserText: string) => StandInReply;
+/** A reply that depends on the text of the conversation's first user message, such as the paths a request names, or on the whole request, such as how many results of tools it holds. */
+export type StandInReplyOf = (firstUserText: string, request: Record<string, unknown>) => StandInReply;
 
 export interface StandInRefusal {
   status: number;
@@ -152,7 +152,7 @@ export async function startModelStandIn(options: StandInOptions = {}): Promise<M
       }
       if (options.models !== undefined && (model === undefined || !options.models.includes(model))) return notFound(`model: ${model}`);
       const next = replies[Math.min(replied, replies.length - 1)];
-      const reply = typeof next === "function" ? next(firstUserText(body)) : next;
+      const reply = typeof next === "function" ? next(firstUserText(body), body) : next;
       if (route === "POST /v1/messages") messageBodies.push(body);
       if (route === "POST /v1/messages/count_tokens") return answer(response, 200, { input_tokens: reply.tokens?.input ?? 10 });
       if (options.refuseMessages !== undefined) return refuse(options.refuseMessages);

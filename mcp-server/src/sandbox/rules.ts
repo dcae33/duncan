@@ -1,17 +1,19 @@
-import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { mkdir, open, readdir, rmdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { loadSettings } from "../config-root.js";
+import { ENGINE_FOLDER, loadSettings } from "../config-root.js";
 import { HEAVY_JOBS_DIR_ENV, resolveHeavyJobsDir } from "../heavy/settings.js";
+import { CODEBASES_FOLDER } from "../instance-migration/worktrees.js";
 import type { SignIn, WorkspaceFolder } from "../models/setting.js";
+import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME } from "../self-improving/host-folders.js";
 
 /**
  * What a sandboxed session may see and write, stated once as data. Nothing here knows the tool that
  * enforces it: an applier lays the paths in their order over an empty root, and the session sees
  * nothing else. Read-only: the system's programs and libraries, the folders of the programs a session
  * runs, the install and its workspaces. Writable: the working folder unless the job writes nothing
- * there, the folders the job names, a temporary folder of its own, and of the CLI's own files only
+ * there or the session is the host's, which writes what a person at the install's root writes, the folders the job names, a temporary folder of its own, and of the CLI's own files only
  * what a session must write. The rest of the home is absent. What a host's CLI keeps where is its
  * adapter's knowledge, given here as data: a program with no adapter has no such files.
  */
@@ -30,6 +32,15 @@ export interface SandboxPath {
   made?: true;
   /** With made: the path is a file, which the starter creates empty when it is not there. */
   file?: true;
+  /** A place that was not there: the starter makes the folder at the path itself for the run, and takes it away after while it is still empty and its own. */
+  placed?: true;
+}
+
+/** A folder the starter made at a placed path, told from one made later at the same path by its device and inode. */
+export interface PlacedFolder {
+  path: string;
+  device: number;
+  inode: number;
 }
 
 /** A link inside, standing where a program is looked for or where the system keeps a folder under another name. */
@@ -100,6 +111,10 @@ export interface SandboxRequest {
   workingFolder: string;
   /** False for a job that writes nothing in its working folder. */
   writesWorkingFolder?: boolean;
+  /** A session of the host, at the install's root: it writes what a person working there writes, and nothing that guards it. */
+  isHostSession?: boolean;
+  /** A folder outside that holds the session's conversation, shown where the CLI keeps the transcripts of the working folder. */
+  transcriptsFolder?: string;
   /** The folders the job writes besides its working folder. */
   writable?: readonly string[];
   /** The session's own settings file, whose folder it reads and cannot change. */
@@ -133,8 +148,10 @@ const TEMPORARY_FOLDER = "/tmp";
  * stays read-only, for a reason each: the count of spending and the limit say what a session may
  * spend, the known failures sit beside what the tests passed (assistant/tests), the records of the
  * reviews (assistant/reviews) are read by the release build, so a session that could write one could
- * forge one, the index of the graph is read back into the person's own sessions, and the settings,
- * hooks and engine run later outside.
+ * forge one, the index of the graph is read back into the person's own sessions, the host's records
+ * (assistant/host) say where the person's host is and, later, which sessions it runs and what was
+ * approved, so a session that could write them could point the person at another host or alter an
+ * approval, and the settings, hooks and engine run later outside.
  */
 /**
  * Files the starter keeps in a session's working folder to know its process, which a stop reads to end
@@ -207,7 +224,7 @@ interface Candidate extends SandboxPath {
   rank: number;
 }
 
-const RANK = { readOnly: 0, writable: 1, kept: 2, own: 3 } as const;
+const RANK = { readOnly: 0, writable: 1, guarded: 2, kept: 3, own: 4 } as const;
 
 /** One entry per path, the one of higher rank; an entry that adds nothing to the one that holds it is left out; each is given what holds it. */
 function ordered(candidates: Candidate[]): SandboxPath[] {
@@ -220,7 +237,14 @@ function ordered(candidates: Candidate[]): SandboxPath[] {
   const sorted = [...byPath.values()].sort((first, second) => depth(first.path) - depth(second.path) || first.path.localeCompare(second.path));
   const kept: SandboxPath[] = [];
   for (const candidate of sorted) {
-    const entry: SandboxPath = { path: candidate.path, access: candidate.access, ...(candidate.from === undefined ? {} : { from: candidate.from }), ...(candidate.made === undefined ? {} : { made: candidate.made }), ...(candidate.file === undefined ? {} : { file: candidate.file }) };
+    const entry: SandboxPath = {
+      path: candidate.path,
+      access: candidate.access,
+      ...(candidate.from === undefined ? {} : { from: candidate.from }),
+      ...(candidate.made === undefined ? {} : { made: candidate.made }),
+      ...(candidate.file === undefined ? {} : { file: candidate.file }),
+      ...(candidate.placed === undefined ? {} : { placed: candidate.placed }),
+    };
     const holder = [...kept].reverse().find((outer) => isWithin(entry.path, outer.path));
     const isRedundant = holder !== undefined && holder.from === undefined && entry.from === undefined && entry.made === undefined && holder.access === entry.access;
     if (isRedundant) continue;
@@ -240,11 +264,12 @@ export function isPersonsFolder(install: SandboxInstall | undefined, workingFold
 }
 
 /** The CLI's own files: its folder one of the session's own, so its records and its file of state are its alone and the person's are not seen; laid over it, what is kept read-only, the transcripts of the working folder, and on the subscription the sign-in. */
-function hostCandidates(host: NonNullable<MachineFacts["host"]>, workingFolder: string, ownFolder: string, signIn: SignIn, isPersonsFolder: boolean): Candidate[] {
+function hostCandidates(host: NonNullable<MachineFacts["host"]>, workingFolder: string, ownFolder: string, signIn: SignIn, isPersonsFolder: boolean, conversationFolder: string | undefined): Candidate[] {
   const { files, folder } = host;
   const transcripts = join(folder, files.transcriptsOf(workingFolder));
-  // Where a person also works, the real folder holds their own conversations: the session's go to its own folder and are dropped with it.
-  const transcriptsFolder: Candidate[] = isPersonsFolder ? [] : [{ path: transcripts, access: "writable", from: transcripts, made: true, rank: RANK.kept }];
+  // Where a person also works, the real folder holds their own conversations: the session's go to the folder it names, or to its own folder and are dropped with it.
+  const shownFrom = conversationFolder ?? (isPersonsFolder ? undefined : transcripts);
+  const transcriptsFolder: Candidate[] = shownFrom === undefined ? [] : [{ path: transcripts, access: "writable", from: shownFrom, made: true, rank: RANK.kept }];
   const signInFile = join(folder, files.signIn);
   return [
     { path: folder, access: "writable", from: ownFolder, made: true, rank: RANK.own },
@@ -267,12 +292,69 @@ function hookRecords(install: SandboxInstall | undefined, workingFolder: string)
   ];
 }
 
+/** The folders of settings and hooks the product generates for the hosts it supports, as their top folders. */
+const HOSTS_FOLDERS: readonly string[] = [...new Set([HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME, GEMINI_COMMANDS_HOME, CURSOR_COMMANDS_HOME].map((path) => path.split("/")[0]))];
+
+/** What of a repository's git runs later outside, whoever runs git there. */
+const GIT_RUN_LATER: readonly string[] = [join(".git", "hooks"), join(".git", "config")];
+
+const SCRATCH_FOLDER = join(".ai", "scratch");
+
+/** The folders in a folder, a link to a folder among them. */
+const childFolders = (folder: string): string[] => {
+  try {
+    return readdirSync(folder)
+      .map((name) => join(folder, name))
+      .filter((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true);
+  } catch {
+    return [];
+  }
+};
+
+const EMPTY_FOLDER = "empty";
+
+/** Where a repository has no hosts' folder or no git hooks, the places a session could make them: a repository with no git at all could be given one whole. A git that is a file, a linked worktree's, is left as it is. */
+function absentPlaces(repository: string): string[] {
+  const hosts = HOSTS_FOLDERS.map((name) => join(repository, name)).filter((path) => !existsSync(path));
+  const git = join(repository, ".git");
+  const gitKind = lstatSync(git, { throwIfNoEntry: false });
+  if (gitKind === undefined) return [...hosts, git];
+  const hooks = join(git, "hooks");
+  return gitKind.isDirectory() && !existsSync(hooks) ? [...hosts, hooks] : hosts;
+}
+
+/**
+ * A host's session writes the workspaces, the codebases and the scratch folder, as a person at the root
+ * does; the root itself, and with it assistant and the files at its top, stays read-only. Laid over what
+ * it writes, and read-only whatever folder a link leads to: the engine, and in each workspace and codebase
+ * the hosts' folders and what of git runs later outside; where one of these is absent, an empty folder of
+ * the session's own is shown there, so that nothing can be made in its place.
+ */
+function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): Candidate[] {
+  const root = realPathOf(install.rootDir);
+  const codebases = join(root, CODEBASES_FOLDER);
+  const workspaces = install.workspaces.map((workspace) => realPathOf(workspace.dir));
+  const repositories = [...workspaces, ...childFolders(codebases)];
+  const engines = childFolders(join(root, ENGINE_FOLDER)).map(realPathOf);
+  const guarded = [...engines, ...repositories.flatMap((repository) => [...HOSTS_FOLDERS, ...GIT_RUN_LATER].map((name) => join(repository, name)))];
+  // A repository the engine is seen through is read-only whole, so nothing is placed in it.
+  const placeable = repositories.map(realPathOf).filter((repository) => !engines.some((engine) => isWithin(repository, engine)));
+  return [
+    ...[...workspaces, ...(existsSync(codebases) ? [codebases] : [])].map((path): Candidate => ({ path: realPathOf(path), access: "writable", rank: RANK.writable })),
+    { path: join(root, SCRATCH_FOLDER), access: "writable", made: true, rank: RANK.writable },
+    ...guarded.filter((path) => existsSync(path)).map((path): Candidate => ({ path: realPathOf(path), access: "read-only", rank: RANK.guarded })),
+    ...placeable.flatMap(absentPlaces).map((path): Candidate => ({ path, access: "read-only", from: join(sessionFolder, EMPTY_FOLDER), made: true, placed: true, rank: RANK.guarded })),
+  ];
+}
+
 /** The sandbox a session gets, from the install, the session's request and the machine's facts. Its hidden files are added by the search for secrets files. */
 export function describeSandbox(install: SandboxInstall | undefined, request: SandboxRequest, facts: MachineFacts): SandboxDescription {
   const readOnly = (path: string): Candidate => ({ path: realPathOf(path), access: "read-only", rank: RANK.readOnly });
   const writable = (path: string): Candidate => ({ path: realPathOf(path), access: "writable", rank: RANK.writable });
 
   const workingFolder = realPathOf(request.workingFolder);
+  const isHostSession = request.isHostSession === true && install !== undefined;
+  const writesWorkingFolder = request.writesWorkingFolder !== false && !isHostSession;
   // The registry of heavy jobs is the machine's, shared by every session and the night: where the install's settings and the environment put it.
   const heavyJobsFolder = realPathOf(resolveHeavyJobsDir(install === undefined ? undefined : loadSettings(install.rootDir).heavyJobsDir, facts.heavyJobs?.fromEnvironment, facts.heavyJobs?.cacheBase ?? join(facts.home, ".cache")));
   const ownCliFolder = join(request.sessionFolder, "cli");
@@ -284,13 +366,14 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
     ...(install === undefined ? [] : [readOnly(install.rootDir), ...install.workspaces.map((workspace) => readOnly(workspace.dir))]),
     ...(request.starterFiles ?? []).map(readOnly),
     ...(request.settingsFile === undefined ? [] : [readOnly(dirname(request.settingsFile))]),
-    request.writesWorkingFolder === false ? readOnly(workingFolder) : writable(workingFolder),
-    ...(request.writesWorkingFolder === false ? [] : STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => existsSync(path)).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own }))),
+    writesWorkingFolder ? writable(workingFolder) : readOnly(workingFolder),
+    ...(writesWorkingFolder ? STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => existsSync(path)).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })) : []),
+    ...(isHostSession ? hostSessionCandidates(install, request.sessionFolder) : []),
     ...hookRecords(install, workingFolder),
     { path: heavyJobsFolder, access: "writable", made: true, rank: RANK.writable },
     ...(request.writable ?? []).map(writable),
     { path: TEMPORARY_FOLDER, access: "writable", from: ownTemporary, made: true, rank: RANK.own },
-    ...(facts.host === undefined ? [] : hostCandidates(facts.host, workingFolder, ownCliFolder, request.signIn, isPersonsFolder(install, workingFolder))),
+    ...(facts.host === undefined ? [] : hostCandidates(facts.host, workingFolder, ownCliFolder, request.signIn, isPersonsFolder(install, workingFolder), request.transcriptsFolder === undefined ? undefined : realPathOf(request.transcriptsFolder))),
   ];
   const paths = ordered(candidates);
 
@@ -322,8 +405,9 @@ export function accessOf(description: SandboxDescription, path: string): Access 
   return holder?.access ?? "absent";
 }
 
-/** The folders outside that a description needs before it can be applied. */
-export async function makeSandboxFolders(description: SandboxDescription): Promise<void> {
+/** The folders outside that a description needs before it can be applied; the answer is the placed folders this call made, which the starter takes away after the run. */
+export async function makeSandboxFolders(description: SandboxDescription): Promise<PlacedFolder[]> {
+  const placed: PlacedFolder[] = [];
   for (const entry of description.paths) {
     if (entry.made !== true) continue;
     const path = entry.from ?? entry.path;
@@ -331,5 +415,29 @@ export async function makeSandboxFolders(description: SandboxDescription): Promi
       await mkdir(dirname(path), { recursive: true });
       await (await open(path, "a")).close();
     } else await mkdir(path, entry.from === undefined ? { recursive: true } : { recursive: true, mode: 0o700 });
+    if (entry.placed !== true) continue;
+    try {
+      await mkdir(entry.path);
+    } catch (error) {
+      // Made meanwhile by someone else: it is shown empty for the run and is not ours to take away.
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+    const made = await stat(entry.path);
+    placed.push({ path: entry.path, device: made.dev, inode: made.ino });
+  }
+  return placed;
+}
+
+/** Take away the placed folders that are still the ones made and still empty; anything else at their path is left as it is. */
+export async function removePlacedFolders(placed: readonly PlacedFolder[]): Promise<void> {
+  for (const folder of [...placed].reverse()) {
+    try {
+      const present = await stat(folder.path);
+      if (present.dev !== folder.device || present.ino !== folder.inode || (await readdir(folder.path)).length > 0) continue;
+      await rmdir(folder.path);
+    } catch {
+      // Gone already, or not ours to judge.
+    }
   }
 }

@@ -1,0 +1,157 @@
+# Agent sessions from the console
+
+The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). The reference is the section on `serve` in `mcp-server/TOOLS.md`.
+
+## Open the console
+
+Start it yourself, from the install, in a terminal of your own that you leave open. An agent asked to open the console gives you this command and the address, and does not start it: the link the console prints is for your eyes, and what an agent sees is kept on disk.
+
+```
+node mcp-server/dist/cli.js serve '{}'
+```
+
+In an install the launcher does the same: `./duncan serve '{}'`. The port is 7317 unless you pass `{"port": 7400}`. The console listens on this machine only, at `http://127.0.0.1:{port}`.
+
+It prints the address and then a link, once:
+
+```
+companion server on http://127.0.0.1:7317 (localhost only), Ctrl-C to stop
+Open this link in your browser to let that browser change things here. It opens once, and it is printed only now:
+http://127.0.0.1:7317/open?secret=...
+```
+
+Open the link in your browser. It opens once. The browser shows a page for a moment and goes on to the first page, and the link is left neither in the address bar nor in the history. From then on that browser holds two things: a cookie, which the browser keeps for 30 days, and a second value, which it keeps for the console's own address with its port. That browser is yours: whatever changes something here, a button that starts a session or answers one, asks for both. A browser without them can read the pages and cannot change anything. A button it presses shows this sentence under the form: "This browser is not the one the host was opened in: open the link the host printed in its terminal."
+
+The buttons need the pages' scripts. A browser with scripts off is told so on the link's page, and has used the link up: turn scripts on and start the console again.
+
+The link is printed once and is kept nowhere: not in a file, not in a record, not in the environment of a session. A link opened a second time opens nothing and says so: "This link was opened already and opens nothing again: start the host again in your terminal for a new link." So a link read later, from a terminal's scrollback or from what an agent saw, opens nothing. A link with a wrong secret is refused and does not use the real one up.
+
+If you lose the link, or the browser has lost its cookie or its second value, or you want to use another browser, stop the console with Ctrl-C and start it again. A console that is started again makes a new link, and the old cookie and value no longer work. So a page you bookmarked and opened after a restart shows its pages and refuses its buttons until you open the new link once. Ctrl-C ends the runs that were going: those sessions show as "Interrupted", and go on at a click, as the section on the console stopping says.
+
+One console runs per install. A second `serve` in the same install starts nothing and says where the first one is, with exit code 1. Another install can run its own console on another port.
+
+The static pages that the `dashboard` command writes show no sessions.
+
+## Start a session
+
+The first page lists the sessions, and under them is the form "Start a session". Pick a project, or "No project", write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded.
+
+A session you start with a project is told that the work is in that project. A session with none works at the install's root and finds its own way.
+
+If the session cannot start, it is still in the list, as "Not started", with the reason in the starter's own words. The spending limit, the sign-in and a sandbox that cannot be built are the usual ones. Your message stays, and it is sent again with the next message you send to that session.
+
+## What a session of the console is
+
+It is a session opened at the root of the install, as one you open by hand would be. It has the install's memory, rules and hooks, and the same sign-in and spending limit as every session Duncan starts, which [`model-setting.md`](model-setting.md) describes. It names no model, so the command line chooses its own default. It starts through the one place that starts every model session, so it runs in the sandbox. A machine that cannot build the sandbox starts no session, and the page says why, as [`sandbox.md`](sandbox.md) does. Where you have set the install's sessions to run open, the sandbox and its guard on writes do not apply to them.
+
+The install's memory is loaded when the session starts and not again at each message: the memory hook prints nothing when it sees a conversation continued.
+
+Only one MCP server runs in such a session, the one that asks you for approvals. The install's own MCP servers are not started in it.
+
+A session is a conversation. Each message you send is one run of the vendor's command line that continues the conversation and ends with the answer. Nothing is held open between messages, so little is lost when the console stops.
+
+A run is cut after 24 hours, and the page then says "Cut off". A run that reaches the most a run may spend under the spending limit is ended before its next step, and the page says that too.
+
+## What a session may write
+
+It writes where its work is, as one at the root by hand would:
+- every workspace of the install, wherever it lies;
+- the `codebases` folder;
+- the scratch folder `.ai/scratch`, which is made when it is missing;
+- what the install's own hooks record when they run inside: `assistant/activity` and `assistant/self-improving/reminder-uses.jsonl`;
+- a folder of its own under `assistant/host/` that holds the conversation the command line keeps for it, and the place where it writes what it asks you. Nothing else of `assistant/` is writable.
+
+It cannot write, by any tool and any route:
+- the engine, every folder of it;
+- the files at the top of the install, so it cannot make a spending limit or a sandbox setting where there is none;
+- the rest of `assistant/`, the host's own record and the index of sessions among it, and the answers you give;
+- the hooks and settings of the install, and in every workspace and codebase the folders of the hosts (`.claude`, `.gemini` and `.cursor`);
+- each repository's git hooks and its git configuration, which run later outside the sandbox.
+
+While a run goes you may see empty folders where one of these does not exist yet. A repository without `.claude`, say, shows an empty `.claude` folder, and one without `.git/hooks` shows an empty `hooks` folder, so that the session cannot make there the file that would run later. The host takes them away when the run ends, if they are still empty and its own.
+
+The sandbox's own description is in [`sandbox.md`](sandbox.md).
+
+## How a step is asked
+
+A session is supervised. What the install's settings do not allow outright is asked, and the session waits for you for as long as it takes, with no tab open too. A waiting session shows as "Waits for you" in the list, and a note at the top of every page of the console says how many wait and links to the one that has waited longest.
+
+Open the session's page. The step that waits is open and shows what the agent wants to do, in full: the whole command, or the change to a file as what is taken out and what is put in. Under it are "Allow" and "Refuse". With a refusal you may write words for the agent, which it reads as the reason.
+
+- There is no button that allows always. Each step is allowed or refused once.
+- The first answer counts. If the step was answered already, for example from another tab, the page says how it was answered.
+- A step the install's settings allow outright is not asked. A step they deny is never offered: no button gets past a rule that denies it. A command that only reads, such as `echo`, the command line never asks about at all, whatever the rules say.
+- A request too long to show whole, over 64 KiB, is refused and not cut, since you approve only what you see.
+
+A step you allowed is then taken, and the page shows its result when it comes. A step is one line that opens. Its line says the tool and what it was about, and it opens on its input and its result.
+
+## How a question is answered
+
+When the agent puts a question, the page shows it with its choices as buttons. Where several may be picked, they are boxes and not round buttons. Under each question is a field for words of your own. Questions put together are answered together, with "Answer", or you press "Refuse to answer" and may give your words.
+
+## Messages, the stop, how many at once
+
+The message box is at the foot of the page. A message sent while a run is going waits and is shown as waiting, under "Waiting to be sent". It runs after the run that is going. Beside each waiting message is "Take back", which removes it before it runs.
+
+"Stop" ends the run that is going, and the programs the agent started with it. The conversation stays and takes another message. You can stop a session that waits for an approval too. The messages that waited are kept, and a message you send afterwards starts the next run.
+
+At most three sessions run at once. A fourth waits its turn: its page and the list say "Waits for a free place: number 1 in the line." and it starts when a run ends. A session in the line has "Leave the line" instead of "Stop", and leaving it keeps its messages. The count is a setting of the install, `hostSessionsAtOnce` in `config.json` at the root, a whole number of at least 1. A wrong value stops the console from starting and says what is wrong. The reference has the details.
+
+## What happens when the console stops
+
+Ctrl-C ends every run first, with its programs, and then the console. A session that was running is then listed as "Interrupted". A console that was killed, or a machine that stopped, leaves the same: the next console finds the run that was going, ends what is left of its programs when it can tell they are the run's own, and calls the session interrupted. A session that was waiting for its turn is "Done", with its messages kept. It starts again only when you send a message.
+
+Open an interrupted session and press "Go on". The page shows beforehand the words that it will send to the agent. They say which step was open, whether it had been taken or was still waiting for your answer, that its outcome is unknown, and that the agent must look at what was done before it goes on and ask again for whatever needs asking. The command line itself neither asks again nor repeats a step after an interruption, so the host says it in those words. A step that needs asking is asked again before it is taken. A message you send to an interrupted session, without pressing "Go on", goes on first with those same words and then sends yours, so the agent is never left without them.
+
+Closing every tab changes nothing for a session. A tab that comes back, or loses its connection and finds it again, shows everything, with nothing missing and nothing twice. A conversation that the command line lost, which can happen when a run is ended in its first moments, is started anew with the same message, and the page says so.
+
+## What it costs
+
+Each session shows the tokens it has used, the four kinds (in, out, read from the cache, written to it), and a cost, on its page and in the list as "N tokens, $X counted". Both are as the command line reported them. A conversation's cost is counted once and not again at every message. On a subscription the cost is the command line's count and not a charge. On a key or a gateway the run is counted against the spending limit as every session is.
+
+## Sessions opened elsewhere
+
+A section of the first page, "Opened elsewhere", lists the sessions of this install that were opened in a terminal, in VS Code or in the desktop app, and can be read. They are the transcripts the command line keeps for the install's folder, in the folder named by `CLAUDE_CONFIG_DIR` or else `~/.claude`, and only those changed in the last seven days. A session of another folder is not listed.
+
+You can read them and nothing else. A desk session has no button and no box, and no address changes it. It is shown as far as the file was written when the page was drawn, so one that is still being written to shows only what was there. Images are named and not shown, and a session's subagents are not shown.
+
+## What it protects against
+
+- **A session answering for you.** The secret of the link and the pass are in the console's process and nowhere else: not in a file, a record, a log, nor in the environment, the arguments or the settings of a session. What a session asks is written in one folder it can write. What you answer is written in another that is read-only to it. A session sends no write to the console, since it has no pass.
+- **A server that is sent your cookie.** Another server at `127.0.0.1`, which your browser sends the cookie to whatever its port, cannot act with it: a write needs the second value too.
+- **A link read later.** The link opens once, so a link copied from a terminal's scrollback or an agent's transcript after you opened it opens nothing.
+- **A page of another site.** A write is refused when it comes from another site's page, whether the browser says so by its origin or by its fetch metadata. The cookie is `SameSite=Strict`, so another site's page does not send it. The console sends no permission for another site to read its answers.
+- **A request under another name.** A request that names another host than this machine's own is refused, for the pages and the reads too, and a write that is not JSON is refused, which includes a plain form.
+- **What a session says.** Everything that comes from a session, the agent's words, a tool's answer and the name of a file, is shown as text, with headings, lists, tables and code, and runs nothing in the page. A link written in an answer opens apart, hands the other site nothing and shows its address beside the words. Only web addresses become links. The pages run only the console's own scripts and cannot be shown inside another page. The credential of the install's model setting is hidden wherever a session's words are shown.
+
+## What it does not protect against
+
+- **A program you run yourself on the machine.** A program that runs as you can read your browser's files and what your terminal shows, so the pass cannot hold it off. Another server at `127.0.0.1` that you open in the same browser, such as another install's console, a dev server or one behind the annotation proxy, is still sent the cookie, since a browser sends a cookie by host name and not by port. It can do nothing with it: a write also needs the second value, which the browser keeps for the console's own address with its port and sends to no other server. A page of that server cannot read it either.
+- **A link opened before you.** The link opens once for whoever opens it first. Open it yourself as soon as the console prints it, from the terminal you started it in.
+- **A session's own requests.** A session can write a request of its own into the folder where it writes what it asks, and so put it before you. The page shows it whole, as it shows any, and it can be answered only by you. It cannot answer for you. Read what you allow: what the page shows is what is approved.
+- **The reads.** The pages and the addresses that read ask for no pass. A page of another site cannot read them, but a program on the machine can, as it can read the files they come from. They hold what the sessions said and did. The credential hidden on the pages is the one of the install's model setting: a token a session prints in some other form is not recognised.
+- **A repository the session makes itself.** The guard holds the hooks, settings and git hooks of the repositories that are there when a run starts. A repository a session creates during a run, in a workspace or a codebase, has none yet for the guard to hold, and its hooks run later, outside.
+- **Sessions that run open.** Where the install's setting runs sessions open, the sandbox does not apply, and what a session may write is as [`sandbox.md`](sandbox.md) says for them. The pass is still not in the session.
+
+## Beside the vendor's own apps
+
+The sessions you open in a terminal, in VS Code or in the desktop app are the desk sessions above. The console reads their transcripts and nothing of the vendor's cloud: it reads and changes no session of another install and none of your account's remote sessions.
+
+A session of the console is not listed in the vendor's apps. Its conversation is kept in the console's records, in the session's own folder under `assistant/host/sessions/`, and not where the vendor's apps look. To read it, open its page here.
+
+## Where the records are
+
+All under `assistant/host/`, machine data that is never tracked:
+- `host.json` is the running console's record: its address, its process, the install's root and when it started. It holds nothing that lets a program act as you.
+- `sessions/{id}/` is one session: `session.json` is its record, `events.jsonl` is each line the command line printed and each sentence of the host, `sent.jsonl` is the messages you sent, `conversation/` is the conversation the command line keeps, `asked/` is what the session asks you and `answers/` is what you answered.
+
+A session whose folder is damaged is left out of the list alone, and the first page says how many it left out.
+
+## What this version leaves out
+
+- A button that allows a step always.
+- The phone and other devices: the console listens on this machine only.
+- Following the list live. The first page and the other pages show a new waiting session when they are loaded again. Only a session's own page follows its session as it goes.
+- A sound or a notice of the system when a session waits. The page's title says "Waits for you" and the note at the top of the pages shows it.
+- Paging a long conversation: a page is drawn whole.
+- Showing an image from a tool's answer.

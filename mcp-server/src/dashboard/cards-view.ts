@@ -1,4 +1,5 @@
 import type { Card } from "../posture/cards.js";
+import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
 import { esc } from "./templates.js";
 
 /**
@@ -66,8 +67,10 @@ async function answerCard(event, cardId) {
   event.preventDefault();
   const picked = document.querySelector('input[name="answer-' + cardId + '"]:checked');
   if (!picked) { alert('Pick an option first.'); return false; }
+  const headers = { 'content-type': 'application/json' };
+  try { const kept = localStorage.getItem(${JSON.stringify(PASS_STORAGE)}); if (kept) headers[${JSON.stringify(PASS_HEADER)}] = kept; } catch (error) {}
   const res = await fetch('/api/answer-card', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: headers,
     body: JSON.stringify({ project: PROJECT, milestone: MILESTONE, cardId: cardId, answer: picked.value }),
   });
   if (res.ok) { location.reload(); } else { const e = await res.json(); alert('Error: ' + e.error); }

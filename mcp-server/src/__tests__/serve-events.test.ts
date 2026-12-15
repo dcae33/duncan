@@ -14,9 +14,11 @@ jest.mock("../config.js", () => ({
   },
 }));
 
+import { makeHostPass, type HostPass } from "../host/pass";
 import { startServer, type ServeHandle } from "../dashboard/server";
 import { readActivityEvents, ACTIVITY_EVENTS_PATH } from "../activity/store";
 import { saveCards, cardFilePath, type Card } from "../posture/cards";
+import { openLink, type PassHeaders } from "./helpers/open-link";
 
 function makeCard(id: string): Card {
   return {
@@ -36,6 +38,9 @@ function makeCard(id: string): Card {
 }
 
 let handle: ServeHandle;
+/** The browser the person opened the link in: every write asks for its pass. */
+let pass: HostPass;
+let browser: PassHeaders;
 
 beforeEach(async () => {
   TEST_ROOT = await mkdtemp(join(tmpdir(), "serve-events-"));
@@ -43,7 +48,8 @@ beforeEach(async () => {
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "project.md"), "# demo\n\nA project.\n", "utf-8");
   await saveCards(cardFilePath(join(TEST_ROOT, "domains", "it", "projects"), "demo", "m1"), [makeCard("C1")]);
-  handle = await startServer(0);
+  handle = await startServer(0, { pass: (pass = makeHostPass()) });
+  browser = await openLink(pass.link(`http://127.0.0.1:${handle.port}`));
 });
 afterEach(async () => {
   await handle.close();
@@ -54,7 +60,7 @@ describe("browser-side event emission", () => {
   it("emits card-answered with the v2 meta conventions on a served answer", async () => {
     const res = await fetch(`http://127.0.0.1:${handle.port}/api/answer-card`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...browser },
       body: JSON.stringify({ project: "demo", milestone: "m1", cardId: "C1", answer: "nested", answeredBy: "web:tester" }),
     });
     expect(res.status).toBe(200);
@@ -76,7 +82,7 @@ describe("browser-side event emission", () => {
   it("does not break the response when emission has nothing to anchor (still 200)", async () => {
     const res = await fetch(`http://127.0.0.1:${handle.port}/api/answer-card`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...browser },
       body: JSON.stringify({ project: "demo", milestone: "m1", cardId: "C1", answer: "flat" }),
     });
     // A non-recommended answer still succeeds and records matchedRecommendation:false.

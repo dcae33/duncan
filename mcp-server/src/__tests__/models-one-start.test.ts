@@ -42,7 +42,7 @@ describe("the one place a session starts", () => {
 
   it("is the starter, which alone runs an agent's process beside the night's free jobs", () => {
     expect(filesCalling("runProcess")).toEqual(["models/session.ts", "night/runner.ts"]);
-    expect(filesCalling("startSession")).toEqual(["benchmark/agent.ts", "memory/recall-eval.ts"]);
+    expect(filesCalling("startSession")).toEqual(["benchmark/agent.ts", "host/runs.ts", "memory/recall-eval.ts"]);
   });
 
   it("names the CLI's program in its adapter, and elsewhere only to refuse it or as a host's key", () => {

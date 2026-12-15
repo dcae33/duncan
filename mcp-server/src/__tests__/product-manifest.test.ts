@@ -221,6 +221,7 @@ describe("loadManifest", () => {
       "assistant/launch-registry.yaml",
       "assistant/reviews/duncan/2026-12-14T10-20-30Z-01.json",
       "assistant/reviews/duncan/2026-12-14T10-20-30Z-01.kept/a.test.ts",
+      "assistant/host/host.json",
     ]) {
       expect(classifyPath(manifest, path).class).toBe("instance");
     }
@@ -231,6 +232,12 @@ describe("loadManifest", () => {
     expect(classifyPath(manifest, "domains/it/review/brief.md").class).toBe("engine");
     for (const file of [".gitignore", join(TEMPLATE_DIR, "gitignore")]) {
       expect(readFileSync(join(repoRoot, file), "utf-8").split("\n")).toContain("/assistant/reviews/");
+    }
+  });
+
+  it("keeps the host's records out of git, in the checkout and in an install", () => {
+    for (const file of [".gitignore", join(TEMPLATE_DIR, "gitignore")]) {
+      expect(readFileSync(join(repoRoot, file), "utf-8").split("\n")).toContain("/assistant/host/");
     }
   });
 
