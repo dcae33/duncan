@@ -1,8 +1,9 @@
 ---
 name: compact-memory
 description: Compact one workspace's memory by merging overlapping rules into
-  topic files, keeping the core rules short and writing a plan that the apply
-  command checks and applies, flagging anything major for the operator
+  topic files, proposing which core rules could move to a check or a moment, and
+  writing a plan that the apply command checks and applies, flagging anything
+  major for the operator
 argument-hint: "[workspace]"
 source: domains/it/playbooks/compact-memory/SKILL.md
 ---

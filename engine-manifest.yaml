@@ -163,6 +163,9 @@ instance:
   # The setup state belongs to one install: the export writes a fresh one, and the parent has none.
   - ".ai/deny-list.yaml"
   - ".ai/scratch/**"
+  # The sheet of the rules always present is made from the workspaces' rules, those that never leave
+  # the machine among them, so it is machine data and no export holds it.
+  - ".ai/rules.md"
   - ".ai/setup-state.yaml"
 
 neutralized:

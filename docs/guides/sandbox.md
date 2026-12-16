@@ -76,7 +76,7 @@ The session's folder lies under the system's lasting temporary folder, `/var/tmp
 
 ## Duncan's records
 
-A session that works in the install runs the install's hooks inside, and some of what they record is written. It can write `assistant/activity`, where the hooks log each turn, `assistant/self-improving/reminder-uses.jsonl`, the count of reminders said, and `assistant/rules/events.jsonl`, the record of what the rules guard refused, asked or could not judge (that one file: the rest of `assistant/rules/` stays read-only). It cannot write, from any tool and by any route:
+A session that works in the install runs the install's hooks inside, and some of what they record is written. It can write `assistant/activity`, where the hooks log each turn, `assistant/self-improving/reminder-uses.jsonl`, the count of reminders said, and `assistant/rules/events.jsonl`, the record of what the rules guard refused, asked, said or could not judge and of the breaches found after a step and, in `assistant/rules/after` and `assistant/rules/called`, the guard's notes for the look after a shell step and the lists of the rules a step called past what one message can name, each read back only by its own step or session (the rest of `assistant/rules/` stays read-only). The session-start hook asks the rules guard inside the sandbox whether it holds, with a step it must refuse, and that question leaves no line in the record. It cannot write, from any tool and by any route:
 - the spending limit and its count (`spending-limit.yaml`, `assistant/models`);
 - the known failures of the tests and what the tests passed (`assistant/tests`);
 - the host's record and the index of its sessions (`assistant/host`), which a session of the host can read and write only through its own folder;

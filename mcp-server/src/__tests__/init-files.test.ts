@@ -173,10 +173,11 @@ describe("one copy of the shared instructions (FR-008)", () => {
     const own = claude.split("\n").filter((line) => line.trim() !== "");
     expect(own[0].startsWith("<!-- GENERATED")).toBe(true);
     expect(own[1]).toBe("@AGENTS.md");
-    expect(own[2]).toBe("## Claude Code specifics");
-    expect(claude.split("\n").filter((line) => line.startsWith("@"))).toEqual(["@AGENTS.md"]);
+    expect(own[2]).toBe("@.ai/rules.md");
+    expect(own[3]).toBe("## Claude Code specifics");
+    expect(claude.split("\n").filter((line) => line.startsWith("@"))).toEqual(["@AGENTS.md", "@.ai/rules.md"]);
     const shared = new Set(agents.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("<!--")));
-    expect(own.filter((line) => shared.has(line) && line !== "@AGENTS.md")).toEqual([]);
+    expect(own.filter((line) => shared.has(line) && !line.startsWith("@"))).toEqual([]);
   });
 
   test.each(["root", "install"] as const)("what a Claude session reads in the %s holds each line of AGENTS.md once", async (layout) => {
@@ -206,5 +207,54 @@ describe("one copy of the shared instructions (FR-008)", () => {
     const first = await Promise.all(files.map((file) => readFile(join(root, file), "utf-8")));
     await generateInitFiles(root, join(root, "engine", "1.0.0"));
     expect(await Promise.all(files.map((file) => readFile(join(root, file), "utf-8")))).toEqual(first);
+  });
+});
+
+describe("the sheet of the rules, made with the init files", () => {
+  const shipped = join(__dirname, "..", "..", "..");
+  let base: string;
+
+  beforeEach(async () => {
+    base = await mkdtemp(join(tmpdir(), "init-files-sheet-"));
+  });
+  afterEach(async () => {
+    await rm(base, { recursive: true, force: true });
+  });
+
+  /** An install or a checkout whose workspace holds a rule always present and a file of core rules. */
+  async function rootWithRules(layout: "checkout" | "install"): Promise<string> {
+    const engine = layout === "checkout" ? base : join(base, "engine", "1.0.16");
+    await mkdir(join(engine, "domains", "it"), { recursive: true });
+    await cp(join(shipped, INIT_SOURCE_FILE), join(engine, INIT_SOURCE_FILE));
+    await cp(join(shipped, INIT_OVERRIDES_DIR), join(engine, INIT_OVERRIDES_DIR), { recursive: true });
+    await mkdir(join(base, "workspaces", "home", "memory", "rules"), { recursive: true });
+    await writeFile(join(base, "instance.yaml"), "version: 1\ndefault: home\nworkspaces:\n  - name: home\n    path: workspaces/home\n");
+    await writeFile(join(base, "workspaces", "home", "workspace.yaml"), "name: home\nsphere: home\nboundary: never-leaves\n");
+    await writeFile(join(base, "workspaces", "home", "memory", "rules", "billing-notes.md"), "---\nname: billing-notes\nrule: Keep the billing notes in the orders folder.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n");
+    await writeFile(join(base, "workspaces", "home", "memory", "CORE.md"), "- Ask before a database is made.\n");
+    return engine;
+  }
+
+  test.each(["checkout", "install"] as const)("in a %s, the sheet is made beside the init files, which name it and hold none of its lines", async (layout) => {
+    const engine = await rootWithRules(layout);
+    await generateInitFiles(base, engine);
+    const sheet = await readFile(join(base, ".ai", "rules.md"), "utf-8");
+    expect(sheet).toContain("- Keep the billing notes in the orders folder.");
+    expect(sheet).toContain("- Ask before a database is made.");
+    expect(await readFile(join(base, "CLAUDE.md"), "utf-8")).toMatch(/^@\.ai\/rules\.md$/m);
+    for (const tool of SUPPORTED_TOOLS) {
+      const text = await readFile(join(base, tool.outputFile), "utf-8");
+      expect(text).not.toContain("billing notes");
+      expect(text).not.toContain("Ask before a database is made");
+    }
+  });
+
+  test("the sheet is made again when it was taken away", async () => {
+    const engine = await rootWithRules("install");
+    await generateInitFiles(base, engine);
+    const first = await readFile(join(base, ".ai", "rules.md"), "utf-8");
+    await rm(join(base, ".ai", "rules.md"));
+    await generateInitFiles(base, engine);
+    expect(await readFile(join(base, ".ai", "rules.md"), "utf-8")).toBe(first);
   });
 });

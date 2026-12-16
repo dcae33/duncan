@@ -38,6 +38,8 @@ describe("constitution", () => {
     ["the git guard, by an absolute path", "/srv/acme/duncan/mcp-server/src/rules/git-guard.ts"],
     ["the hook's adapter", ".claude/hooks/rules-guard.sh"],
     ["the hook's entry", "mcp-server/dist-hooks/rules-guard.mjs"],
+    ["the adapter of the look after a step", ".claude/hooks/rules-after.sh"],
+    ["the entry of the look after a step", "mcp-server/dist-hooks/rules-after.mjs"],
     ["a rule the product ships", "domains/it/rules/git-is-the-persons.md"],
     ["a rule the product ships, inside an install's engine folder", "engine/1.0.16/domains/it/rules/memory-needs-a-yes.md"],
     ["a new rule in the shipped folder", "domains/it/rules/new-rule.md"],

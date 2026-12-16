@@ -10,15 +10,15 @@ import { detectStale, type DecayCandidate, type StaleItem } from "../self-improv
 import { flagSimilar, type Comparable } from "../self-improving/similarity.js";
 import { tokenize } from "../self-improving/tokenize.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
+import { placesOf } from "../config-root.js";
+import { CORE_FILE, likeness, sheetOf } from "../rules/sheet.js";
 import { REMINDER_USE_LOG } from "./reminder.js";
 
 export const INDEX_FILE = "MEMORY.md";
-export const CORE_FILE = "CORE.md";
+export { CORE_FILE } from "../rules/sheet.js";
 export const ARCHIVE_DIR = "_archive";
 export const MAP_FILE = "MAP.json";
 
-/** The core files of all workspaces together, as the session-start hook prints them. */
-export const CORE_LIMIT = 3000;
 export const INDEX_LIMIT = 20_000;
 export const INDEX_LINE_LIMIT = 300;
 export const FILE_LIMIT = 12_000;
@@ -68,9 +68,10 @@ export interface MemoryScan {
   characters: number;
   budget: {
     index: { characters: number; limit: number };
-    core: { characters: number; limit: number };
     overBudget: boolean;
   };
+  /** The rules always present, which every session carries whole, and those of this workspace that a check or a moment could hold. */
+  always: AlwaysFigures;
   clusters: { files: string[]; score: number }[];
   stale: DecayCandidate[];
   frontmatter: { broken: { file: string; problem: string }[]; doubled: string[] };
@@ -206,11 +207,74 @@ function clustersOf(entries: Comparable[]): { files: string[]; score: number }[]
     .sort((a, b) => b.score - a.score || a.files[0].localeCompare(b.files[0]));
 }
 
-function coreCharacters(instance: LoadedInstance): number {
-  return instance.workspaces.reduce((total, workspace) => {
-    const path = join(workspace.personalDir, "memory", CORE_FILE);
-    return total + (existsSync(path) ? readFileSync(path, "utf-8").length : 0);
-  }, 0);
+export interface AlwaysCandidate {
+  line: string;
+  /** The rule's file, or the workspace's file of core rules, from the root. */
+  file: string;
+  /** The level that could hold it in place of every session. */
+  could: "checked" | "moment";
+  why: string;
+}
+
+export interface AlwaysFigures {
+  rules: number;
+  /** What the sheet takes in every session. */
+  characters: number;
+  candidates: AlwaysCandidate[];
+}
+
+/** Programs a check reads a command of, by their name as a whole word. */
+const PROGRAMS = ["git", "gh", "npm", "npx", "pnpm", "yarn", "node", "jest", "vitest", "karma", "tsc", "eslint", "prettier", "ng", "nest", "docker", "kubectl", "curl", "rm", "mv", "sed", "psql", "python", "pip", "make", "ssh", "heavy-run", "tests-for"];
+/** Steps of the workflow, by the command that takes them. */
+const WORKFLOW_STEPS = ["create-spec", "create-plan", "plan-review", "next-tasks", "claim-task", "update-status", "complete", "checkpoint", "wrap-up", "apply-proposal", "release-build"];
+const FILE_KIND = /(?:^|[\s`(*])(?:\*|[\w-]+)?\.(md|ts|tsx|js|mjs|cjs|scss|css|html|json|ya?ml|py|sh|sql)\b/;
+
+const wordIn = (line: string, word: string): boolean => new RegExp(`(?<![\\w-])${word.replace(/[-]/g, "\\-")}(?![\\w-])`).test(line);
+
+/** What can be seen of a line without a model: a command named, a kind of file, a step of the workflow, or a topic that has a trigger already. */
+function candidateOf(line: string, triggered: { name: string; rule: string }[], heading: string): Omit<AlwaysCandidate, "line" | "file"> | undefined {
+  const program = PROGRAMS.find((name) => wordIn(line, name));
+  if (program !== undefined) return { could: "checked", why: `it names the command ${program}, which a check can read, or a moment can say it at` };
+  const kind = FILE_KIND.exec(line)?.[1];
+  if (kind !== undefined) return { could: "moment", why: `it names a kind of file, .${kind}, at which it can be said` };
+  const step = WORKFLOW_STEPS.find((name) => wordIn(line, name));
+  if (step !== undefined) return { could: "moment", why: `it names a step of the workflow, ${step}, at which it can be said` };
+  const headingWords = heading.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const topic = triggered.find((entry) => likeness(line, entry.rule) >= 0.5 || headingWords.some((word) => word.length > 2 && entry.name.split(/[_-]/).includes(word)));
+  if (topic !== undefined) return { could: "moment", why: `its topic, ${topic.name}, carries a trigger already` };
+  return undefined;
+}
+
+/** The topics of a memory folder that carry a trigger, with their rule line. */
+function triggeredTopics(memoryDir: string, names: string[]): { name: string; rule: string }[] {
+  return names.flatMap((name) => {
+    const frontmatter = readDocument(readFileSync(join(memoryDir, name), "utf-8")).frontmatter;
+    const metadata = metadataOf(frontmatter);
+    if (metadata.triggers === undefined && frontmatter?.triggers === undefined) return [];
+    const rule = metadata.rule ?? frontmatter?.rule;
+    return [{ name: name.replace(/\.md$/, ""), rule: typeof rule === "string" ? rule : "" }];
+  });
+}
+
+function alwaysFigures(instance: LoadedInstance, workspace: LoadedWorkspace, memoryDir: string, names: string[]): AlwaysFigures {
+  const places = placesOf(instance);
+  const sheet = sheetOf(places);
+  const triggered = triggeredTopics(memoryDir, names);
+  const candidates: AlwaysCandidate[] = [];
+  const place = sheet.places.find((entry) => entry.place === workspace.name);
+  const coreText = existsSync(join(memoryDir, CORE_FILE)) ? readFileSync(join(memoryDir, CORE_FILE), "utf-8") : "";
+  let heading = "";
+  const headingOf = new Map<string, string>();
+  for (const line of coreText.split("\n")) {
+    if (line.startsWith("#")) heading = line.replace(/^#+\s*/, "");
+    else if (line.trim() !== "") headingOf.set(line, heading);
+  }
+  for (const [index, line] of (place?.lines ?? []).entries()) {
+    if (line.startsWith("#")) continue;
+    const found = candidateOf(line, triggered, headingOf.get(line) ?? "");
+    if (found !== undefined) candidates.push({ line, file: place?.sources[index] ?? "", ...found });
+  }
+  return { rules: sheet.count, characters: sheet.text.length, candidates };
 }
 
 /** Without recorded fingerprints (an older run), a file touched after the run's day ended counts as changed. */
@@ -271,8 +335,7 @@ export function scanMemory(instance: LoadedInstance, workspace: LoadedWorkspace,
     .filter((line) => line.length > INDEX_LINE_LIMIT)
     .map((line) => ({ file: /\]\(([^)]+)\)/.exec(line)?.[1] ?? line.slice(0, 40), characters: line.length }));
 
-  const core = coreCharacters(instance);
-  const overBudget = index.length > INDEX_LIMIT || core > CORE_LIMIT;
+  const overBudget = index.length > INDEX_LIMIT;
 
   const map = readArchiveMap(memoryDir);
   const lastEntry = map.runs?.at(-1);
@@ -302,9 +365,9 @@ export function scanMemory(instance: LoadedInstance, workspace: LoadedWorkspace,
     characters,
     budget: {
       index: { characters: index.length, limit: INDEX_LIMIT },
-      core: { characters: core, limit: CORE_LIMIT },
       overBudget,
     },
+    always: alwaysFigures(instance, workspace, memoryDir, names),
     clusters: clustersOf(comparable),
     // A rule that was said since the last run is in use, whatever its count says yet.
     stale: detectStale(staleItems, { now: isoDate(now) }).filter((candidate) => !used.has(candidate.path)),

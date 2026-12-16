@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { decide, decideAndRecord, QUESTION_LIMIT, registerGuard, type StepInput } from "../rules/decide";
 import { readEvents, RULES_EVENTS_FILE } from "../rules/events";
 import type { LoadedRule } from "../rules/load";
+import { HOOK_TEXT_LIMIT } from "../rules/moments";
 import type { Check } from "../rules/record";
 
 const NOW = () => new Date("2026-12-16T10:00:00.000Z");
@@ -88,6 +89,19 @@ describe("several rules at once", () => {
   it("puts every question in one", () => {
     const { decision } = decide(bash("git push origin home && npm publish"), [askPush, askPublish], context());
     expect(decision).toMatchObject({ decision: "ask", rules: ["push-asks", "publish-asks"] });
+  });
+});
+
+describe("a refusal by more rules than a hook's text carries", () => {
+  it("keeps whole lines while they fit, then names the rest and counts what is left, within the limit", () => {
+    const many = [...Array(300).keys()].map((index) => rule(`no-tag-${String(index).padStart(3, "0")}`, { kind: "command", program: "git", subcommands: ["tag"] }, "refuse"));
+    const { decision, events } = decide(bash("git tag v1"), many, context());
+    expect(decision.decision).toBe("deny");
+    const reason = decision.decision === "deny" ? decision.reason : "";
+    expect(reason.length).toBeLessThanOrEqual(HOOK_TEXT_LIMIT);
+    expect(reason).toContain('Refused by the rule "no-tag-000"');
+    expect(reason.split("\n").at(-1)).toMatch(/^\d+ more rules refuse this step too: no-tag-\d+, .*, and \d+ others\.$/);
+    expect(events).toHaveLength(300);
   });
 });
 

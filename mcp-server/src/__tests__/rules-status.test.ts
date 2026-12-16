@@ -5,6 +5,7 @@ import { RULES_EVENTS_FILE } from "../rules/events";
 import { RULES_SETTINGS_FILE } from "../rules/settings";
 import { rulesStatus, shortStatus } from "../rules/status";
 import { hasBuiltCommand } from "./helpers/built-command";
+import { installEngineFolder } from "./helpers/hook-fixture";
 import { makeInstallFixture, treeRoot, type InstallFixture } from "./helpers/install-fixture";
 
 let root: string;
@@ -25,7 +26,7 @@ const at = (workspace: string, name: string): string => join(root, "workspaces",
 
 function everyCase(): void {
   writeFileSync(at("home", "no-npm-publish"), rule("no-npm-publish", "checked", "check: { kind: command, program: npm, subcommands: [publish] }\nacts: refuse\ninstead: Give the person the command.\n"));
-  writeFileSync(at("home", "plain-copy"), rule("plain-copy", "moment", "applies: when a page's text is written\n"));
+  writeFileSync(at("home", "plain-copy"), rule("plain-copy", "moment", "applies: when a page's text is written\nwhen: { changes: [\"*.html\"] }\n"));
   writeFileSync(at("team", "short-answers"), rule("short-answers", "always"));
   writeFileSync(at("team", "no-level"), "---\nname: no-level\nrule: A rule with no level.\ngiven-by: team\ngiven-on: 2026-12-16\n---\n\nWhy.\n");
   writeFileSync(join(root, RULES_SETTINGS_FILE), "off: [git-is-the-persons, no-such-rule]\n");
@@ -48,28 +49,31 @@ describe("the full form", () => {
     expect(said.unreadable).toEqual([{ place: "team", file: "workspaces/team/memory/rules/no-level.md", faults: ["level: is missing"] }]);
     expect(said.settingsFaults).toEqual(["rules-settings.yaml: no rule is named no-such-rule, so nothing is turned off by it"]);
     expect(said.events).toEqual({
-      byRule: { "no-npm-publish": { refused: 2, asked: 0, "cannot-judge": 0, failed: 1 }, "memory-needs-a-yes": { refused: 0, asked: 1, "cannot-judge": 1, failed: 0 } },
+      byRule: { "no-npm-publish": { refused: 2, asked: 0, said: 0, broken: 0, "cannot-judge": 0, failed: 1 }, "memory-needs-a-yes": { refused: 0, asked: 1, said: 0, broken: 0, "cannot-judge": 1, failed: 0 } },
       broken: 1,
     });
-    expect(said.hosts[0]).toMatchObject({ host: "Claude Code", holds: hasBuiltCommand() });
+    expect(said.byPlaceAndLevel).toEqual({ engine: { checked: 2, moment: 0, always: 0 }, home: { checked: 1, moment: 1, always: 0 }, team: { checked: 0, moment: 0, always: 1 } });
+    // Every file once: two shipped and one of home held, one off, one called by a moment, one in the sheet, one unreadable.
+    expect(said.account).toEqual({ files: 6, sheet: 1, held: 2, moment: 1, off: 1, unreadable: 1 });
+    const { files, ...parts } = said.account;
+    expect(Object.values(parts).reduce((sum, count) => sum + count, 0)).toBe(files);
+    expect(said.hosts[0]).toMatchObject({ host: "Claude Code", holds: false, why: expect.stringContaining("the checked rules hold nothing here: the hook's script") });
     expect(said.hosts[1]).toMatchObject({ holds: false, why: expect.stringContaining("words the agent reads") });
+    expect(said.reach).toContain("A session started in a folder below the root, such as a codebase, gets none of the root's instructions, the sheet included.");
   });
 
   it("says when the host runs no hook of the rules, or the settings cannot be read", () => {
-    expect(status().hosts[0]).toEqual({ host: "Claude Code", holds: false, why: "its settings, .claude/settings.json, could not be read, so no hook of the rules runs" });
+    expect(status().hosts[0]).toEqual({ host: "Claude Code", holds: false, why: "the checked rules hold nothing here: its settings, .claude/settings.json, could not be read, so no hook of the rules runs" });
     mkdirSync(join(root, ".claude"), { recursive: true });
     writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [] } }));
-    expect(status().hosts[0]).toMatchObject({ holds: false, why: "its settings run no rules-guard.sh before a step, so the rules are words only" });
+    expect(status().hosts[0]).toMatchObject({ holds: false, why: "the checked rules hold nothing here: its settings run no rules-guard.sh before a step, so the rules are words only" });
   });
 
-  it("names what the engine lacks when the hook is named but cannot run", () => {
-    everyCase();
-    const engine = mkdtempSync(join(tmpdir(), "rules-status-engine-"));
-    try {
-      expect(rulesStatus({ rootDir: root, engineDir: engine }).hosts[0]).toMatchObject({ holds: false, why: expect.stringContaining("the engine lacks .claude/hooks/rules-guard.sh") });
-    } finally {
-      rmSync(engine, { recursive: true, force: true });
-    }
+  (hasBuiltCommand() ? it : it.skip)("says that they hold when the hook the settings name refuses the invented step", () => {
+    installEngineFolder(root);
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'bash "$CLAUDE_PROJECT_DIR"/engine/1.0.0/.claude/hooks/rules-guard.sh' }] }] } }));
+    expect(status().hosts[0]).toMatchObject({ host: "Claude Code", holds: true });
   });
 });
 
@@ -108,6 +112,9 @@ describe("the command", () => {
   let install: InstallFixture;
   beforeAll(async () => {
     install = await makeInstallFixture("rules-status-cli-");
+    // A hook that holds: the checkout's own, which finds its built engine.
+    mkdirSync(join(install.root, ".claude"), { recursive: true });
+    writeFileSync(join(install.root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: `bash "${join(treeRoot, ".claude", "hooks", "rules-guard.sh")}"` }] }] } }));
   });
   afterAll(async () => {
     await install.cleanup();

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# UserPromptSubmit and PreToolUse (Bash) adapter: say the memory rules that apply at this moment.
+# UserPromptSubmit adapter: say the rules that apply at the person's prompt.
 #
-# A memory declares `triggers` and `rule` in its frontmatter; this injects that line when a prompt or
-# shell command matches. No model is involved, and it never decides whether a command runs. An absent
+# A memory declares `triggers` and `rule` in its frontmatter, a rule of the level moment its words; this
+# injects the line when a prompt matches. Before a step the rules guard says what applies. An absent
 # entry, an unbuilt dist, a missing node or input it cannot parse: each exits zero and prints nothing.
 set -euo pipefail
 
@@ -12,5 +12,5 @@ entry="$engine/mcp-server/dist-hooks/memory-reminder.mjs"
 
 [[ -f "$entry" ]] || exit 0
 
-# NODE_OPTIONS is cleared for the reason heavy-guard.sh gives: this runs on every shell call.
+# NODE_OPTIONS is cleared for the reason heavy-guard.sh gives: this runs on every prompt.
 NODE_OPTIONS= node "$entry" 2>/dev/null || exit 0

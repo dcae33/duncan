@@ -15,6 +15,10 @@
 # or a WSL crash, unlike the host's session scratchpad in /tmp; never tracked.
 /.ai/scratch/
 
+# The sheet of the rules always present, made from every workspace's rules, those that never leave
+# the machine among them: machine data, never tracked.
+/.ai/rules.md
+
 # Environment files (if someone adds them by mistake)
 .env
 .env.local

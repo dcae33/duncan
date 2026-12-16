@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import type { RulesPlaces } from "./rules/load.js";
 import { INSTANCE_FILE, type LoadedInstance } from "./workspaces/instance.js";
 import { SETTINGS_FILE, readSettingsFile } from "./workspaces/settings.js";
 import { defaultWorkspace, mountedWorkspaces, type MountedWorkspace } from "./workspaces/resolve.js";
@@ -143,6 +144,15 @@ export function resolveEngineDir(instance: LoadedInstance): string {
   if (version !== undefined && isDirectory(engineDir)) return engineDir;
   const reason = version === undefined ? `${INSTANCE_FILE} names no engine version` : "that folder does not exist";
   throw new Error(`Could not find the engine at ${engineDir}: the root has no mcp-server folder and ${reason}.`);
+}
+
+/** Where the rules of a loaded instance are read; a root whose engine cannot be found has no engine rules to add. */
+export function placesOf(instance: LoadedInstance): RulesPlaces {
+  try {
+    return { rootDir: instance.rootDir, engineDir: resolveEngineDir(instance) };
+  } catch {
+    return { rootDir: instance.rootDir, engineDir: instance.rootDir };
+  }
 }
 
 /**

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -45,6 +45,16 @@ async function delegatingCli(): Promise<void> {
   await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
   await writeFile(join(root, "mcp-server", "dist", "cli.js"), `import(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
 }
+
+/** The settings of a root whose hook of the rules holds: the checkout's own, which finds its built engine. */
+async function holdingSettings(): Promise<void> {
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await writeFile(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task", hooks: [{ type: "command", command: `bash "${join(repoRoot, ".claude", "hooks", "rules-guard.sh")}"`, timeout: 5 }] }] } }), "utf-8");
+}
+
+/** What the start says first when the engine's command cannot run at all. */
+const nothingHolds = (why: string): string => `Nothing holds the rules in this session: ${why}, so no rule is checked or said and the rules are words only. Tell the person before any work.\n\n`;
+const NOT_BUILT = nothingHolds("the engine's command mcp-server/dist/cli.js is not built");
 
 async function brokenCli(): Promise<void> {
   await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
@@ -200,18 +210,78 @@ describe("the rules that are off or cannot be read, at the start", () => {
     await writeFile(join(root, "mcp-server", "dist", "cli.js"), `if (process.argv[2] === "rules-status") process.exit(1);\nimport(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
   }
 
-  withBuild("prints, with nothing to say, exactly what it prints when the status cannot be asked", async () => {
+  withBuild("prints nothing of the rules with nothing to say, and says that nothing holds when the status cannot be asked", async () => {
     await withRules();
+    await holdingSettings();
     await delegatingCli();
     const said = runHook({ DUNCAN_ROOT: root });
-    await cliWithoutStatus();
-    expect(said).toBe(runHook({ DUNCAN_ROOT: root }));
     expect(said.startsWith("## Core rules: workspace work\n")).toBe(true);
+    await cliWithoutStatus();
+    expect(runHook({ DUNCAN_ROOT: root })).toBe(`${nothingHolds("the engine's command failed")}${said}`);
+  });
+
+  withBuild("says that the checked rules hold nothing here and why, alone", async () => {
+    await withRules();
+    await delegatingCli();
+    expect(runHook({ DUNCAN_ROOT: root }).startsWith("The checked rules hold nothing here: its settings, .claude/settings.json, could not be read, so no hook of the rules runs. Tell the person before any work; rules-status says more.\n\n## Core rules: workspace work\n")).toBe(true);
+  });
+
+  withBuild("says what changed in the sheet since the host read it, and makes it again; once", async () => {
+    await withRules();
+    await holdingSettings();
+    await delegatingCli();
+    await writeFile(join(root, "CLAUDE.md"), "@AGENTS.md\n@.ai/rules.md\n", "utf-8");
+    runHook({ DUNCAN_ROOT: root });
+    await writeFile(join(root, "workspaces", "work", "memory", "rules", "plain-labels.md"), ruleText("plain-labels"), "utf-8");
+    const out = runHook({ DUNCAN_ROOT: root });
+    expect(out.startsWith(".ai/rules.md changed after this session read it, and is made again. Act on these as they are now:\n- added: ")).toBe(true);
+    expect(out).toContain("The line of plain-labels.");
+    expect(readFileSync(join(root, ".ai", "rules.md"), "utf-8")).toContain("The line of plain-labels.");
+    expect(runHook({ DUNCAN_ROOT: root }).startsWith(".ai/rules.md")).toBe(false);
+  });
+
+  withBuild("says all of it together, in order", async () => {
+    await withRules();
+    await delegatingCli();
+    await writeFile(join(root, "CLAUDE.md"), "@AGENTS.md\n@.ai/rules.md\n", "utf-8");
+    await writeFile(join(root, "rules-settings.yaml"), "off: [short-answers]\n", "utf-8");
+    await writeFile(join(root, "workspaces", "work", "memory", "rules", "no-level.md"), ruleText("no-level", ""), "utf-8");
+    const lines = runHook({ DUNCAN_ROOT: root }).split("\n\n")[0].split("\n");
+    expect(lines.map((line) => line.split(":")[0])).toEqual([
+      "The checked rules hold nothing here",
+      "Rules off on this install, by the owner's rules-settings.yaml",
+      "Rule files that could not be read, so what they say does not hold",
+      ".ai/rules.md was missing, so this session was given none of the rules always present. It is made now",
+    ]);
+  });
+
+  withBuild("leaves the core rules to the sheet where the root's init file loads it, and gives the titles the room", async () => {
+    await withRules();
+    await holdingSettings();
+    await delegatingCli();
+    expect(runHook({ DUNCAN_ROOT: root })).toContain("## Core rules: workspace work");
+    await writeFile(join(root, "CLAUDE.md"), "@AGENTS.md\r\n@.ai/rules.md\r\n", "utf-8");
+    const out = runHook({ DUNCAN_ROOT: root });
+    expect(out).not.toContain("Core rules");
+    expect(out).toContain("Short answers");
+  });
+
+  it("says that nothing holds without node, and without a build", async () => {
+    await withRules();
+    const bin = await mkdtemp(join(tmpdir(), "load-memory-no-node-"));
+    for (const program of ["bash", "dirname", "sed", "head", "cat", "awk", "grep", "sort", "tr"]) {
+      const found = execFileSync("bash", ["-c", `command -v ${program} || true`], { encoding: "utf-8" }).trim();
+      if (found !== "") await symlink(found, join(bin, program));
+    }
+    expect(runHook({ PATH: bin }).startsWith(nothingHolds("node cannot be found"))).toBe(true);
+    await rm(bin, { recursive: true, force: true });
+    expect(runHook().startsWith(NOT_BUILT)).toBe(true);
   });
 
   withBuild("says a rule that is off first, ahead of the core rules", async () => {
     await withRules();
     await writeFile(join(root, "rules-settings.yaml"), "off: [short-answers]\n", "utf-8");
+    await holdingSettings();
     await delegatingCli();
     const out = runHook({ DUNCAN_ROOT: root });
     expect(out.startsWith("Rules off on this install, by the owner's rules-settings.yaml: short-answers. They hold nothing here.\n\n## Core rules: workspace work\n")).toBe(true);
@@ -272,16 +342,16 @@ describe("workspace mode without a built CLI", () => {
     expect(out).not.toContain("workspace work");
   });
 
-  it("prints nothing and succeeds when no workspace has an index", async () => {
+  it("prints nothing but that the rules hold nothing, and succeeds, when no workspace has an index", async () => {
     await workspaceRoot({});
-    expect(runHook()).toBe("");
+    expect(runHook()).toBe(NOT_BUILT);
   });
 
   it("does not read the legacy assistant/memory once instance.yaml is mounted", async () => {
     await workspaceRoot({});
     await mkdir(join(root, "assistant", "memory"), { recursive: true });
     await writeFile(join(root, "assistant", "memory", "MEMORY.md"), "- [Old](old.md) — not mounted\n", "utf-8");
-    expect(runHook()).toBe("");
+    expect(runHook()).toBe(NOT_BUILT);
   });
 
   it("reads quoted values, comments and CRLF line endings in instance.yaml", async () => {
@@ -425,6 +495,7 @@ describe("legacy mode", () => {
     await mkdir(join(root, "assistant", "memory"), { recursive: true });
     await writeFile(join(root, "assistant", "memory", "MEMORY.md"), LIFE_INDEX, "utf-8");
     expect(runHook()).toBe(
+      NOT_BUILT +
       [
         "## Operator memory index — assistant/memory/MEMORY.md",
         "Titles only. When one bears on the task, find it in assistant/memory/MEMORY.md and read its file.",
@@ -435,14 +506,15 @@ describe("legacy mode", () => {
     );
   });
 
-  it("prints nothing and succeeds with no index", () => {
-    expect(runHook()).toBe("");
+  it("prints nothing but that the rules hold nothing, and succeeds, with no index", () => {
+    expect(runHook()).toBe(NOT_BUILT);
   });
 
   withBuild("prints the titles of recall's global core through the built CLI", async () => {
     await mkdir(join(root, "assistant", "memory"), { recursive: true });
     await mkdir(join(root, "domains", "it", "projects", "acme-portal"), { recursive: true });
     await writeFile(join(root, "assistant", "memory", "MEMORY.md"), WORK_INDEX, "utf-8");
+    await holdingSettings();
     await delegatingCli();
     expect(runHook({ DUNCAN_ROOT: root })).toBe(
       [

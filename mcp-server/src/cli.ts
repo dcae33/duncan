@@ -207,7 +207,8 @@ Commands:
   memory-compact-apply Apply a compaction plan to one workspace: refuses the whole plan if anything is wrong, leaves anything major unapplied, commits inside the workspace (requires: workspace, plan path or object; optional firstPass)
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
   rules-set       Change the owner's settings for rules in rules-settings.yaml, one change a call (requires: action off|on, rule): says the setting before and after and writes it, keeping a person's other lines; refuses the guard of that file, the sandbox and the protection of secrets, a name that fits no rule, a folder that is no repository and a file that cannot be read, writing nothing
-  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, how often each rule refused, asked or could not judge, and whether this host holds them; short prints only the lines a session's start says, or nothing
+  rules-called    The whole list of the rules the last step of a session or subagent called, when more applied than a hook's text could name (requires: listener, as the hook's text gives it): each rule's name, line and file; read only
+  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, how often each rule refused, asked or could not judge, and whether this host holds them, asked of its hook; short prints only the lines a session's start says, or nothing: that the rules hold nothing here and why, what is off or unreadable, and what changed in the sheet since the session read it, which it then makes again
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
   review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name) — spends model tokens only with confirm
   models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
@@ -1906,18 +1907,29 @@ async function cmdRulesSet(data: unknown): Promise<void> {
   }
 }
 
-/** The status of the rules, read only; with short, the lines a session's start says, or nothing. */
+/** The rules a listener's last step called, kept when more applied than a hook's text could name. */
+async function cmdRulesCalled(data: unknown): Promise<void> {
+  const input = onlyFields(data, "rules-called", ["listener"]);
+  if (typeof input.listener !== "string" || input.listener.trim() === "") fail("Invalid rules-called input: listener must be the name the hook's text gives");
+  const { config } = await import("./config.js");
+  const { readCalled } = await import("./rules/moments.js");
+  const called = readCalled(config.rootDir, input.listener as string);
+  if (called === null) fail(`No list of rules is kept for ${input.listener as string}: every rule its last step called was said or named in the hook's text.`);
+  succeed({ listener: input.listener, at: called.at, count: called.rules.length, rules: called.rules });
+}
+
+/** The status of the rules, read only; with short, the lines a session's start says, or nothing, and the sheet made again when it is behind. */
 async function cmdRulesStatus(data: unknown): Promise<void> {
   const input = onlyFields(data, "rules-status", ["short"]);
   if (input.short !== undefined && typeof input.short !== "boolean") fail("Invalid rules-status input: short must be true or false");
   const { config } = await import("./config.js");
-  const { rulesStatus, shortStatus } = await import("./rules/status.js");
-  const status = rulesStatus({ rootDir: config.rootDir, engineDir: config.engineDir });
+  const { rulesStatus, startLines } = await import("./rules/status.js");
+  const places = { rootDir: config.rootDir, engineDir: config.engineDir };
   if (input.short === true) {
-    const lines = shortStatus(status);
+    const lines = startLines(places);
     return finishWith(0, "stdout", lines.length === 0 ? "" : `${lines.join("\n")}\n`);
   }
-  succeed(status);
+  succeed(rulesStatus(places));
 }
 
 /** Print, then end through the one shared exit. */
@@ -2101,6 +2113,25 @@ async function refuseOrFail(error: unknown): Promise<never> {
   return fail((error as Error).message);
 }
 
+/**
+ * A workspace that comes or goes changes the rules always present, so the sheet is made again and the
+ * answer says how many of its lines came or went. A sheet that cannot be written is said and undoes nothing.
+ */
+async function withSheet<Answer extends object>(answer: Answer, rootDir: string, engineDir: string): Promise<Answer & { sheet: Record<string, unknown> }> {
+  const { checkSheet, SHEET_FILE } = await import("./rules/sheet.js");
+  const check = checkSheet({ rootDir, engineDir }, { refresh: true });
+  const came = check.added.length;
+  const went = check.removed.length;
+  const rules = (count: number): string => `${count} ${count === 1 ? "rule" : "rules"}`;
+  const said =
+    check.fault !== undefined
+      ? `${check.fault}; ${rules(came)} would have come and ${rules(went)} gone.`
+      : check.state === "current"
+        ? `${SHEET_FILE} stays as it was: no rule always present came or went.`
+        : `${SHEET_FILE} was made again: ${rules(came)} came and ${rules(went)} went.`;
+  return { ...answer, sheet: { file: SHEET_FILE, came, went, changed: check.changed.length, ...(check.fault === undefined ? {} : { fault: check.fault }), said } };
+}
+
 /** Take a workspace out of instance.yaml and remove the wrappers of its skills; its folder is left as it is. */
 async function cmdWorkspaceUnmount(data: unknown): Promise<void> {
   const input = onlyFields(data, "workspace-unmount", ["name", "default"]);
@@ -2109,7 +2140,7 @@ async function cmdWorkspaceUnmount(data: unknown): Promise<void> {
   const config = await workspaceConfig();
   const { unmountWorkspace } = await import("./workspaces/mount.js");
   try {
-    succeed(await unmountWorkspace(config.rootDir, { name: input.name, ...(input.default === undefined ? {} : { default: input.default as string }) }, { domain: config.domain, engineDir: config.engineDir }));
+    succeed(await withSheet(await unmountWorkspace(config.rootDir, { name: input.name, ...(input.default === undefined ? {} : { default: input.default as string }) }, { domain: config.domain, engineDir: config.engineDir }), config.rootDir, config.engineDir));
   } catch (error) {
     await refuseOrFail(error);
   }
@@ -2137,7 +2168,7 @@ async function cmdWorkspaceMount(data: unknown): Promise<void> {
   const config = await workspaceConfig();
   const { mountWorkspace } = await import("./workspaces/mount.js");
   try {
-    succeed(await mountWorkspace(config.rootDir, { path: input.path, ...(input.default === undefined ? {} : { default: input.default as boolean }) }, { domain: config.domain, engineDir: config.engineDir }));
+    succeed(await withSheet(await mountWorkspace(config.rootDir, { path: input.path, ...(input.default === undefined ? {} : { default: input.default as boolean }) }, { domain: config.domain, engineDir: config.engineDir }), config.rootDir, config.engineDir));
   } catch (error) {
     await refuseOrFail(error);
   }
@@ -2159,19 +2190,18 @@ async function cmdWorkspaceInit(data: unknown): Promise<void> {
   const { initWorkspace } = await import("./workspaces/init.js");
   const { freshEngineState } = await import("./upgrade/run.js");
   try {
-    succeed(
-      await initWorkspace(
-        config.rootDir,
-        {
-          name: input.name,
-          sphere: input.sphere,
-          boundary: input.boundary as import("./workspaces/instance.js").Boundary,
-          ...(input.path === undefined ? {} : { path: input.path as string }),
-          ...(input.description === undefined ? {} : { description: input.description as string }),
-        },
-        { domain: config.domain, engine: freshEngineState(packageVersion()) },
-      ),
+    const made = await initWorkspace(
+      config.rootDir,
+      {
+        name: input.name,
+        sphere: input.sphere,
+        boundary: input.boundary as import("./workspaces/instance.js").Boundary,
+        ...(input.path === undefined ? {} : { path: input.path as string }),
+        ...(input.description === undefined ? {} : { description: input.description as string }),
+      },
+      { domain: config.domain, engine: freshEngineState(packageVersion()) },
     );
+    succeed(await withSheet(made, config.rootDir, config.engineDir));
   } catch (error) {
     fail((error as Error).message);
   }
@@ -2816,9 +2846,12 @@ async function writeInitFiles(rootDir: string, engineDir: string) {
   const { generateInitFiles } = await import("./self-improving/init-files.js");
   const { generateHostSettings, settingsNotes } = await import("./self-improving/host-settings.js");
 
+  const { sheetNotIgnored } = await import("./rules/sheet.js");
+
   const written = await generateInitFiles(rootDir, engineDir);
   const hostSettings = await generateHostSettings(rootDir, engineDir);
-  const notes = settingsNotes(hostSettings);
+  const notIgnored = sheetNotIgnored(rootDir);
+  const notes = [...settingsNotes(hostSettings), ...(notIgnored === undefined ? [] : [notIgnored])];
   return { files: written.length, written, hostSettings, notes };
 }
 
@@ -3610,6 +3643,7 @@ async function main(): Promise<void> {
     "memory-fold": cmdMemoryFold,
     "rules-set": cmdRulesSet,
     "rules-status": cmdRulesStatus,
+    "rules-called": cmdRulesCalled,
     "memory-recall-eval": cmdMemoryRecallEval,
     "review-change": cmdReviewChange,
     "models-setup": cmdModelsSetup,

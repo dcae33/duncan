@@ -1,6 +1,6 @@
 ---
 name: compact-memory
-description: Compact one workspace's memory by merging overlapping rules into topic files, keeping the core rules short and writing a plan that the apply command checks and applies, flagging anything major for the operator
+description: Compact one workspace's memory by merging overlapping rules into topic files, proposing which core rules could move to a check or a moment, and writing a plan that the apply command checks and applies, flagging anything major for the operator
 argument-hint: "[workspace]"
 classification: judgement
 classification-reason: Deciding which rules overlap, how to merge them without changing what the operator meant, and which rules deserve a line in the core needs reading the memories themselves.
@@ -18,7 +18,7 @@ Run it when the operator says so. `$ARGUMENTS` names the workspace, else ask whi
 node mcp-server/dist/cli.js memory-scan '{"workspace":"<workspace>"}'
 ```
 
-It reports near-duplicate clusters, stale items, broken or doubled frontmatter, oversized files, the budget, what is new since the last run and the files changed since the last run (`changedSinceLastRun`). A cluster is a lead, not a verdict: read the files before deciding. Read `memory/CORE.md`, the changed files first, since rules now get written into files that already exist, then the new memories and the files in each cluster. Do not read `memory/_archive/` unless a rule's history matters.
+It reports near-duplicate clusters, stale items, broken or doubled frontmatter, oversized files, the size of the index, the rules always present (`always`: how many, how many characters every session carries, and the `candidates` a check or a moment could hold), what is new since the last run and the files changed since the last run (`changedSinceLastRun`). A cluster is a lead, not a verdict: read the files before deciding. Read `memory/CORE.md`, the changed files first, since rules now get written into files that already exist, then the new memories and the files in each cluster. Do not read `memory/_archive/` unless a rule's history matters.
 
 ## 2. Decide
 
@@ -33,7 +33,7 @@ It reports near-duplicate clusters, stale items, broken or doubled frontmatter, 
 
 A core rule you think should go is also the operator's call: keep it, and add a flag.
 
-**Core rules** are the lines every session gets: imperative, one line each, grouped by topic, written to be acted on as they stand, naming no source or history. They earn their place by being needed without warning, or by having been repeated. All workspaces share 3,000 characters, so a new line usually means shortening another.
+**Core rules** are the lines every session gets: imperative, one line each, grouped by topic, written to be acted on as they stand, naming no source or history. They earn their place by being needed without warning, or by having been repeated. There is no limit of characters and nothing cuts them: the aim is fewer rules that every session must carry, not fewer characters. For each of the scan's `candidates`, and any other line that applies only at a command, a kind of file or a step, propose a move of its level in a flag: to a check where a check can tell it, else to a moment with its trigger. Never shorten a line's wording for the sake of length.
 
 **Reminders** are for rules that matter at one moment. In the topic's `metadata`, `rule` is the one line to say and `triggers` says when: `commands` are patterns matched against a shell command, `prompts` are whole words matched against a prompt. Choose words that mean that moment and little else, because a reminder that fires all the time stops being read.
 

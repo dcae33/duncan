@@ -64,6 +64,56 @@ export const CHECK_VALUES = {
   }),
 } as const;
 
+/** The steps of the workflow a moment can name, by the command that takes them. */
+export const WORKFLOW_STEPS = ["create-spec", "create-plan", "plan-review", "claim-task", "update-status", "checkpoint", "complete", "wrap-up"] as const;
+
+/**
+ * The closed set of moments a rule of the level moment can name, as a check names what it checks. One
+ * that fits is enough, except a project or a workspace, which narrows the others.
+ */
+export const MOMENT_VALUES = z.strictObject({
+  /** A command, by its program and, after a space, its subcommand: "git commit", "npm". */
+  commands: plainValues.optional(),
+  /** A file that is read, by its kind ("*.scss") or a folder from the root ("src/pages/"). */
+  reads: plainValues.optional(),
+  /** A file that is changed, the same way. */
+  changes: plainValues.optional(),
+  steps: z.array(z.enum(WORKFLOW_STEPS, { error: `is not a step of the workflow: the steps are ${WORKFLOW_STEPS.join(", ")}` })).max(MAX_VALUES).optional(),
+  /** Whole words of a prompt, the weakest sign, for where nothing else fits. */
+  prompts: plainValues.optional(),
+  projects: plainValues.optional(),
+  workspaces: plainValues.optional(),
+});
+
+export const MOMENT_KINDS = Object.keys(MOMENT_VALUES.shape) as (keyof typeof MOMENT_VALUES.shape)[];
+const NARROWING_KINDS = ["projects", "workspaces"] as const;
+
+/** When a rule applies. A memory file's triggers of today come in as patterns kept as they are written, until it is moved. */
+export interface Moment {
+  commands: string[];
+  reads: string[];
+  changes: string[];
+  steps: string[];
+  prompts: string[];
+  projects: string[];
+  workspaces: string[];
+  /** Regular expressions over a command, from a memory file's triggers only; a rule never holds one. */
+  commandPatterns: string[];
+}
+
+export const EMPTY_MOMENT: Moment = { commands: [], reads: [], changes: [], steps: [], prompts: [], projects: [], workspaces: [], commandPatterns: [] };
+
+const MOMENT_HINT = `write it as a set of moments under when, each a list: ${MOMENT_KINDS.join(", ")}; for example when: { changes: ["*.html"], commands: ["git commit"] }`;
+
+/** A memory file's triggers of today in the form of a moment, nothing lost: its command patterns and its prompt words as they are. */
+export function momentOfTriggers(triggers: unknown): Moment | null {
+  if (typeof triggers !== "object" || triggers === null || Array.isArray(triggers)) return null;
+  const listed = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "") : []);
+  const record = triggers as Record<string, unknown>;
+  const moment = { ...EMPTY_MOMENT, commandPatterns: listed(record.commands), prompts: listed(record.prompts) };
+  return moment.commandPatterns.length + moment.prompts.length === 0 ? null : moment;
+}
+
 export type CheckKind = keyof typeof CHECK_VALUES;
 export const CHECK_KINDS = Object.keys(CHECK_VALUES) as CheckKind[];
 
@@ -76,6 +126,7 @@ const frontmatterSchema = z.strictObject({
   rule: plainValue,
   level: z.enum(RULE_LEVELS),
   applies: plainValue.optional(),
+  when: z.unknown().optional(),
   check: z.record(z.string(), z.unknown()).optional(),
   acts: z.enum(["refuse", "ask"]).optional(),
   instead: plainValue.optional(),
@@ -89,6 +140,8 @@ export interface Rule {
   rule: string;
   level: RuleLevel;
   applies?: string;
+  /** Only for the level moment. */
+  when?: Moment;
   check?: Check;
   acts?: "refuse" | "ask";
   instead?: string;
@@ -150,6 +203,23 @@ export function readRule(text: string): RuleReading {
       else faults.push(...zodFaults(valued.error, values, "check"));
     }
   }
+  let when: Moment | undefined;
+  if (data.level === "moment") {
+    if (data.when === undefined) faults.push({ field: "when", reason: `is missing: a rule of the level moment says when it applies; ${MOMENT_HINT}` });
+    else if (typeof data.when !== "object" || data.when === null || Array.isArray(data.when)) faults.push({ field: "when", reason: `is not a set of moments; ${MOMENT_HINT}` });
+    else {
+      const read = MOMENT_VALUES.safeParse(data.when);
+      if (!read.success) faults.push(...zodFaults(read.error, data.when, "when"));
+      else {
+        when = { ...EMPTY_MOMENT, ...Object.fromEntries(Object.entries(read.data).filter(([, values]) => values !== undefined)) };
+        const named = MOMENT_KINDS.filter((kind) => (when as Moment)[kind].length > 0);
+        if (named.length === 0) faults.push({ field: "when", reason: `names no moment; ${MOMENT_HINT}` });
+        else if (named.every((kind) => (NARROWING_KINDS as readonly string[]).includes(kind))) faults.push({ field: "when", reason: "names only a project or a workspace, which narrows a moment and is none by itself: add a command, a file, a step or words of a prompt" });
+      }
+    }
+  } else if (data.when !== undefined) {
+    faults.push({ field: "when", reason: `belongs to a rule of the level moment, and this one is of the level ${data.level}` });
+  }
   if (data.level === "checked") {
     if (data.check === undefined) faults.push({ field: "check", reason: "is missing: a checked rule names its check" });
     if (data.acts === undefined) faults.push({ field: "acts", reason: "is missing: a checked rule says whether it refuses or asks" });
@@ -166,6 +236,7 @@ export function readRule(text: string): RuleReading {
       rule: data.rule,
       level: data.level,
       ...(data.applies === undefined ? {} : { applies: data.applies }),
+      ...(when === undefined ? {} : { when }),
       ...(check === undefined ? {} : { check }),
       ...(data.acts === undefined ? {} : { acts: data.acts }),
       ...(data.instead === undefined ? {} : { instead: data.instead }),

@@ -42,6 +42,8 @@ export const CONSTITUTION_FILES: readonly string[] = [
   "mcp-server/src/rules/",
   ".claude/hooks/rules-guard.sh",
   "mcp-server/dist-hooks/rules-guard.mjs",
+  ".claude/hooks/rules-after.sh",
+  "mcp-server/dist-hooks/rules-after.mjs",
   "domains/it/rules/",
 ];
 

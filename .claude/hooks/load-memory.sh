@@ -15,14 +15,17 @@
 # workspace, each under its heading), so a session is never left without memory context. The
 # fallback reads instance.yaml and workspace.yaml with awk and sed so it needs nothing but a shell.
 #
-# A workspace's memory/CORE.md, when it has one, is printed in full ahead of the titles: the rules
-# to act on without being asked. Titles alone do not remind anyone. Core rules share the budget, so
-# the titles get what they leave.
+# A workspace's memory/CORE.md, when it has one, is printed in full ahead of the titles, but only
+# where the root's CLAUDE.md does not load the sheet .ai/rules.md, which holds those lines already
+# (as before the init files are made again after an upgrade). Core rules share the budget, so the
+# titles get what they leave.
 #
 # When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
 #
-# First of all come the rules that are off on this install and the rule files that could not be read,
-# one line each, from rules-status. With nothing to say it prints nothing and takes nothing.
+# First of all comes what rules-status says at a start: that the checked rules hold nothing here and
+# why, the rules that are off, the rule files that could not be read, and what changed in the sheet
+# since the host read it. With nothing to say it prints nothing and takes nothing. When the engine's
+# command cannot run at all, nothing holds the rules, and the hook says so in its own words.
 #
 # A run that continues a conversation (the input's source is resume, or fork for a copy of one)
 # already holds what the start printed, so the hook prints nothing and does nothing then. Any other
@@ -67,14 +70,27 @@ print_titles() {
   fi
 }
 
-# Say the rules that are off and the rule files that could not be read, when there are any.
+# Say what is wrong with the rules here, when anything is.
 print_rules_status() {
-  local lines
-  [[ -f "$cli" ]] || return 0
-  lines="$(node "$cli" rules-status '{"short":true}' 2>/dev/null || true)"
+  local lines="" why=""
+  if ! command -v node >/dev/null 2>&1; then
+    why="node cannot be found"
+  elif [[ ! -f "$cli" ]]; then
+    why="the engine's command ${engine_prefix}mcp-server/dist/cli.js is not built"
+  elif ! lines="$(node "$cli" rules-status '{"short":true}' 2>/dev/null)"; then
+    why="the engine's command failed"
+  fi
+  if [[ -n "$why" ]]; then
+    lines="Nothing holds the rules in this session: $why, so no rule is checked or said and the rules are words only. Tell the person before any work."
+  fi
   [[ -n "$lines" ]] || return 0
   printf '%s\n\n' "$lines"
   budget=$((budget - ${#lines} - 2))
+}
+
+# Whether the root's CLAUDE.md loads the sheet, which then holds the core rules.
+sheet_loaded() {
+  grep -qE '^@\.ai/rules\.md[[:space:]]*$' "$root/CLAUDE.md" 2>/dev/null
 }
 
 # The non-empty lines of a text.
@@ -178,10 +194,12 @@ if [[ -f "$instance" ]]; then
   [[ "$found" -gt 0 ]] || exit 0
 
   core_rows=""
-  while IFS=$'\t' read -r name path; do
-    [[ -n "$name" ]] || continue
-    core_rows+="workspace $name"$'\t'"$root/$path/memory/CORE.md"$'\n'
-  done <<< "$rows"
+  if ! sheet_loaded; then
+    while IFS=$'\t' read -r name path; do
+      [[ -n "$name" ]] || continue
+      core_rows+="workspace $name"$'\t'"$root/$path/memory/CORE.md"$'\n'
+    done <<< "$rows"
+  fi
   core_rules="$(print_core "$core_rows")"
   if [[ -n "$core_rules" ]]; then
     printf '%s\n\n' "$core_rules"
@@ -227,7 +245,8 @@ fi
 # Legacy mode. Absent index (e.g. a fresh clone) → emit nothing, succeed.
 [[ -f "$index" ]] || exit 0
 
-core_rules="$(print_core "memory"$'\t'"$root/assistant/memory/CORE.md")"
+core_rules=""
+sheet_loaded || core_rules="$(print_core "memory"$'\t'"$root/assistant/memory/CORE.md")"
 if [[ -n "$core_rules" ]]; then
   printf '%s\n\n' "$core_rules"
   budget=$((budget - ${#core_rules} - 2))

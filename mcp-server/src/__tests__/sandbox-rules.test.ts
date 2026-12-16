@@ -121,9 +121,11 @@ describe("the description of each kind of session Duncan starts", () => {
   it("a session in the install writes, of the install, only what its hooks record, and the records that hold an agent in check stay read-only", () => {
     const description = descriptionFor({ workingFolder: install.rootDir, writesWorkingFolder: false });
     const root = install.rootDir;
-    expect(HOOK_RECORD_FOLDERS).toEqual(["assistant/activity"]);
+    expect(HOOK_RECORD_FOLDERS).toEqual(["assistant/activity", "assistant/rules/after", "assistant/rules/called"]);
     expect(HOOK_RECORD_FILES).toEqual(["assistant/self-improving/reminder-uses.jsonl", "assistant/rules/events.jsonl"]);
     expect(accessOf(description, join(root, "assistant", "rules", "events.jsonl"))).toBe("writable");
+    expect(accessOf(description, join(root, "assistant", "rules", "after", "toolu_01.json"))).toBe("writable");
+    expect(accessOf(description, join(root, "assistant", "rules", "called", "session-1.json"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "activity", "events.jsonl"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "activity", "context-budget.json.1.tmp"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "self-improving", "reminder-uses.jsonl"))).toBe("writable");

@@ -3,6 +3,9 @@ import { runCheck, type Act, type CheckAnswer, type CheckContext } from "./check
 import { readCommand, type CommandReading } from "./command.js";
 import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
 import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
+import { noteBefore } from "./after.js";
+import { HOOK_TEXT_LIMIT, momentSaying } from "./moments.js";
+import { PROBE_FIELD } from "./probe.js";
 import { GIT_RULE, gitGuard } from "./git-guard.js";
 import { duncanRunOf, heavyRunLine, MEMORY_RULE, memoryGuard, type DuncanRun } from "./memory-guard.js";
 import { parseSetInput, rulesSet, RulesSetRefusal } from "./set.js";
@@ -12,7 +15,9 @@ import { readRulesSettings, RULES_SETTINGS_FILE, SETTINGS_REFUSAL, writesRulesSe
  * From what a hook is given before a step, decide: let it through, refuse it with the way to do it
  * right, or ask the person. A refusal wins over a question, and every rule that spoke is named. A
  * question is for that one step: nothing is remembered, so a changed step is asked again. A check that
- * could not judge, and a fault in a check, let the step through and are recorded.
+ * could not judge, and a fault in a check, let the step through and are recorded. Beside a step let
+ * through, the rules its moment calls are said, and before a shell step that may run, the files it
+ * names are noted for the look after it.
  */
 
 /** The longest question the host was seen to carry whole; a longer one is refused, since a person approves only what he sees. */
@@ -172,6 +177,26 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext):
   }
 }
 
+/** The refusal as the agent reads it: whole lines while they fit a hook's text, then the names of the rest. */
+function refusalText(lines: string[], names: string[], asked: string): string {
+  const whole = `${lines.join("\n")}${asked}`;
+  if (whole.length <= HOOK_TEXT_LIMIT) return whole;
+  const tailRoom = 600;
+  const kept: string[] = [];
+  for (const line of lines) {
+    if ([...kept, line].join("\n").length + 1 + tailRoom > HOOK_TEXT_LIMIT) break;
+    kept.push(line);
+  }
+  const rest = names.slice(kept.length);
+  const shown: string[] = [];
+  for (const name of rest) {
+    if (`${rest.length} more rules refuse this step too: ${[...shown, name].join(", ")}, and ${rest.length} others.`.length > tailRoom) break;
+    shown.push(name);
+  }
+  const others = rest.length - shown.length;
+  return [...kept, `${rest.length} more rules refuse this step too: ${shown.join(", ")}${others > 0 ? `, and ${others} others` : ""}.`].join("\n");
+}
+
 export interface DecideResult {
   decision: Decision;
   events: RuleEvent[];
@@ -223,7 +248,7 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
   if (refusals.length > 0) {
     for (const finding of refusals) event(finding.rule, "refused");
     const asked = questions.length === 0 ? "" : `\nThe rule ${questions.map((finding) => `"${finding.rule.name}"`).join(", ")} would also ask the person's yes for this step.`;
-    return { decision: { decision: "deny", reason: `${refusals.map(refusalLine).join("\n")}${asked}`, rules: findings.map((finding) => finding.rule.name) }, events };
+    return { decision: { decision: "deny", reason: refusalText(refusals.map(refusalLine), refusals.map((finding) => finding.rule.name), asked), rules: findings.map((finding) => finding.rule.name) }, events };
   }
   if (questions.length === 0) return { decision: { decision: "allow" }, events };
 
@@ -253,8 +278,19 @@ export function decideAndRecord(step: StepInput, rules: LoadedRule[], context: D
 /** Tools whose input has a description the permission host is shown, where a question's words reach the person. */
 const DESCRIBED_TOOLS = new Set(["Bash"]);
 
-/** The hook's stdout for one PreToolUse input: a refusal, a question, or nothing to let the step through. */
-export function runRulesGuard(input: string, places: RulesPlaces & { home?: string }): string {
+/** Tools whose step is only said to, never checked: a file read calls the rules on files. */
+const SAID_ONLY_TOOLS = new Set(["Read"]);
+const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+/** Whether any rule could be called by this tool's step; a read or a write needs a rule on files, and only a shell step can call a memory of today. */
+function mayBeCalled(tool: string, rules: LoadedRule[], off: string[]): boolean {
+  if (tool === "Bash") return true;
+  const kind = tool === "Read" ? "reads" : WRITE_TOOLS.has(tool) ? "changes" : undefined;
+  return kind !== undefined && rules.some((rule) => rule.level === "moment" && rule.when !== undefined && rule.when[kind].length > 0 && !off.includes(rule.name));
+}
+
+/** The hook's stdout for one PreToolUse input: a refusal, a question, the rules that apply beside a step let through, or nothing. */
+export function runRulesGuard(input: string, places: RulesPlaces & { home?: string; now?: number; stateDir?: string }): string {
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(input) as Record<string, unknown>;
@@ -272,18 +308,54 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
     session: typeof parsed.session_id === "string" ? parsed.session_id : null,
     ...(typeof parsed.agent_id === "string" ? { agent: parsed.agent_id } : {}),
   };
-  if (actOf(step) === null) return "";
+  // A probe of the status asks for the decision alone: nothing is recorded, noted or said.
+  const probe = parsed[PROBE_FIELD] === true;
+  const checked = actOf(step) !== null;
+  if (!checked && !SAID_ONLY_TOOLS.has(tool)) return "";
   const { rules } = loadRules(places);
   const settings = readRulesSettings(places.rootDir, rules.map((rule) => rule.name));
-  const decision = decideAndRecord(step, rules, { rootDir: places.rootDir, settings, ...(places.home === undefined ? {} : { home: places.home }) });
-  if (decision.decision === "allow") return "";
-  if (decision.decision === "deny") return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } });
-  return JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "ask",
-      permissionDecisionReason: `${decision.question}\n\n${decision.reason}`,
-      ...(DESCRIBED_TOOLS.has(tool) ? { updatedInput: { ...step.input, description: decision.question } } : {}),
-    },
-  });
+  if (checked) {
+    const context = { rootDir: places.rootDir, settings, ...(places.home === undefined ? {} : { home: places.home }) };
+    const decision = probe ? decide(step, rules, context).decision : decideAndRecord(step, rules, context);
+    if (decision.decision === "deny") return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } });
+    if (tool === "Bash" && !probe) {
+      try {
+        noteBefore(
+          { command: typeof step.input.command === "string" ? step.input.command : "", cwd: step.cwd, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), ...(typeof parsed.tool_use_id === "string" ? { toolUseId: parsed.tool_use_id } : {}) },
+          rules,
+          { rootDir: places.rootDir, now: places.now ?? Date.now(), off: settings.off, ...(places.home === undefined ? {} : { home: places.home }) },
+        );
+      } catch {
+        // Without the note the step is not looked at after; it is not stopped.
+      }
+    }
+    if (decision.decision === "ask") {
+      return JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "ask",
+          permissionDecisionReason: `${decision.question}\n\n${decision.reason}`,
+          ...(DESCRIBED_TOOLS.has(tool) ? { updatedInput: { ...step.input, description: decision.question } } : {}),
+        },
+      });
+    }
+  }
+  if (probe || !mayBeCalled(tool, rules, settings.off)) return "";
+  let said = "";
+  try {
+    said = momentSaying(
+      { tool, input: step.input, cwd: step.cwd },
+      {
+        ...places,
+        now: places.now ?? Date.now(),
+        session: step.session ?? "",
+        ...(step.agent === undefined ? {} : { agent: step.agent }),
+        loaded: rules,
+        off: settings.off,
+      },
+    ).text;
+  } catch {
+    // A saying that fails costs the step nothing.
+  }
+  return said === "" ? "" : JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: said } });
 }

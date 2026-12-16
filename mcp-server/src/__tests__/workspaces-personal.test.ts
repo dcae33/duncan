@@ -57,6 +57,9 @@ function text(command: string, input: unknown = {}): string {
 async function runHook(): Promise<string> {
   await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
   await writeFile(join(root, "mcp-server", "dist", "cli.js"), `import(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
+  // A hook of the rules that holds, the checkout's own, so the start has nothing to say of the rules.
+  await mkdir(join(root, ".claude"), { recursive: true });
+  await writeFile(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: `bash "${join(__dirname, "..", "..", "..", ".claude", "hooks", "rules-guard.sh")}"` }] }] } }), "utf-8");
   // The hook finds the engine from where it sits, so the fixture root carries its own copy.
   return execFileSync("bash", [join(installHooks(root), "load-memory.sh")], {
     encoding: "utf-8",

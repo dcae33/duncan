@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CompactRefused, applyPlan, checkPlan, compactPlanSchema, withUseCounts, type CompactPlan } from "../memory/compact";
 import { REMINDER_USE_LOG } from "../memory/reminder";
-import { compactionDueLine, fingerprintOf, scanMemory } from "../memory/scan";
+import { compactionDueLine, fingerprintOf, fingerprintsOf, memoryFileNames, scanMemory } from "../memory/scan";
+import { sheetOf } from "../rules/sheet";
 import { isConstitutionTarget } from "../self-improving/constitution";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { installHooks } from "./helpers/hook-fixture";
@@ -221,6 +222,55 @@ describe("memory-scan", () => {
   });
 });
 
+describe("memory-scan and the rules always present", () => {
+  beforeEach(() => {
+    writeFileSync(join(root, "instance.yaml"), "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\n  - name: life\n    path: workspaces/life\n");
+  });
+
+  it("does not hold core rules far over the old limit against a workspace, nor make it due", () => {
+    write("CORE.md", `## Commits\n- One short line.\n- ${"w".repeat(9000)}\n`);
+    write("CORE.md", `- ${"l".repeat(5000)}\n`, life);
+    mkdirSync(join(memory(), "_archive"), { recursive: true });
+    const known = memoryFileNames(memory());
+    // A last run long ago that saw every file as it is: only the length of the core rules could make it due.
+    writeFileSync(join(memory(), "_archive", "MAP.json"), JSON.stringify({ runs: [{ date: "2026-10-01", absorbed: 0, written: 0, known, fingerprints: fingerprintsOf(memory(), known) }] }));
+    const scan = scanMemory(instance, work, NOW);
+    expect(scan.budget).toEqual({ index: { characters: expect.any(Number), limit: 20_000 }, overBudget: false });
+    expect(scan.due).toBe(false);
+    expect(scan.dueReasons).toEqual([]);
+  });
+
+  it("says how many rules every session carries and how many characters they take", () => {
+    write("CORE.md", "## Commits\n- One short line.\n- Keep answers short.\n");
+    write("CORE.md", "- Write plain words.\n", life);
+    mkdirSync(join(memory(), "rules"), { recursive: true });
+    write(join("rules", "billing-notes.md"), "---\nname: billing-notes\nrule: Keep the billing notes in the orders folder.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n");
+    const scan = scanMemory(instance, work, NOW);
+    expect(scan.always).toMatchObject({ rules: 4, candidates: [] });
+    expect(scan.always.characters).toBe(sheetOf({ rootDir: root, engineDir: root }).text.length);
+  });
+
+  it("names a candidate of each kind, and not a rule of judgement", () => {
+    write(
+      "CORE.md",
+      [
+        "## Builds",
+        "- Run jest only through heavy-run, never bare.",
+        "- In *.scss files use the design tokens.",
+        "- Run claim-task before any work on a task.",
+        "- Keep answers short and plain.",
+        "",
+      ].join("\n"),
+    );
+    const scan = scanMemory(instance, work, NOW);
+    expect(scan.always.candidates).toEqual([
+      { line: "- Run jest only through heavy-run, never bare.", file: "workspaces/work/memory/CORE.md", could: "checked", why: "it names the command jest, which a check can read, or a moment can say it at" },
+      { line: "- In *.scss files use the design tokens.", file: "workspaces/work/memory/CORE.md", could: "moment", why: "it names a kind of file, .scss, at which it can be said" },
+      { line: "- Run claim-task before any work on a task.", file: "workspaces/work/memory/CORE.md", could: "moment", why: "it names a step of the workflow, claim-task, at which it can be said" },
+    ]);
+  });
+});
+
 describe("memory-compact-apply refuses the whole plan", () => {
   const refusals = async (plan: CompactPlan, workspace: LoadedWorkspace = work): Promise<string> => {
     const before = tree(workspace.dir);
@@ -320,11 +370,13 @@ describe("memory-compact-apply refuses the whole plan", () => {
     expect(said).toContain("not a valid pattern");
   });
 
-  it("when core rules run over the budget shared across workspaces", async () => {
-    write("CORE.md", `- ${"l".repeat(1000)}\n`, life);
+  it("never for the length of the core rules, however far over the old limit of 3,000 characters", async () => {
+    write("CORE.md", `- ${"l".repeat(5000)}\n`, life);
     commitAll(life.dir);
-    const plan = compactPlanSchema.parse({ workspace: "work", core: { text: `- One short line.\n- ${"w".repeat(2100)}\n` } });
-    expect(await refusals(plan)).toContain("over 3000");
+    const plan = compactPlanSchema.parse({ workspace: "work", core: { text: `- One short line.\n- ${"w".repeat(9000)}\n` } });
+    const check = await checkPlan(plan, instance, work);
+    expect(check.refusals).toEqual([]);
+    expect(check.ok).toBe(true);
   });
 
   it("when a plan for a workspace that may leave the machine names a never-leaves project", async () => {

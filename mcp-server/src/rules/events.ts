@@ -2,14 +2,14 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /**
- * One line of machine data for each refusal, question and failure of a rule: the rule, the kind of
- * step, the time and the session. Never the text of the step, which may hold something private.
+ * One line of machine data for each refusal, question, saying, breach seen after a step and failure of
+ * a rule: the rule, the kind of step, the time and the session. Never the text of the step, which may hold something private.
  * A record that cannot be written changes no decision.
  */
 
 export const RULES_EVENTS_FILE = "assistant/rules/events.jsonl";
 
-export const EVENT_KINDS = ["refused", "asked", "cannot-judge", "failed"] as const;
+export const EVENT_KINDS = ["refused", "asked", "said", "broken", "cannot-judge", "failed"] as const;
 export type RuleEventKind = (typeof EVENT_KINDS)[number];
 
 export interface RuleEvent {
@@ -17,7 +17,7 @@ export interface RuleEvent {
   kind: RuleEventKind;
   rule: string;
   place: string;
-  /** The tool of the step: Bash, Write, Edit, Agent. */
+  /** The tool of the step (Bash, Read, Write, Edit, Agent), or prompt for a saying at the person's prompt. */
   step: string;
   session: string | null;
   /** Set when the step was a subagent's. */

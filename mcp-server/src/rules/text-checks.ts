@@ -29,7 +29,7 @@ export function countWord(text: string, word: string): number {
   return count;
 }
 
-function countSign(text: string, sign: string): number {
+export function countSign(text: string, sign: string): number {
   let count = 0;
   for (let index = text.indexOf(sign); index !== -1; index = text.indexOf(sign, index + sign.length)) count++;
   return count;
@@ -101,7 +101,7 @@ function textOfWrite(act: Extract<Act, { kind: "write" }>): { added: string; bef
   return { added: act.content, before };
 }
 
-function fileMatches(patterns: string[], path: string, rootDir: string): boolean {
+export function fileMatches(patterns: string[], path: string, rootDir: string): boolean {
   const absolute = resolve(path);
   const fromRoot = absolute.startsWith(`${rootDir}/`) ? absolute.slice(rootDir.length + 1) : absolute;
   return patterns.some((pattern) => (pattern.includes("/") ? matchesStar(pattern, fromRoot) || matchesStar(pattern, absolute) : matchesStar(pattern, basename(absolute))));

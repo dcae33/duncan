@@ -257,17 +257,7 @@
         ]
       },
       {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/memory-reminder.sh\"",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|Task",
+        "matcher": "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task",
         "hooks": [
           {
             "type": "command",
@@ -293,6 +283,16 @@
           {
             "type": "command",
             "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/context-budget.sh\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "BASH_ENV= bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-after.sh\"",
             "timeout": 5
           }
         ]

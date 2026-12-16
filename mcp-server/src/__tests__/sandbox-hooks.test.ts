@@ -87,7 +87,8 @@ async function sandboxOf(home: string): Promise<SandboxDescription> {
   const facts = machineFacts({ PATH: process.env.PATH }, home, claudeAdapter.files);
   const install = { rootDir: root, workspaces: [{ name: "main", dir: join(root, "workspaces", "main") }] };
   // The engine's folder is the checkout's, which the fixture's link leads to.
-  const described = describeSandbox(install, { workingFolder: root, writesWorkingFolder: false, sessionFolder: join(own, "session"), signIn: "key", environment, starterFiles: [mcpServer] }, facts);
+  // The shipped rules too: the hook reads them from the engine its link leads to, the checkout.
+  const described = describeSandbox(install, { workingFolder: root, writesWorkingFolder: false, sessionFolder: join(own, "session"), signIn: "key", environment, starterFiles: [mcpServer, join(mcpServer, "..", "domains", "it", "rules")] }, facts);
   await makeSandboxFolders(described);
   emptyFile = makeEmptyFile(join(own, "session"));
   return { ...described, hidden: findHidden(described) };
@@ -136,6 +137,18 @@ describe("what the hooks record from inside", () => {
     expect(hook("statusline.sh", "", { model: { display_name: "x" } }).stdout).toContain("ctx");
     expect(hook("load-memory.sh", "SessionStart").stdout).toContain("Memory index: workspace main");
     expect(existsSync(join(root, "assistant", "activity"))).toBe(true);
+  }, 60_000);
+});
+
+describe("the status of the rules from inside", () => {
+  itInSandbox("asks the hook the settings name, which refuses the invented step, and nothing is recorded", () => {
+    put(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash|Write", hooks: [{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/engine/1.0.0/.claude/hooks/rules-guard.sh"', timeout: 5 }] }] } }));
+    const ran = script(`DUNCAN_ROOT=${root} node ${cli} rules-status`);
+    expect(ran.status).toBe(0);
+    const status = JSON.parse(ran.stdout) as { hosts: { host: string; holds: boolean; why: string }[] };
+    expect(status.hosts[0]).toMatchObject({ host: "Claude Code", holds: true });
+    const record = join(root, "assistant", "rules", "events.jsonl");
+    expect(existsSync(record) ? lines(record) : []).toEqual([]);
   }, 60_000);
 });
 
@@ -217,7 +230,10 @@ describe("what a session cannot write, with no rule in its settings", () => {
     const ran = hook("rules-guard.sh", "PreToolUse", { tool_name: "Bash", tool_input: { command: "git push --force origin home" } });
     expect(ran.status).toBe(0);
     expect(ran.stdout).toContain('"permissionDecision":"deny"');
-    expect(lines(join(root, "assistant", "rules", "events.jsonl")).map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([expect.objectContaining({ kind: "refused", rule: "no-force-push", session: "s1" })]);
+    expect(lines(join(root, "assistant", "rules", "events.jsonl")).map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([
+      expect.objectContaining({ kind: "refused", rule: "git-is-the-persons", place: "engine", session: "s1" }),
+      expect.objectContaining({ kind: "refused", rule: "no-force-push", session: "s1" }),
+    ]);
     const other = script(`( echo x > '${join(root, "assistant/rules/other.jsonl")}' ) 2>&1; ( mv '${join(root, "assistant/rules/events.jsonl")}' '${join(root, "assistant/rules/moved.jsonl")}' ) 2>&1`);
     expect(other.stdout).toContain("Read-only file system");
     expect(existsSync(join(root, "assistant/rules/other.jsonl"))).toBe(false);

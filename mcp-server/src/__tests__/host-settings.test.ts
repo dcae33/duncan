@@ -593,7 +593,7 @@ describe("the secrets guard in the shipped template", () => {
 describe("the rules guard in the shipped template", () => {
   const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
   const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
-  const MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|Task";
+  const MATCHER = "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task";
   const guard = { type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-guard.sh"', timeout: 5 };
   type Settings = { permissions: { allow: string[] }; hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
   const read = async (path: string): Promise<Settings> => JSON.parse(await readFile(path, "utf-8"));
@@ -616,7 +616,7 @@ describe("the rules guard in the shipped template", () => {
     await engineWithShippedTemplate();
   }
 
-  it("runs before the shell, the write tools and the start of an agent, in the template and in the checkout's own settings", async () => {
+  it("runs before the shell, a read, the write tools and the start of an agent, in the template and in the checkout's own settings", async () => {
     for (const path of [shippedPath, checkoutPath]) {
       expect((await read(path)).hooks.PreToolUse).toContainEqual({ matcher: MATCHER, hooks: [guard] });
     }
@@ -651,5 +651,109 @@ describe("the rules guard in the shipped template", () => {
     await writeFile(settingsFile(), text(held), "utf-8");
     expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
     expect(namesTheGuard(await read(settingsFile()))).toBe(true);
+  });
+});
+
+describe("one hook before a step in place of two", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  type Group = { matcher?: string; hooks: { command: string }[] };
+  type Hooks = { hooks: Record<string, Group[]>; permissions: { allow: string[] } };
+  const read = async (path: string): Promise<Hooks> => JSON.parse(await readFile(path, "utf-8"));
+  const naming = (groups: Group[], script: string): Group[] => groups.filter((group) => group.hooks.some((entry) => entry.command.includes(script)));
+  const REMINDER_BEFORE_SHELL: Group = { matcher: "Bash", hooks: [{ command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/memory-reminder.sh"' }] };
+
+  /** The shipped settings as the version before generated them: the reminder before each shell step, and the guard without the reading of a file. */
+  async function installWithPreviousSettings(): Promise<void> {
+    const shipped = await read(shippedPath);
+    const before = shipped.hooks.PreToolUse.map((group) => (naming([group], "rules-guard.sh").length > 0 ? { ...group, matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|Task" } : group));
+    const at = before.findIndex((group) => naming([group], "rules-guard.sh").length > 0);
+    const previous = { ...shipped, hooks: { ...shipped.hooks, PreToolUse: [...before.slice(0, at), { ...REMINDER_BEFORE_SHELL, hooks: [{ type: "command", ...REMINDER_BEFORE_SHELL.hooks[0], timeout: 5 }] }, ...before.slice(at)] } };
+    const oldEngine = join(root, "engine", "1.0.15");
+    await mkdir(join(oldEngine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine, HOST_SETTINGS_TEMPLATE), text(previous), "utf-8");
+    await generateHostSettings(root, oldEngine);
+    expect(naming((await read(settingsFile())).hooks.PreToolUse, "memory-reminder.sh")).toHaveLength(1);
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+  }
+
+  it("the shipped settings and the tree's own run the reminder at the prompt only, and the rules guard before a read too", async () => {
+    for (const path of [shippedPath, checkoutPath]) {
+      const { hooks } = await read(path);
+      expect(naming(hooks.PreToolUse, "memory-reminder.sh")).toEqual([]);
+      expect(naming(hooks.UserPromptSubmit, "memory-reminder.sh")).toHaveLength(1);
+      expect(naming(hooks.PreToolUse, "rules-guard.sh").map((group) => group.matcher)).toEqual(["Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task"]);
+    }
+  });
+
+  it("a fresh install gets them so", async () => {
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    const { hooks } = await read(settingsFile());
+    expect(naming(hooks.PreToolUse, "memory-reminder.sh")).toEqual([]);
+    expect(naming(hooks.UserPromptSubmit, "engine/1.0.0/.claude/hooks/memory-reminder.sh")).toHaveLength(1);
+    expect(naming(hooks.PreToolUse, "engine/1.0.0/.claude/hooks/rules-guard.sh")[0].matcher).toContain("Read");
+  });
+
+  it("an install that had the version before loses the old entry when its settings are made again", async () => {
+    await installWithPreviousSettings();
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    const { hooks } = await read(settingsFile());
+    expect(naming(hooks.PreToolUse, "memory-reminder.sh")).toEqual([]);
+    expect(naming(hooks.UserPromptSubmit, "memory-reminder.sh")).toHaveLength(1);
+    expect(naming(hooks.PreToolUse, "rules-guard.sh")[0].matcher).toContain("Read");
+  });
+
+  it("an entry of the person's own stays, and holds the file as it is until the person moves it", async () => {
+    await installWithPreviousSettings();
+    const generated = await read(settingsFile());
+    generated.permissions.allow.push("Read(/mine/**)");
+    await writeFile(settingsFile(), text(generated), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.allow: "Read(/mine/**)"'] });
+    const held = await read(settingsFile());
+    expect(held.permissions.allow).toContain("Read(/mine/**)");
+    expect(naming(held.hooks.PreToolUse, "memory-reminder.sh")).toHaveLength(1);
+  });
+});
+
+describe("the look after a shell step", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  type Group = { matcher?: string; hooks: { type?: string; command: string; timeout?: number }[] };
+  type Settings = { hooks: Record<string, Group[]>; permissions: { allow: string[] } };
+  const read = async (path: string): Promise<Settings> => JSON.parse(await readFile(path, "utf-8"));
+  const look = (settings: Settings): Group[] => settings.hooks.PostToolUse.filter((group) => group.hooks.some((entry) => entry.command.includes("rules-after.sh")));
+
+  async function engineWithShippedTemplate(): Promise<void> {
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+  }
+
+  it("runs after each shell step, in the shipped settings and the tree's own, as the hooks beside it are named", async () => {
+    for (const path of [shippedPath, checkoutPath]) {
+      expect(look(await read(path))).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-after.sh"', timeout: 5 }] }]);
+    }
+  });
+
+  it("is in the settings made for a fresh install, inside its engine folder", async () => {
+    await engineWithShippedTemplate();
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect(look(await read(settingsFile()))[0].hooks[0].command).toBe('BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/engine/1.0.0/.claude/hooks/rules-after.sh"');
+  });
+
+  it("is gained by an install whose settings the version before made", async () => {
+    const shipped = await read(shippedPath);
+    const previous = { ...shipped, hooks: { ...shipped.hooks, PostToolUse: shipped.hooks.PostToolUse.filter((group) => look({ ...shipped, hooks: { PostToolUse: [group] } }).length === 0) } };
+    const oldEngine = join(root, "engine", "1.0.15");
+    await mkdir(join(oldEngine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine, HOST_SETTINGS_TEMPLATE), text(previous), "utf-8");
+    await generateHostSettings(root, oldEngine);
+    expect(look(await read(settingsFile()))).toEqual([]);
+    await engineWithShippedTemplate();
+    expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect(look(await read(settingsFile()))).toHaveLength(1);
   });
 });

@@ -165,9 +165,8 @@ describe("the registration", () => {
   }
 
   it("registers the wrapper under PostToolUse for every tool, with a short timeout", () => {
-    expect(hooks().PostToolUse).toEqual([
-      { hooks: [{ type: "command", command: command("context-budget.sh"), timeout: 5 }] },
-    ]);
+    const budget = (hooks().PostToolUse as { hooks: { command: string }[] }[]).filter((group) => group.hooks.some((entry) => entry.command.includes("context-budget.sh")));
+    expect(budget).toEqual([{ hooks: [{ type: "command", command: command("context-budget.sh"), timeout: 5 }] }]);
   });
 
   it("leaves every other hook registered as it was", () => {

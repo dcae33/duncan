@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { collectSources } from "../graph/refresh";
 import { loadReminders } from "../memory/reminder";
 import { memoryFileNames, scanMemory } from "../memory/scan";
-import { loadRules } from "../rules/load";
-import { readRule } from "../rules/record";
+import { loadMemoryMoments, loadRules } from "../rules/load";
+import { EMPTY_MOMENT, readRule } from "../rules/record";
 import { loadInstance } from "../workspaces/instance";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 
@@ -30,7 +30,7 @@ const CHECKED = {
   "given-by": "operator",
   "given-on": "2026-12-16",
 };
-const MOMENT = { name: "page-copy", rule: "Read the copy of a page as prose before it ships.", level: "moment", applies: "when a page's text file is changed", "given-by": "operator", "given-on": "2026-12-16" };
+const MOMENT = { name: "page-copy", rule: "Read the copy of a page as prose before it ships.", level: "moment", applies: "when a page's text file is changed", when: '{ changes: ["*.html"] }', "given-by": "operator", "given-on": "2026-12-16" };
 const ALWAYS = { name: "plain-words", rule: "Write plainly.", level: "always", "given-by": "operator", "given-on": "2026-12-16" };
 
 describe("one rule file", () => {
@@ -184,5 +184,60 @@ describe("the readers of the memory that exist", () => {
     mkdirSync(rules);
     writeFileSync(join(rules, "plain-words.md"), `---\nname: plain-words\nrule: Write plainly.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\nmetadata:\n  rule: "Write plainly."\n  triggers:\n    commands: ["jest"]\n---\n\nWhy.\n`);
     expect(await whatTheyRead()).toEqual(before);
+  });
+});
+
+describe("the moment of a rule", () => {
+  const moment = (when: string | undefined) => {
+    const { when: _when, ...without } = MOMENT;
+    return readRule(ruleText(when === undefined ? without : { ...without, when }));
+  };
+
+  it.each([
+    ["a command", '{ commands: ["git commit", npm] }', { commands: ["git commit", "npm"] }],
+    ["a file read", '{ reads: ["*.scss", "src/pages/"] }', { reads: ["*.scss", "src/pages/"] }],
+    ["a file changed", '{ changes: ["*.html"] }', { changes: ["*.html"] }],
+    ["a step of the workflow", "{ steps: [create-plan, update-status] }", { steps: ["create-plan", "update-status"] }],
+    ["words of a prompt", "{ prompts: [deploy, release notes] }", { prompts: ["deploy", "release notes"] }],
+    ["several, narrowed to a project and a workspace", '{ changes: ["*.html"], prompts: [copy], projects: [orders-api], workspaces: [home] }', { changes: ["*.html"], prompts: ["copy"], projects: ["orders-api"], workspaces: ["home"] }],
+  ])("reads %s", (_kind, when, expected) => {
+    expect(moment(when)).toEqual({ rule: expect.objectContaining({ level: "moment", when: { ...EMPTY_MOMENT, ...expected } }) });
+  });
+
+  it.each([
+    ["no moment", undefined, "when", "is missing: a rule of the level moment says when it applies"],
+    ["an empty set", "{}", "when", "names no moment"],
+    ["only a project", "{ projects: [orders-api] }", "when", "names only a project or a workspace"],
+    ["only a workspace", "{ workspaces: [home] }", "when", "names only a project or a workspace"],
+    ["an unknown kind", '{ files: ["*.html"] }', "when", 'has an unknown field "files"'],
+    ["a step that is none", "{ steps: [deploy] }", "when.steps.0", "is not one of"],
+    ["a value that is no list", '{ changes: "*.html" }', "when.changes", "is a value of the wrong kind"],
+    ["a value too long", `{ prompts: [${"x".repeat(201)}] }`, "when.prompts.0", "is longer than 200 characters"],
+  ])("refuses %s, naming the field", (_case, when, field, reason) => {
+    const read = moment(when);
+    expect(read).toEqual({ faults: expect.arrayContaining([expect.objectContaining({ field, reason: expect.stringContaining(reason) })]) });
+  });
+
+  it("refuses a free sentence in place of the kinds, saying what to write", () => {
+    expect(moment('"when a page is edited"')).toEqual({ faults: [{ field: "when", reason: expect.stringContaining('is not a set of moments; write it as a set of moments under when, each a list: commands, reads, changes, steps, prompts, projects, workspaces; for example when: { changes: ["*.html"], commands: ["git commit"] }') }] });
+  });
+
+  it("refuses a moment on a rule of another level", () => {
+    expect(readRule(ruleText({ ...ALWAYS, when: '{ prompts: [copy] }' }))).toEqual({ faults: [{ field: "when", reason: "belongs to a rule of the level moment, and this one is of the level always" }] });
+  });
+
+  it("reads today's triggers of memory files into the same form, without a loss", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rules-record-moments-"));
+    const memory = join(root, "workspaces", "home", "memory");
+    mkdirSync(memory, { recursive: true });
+    writeFileSync(join(root, "instance.yaml"), "version: 1\ndefault: home\nworkspaces:\n  - name: home\n    path: workspaces/home\n");
+    const triggers = { commands: ["(^|[\\s;&|(])(jest|tsc)(\\s|$)", "\\bnpm\\s+run\\s+build\\b", "[unclosed"], prompts: ["gate", "release notes"] };
+    writeFileSync(join(memory, "topic_heavy.md"), `---\nname: topic-heavy\nmetadata:\n  rule: "One heavy job at a time."\n  triggers:\n    commands: ${JSON.stringify(triggers.commands)}\n    prompts: ${JSON.stringify(triggers.prompts)}\n---\n\nBody.\n`);
+    writeFileSync(join(memory, "topic_quiet.md"), "---\nname: topic-quiet\nmetadata:\n  rule: No trigger here.\n---\n\nBody.\n");
+    writeFileSync(join(memory, "CORE.md"), "- Core.\n");
+    const reminders = loadReminders(root);
+    expect(loadMemoryMoments(root)).toEqual([{ place: "home", file: "workspaces/home/memory/topic_heavy.md", rule: "One heavy job at a time.", when: { ...EMPTY_MOMENT, commandPatterns: triggers.commands, prompts: triggers.prompts } }]);
+    expect(reminders.map((reminder) => reminder.path)).toEqual(["workspaces/home/memory/topic_heavy.md"]);
+    await rm(root, { recursive: true, force: true });
   });
 });

@@ -1,9 +1,16 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_REMINDERS, REMINDER_USE_LOG, REPEAT_AFTER_MS, runMemoryReminder } from "../memory/reminder.js";
+
+// host-settings -> utils/files -> config (import.meta).
+jest.mock("../config.js", () => ({ config: {} }));
+
+import { REMINDER_USE_LOG, REPEAT_AFTER_MS, runMemoryReminder } from "../memory/reminder.js";
+import { HOOK_TEXT_LIMIT } from "../rules/moments.js";
+import { HOST_SETTINGS_TEMPLATE, renderHostSettings } from "../self-improving/host-settings.js";
+import { hasBuild, installEngineFolder } from "./helpers/hook-fixture";
 
 /** Reminders at the moment a rule applies, against fixture roots, and through the real hook script. */
 
@@ -79,14 +86,20 @@ describe("what fires", () => {
     expect(run(prompt("the committee met", "b"))).toBe("");
   });
 
-  it("says the rule when a shell command matches, and only then", () => {
-    const parsed = JSON.parse(run(shell('git commit -m "x"', "c")));
-    expect(parsed.hookSpecificOutput.hookEventName).toBe("PreToolUse");
-    expect(run(shell("git log --oneline", "d"))).toBe("");
+  it("says nothing before a shell step, where the rules guard says what applies", () => {
+    expect(run(shell('git commit -m "x"', "c"))).toBe("");
   });
 
-  it("never decides whether a command runs", () => {
-    expect(run(shell("git commit -m x", "e"))).not.toContain("permissionDecision");
+  it("says a rule of each form at the prompt: a memory file of today and a rule of the level moment", async () => {
+    await mkdir(join(root, "workspaces", "work", "memory", "rules"), { recursive: true });
+    await writeFile(
+      join(root, "workspaces", "work", "memory", "rules", "commit-words.md"),
+      "---\nname: commit-words\nrule: Say which repository each commit message is for.\nlevel: moment\nwhen: { prompts: [commit] }\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n",
+      "utf-8",
+    );
+    const said = JSON.parse(run(prompt("write the commit messages", "e"))).hookSpecificOutput.additionalContext as string;
+    expect(said).toContain(`- ${COMMIT_RULE} (workspaces/work/memory/topic_commits.md)`);
+    expect(said).toContain("- Say which repository each commit message is for. (workspaces/work/memory/rules/commit-words.md)");
   });
 
   it("ignores other tools and other events", () => {
@@ -116,15 +129,16 @@ describe("how often", () => {
     expect(readFileSync(path, "utf-8")).toBe(before);
   });
 
-  it("holds to the limits on one event", async () => {
-    for (const n of [1, 2, 3, 4, 5]) await memory(`topic_${n}.md`, topic(`Rule ${n}.`, [], ["deploy"]));
+  it("says every rule that applies, whole while they fit a hook's text and by name and file past it", async () => {
+    for (const number of [1, 2, 3, 4, 5]) await memory(`topic_${number}.md`, topic(`Rule ${number}.`, [], ["deploy"]));
     const context = JSON.parse(run(prompt("deploy"))).hookSpecificOutput.additionalContext as string;
-    expect(context.split("\n").length - 1).toBe(MAX_REMINDERS);
+    for (const number of [1, 2, 3, 4, 5]) expect(context).toContain(`- Rule ${number}. (workspaces/work/memory/topic_${number}.md)`);
     const long = "x".repeat(500);
-    await memory("topic_1.md", topic(long, [], ["ship"]));
-    await memory("topic_2.md", topic(long, [], ["ship"]));
+    for (const number of Array.from({ length: 30 }, (_value, index) => index)) await memory(`topic_long_${String(number).padStart(2, "0")}.md`, topic(`${long} ${number}`, [], ["ship"]));
     const shipped = JSON.parse(run(prompt("ship", "g"))).hookSpecificOutput.additionalContext as string;
-    expect(shipped.split(long).length - 1).toBe(1);
+    expect(shipped.length).toBeLessThanOrEqual(HOOK_TEXT_LIMIT);
+    expect(shipped).toContain("More rules apply here than fit in this message; read each file before you go on:");
+    for (const number of Array.from({ length: 30 }, (_value, index) => index)) expect(shipped).toContain(`topic_long_${String(number).padStart(2, "0")}.md`);
   });
 });
 
@@ -167,13 +181,48 @@ describe("the hook script", () => {
     execFileSync("bash", ["-n", hook]);
   });
 
-  it("is registered on prompts and before every Bash call", () => {
-    const settings = JSON.parse(readFileSync(join(repoRoot, ".claude", "settings.json"), "utf-8")) as {
-      hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]>;
+  it("is registered on prompts only, in the shipped settings and the tree's own", () => {
+    for (const file of [join(repoRoot, "mcp-server", "templates", "product", "settings.json"), join(repoRoot, ".claude", "settings.json")]) {
+      const settings = JSON.parse(readFileSync(file, "utf-8")) as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> };
+      const registered = (event: string) => settings.hooks[event].filter((group) => group.hooks.some((entry) => entry.command.includes("memory-reminder.sh")));
+      expect(registered("UserPromptSubmit")).toHaveLength(1);
+      expect(registered("PreToolUse")).toEqual([]);
+    }
+  });
+
+  (hasBuild ? it : it.skip)("says nothing twice for one step: every hook a fresh install runs before a shell step, a read and an edit, each rule once", async () => {
+    const hooksRoot = await mkdtemp(join(tmpdir(), "memory-reminder-hooks-"));
+    const temporary = await mkdtemp(join(tmpdir(), "memory-reminder-hooks-state-"));
+    installEngineFolder(hooksRoot);
+    const memoryFolder = join(hooksRoot, "workspaces", "work", "memory");
+    mkdirSync(join(memoryFolder, "rules"), { recursive: true });
+    writeFileSync(join(hooksRoot, "instance.yaml"), "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\n");
+    writeFileSync(join(memoryFolder, "topic_history.md"), topic("Read the history before you change it.", ["\\bgit log\\b"], []));
+    const moment = (name: string, line: string, when: string): void =>
+      writeFileSync(join(memoryFolder, "rules", `${name}.md`), `---\nname: ${name}\nrule: ${line}\nlevel: moment\nwhen: ${when}\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n`);
+    moment("log-short", "Keep the log short.", "{ commands: [git log] }");
+    moment("styles-read", "Styles use the tokens.", '{ reads: ["*.scss"], changes: ["*.scss"] }');
+    const engineDir = join(hooksRoot, "engine", "1.0.0");
+    const settings = JSON.parse(renderHostSettings(readFileSync(join(repoRoot, HOST_SETTINGS_TEMPLATE), "utf-8"), hooksRoot, engineDir)) as {
+      hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
     };
-    const registered = (event: string) => settings.hooks[event].filter((group) => group.hooks.some((entry) => entry.command.includes("memory-reminder.sh")));
-    expect(registered("UserPromptSubmit")).toHaveLength(1);
-    expect(registered("PreToolUse").map((group) => group.matcher)).toEqual(["Bash"]);
+    const sayings = (tool: string, toolInput: Record<string, unknown>, session = "s9"): string[] => {
+      const commands = settings.hooks.PreToolUse.filter((group) => new RegExp(`^(${group.matcher})$`).test(tool)).flatMap((group) => group.hooks.map((entry) => entry.command));
+      const input = JSON.stringify({ session_id: session, cwd: hooksRoot, hook_event_name: "PreToolUse", tool_name: tool, tool_input: toolInput });
+      return commands.flatMap((command) => {
+        const ran = spawnSync("bash", ["-c", command], { input, encoding: "utf-8", cwd: hooksRoot, env: { ...process.env, CLAUDE_PROJECT_DIR: hooksRoot, TMPDIR: temporary } });
+        const said = ran.stdout.trim() === "" ? undefined : (JSON.parse(ran.stdout) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
+        return said === undefined ? [] : [said];
+      });
+    };
+    const count = (texts: string[], line: string): number => texts.join("\n").split(line).length - 1;
+    const shellSaid = sayings("Bash", { command: "git log --oneline", description: "History" });
+    expect(count(shellSaid, "Read the history before you change it.")).toBe(1);
+    expect(count(shellSaid, "Keep the log short.")).toBe(1);
+    expect(count(sayings("Read", { file_path: join(hooksRoot, "codebases", "orders-api", "theme.scss") }), "Styles use the tokens.")).toBe(1);
+    expect(count(sayings("Edit", { file_path: join(hooksRoot, "codebases", "orders-api", "page.scss"), old_string: "a", new_string: "b" }, "s10"), "Styles use the tokens.")).toBe(1);
+    await rm(hooksRoot, { recursive: true, force: true });
+    await rm(temporary, { recursive: true, force: true });
   });
 
   it("exits zero with nothing to say when the root has no entry", () => {

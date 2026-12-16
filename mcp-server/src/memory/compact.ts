@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { git } from "../benchmark/run-dir.js";
+import { placesOf } from "../config-root.js";
+import { SHEET_FILE, writeSheet } from "../rules/sheet.js";
 import { scanTree } from "../product/scan.js";
 import { boundaryPatterns } from "../workspaces/boundary.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
@@ -16,7 +18,6 @@ import { MAX_REMINDER_CHARS, REMINDER_USE_LOG, parseReminder } from "./reminder.
 import {
   ARCHIVE_DIR,
   CORE_FILE,
-  CORE_LIMIT,
   INDEX_FILE,
   fingerprintsOf,
   MAP_FILE,
@@ -220,14 +221,6 @@ export async function checkPlan(plan: CompactPlan, instance: LoadedInstance, wor
   if (plan.core !== undefined) {
     const corePath = join(memoryDir, CORE_FILE);
     const before = existsSync(corePath) ? readFileSync(corePath, "utf-8") : "";
-    const others = instance.workspaces
-      .filter((other) => other.name !== workspace.name)
-      .reduce((total, other) => {
-        const path = join(other.personalDir, "memory", CORE_FILE);
-        return total + (existsSync(path) ? readFileSync(path, "utf-8").length : 0);
-      }, 0);
-    if (others + plan.core.text.length > CORE_LIMIT) refusals.push(`core rules would total ${others + plan.core.text.length} characters across workspaces, over ${CORE_LIMIT}`);
-
     const beforeBullets = bulletsOf(before);
     const afterBullets = bulletsOf(plan.core.text);
     for (const { from, to } of plan.core.rewordings) {
@@ -524,6 +517,7 @@ export async function applyPlan(plan: CompactPlan, instance: LoadedInstance, wor
 
   // Only now that the counts are committed do their lines leave the log; a line added meanwhile stays.
   foldLog(instance.rootDir, new Set(uses.map((use) => use.index)));
+  const sheetWarning = remakeSheet(instance);
 
   return {
     workspace: workspace.name,
@@ -533,12 +527,22 @@ export async function applyPlan(plan: CompactPlan, instance: LoadedInstance, wor
     coreChanged,
     flags: plan.flags.length,
     majors: check.majors,
-    warnings: check.warnings,
+    warnings: sheetWarning === undefined ? check.warnings : [...check.warnings, sheetWarning],
     usesFolded: uses.length,
     before,
     after: (await git(directory, ["rev-parse", "HEAD"])).trim(),
     ...(reportName === undefined ? {} : { report: `reports/${reportName}` }),
   };
+}
+
+/** The core rules may have changed, so the sheet of the rules always present is made again; a fault to write it is a warning. */
+function remakeSheet(instance: LoadedInstance): string | undefined {
+  try {
+    writeSheet(placesOf(instance));
+    return undefined;
+  } catch (error) {
+    return `${SHEET_FILE} could not be made again (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}); the next start of a session makes it.`;
+  }
 }
 
 export function foldLog(rootDir: string, consumed: Set<number>): void {

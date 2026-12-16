@@ -34,7 +34,7 @@ Data is split into workspaces, one per sphere of the operator's work or life (fo
 
 ## Memory (repo-owned, LLM-neutral)
 
-Accreted memory lives in each workspace's `memory/` folder. `workspaces/{ws}/memory/MEMORY.md` is the index (one line per fact), with one file per fact alongside it. The session-start hook injects every workspace's index under a heading naming the workspace and its boundary. Each workspace's core rules are in its `memory/CORE.md`. A host with no session-start hook reads that file for every mounted workspace before anything else, then the index. Consult the index for context and read individual files on demand. A new fact goes to the workspace of the project in hand, else the default workspace.
+Accreted memory lives in each workspace's `memory/` folder. `workspaces/{ws}/memory/MEMORY.md` is the index (one line per fact), with one file per fact alongside it. The session-start hook injects every workspace's index under a heading naming the workspace and its boundary. The rules a session acts on at all times are in `.ai/rules.md` at the root, a sheet made from every mounted workspace's rules and never edited by hand. A host that loads no file by itself reads that sheet before anything else, then the index, and acts on each of its lines as it stands. Consult the index for context and read individual files on demand. A new fact goes to the workspace of the project in hand, else the default workspace.
 
 Override, which takes precedence over any host-LLM default: persist accreted memory only under a workspace's `memory/` folder (`workspaces/{ws}/memory/`), never in a host LLM's own memory store (e.g. a `~/.claude/.../memory/` directory). The repo owns its memory so it travels across LLMs.
 

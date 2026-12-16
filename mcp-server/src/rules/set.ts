@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isSeq, parseDocument, type Document } from "yaml";
 import { loadRules, type RulesPlaces } from "./load.js";
 import { readRulesSettings, RULES_SETTINGS_FILE, type RulesSettings } from "./settings.js";
+import { SHEET_FILE, writeSheet } from "./sheet.js";
 
 /**
  * The command rules-set: one change of the owner's settings, a rule off or on again. It says the
@@ -85,12 +86,14 @@ export function rulesSet(input: SetInput, places: RulesPlaces, options: SetOptio
   if (adds && !present) after = [...before, name];
   if (!adds && present) after = before.filter((written) => written !== name);
   const changed = after.length !== before.length;
+  let sheetFault: string | undefined;
   if (changed && options.write !== false) {
     const existing = document.get(FIELD);
     if (adds && isSeq(existing)) existing.add(document.createNode(name));
     else if (!adds && isSeq(existing)) existing.items = existing.items.filter((item) => String((item as { value?: unknown }).value ?? item) !== name);
     else document.set(FIELD, document.createNode(after));
     writeFileSync(path, document.toString());
+    sheetFault = remakeSheet(places);
   }
   const shown = (list: string[]): string => (list.length === 0 ? "none" : list.join(", "));
   return {
@@ -99,6 +102,16 @@ export function rulesSet(input: SetInput, places: RulesPlaces, options: SetOptio
     after,
     changed,
     file: path,
-    said: changed ? `${SETTING}: before ${shown(before)}; after ${shown(after)}.` : `${SETTING} stay as they were: ${shown(before)}. Nothing was written.`,
+    said: changed ? `${SETTING}: before ${shown(before)}; after ${shown(after)}.${sheetFault === undefined ? "" : ` ${sheetFault}`}` : `${SETTING} stay as they were: ${shown(before)}. Nothing was written.`,
   };
+}
+
+/** A rule off or on again changes the sheet of the rules always present; a fault to write it is said and undoes nothing. */
+function remakeSheet(places: RulesPlaces): string | undefined {
+  try {
+    writeSheet(places);
+    return undefined;
+  } catch (error) {
+    return `${SHEET_FILE} could not be made again (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}); the next start of a session makes it.`;
+  }
 }

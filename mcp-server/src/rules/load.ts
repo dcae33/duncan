@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { readRule, type Rule, type RuleFault } from "./record.js";
+import { momentOfTriggers, readRule, type Moment, type Rule, type RuleFault } from "./record.js";
 
 /**
  * The rules in force on a root: the engine's first, then each mounted workspace's in the instance's
@@ -117,4 +117,41 @@ export function loadRules(places: RulesPlaces): LoadedRules {
   readPlace(places.rootDir, ENGINE_PLACE, engineRulesFolder(places), loaded);
   for (const { place, folder } of workspaceRulesFolders(places.rootDir)) readPlace(places.rootDir, place, folder, loaded);
   return loaded;
+}
+
+/** A memory file of today that carries a trigger, read as a moment until it is moved to a rule's record. */
+export interface MemoryMoment {
+  place: string;
+  /** The memory file, from the root. */
+  file: string;
+  rule: string;
+  when: Moment;
+}
+
+const NOT_MEMORIES = new Set(["MEMORY.md", "CORE.md"]);
+
+/** The memory files of each mounted workspace that say a rule and when it applies; one that cannot be read is none. */
+export function loadMemoryMoments(rootDir: string): MemoryMoment[] {
+  const found: MemoryMoment[] = [];
+  for (const { place, dir } of workspaceFolders(rootDir)) {
+    const folder = join(dir, "memory");
+    let names: string[];
+    try {
+      names = readdirSync(folder).filter((name) => name.endsWith(".md") && !NOT_MEMORIES.has(name)).sort();
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      try {
+        const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(join(folder, name), "utf-8"));
+        const metadata = record(record(head === null ? null : parseYaml(head[1]))?.metadata);
+        const rule = metadata?.rule;
+        const when = momentOfTriggers(metadata?.triggers);
+        if (typeof rule === "string" && rule.trim() !== "" && when !== null) found.push({ place, file: relative(rootDir, join(folder, name)), rule: rule.trim(), when });
+      } catch {
+        // A memory that cannot be read says no rule.
+      }
+    }
+  }
+  return found;
 }

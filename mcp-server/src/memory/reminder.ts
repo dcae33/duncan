@@ -1,21 +1,19 @@
 /**
- * Reminders at the moment a rule applies: a memory's frontmatter names the commands and prompt words
- * that make it relevant and the one line to say, and the host's hooks inject that line when they match.
- * No model is involved. The memory files are the only source; nothing derived is kept beside them.
+ * Reminders at the person's prompt: a memory's frontmatter names the commands and prompt words that
+ * make it relevant and the one line to say, and a rule of the level moment names its words. No model is
+ * involved. The memory files are the only source; nothing derived is kept beside them. Before a step,
+ * the rules guard says what applies, so this answers the prompt alone and nothing is said twice.
  *
- * A hook runs this on every prompt and shell call, so anything it cannot read counts as no reminder,
- * and it never decides whether a command runs.
+ * A hook runs this on every prompt, so anything it cannot read counts as no reminder.
  */
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { momentSaying, REMINDER_USE_LOG, REPEAT_AFTER_MS } from "../rules/moments.js";
 
-export const MAX_REMINDERS = 3;
+/** The longest line a memory's reminder may have, as the clean-up of the memory checks it. */
 export const MAX_REMINDER_CHARS = 600;
-/** A long session forgets too, so a rule may be said again after this long. */
-export const REPEAT_AFTER_MS = 30 * 60 * 1000;
-export const REMINDER_USE_LOG = "assistant/self-improving/reminder-uses.jsonl";
+export { REMINDER_USE_LOG, REPEAT_AFTER_MS };
 
 export interface Reminder {
   /** The memory file, relative to the root. */
@@ -119,18 +117,10 @@ export function loadReminders(root: string): Reminder[] {
   return reminders;
 }
 
-export type ReminderEvent = { prompt: string } | { command: string };
-
-export function matchReminders(reminders: Reminder[], event: ReminderEvent): Reminder[] {
-  return reminders.filter((reminder) =>
-    "prompt" in event ? reminder.prompts.some((pattern) => pattern.test(event.prompt)) : reminder.commands.some((pattern) => pattern.test(event.command)),
-  );
-}
-
 interface HookInput {
   hookEventName: string;
   sessionId: string;
-  event: ReminderEvent;
+  prompt: string;
 }
 
 function readHookInput(raw: string): HookInput | null {
@@ -143,23 +133,8 @@ function readHookInput(raw: string): HookInput | null {
   if (parsed === null) return null;
   const hookEventName = parsed.hook_event_name;
   const sessionId = typeof parsed.session_id === "string" ? parsed.session_id.replace(/[^A-Za-z0-9-]/g, "") : "";
-  if (hookEventName === "UserPromptSubmit" && typeof parsed.prompt === "string") {
-    return { hookEventName, sessionId, event: { prompt: parsed.prompt } };
-  }
-  const command = record(parsed.tool_input)?.command;
-  if (hookEventName === "PreToolUse" && parsed.tool_name === "Bash" && typeof command === "string") {
-    return { hookEventName, sessionId, event: { command } };
-  }
+  if (hookEventName === "UserPromptSubmit" && typeof parsed.prompt === "string") return { hookEventName, sessionId, prompt: parsed.prompt };
   return null;
-}
-
-function readSaid(path: string): Record<string, number> {
-  try {
-    const parsed = record(JSON.parse(readFileSync(path, "utf-8")));
-    return parsed === null ? {} : (parsed as Record<string, number>);
-  } catch {
-    return {};
-  }
 }
 
 export interface ReminderContext {
@@ -167,52 +142,29 @@ export interface ReminderContext {
   now: number;
   /** Where each session's record of what it was told is kept. */
   stateDir?: string;
+  /** The engine folder, for the product's own rules; without it, the root. */
+  engineDir?: string;
 }
 
 /**
- * The hook's whole job: the JSON to print for one hook event, or "" for nothing to say. It says each
- * rule at most once per REPEAT_AFTER_MS in a session, and logs what it said; a later compaction run
- * folds that log into the use counts, so a hook never writes to a memory file.
+ * The hook's whole job: the JSON to print for one hook event, or "" for nothing to say. Which rules a
+ * moment calls, rules of the level moment and memory files of today alike, is the moments module's;
+ * a memory file's saying is logged there, and a later compaction run folds the log into the use counts.
  */
 export function runMemoryReminder(raw: string, context: ReminderContext): string {
   const input = readHookInput(raw);
   if (input === null) return "";
-  const matched = matchReminders(loadReminders(context.root), input.event);
-  if (matched.length === 0) return "";
-
-  const statePath = join(context.stateDir ?? tmpdir(), `duncan-reminders-${input.sessionId || "no-session"}.json`);
-  const said = readSaid(statePath);
-  const chosen: Reminder[] = [];
-  let length = 0;
-  for (const reminder of matched) {
-    const last = said[reminder.path];
-    if (typeof last === "number" && context.now - last < REPEAT_AFTER_MS) continue;
-    if (chosen.length >= MAX_REMINDERS || length + reminder.rule.length > MAX_REMINDER_CHARS) break;
-    chosen.push(reminder);
-    length += reminder.rule.length;
-  }
-  if (chosen.length === 0) return "";
-
-  try {
-    for (const reminder of chosen) said[reminder.path] = context.now;
-    writeFileSync(statePath, JSON.stringify(said), "utf-8");
-  } catch {
-    // Without the record a rule may be said twice, which is the smaller failure.
-  }
-  try {
-    const log = join(context.root, REMINDER_USE_LOG);
-    mkdirSync(dirname(log), { recursive: true });
-    const date = new Date(context.now).toISOString().slice(0, 10);
-    appendFileSync(log, chosen.map((reminder) => `${JSON.stringify({ date, path: reminder.path, event: input.hookEventName })}\n`).join(""), "utf-8");
-  } catch {
-    // A missed count must not cost the reminder.
-  }
-
-  const lines = chosen.map((reminder) => `- ${reminder.rule} (${reminder.path})`);
-  return JSON.stringify({
-    hookSpecificOutput: {
-      hookEventName: input.hookEventName,
-      additionalContext: `Memory rules that apply now:\n${lines.join("\n")}`,
-    },
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  const cwd = typeof parsed.cwd === "string" ? parsed.cwd : context.root;
+  const agent = typeof parsed.agent_id === "string" ? parsed.agent_id : undefined;
+  const answer = momentSaying({ prompt: input.prompt, cwd }, {
+    rootDir: context.root,
+    engineDir: context.engineDir ?? context.root,
+    now: context.now,
+    session: input.sessionId,
+    ...(agent === undefined ? {} : { agent }),
+    ...(context.stateDir === undefined ? {} : { stateDir: context.stateDir }),
   });
+  if (answer.text === "") return "";
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: input.hookEventName, additionalContext: answer.text } });
 }

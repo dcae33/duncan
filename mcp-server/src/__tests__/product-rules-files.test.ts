@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { copyFile, cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +10,7 @@ jest.mock("../config.js", () => ({ config: {} }));
 import { exportProduct } from "../product/export";
 import { classifyPath, loadManifest, TEMPLATE_DIR } from "../product/manifest";
 import { parseDenyList } from "../product/scan";
+import { IGNORE_LINE, SHEET_FILE, writeSheet } from "../rules/sheet";
 
 const repoRoot = join(__dirname, "..", "..", "..");
 const SHIPPED_RULE = "domains/it/rules/memory-needs-a-yes.md";
@@ -42,11 +44,12 @@ describe("the files of the rules", () => {
     expect(classifyPath(manifest, EVENTS).class).toBe("instance");
     expect(classifyPath(manifest, SETTINGS).class).toBe("instance");
     expect(classifyPath(manifest, PERSONAL_RULE).class).toBe("instance");
+    expect(classifyPath(manifest, SHEET_FILE).class).toBe("instance");
   });
 
   it("leaves the machine data out of git, in the checkout and in a new install", () => {
     for (const file of [".gitignore", join(TEMPLATE_DIR, "gitignore")]) {
-      expect(readFileSync(join(repoRoot, file), "utf-8").split("\n")).toContain("/assistant/rules/");
+      expect(readFileSync(join(repoRoot, file), "utf-8").split("\n")).toEqual(expect.arrayContaining(["/assistant/rules/", IGNORE_LINE]));
     }
   });
 
@@ -62,11 +65,12 @@ describe("the files of the rules", () => {
     await put(EVENTS, '{"rule":"memory-needs-a-yes"}\n');
     await put(SETTINGS, "off: []\n");
     await put(PERSONAL_RULE, "---\nname: plain-words\n---\n\nWhy.\n");
+    await put(SHEET_FILE, "# Rules always present\n\n- Keep the billing notes in the orders folder.\n");
 
     const report = await exportProduct({ sourceRoot: source, target: join(work, "child"), dryRun: false, denyList: parseDenyList("version: 1\npatterns: []\n") });
     const files = await listAll(join(work, "child"));
     expect(files).toContain(SHIPPED_RULE);
-    for (const kept of [EVENTS, SETTINGS, PERSONAL_RULE]) expect(files).not.toContain(kept);
+    for (const kept of [EVENTS, SETTINGS, PERSONAL_RULE, SHEET_FILE]) expect(files).not.toContain(kept);
     expect(report.scan.filesScanned).toBeGreaterThan(0);
     await rm(work, { recursive: true, force: true });
   });
@@ -80,5 +84,34 @@ describe("the files of the rules", () => {
     const denyList = parseDenyList('version: 1\npatterns:\n  - name: operator-name\n    pattern: "Jane Roe"\n');
     await expect(exportProduct({ sourceRoot: source, target: join(work, "child"), dryRun: false, denyList })).rejects.toThrow(SHIPPED_RULE);
     await rm(work, { recursive: true, force: true });
+  });
+
+  describe("the word when git does not leave the sheet out", () => {
+    let root: string;
+    const globalSettings = process.env.GIT_CONFIG_GLOBAL;
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), "product-rules-sheet-"));
+      process.env.GIT_CONFIG_GLOBAL = join(root, "no-global-settings");
+      writeFileSync(join(root, "instance.yaml"), "version: 1\ndefault: home\nworkspaces: []\n");
+    });
+    afterEach(() => {
+      if (globalSettings === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = globalSettings;
+      rmSync(root, { recursive: true, force: true });
+    });
+    const places = () => ({ rootDir: root, engineDir: join(root, "engine") });
+
+    it("is given in a repository whose ignore file lacks the line, with the line to add", () => {
+      execFileSync("git", ["init", "--quiet", root]);
+      writeFileSync(join(root, ".gitignore"), "/.ai/scratch/\n");
+      expect(writeSheet(places()).notIgnored).toBe(`The root is a git repository that does not leave .ai/rules.md out, and the sheet holds rules of workspaces that never leave this machine. Add this line to the root's .gitignore: ${IGNORE_LINE}`);
+    });
+
+    it("is not given once the line is there, nor in a root that is no repository", () => {
+      expect(writeSheet(places())).not.toHaveProperty("notIgnored");
+      execFileSync("git", ["init", "--quiet", root]);
+      writeFileSync(join(root, ".gitignore"), `/.ai/scratch/\n${IGNORE_LINE}\n`);
+      expect(writeSheet(places())).not.toHaveProperty("notIgnored");
+    });
   });
 });

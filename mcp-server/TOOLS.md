@@ -737,6 +737,7 @@ A rule is one markdown file: the product's in `domains/it/rules/`, a workspace's
 | `rule` | yes | The one line to act on |
 | `level` | yes | `checked` (held by code), `moment` (said when it applies) or `always` (given to every session) |
 | `applies` | no | When it applies, in plain words |
+| `when` | moment only | The moments it is said at, below |
 | `check` | checked only | One of the checks below, with its values |
 | `acts` | checked only | `refuse`, or `ask` for the person's yes |
 | `instead` | when it refuses | What to do in place of the refused act |
@@ -754,7 +755,29 @@ The checks are a closed set the engine carries. Their values are plain words, ph
 | `text` | `files`, `words`, `phrases`, `signs` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }` |
 | `agent-order` | `must-hold`, `models` | `{ kind: agent-order, must-hold: [no commit] }` |
 
-A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal, question, check that could not judge and fault is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step, the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
+A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal (`refused`), question (`asked`), saying of a rule (`said`), breach found after a step (`broken`), check that could not judge (`cannot-judge`) and fault (`failed`) is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step, the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
+
+A rule of the level `checked` whose check is `text` is also looked at after a shell step, by the `PostToolUse` hook `rules-after.sh`: before the step the guard counts each of the rule's signs in every file the line names, and after it the look counts again. More than before tells the agent the rule, the sign and the file, and is a `broken` line; nothing is undone. A file over 2 MiB is recorded as `cannot-judge`. A file the line does not name is not looked for, and a step for which the host sends no event after it, such as one that failed, is not looked at.
+
+### Moments
+
+A rule of the level `moment` names when it applies under `when`, as lists of plain values with no regular expression. One kind that fits is enough; `projects` and `workspaces` narrow the others and are no moment by themselves. A rule of this level with no `when`, or with only a project or a workspace, cannot be read.
+
+| Kind | Fits | Example |
+|---|---|---|
+| `commands` | A command, by program and, after a space, its subcommand, read for what it does as a check reads it | `when: { commands: ["git commit", "npm"] }` |
+| `reads` | A file that is read, by its kind or a folder from the root ending in `/` | `when: { reads: ["*.scss", "docs/adr/"] }` |
+| `changes` | A file that is written or edited, the same way, a redirection of the shell included | `when: { changes: ["*.html"] }` |
+| `steps` | A step of the workflow: `create-spec`, `create-plan`, `plan-review`, `claim-task`, `update-status`, `checkpoint`, `complete`, `wrap-up` | `when: { steps: [claim-task] }` |
+| `prompts` | Whole words of the person's prompt, case ignored; the weakest sign, since it fires on a passing mention | `when: { prompts: [invoice] }` |
+| `projects` | Narrows: the step works in `workspaces/*/projects/<name>/` or `codebases/<name>/` | `when: { changes: ["*.ts"], projects: [orders-api] }` |
+| `workspaces` | Narrows: the step works in that workspace | `when: { commands: ["npm publish"], workspaces: [home] }` |
+
+The rules guard says what a step calls beside a step it lets through, before a shell step, a read, a write, an edit or the start of an agent; the reminder hook says what a prompt calls. A step refused or asked carries only the refusal or the question. A memory file with `triggers` is said the same way, at a prompt or a shell step, until it is moved to a rule. Called by a step comes before called by a word, and narrowed before wide. A rule is said again to the same session after 30 minutes, and each subagent is counted apart. One hook's text is kept within 10,000 characters, since Claude Code gives the model only about the first 2,000 of a longer one and keeps the rest in a file the model is not shown: whole lines while they fit, then the names and files of the rest, then the count of those left and the command `rules-called` that lists them all.
+
+### The sheet: .ai/rules.md
+
+One generated file at the root holds the line of every rule of the level `always` that is not off, of the product and of every mounted workspace, under a heading for each place with the workspace's name and boundary, and the lines of a workspace's `memory/CORE.md` word for word, a line in both there once. It has no limit of characters and holds no reason or history. Claude Code's `CLAUDE.md` loads it whole by the line `@.ai/rules.md`; the other hosts' init files tell them to read it before anything else. It is made by `gen-init-files`, `rules-set`, `memory-compact-apply`, `workspace-init`, `workspace-mount` and `workspace-unmount`, and by a session's start when it is behind the rule files, which then tells the session what changed. It is written whole or not at all. It holds rules of workspaces that never leave the machine, so it is the instance's: the ignore file leaves it out, no export holds it, and in a root that is a repository whose git does not ignore it, the command that makes it gives the line to add.
 
 ### The owner's file: rules-settings.yaml
 
@@ -769,23 +792,46 @@ One change of the owner's file a call.
 | `action` | string | yes | `off`, `on` |
 | `rule` | string | yes | The rule's name |
 
-Returns `setting`, `before`, `after`, `changed`, `file` and `said`. Keeps every other line and comment of the file. Refuses, writing nothing: turning off the guard of the file, the sandbox or the protection of secrets (none of them a rule), a name that fits no rule, and a file that cannot be read.
+Returns `setting`, `before`, `after`, `changed`, `file` and `said`, and makes the sheet again. Keeps every other line and comment of the file. Refuses, writing nothing: turning off the guard of the file, the sandbox or the protection of secrets (none of them a rule), a name that fits no rule, and a file that cannot be read.
 
 ### rules-status
 
-Read only. Without input: the rules with their level, place, file and whether they are off; the counts by level and by place; what is off; the rule files that could not be read and the owner's file's faults; per rule how often it refused, asked, could not judge or failed, with the broken lines of the record; and whether each host holds the rules. With `{"short":true}`: only the lines a session's start says, one for the rules that are off and one for the files that could not be read, or nothing.
+Without input, read only:
+
+| Field | Description |
+|---|---|
+| `rules` | Each rule with its `name`, `level`, `place`, `file` and whether it is `off` |
+| `byLevel`, `byPlace`, `byPlaceAndLevel` | How many rules of each level, from each place, and of each level from each place |
+| `account` | Every rule file counted once: `sheet` (always present), `held` (checked), `moment`, `off`, `unreadable`; the five sum to `files` |
+| `off` | The rules off by the owner's file |
+| `unreadable`, `settingsFaults` | The rule files that could not be read, with each field and reason, and the faults of the owner's file |
+| `events` | Per rule how often it was `refused`, `asked`, `said`, `broken`, could not judge or `failed`, and the count of broken lines of the record |
+| `hosts` | Whether each host holds the rules. For Claude Code the hook the root's settings name is asked, as the host starts it, with an invented step a shipped rule refuses (a push, or a write into the memory when the git rule is off); only the refusal counts as proof, nothing is recorded and nothing is run. Otherwise `why` says what was seen: no settings, no entry, a missing script, no build, no node, code that cannot be loaded, the shipped rules off, or no refusal |
+| `reach` | Where the rules reach: a session started at the root. A session started in a folder below the root, such as a codebase, gets none of the root's instructions, the sheet included |
+
+With `{"short":true}` it prints the lines a session's start says, or nothing: that the checked rules hold nothing here and why, the rules that are off, the files that could not be read, and what changed in the sheet since the session read it, which it then makes again. That form writes the sheet.
+
+### rules-called
+
+Read only. When more rules apply to one step than one hook's text can name, the whole list is kept for that session or subagent, and the text ends with this command.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `listener` | string | yes | The name the hook's text gives: the session, and for a subagent the session and the agent |
+
+Returns `listener`, `at`, `count` and `rules`, each with `name`, `line` and `file`, in the order they apply. Fails when no list is kept, since then every rule the last step called was said or named.
 
 ### Rules by host
 
-| Host | Checked rules | The person's yes | Said at the start | Status |
-|---|---|---|---|---|
-| Claude Code | Yes: the `PreToolUse` hook `rules-guard.sh` before each shell step, write, edit and start of an agent, in a session and its subagents | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook | tested with the installed command line against a stand-in for the model service; the desktop app and the phone not yet |
-| Gemini CLI | No: words in `GEMINI.md` | No | No: `rules-status` | not tested |
-| Cursor | No: words in `.cursorrules` | No | No: `rules-status` | not tested |
-| Codex | No: words in `AGENTS.md` | No | No: `rules-status` | not tested |
-| GitHub Copilot | No: words in `.github/copilot-instructions.md` | No | No: `rules-status` | not tested |
+| Host | Checked | At the moment | Always present | The person's yes | Said at the start | Tested |
+|---|---|---|---|---|---|---|
+| Claude Code | Held: the `PreToolUse` hook `rules-guard.sh` before each shell step, read, write, edit and start of an agent, and `rules-after.sh` after a shell step, in a session and its subagents | Held: said by `rules-guard.sh` beside a step it lets through, and by `memory-reminder.sh` at a prompt | Held: `CLAUDE.md` imports `.ai/rules.md`, whole | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook, which asks the guard whether it holds | tested with the installed command line against a stand-in for the model service: the sheet whole in a session, its subagent, a continued conversation and a session of the console's host; a rule said beside a step and a breach told after one; a hook that cannot load said at the start. The desktop app and the phone not yet |
+| Gemini CLI | No: words in `GEMINI.md` | No | Words: `GEMINI.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
+| Cursor | No: words in `.cursorrules` | No | Words: `.cursorrules` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
+| Codex | No: words in `AGENTS.md` | No | Words: `AGENTS.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
+| GitHub Copilot | No: words in `.github/copilot-instructions.md` | No | Words: `.github/copilot-instructions.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
 
-On a host with no hooks the rules are words the agent reads; the commands that keep something in the memory still ask for `approved`.
+On a host with no hooks the rules are words the agent reads, and a rule of the level `moment` is not said at all; the commands that keep something in the memory still ask for `approved`. On every host the rules reach a session started at the root, and a session started in a folder below it, such as a codebase, gets none of the root's instructions. Tested means a real session on that host, or its installed command line against the stand-in, showed the rules reaching the model. A host's sayings ship only after a real session on that host has shown the injection reaching the model.
 
 ## memory-scan
 
@@ -796,21 +842,9 @@ What needs compacting in a workspace's memory, and whether a run is due. Read-on
 | `workspace` | string | no | One workspace; default every mounted one |
 | `dueLine` | boolean | no | Print only the session-start line, or nothing when none is due or nights are running |
 
-Reports near-duplicate clusters, stale items, broken or doubled frontmatter, oversized files and index lines, budget use (index 20,000 characters, core rules 3,000 across workspaces), memories new since the last run (`newSinceLastRun`), kept files whose rules changed since the last run (`changedSinceLastRun`), and reminder sayings not yet in the use counts. `due` is true at ten new memories, or at seven days since the last run when there is something to do: a new memory, a changed file or over budget. A quiet workspace is not due just because time passed, and counting uses never makes one due.
+Reports near-duplicate clusters, stale items, broken or doubled frontmatter, oversized files and index lines, the index's budget (20,000 characters), the rules always present under `always` (how many, the characters every session carries for them, and the lines of this workspace that a check or a moment could hold, each with `could` and `why`, judged without a model: a line naming a program a check reads could be `checked`, one naming a kind of file or a step of the workflow, or whose topic carries a trigger already, could be a `moment`), memories new since the last run (`newSinceLastRun`), kept files whose rules changed since the last run (`changedSinceLastRun`), and reminder sayings not yet in the use counts. `due` is true at ten new memories, or at seven days since the last run when there is something to do: a new memory, a changed file or the index over budget. The length of the rules always present never makes a workspace due: they have no limit, and the aim is fewer rules every session carries, not fewer characters. A quiet workspace is not due just because time passed, and counting uses never makes one due.
 
 A run records a short fingerprint of each kept file in `_archive/MAP.json`, taken without its `use-count` and `last-used` fields, and a file is changed when its fingerprint differs from the last run's. For a last run that recorded none, a file modified after that run's date counts as changed. A file the last run did not know is new, not changed.
-
-### Memory by host
-
-| Host | How core rules reach a session | Reminders at the moment they apply | Status |
-|---|---|---|---|
-| Claude Code | Session-start hook, and the init file `CLAUDE.md` | Yes: `UserPromptSubmit` and `PreToolUse` hooks | tested |
-| Gemini CLI | Init file `GEMINI.md` names each workspace's `memory/CORE.md` | No | not tested |
-| Cursor | Init file `.cursorrules` names each workspace's `memory/CORE.md` | No | not tested |
-| Codex | Init file `AGENTS.md` names each workspace's `memory/CORE.md` | No | not tested |
-| GitHub Copilot | Init file `.github/copilot-instructions.md` names each workspace's `memory/CORE.md` | No | not tested |
-
-Tested means a real session on that host showed the rules reaching the model. A host's reminders ship only after a real session on that host has shown the injection reaching the model.
 
 ## memory-compact-check
 
@@ -832,11 +866,11 @@ Apply a compaction plan to one workspace. The one path that persists memory with
 | `plan` | string or object | yes | The path of a JSON plan, or the plan itself |
 | `firstPass` | boolean | no | Allow archiving over half of the workspace. Only when the operator asks; the night never passes it |
 
-**Refuses the whole plan, with no file changed:** a file archived with nothing absorbing it, an absorber that does not exist, an absorber that does not list or name its source, an operator correction whose absorber lacks its dedup-key or a `kept-from` note, a topic update that drops what it already absorbed, a plan for another workspace or a file outside the memory folder, core rules over budget, a bad trigger or an over-long rule, text that breaks the boundary of a workspace that may leave the machine, and a memory folder git cannot undo.
+**Refuses the whole plan, with no file changed:** a file archived with nothing absorbing it, an absorber that does not exist, an absorber that does not list or name its source, an operator correction whose absorber lacks its dedup-key or a `kept-from` note, a topic update that drops what it already absorbed, a plan for another workspace or a file outside the memory folder, a bad trigger or an over-long rule, text that breaks the boundary of a workspace that may leave the machine, and a memory folder git cannot undo.
 
 **Leaves unapplied and lists in the report:** the plan's own `majors` (a contradiction, a meaning that would change), a core rewrite that removes a rule, and a run archiving over half of a workspace.
 
-Otherwise: commits memory first if it has uncommitted changes, moves originals unchanged to `memory/_archive/` and records them in `_archive/MAP.json`, writes the topics and core rules, relinks `[[names]]`, folds `assistant/self-improving/reminder-uses.jsonl` into the use counts, rebuilds `MEMORY.md`, writes `reports/<date>-memory-compaction.md` when there is anything to say, and commits only `memory/` and that report. An empty plan folds the log and records the run. Reverting the commit restores the files.
+Otherwise: commits memory first if it has uncommitted changes, moves originals unchanged to `memory/_archive/` and records them in `_archive/MAP.json`, writes the topics and core rules, relinks `[[names]]`, makes the sheet `.ai/rules.md` again, folds `assistant/self-improving/reminder-uses.jsonl` into the use counts, rebuilds `MEMORY.md`, writes `reports/<date>-memory-compaction.md` when there is anything to say, and commits only `memory/` and that report. An empty plan folds the log and records the run. Reverting the commit restores the files.
 
 ## memory-fold
 
@@ -902,7 +936,7 @@ Three uses:
 |---|---|---|---|
 | `project` | string | no | A project name: the global core plus that project's memories. Without it, the global core alone |
 | `titles` | boolean | no | True prints the global core as titles within 9,000 characters, the form the session-start hook injects: above about 10,000 a host replaces a hook's output with a short preview. Over the limit, the longest list gives up project and reference notes first, then later rules, and counts what it left out. Takes precedence over `project` |
-| `budget` | number | no | With `titles`, the characters to stay within in place of 9,000. The session-start hook passes what its core rules leave |
+| `budget` | number | no | With `titles`, the characters to stay within in place of 9,000. The session-start hook passes what the lines it printed before leave, the core rules among them where the root's `CLAUDE.md` does not load the sheet |
 
 With workspaces mounted the output has one block per workspace, in mount order, each headed `## Memory index: workspace {name} (boundary: {boundary})` and followed by `Repo-owned, LLM-neutral. Read individual files under {folder}/ on demand.` and the selected pointers of that workspace's `memory/MEMORY.md`. A workspace with no index still gets its heading. Memories are scoped against the projects of all workspaces. The session-start hook prints the same blocks. With no `instance.yaml` the output is the single legacy block headed `## Operator memory index — assistant/memory/MEMORY.md`, unchanged. The command takes no `workspace` input: it always reads every mounted workspace.
 

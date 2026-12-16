@@ -1,5 +1,6 @@
 import { join, dirname } from "node:path";
 import { writeMarkdown, readMarkdown, ensureDir, fileExists } from "../utils/files.js";
+import { SHEET_FILE, writeSheet } from "../rules/sheet.js";
 import { generateLauncher } from "./launcher.js";
 import { CONVENTIONS_FILE, PLAYBOOKS_HOME, enginePathFromRoot, installEngineFolder, installReading } from "./paths.js";
 
@@ -33,6 +34,8 @@ export interface SupportedTool {
   title?: string;
   /** Another init file of the set, which the host loads through its own import line; the file then holds that line and the tool's override only. */
   loads?: string;
+  /** The host loads the sheet of the rules always present through an import line too, which carries it whole. */
+  importsSheet?: boolean;
 }
 
 /**
@@ -41,7 +44,7 @@ export interface SupportedTool {
  * neutral standard.
  */
 export const SUPPORTED_TOOLS: readonly SupportedTool[] = [
-  { key: "claude", outputFile: "CLAUDE.md", loads: "AGENTS.md" },
+  { key: "claude", outputFile: "CLAUDE.md", loads: "AGENTS.md", importsSheet: true },
   { key: "agents", outputFile: "AGENTS.md" },
   { key: "gemini", outputFile: "GEMINI.md" },
   { key: "cursor", outputFile: ".cursorrules" },
@@ -62,6 +65,7 @@ export function renderInitFile(
   const sections = [GENERATED_MARKER];
   if (tool.title) sections.push(tool.title);
   sections.push(tool.loads === undefined ? sourceContent.trim() : `@${tool.loads}`);
+  if (tool.importsSheet === true) sections.push(`@${SHEET_FILE}`);
   const override = overrideContent.trim();
   if (override) sections.push(override);
   return sections.join("\n\n") + "\n";
@@ -96,12 +100,14 @@ function overrideFile(engineDir: string, key: string): string {
 
 /**
  * Generate every init file in SUPPORTED_TOOLS from the engine's source and
- * per-tool overrides, written under the root, and the launcher beside them in an
- * install. Idempotent: same inputs yield byte-identical files. Returns the init
+ * per-tool overrides, written under the root, with the sheet of the rules an
+ * init file imports, and the launcher beside them in an install. Idempotent: same inputs yield byte-identical files. Returns the init
  * file paths written, sorted for deterministic output.
  */
 export async function generateInitFiles(rootDir: string, engineDir: string = rootDir): Promise<string[]> {
   const sourceContent = await readMarkdown(join(engineDir, INIT_SOURCE_FILE));
+  // Made first, so no init file ever imports a sheet that is not there.
+  writeSheet({ rootDir, engineDir });
 
   const written: string[] = [];
   for (const tool of SUPPORTED_TOOLS) {
