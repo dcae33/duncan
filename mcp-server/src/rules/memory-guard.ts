@@ -5,21 +5,26 @@ import { checkCommandPaths, checkWritePath, protectedPaths, type Act, type Prote
 import { readCommand, wordAsWritten, type CommandReading, type ProgramRun } from "./command.js";
 import type { DecideContext, RuleFinding } from "./decide.js";
 import { workspaceFolders, type LoadedRule } from "./load.js";
+import { isOfMemory, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, proposalText, type SavedProposal } from "./proposals.js";
 
 /**
  * The guard of the shipped rule on the memory: the memory folder of every workspace (its rules
  * included), its profile and its learned conventions, and the same files of a legacy root, are written
- * by no tool and no shell command of an agent. The commands that keep something there on a person's
- * word stop for the person, with the text that will be kept, whole, and where; the clean-up and the
- * counting of uses keep their agreed way.
+ * by no tool and no shell command of an agent. What is kept there on a person's word is saved first
+ * and kept by its name and mark, and that command stops for the person, with the text that will be
+ * kept, whole, and where; the clean-up and the counting of uses keep their agreed way.
  */
 
 export const MEMORY_RULE = "memory-needs-a-yes";
 
+/** The commands that keep something there from their whole input, which a person at a terminal uses and an agent does not. */
+const WHOLE_INPUT_COMMANDS = new Set<string>(MEMORY_KINDS.filter((kind) => kind !== "rule").map((kind) => PROPOSAL_KINDS[kind]));
 /** The commands that keep something in those files, which the person is asked about. */
-const KEEPING_COMMANDS = new Set(["apply-proposal", "promote", "retire", "workspace-init", "upgrade"]);
+const KEEPING_COMMANDS = new Set(["keep", ...WHOLE_INPUT_COMMANDS, "workspace-init", "upgrade"]);
 /** The clean-up of the memory and the counting of uses, let through as agreed. */
 const AGREED_COMMANDS = new Set(["memory-compact-apply", "memory-fold", "record-use"]);
+/** Saving a proposal writes no file of the memory, whatever file its input names. */
+const ANSWERED_COMMANDS = new Set([...KEEPING_COMMANDS, ...AGREED_COMMANDS, "proposal-save", "rules-propose"]);
 
 export interface DuncanRun {
   command: string;
@@ -45,12 +50,7 @@ export function duncanRunOf(run: ProgramRun, reading: CommandReading): DuncanRun
 /** The command heavy-run would start and its folder, as a line of its own; undefined for any other run. */
 export function heavyRunLine(duncan: DuncanRun | undefined): { line: string; folder: string | undefined } | undefined {
   if (duncan?.command !== "heavy-run" || duncan.input === undefined) return undefined;
-  let input: Record<string, unknown> | undefined;
-  try {
-    input = record(JSON.parse(duncan.input));
-  } catch {
-    return undefined;
-  }
+  const input = fieldsIn(duncan.input);
   const command = input?.command;
   if (!Array.isArray(command) || command.length === 0 || !command.every((word): word is string => typeof word === "string")) return undefined;
   const { folder } = duncan.run;
@@ -74,31 +74,56 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 const said = (value: unknown, otherwise: string): string => (typeof value === "string" && value.trim() !== "" ? value : otherwise);
 
-/** What the person is asked for a keeping command: what will be kept, whole, and where. */
-function questionFor(duncan: DuncanRun, data: Record<string, unknown>): string {
-  switch (duncan.command) {
-    case "apply-proposal": {
-      const proposal = record(data.proposal) ?? {};
-      const where = typeof data.workspace === "string" ? `the workspace ${data.workspace}` : typeof data.project === "string" ? `the workspace of the project ${data.project}` : "the default workspace";
-      return [
-        `Keep a ${said(proposal.type, "proposal")} in ${where}: ${said(proposal.target, "no target given")} (layer ${said(proposal.layer, "not given")}), dated ${said(data.date, "with no date")}.`,
-        ...(typeof proposal.description === "string" ? [`What it is: ${proposal.description}`] : []),
-        "The text that will be kept, whole:",
-        said(proposal.change, "(no text given)"),
-      ].join("\n");
-    }
-    case "promote":
-      return `Mark ${said(data.target, "no target given")} as established, dated ${said(data.date, "with no date")}. Its text is not changed.`;
-    case "retire":
-      return `Retire the skill ${said(data.target, "no target given")}, dated ${said(data.date, "with no date")}${typeof data.reason === "string" ? `, because: ${data.reason}` : ""}. It is archived, not deleted.`;
-    case "workspace-init":
-      return `Create the workspace ${said(data.name, "with no name")} at ${said(data.path, `workspaces/${said(data.name, "?")}`)}, with an empty memory index and an empty profile.`;
-    default:
-      return "Apply the upgrade: its migrations may move or write memory, profile and convention files. Its dry run lists each file first.";
-  }
+/** What the person is asked for the two commands that keep something without a saved proposal. */
+function questionFor(command: string, data: Record<string, unknown>): string {
+  if (command === "workspace-init") return `Create the workspace ${said(data.name, "with no name")} at ${said(data.path, `workspaces/${said(data.name, "?")}`)}, with an empty memory index and an empty profile.`;
+  return "Apply the upgrade: its migrations may move or write memory, profile and convention files. Its dry run lists each file first.";
 }
 
 const FORM_THAT_CAN = "Give the JSON on the command line itself, written out whole in single quotes, so the person sees what will be kept: ./duncan <command> '<json>'.";
+export const WITHOUT_HEAVY_RUN = "Run the command on its own, without heavy-run, so the person is asked.";
+const formFor = (command: string): string => FORM_THAT_CAN.replace("<command>", command);
+
+/** The two steps in the place of a command that takes its whole input. */
+export const twoStepsFor = (command: string): string => {
+  const kind = Object.entries(PROPOSAL_KINDS).find(([, old]) => old === command)?.[0] ?? "<kind>";
+  return `Save it first and keep it by its name: ./duncan proposal-save '{"kind":"${kind}","input":<what ${command} takes, without approved>}', then show the person the text it answers and run the keep command it gives, which asks for their yes.`;
+};
+
+/** Every run of Duncan's command line on a line, those that heavy-run would start among them. */
+export function duncanRunsOf(reading: CommandReading, home: string, depth = 0): (DuncanRun & { isWrapped: boolean })[] {
+  return reading.runs.flatMap((run) => {
+    const duncan = duncanRunOf(run, reading);
+    if (duncan === undefined) return [];
+    const wrapped = depth > 2 ? undefined : heavyRunLine(duncan);
+    return wrapped === undefined ? [{ ...duncan, isWrapped: depth > 0 }] : duncanRunsOf(readCommand(wrapped.line, wrapped.folder ?? "/", home), home, depth + 1);
+  });
+}
+
+/** What a run of keep speaks of: the proposal as it was saved and shown, or why it cannot be asked about, with what to do. */
+export type KeepAsked = { saved: SavedProposal } | { on: string; instead: string };
+
+export function keepAsked(duncan: DuncanRun, rootDir: string): KeepAsked {
+  if (duncan.input === undefined) return { on: "keep with its input from a pipe, a file or a value made when the line runs", instead: formFor("keep") };
+  const data = fieldsIn(duncan.input);
+  if (data === undefined || typeof data.name !== "string" || typeof data.mark !== "string") return { on: "keep with no name and mark to read", instead: "Run the keep command that proposal-save or rules-propose answered, as it stands." };
+  try {
+    return { saved: openProposal(rootDir, data.name, data.mark) };
+  } catch (error) {
+    return { on: `keep: ${(error as Error).message}`, instead: "Save the proposal with proposal-save, or with rules-propose for a rule, show the person the text it answers and run the keep command it gives." };
+  }
+}
+
+/** The question for a saved proposal: its text whole, and the short command as the last line. */
+export const keepQuestion = (text: string, duncan: DuncanRun, cwd: string): string => `${text}\n\nThe command: ${basename(duncan.run.path)} keep ${duncan.input ?? ""} (in ${cwd})`;
+
+function fieldsIn(input: string): Record<string, unknown> | undefined {
+  try {
+    return record(JSON.parse(input));
+  } catch {
+    return undefined;
+  }
+}
 
 export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | { cannotJudge: string } {
   const guarded = memoryPaths(context.rootDir, rule);
@@ -110,14 +135,14 @@ export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext):
   const home = context.home ?? homedir();
   const reading = readCommand(act.command, act.cwd, home);
   const duncanRuns = reading.runs.map((run) => duncanRunOf(run, reading)).filter((found): found is DuncanRun => found !== undefined);
-  const answeredHere = new Set(duncanRuns.filter((duncan) => KEEPING_COMMANDS.has(duncan.command) || AGREED_COMMANDS.has(duncan.command)).map((duncan) => duncan.run));
+  const answeredHere = new Set(duncanRuns.filter((duncan) => ANSWERED_COMMANDS.has(duncan.command)).map((duncan) => duncan.run));
 
   for (const duncan of duncanRuns) {
     const wrapped = heavyRunLine(duncan);
     if (wrapped === undefined) continue;
     const inside = memoryGuard(rule, { kind: "command", command: wrapped.line, cwd: wrapped.folder ?? act.cwd }, context);
     if (inside === "clear" || "cannotJudge" in inside) continue;
-    return inside.acts === "ask" ? { rule, acts: "refuse", on: `${inside.on} through heavy-run`, instead: "Run the command on its own, without heavy-run, so the person is asked." } : inside;
+    return inside.acts === "ask" ? { rule, acts: "refuse", on: `${inside.on} through heavy-run`, instead: WITHOUT_HEAVY_RUN } : inside;
   }
 
   const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => answeredHere.has(run));
@@ -128,21 +153,21 @@ export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext):
   if (keeping.length > 1) return { rule, acts: "refuse", on: `${keeping.map((duncan) => duncan.command).join(" and ")} in one line`, instead: "Run each keeping command on its own, so the person gives a yes to each." };
 
   const [duncan] = keeping;
-  if (duncan.input === undefined) return { rule, acts: "refuse", on: `${duncan.command} with its input from a pipe, a file or a value made when the line runs`, instead: FORM_THAT_CAN.replace("<command>", duncan.command) };
-  let data: Record<string, unknown> | undefined;
-  try {
-    data = record(JSON.parse(duncan.input));
-  } catch {
-    data = undefined;
+  if (WHOLE_INPUT_COMMANDS.has(duncan.command)) return { rule, acts: "refuse", on: `${duncan.command} with its whole input on the line`, instead: twoStepsFor(duncan.command) };
+  if (duncan.command === "keep") {
+    const asked = keepAsked(duncan, context.rootDir);
+    if ("on" in asked) return { rule, acts: "refuse", ...asked };
+    const { content } = asked.saved;
+    if (!isOfMemory(content.kind)) return "clear";
+    return { rule, acts: "ask", on: "keep", question: keepQuestion(proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }), duncan, act.cwd) };
   }
-  if (data === undefined) return { rule, acts: "refuse", on: `${duncan.command} with input that is not a JSON object`, instead: FORM_THAT_CAN.replace("<command>", duncan.command) };
-  return { rule, acts: "ask", on: duncan.command, question: `${questionFor(duncan, data)}\n\nThe command: ${basename(duncan.run.path)} ${duncan.command} (in ${act.cwd})` };
+  if (duncan.input === undefined) return { rule, acts: "refuse", on: `${duncan.command} with its input from a pipe, a file or a value made when the line runs`, instead: formFor(duncan.command) };
+  const data = fieldsIn(duncan.input);
+  if (data === undefined) return { rule, acts: "refuse", on: `${duncan.command} with input that is not a JSON object`, instead: formFor(duncan.command) };
+  return { rule, acts: "ask", on: duncan.command, question: `${questionFor(duncan.command, data)}\n\nThe command: ${basename(duncan.run.path)} ${duncan.command} (in ${act.cwd})` };
 }
 
 function isDryRun(duncan: DuncanRun): boolean {
-  try {
-    return record(JSON.parse(duncan.input ?? "{}"))?.dryRun !== false;
-  } catch {
-    return false;
-  }
+  const data = fieldsIn(duncan.input ?? "{}");
+  return data !== undefined && data.dryRun !== false;
 }

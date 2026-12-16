@@ -9,6 +9,7 @@ jest.mock("../config.js", () => ({ config: {} }));
 
 import { REMINDER_USE_LOG, REPEAT_AFTER_MS, runMemoryReminder } from "../memory/reminder.js";
 import { HOOK_TEXT_LIMIT } from "../rules/moments.js";
+import { keepSlips } from "../rules/slips.js";
 import { HOST_SETTINGS_TEMPLATE, renderHostSettings } from "../self-improving/host-settings.js";
 import { hasBuild, installEngineFolder } from "./helpers/hook-fixture";
 
@@ -139,6 +140,17 @@ describe("how often", () => {
     expect(shipped.length).toBeLessThanOrEqual(HOOK_TEXT_LIMIT);
     expect(shipped).toContain("More rules apply here than fit in this message; read each file before you go on:");
     for (const number of Array.from({ length: 30 }, (_value, index) => index)) expect(shipped).toContain(`topic_long_${String(number).padStart(2, "0")}.md`);
+  });
+});
+
+describe("a slip of the last message", () => {
+  it("is given to the agent at the next prompt, before the rules the prompt calls", async () => {
+    await memory("topic_commits.md", topic(COMMIT_RULE, [], ["commit"]));
+    keepSlips(root, "s1", "2026-12-16T10:00:00Z", [{ rule: "plain-messages", place: "work", line: "A message holds no dash of that kind.", found: [{ shown: "the sign —", times: 1 }] }]);
+    const said = (JSON.parse(run(prompt("commit it"), Date.now())) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext;
+    expect(said.indexOf("the sign — once")).toBeGreaterThan(0);
+    expect(said.indexOf(COMMIT_RULE)).toBeGreaterThan(said.indexOf("the sign — once"));
+    expect(run(prompt("go on"), Date.now())).toBe("");
   });
 });
 

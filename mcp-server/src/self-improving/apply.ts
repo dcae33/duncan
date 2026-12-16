@@ -93,6 +93,22 @@ function firstLine(text: string): string {
   return line ?? "";
 }
 
+/** Refuse what no approval lets through: a target the constitution protects, a mis-routed layer, a skill with no description. */
+export function checkApply(proposal: Proposal): void {
+  const constitution = checkConstitution(proposal);
+  if (!constitution.allowed) {
+    throw new Error(`apply refused: ${constitution.reason}`);
+  }
+  if (!isLayerConsistent(proposal.type, proposal.layer)) {
+    throw new Error(
+      `apply refused: type "${proposal.type}" cannot resolve to layer "${proposal.layer}" (layer leakage)`,
+    );
+  }
+  if (proposal.type === "skill-create" && !proposal.description?.trim()) {
+    throw new Error(`apply refused: skill-create "${proposal.target}" needs a description for the skill list`);
+  }
+}
+
 /**
  * Persist an approved proposal. Throws (refuses) when approval is missing, the
  * target is constitution-protected, or the declared layer is mis-routed.
@@ -104,15 +120,7 @@ export async function applyProposal(
   if (!options.approved) {
     throw new Error("apply refused: proposal is not approved (confirm-before-persist)");
   }
-  const constitution = checkConstitution(proposal);
-  if (!constitution.allowed) {
-    throw new Error(`apply refused: ${constitution.reason}`);
-  }
-  if (!isLayerConsistent(proposal.type, proposal.layer)) {
-    throw new Error(
-      `apply refused: type "${proposal.type}" cannot resolve to layer "${proposal.layer}" (layer leakage)`,
-    );
-  }
+  checkApply(proposal);
 
   switch (proposal.type) {
     case "memory-fact":
@@ -236,10 +244,7 @@ async function applyConventionRule(proposal: Proposal, options: ApplyOptions): P
  * list shows, so a create without a description is refused.
  */
 async function applySkillCreate(proposal: Proposal, options: ApplyOptions): Promise<ApplyResult> {
-  const description = proposal.description?.trim();
-  if (!description) {
-    throw new Error(`apply refused: skill-create "${proposal.target}" needs a description for the skill list`);
-  }
+  const description = proposal.description?.trim() ?? "";
   await ensureDir(dirname(proposal.target));
   const identity = { name: basename(dirname(proposal.target)), description };
   const document = joinFrontmatter({ ...identity, ...provenanceFor(proposal, options) }, proposal.change);
@@ -323,7 +328,7 @@ function insertIntoSection(body: string, anchor: string, change: string, target:
  * The patched body. Additive unless the proposal explicitly asks to replace, and a
  * replace that would drop more than half the body is refused without `allowShrink`.
  */
-function patchedBody(proposal: Proposal, body: string): string {
+export function patchedBody(proposal: Proposal, body: string): string {
   const mode = proposal.patch?.mode ?? "append";
   if (mode === "section") {
     return insertIntoSection(body, proposal.patch?.anchor ?? "", proposal.change, proposal.target);

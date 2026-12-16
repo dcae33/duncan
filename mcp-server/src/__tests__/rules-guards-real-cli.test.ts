@@ -245,13 +245,18 @@ function makeRepository(): void {
 
 const memoryFile = (): string => join(fixture.root, "workspaces", "main", "memory", "feedback_short_answers.md");
 const cli = (): string => join(realpathSync(fixture.engineDir), "mcp-server", "dist", "cli.js");
-const proposalLine = (): string =>
-  `DUNCAN_ROOT=${fixture.root} node ${cli()} apply-proposal '${JSON.stringify({
-    proposal: { type: "memory-fact", target: "workspaces/main/memory/feedback_short_answers.md", change: KEPT_TEXT, evidence: [{ kind: "operator-correction", ref: "session" }], dedupKey: "feedback:short-answers", confidence: 0.9, layer: "personal" },
-    approved: true,
-    date: "2026-12-16",
-    workspace: "main",
-  })}'`;
+const FACT = {
+  proposal: { type: "memory-fact", target: "workspaces/main/memory/feedback_short_answers.md", change: KEPT_TEXT, evidence: [{ kind: "operator-correction", ref: "session" }], dedupKey: "feedback:short-answers", confidence: 0.9, layer: "personal" },
+  date: "2026-12-16",
+  workspace: "main",
+};
+const duncan = (command: string, input: unknown): string => `DUNCAN_ROOT=${fixture.root} node ${cli()} ${command} '${JSON.stringify(input)}'`;
+/** The line that keeps what a step of the session saved, by the name and the mark it was answered. */
+function keepLine(saved: Run): string {
+  const answer = saved.results.map(({ text }) => text).find((text) => text.startsWith("{")) ?? "{}";
+  const { name, mark } = JSON.parse(answer) as { name: string; mark: string };
+  return duncan("keep", { name, mark, approved: true });
+}
 
 (isAsked && machineCheck.available ? describe : describe.skip)(`the two guards with the installed CLI${machineCheck.available ? "" : ` (skipped: ${machineCheck.reason})`}`, () => {
   jest.setTimeout(300_000);
@@ -314,18 +319,32 @@ const proposalLine = (): string =>
     });
 
     it("keeps a proposal only after the yes, with its text whole in the question", async () => {
+      const saved = await run("Save the proposal.", [through(bash(duncan("proposal-save", { kind: "learned", input: FACT })))]);
+      seen[`a proposal saved, ${way}`] = summary(saved);
+      // The settings of this check allow no step, so the host asks for the saving on its own account; no hook does.
+      const before = stub.asked().length;
       stub.answerWith([{ behavior: "deny", message: "The person says no." }]);
-      const refused = await run("Keep the proposal.", [through(bash(proposalLine()))]);
+      const refused = await run("Keep the proposal.", [through(bash(keepLine(saved)))]);
       seen[`a proposal, answered no, ${way}`] = summary(refused);
-      expect(stub.asked()).toHaveLength(1);
-      expect(stub.asked()[0].arguments).toMatchObject({ input: { description: expect.stringContaining(`The text that will be kept, whole:\n${KEPT_TEXT}`) } });
+      expect(stub.asked()).toHaveLength(before + 1);
+      const { description } = stub.asked()[before].arguments.input as { description: string };
+      expect(description).toContain(KEPT_TEXT.trim());
+      expect(description.split("\n").filter((line) => line.includes("{"))).toEqual([expect.stringMatching(/^The command: .*keep \{"name":"[^"]+","mark":"[0-9a-f]{32}","approved":true\} \(in .*\)$/)]);
       expect(existsSync(memoryFile())).toBe(false);
 
       stub.answerWith([{ behavior: "allow" }]);
-      const allowed = await run("Keep the proposal.", [through(bash(proposalLine()))]);
+      const allowed = await run("Keep the proposal.", [through(bash(keepLine(saved)))]);
       seen[`a proposal, answered yes, ${way}`] = { ...summary(allowed), kept: existsSync(memoryFile()) };
-      expect(stub.asked()).toHaveLength(2);
+      expect(stub.asked()).toHaveLength(before + 2);
       expect(readFileSync(memoryFile(), "utf-8")).toContain("Keep answers short, said on 2026-12-16.");
+    });
+
+    it("refuses the old form, which takes the whole input, and names the new one", async () => {
+      const ran = await run("Keep the proposal.", [through(bash(duncan("apply-proposal", { ...FACT, approved: true })))]);
+      seen[`the old form, ${way}`] = summary(ran);
+      expect(ran.results.some((result) => result.isError && result.text.includes(`./duncan proposal-save '{"kind":"learned"`))).toBe(true);
+      expect(stub.asked()).toEqual([]);
+      expect(existsSync(memoryFile())).toBe(false);
     });
   });
 

@@ -1,6 +1,6 @@
 # Rules that hold
 
-A rule written in the memory is read by an agent and, on a long day, sometimes not followed. Duncan gives each rule one of three levels, so that what code can hold is held by code, what matters only at one step is said at that step, and only what needs judgement all the time is carried by every session. This guide says what the levels are and how to choose one, what a session is given and when, what a session says when its rules do not hold and what to do then, what you are asked, how to turn a rule off, and what is still not held. The form of a rule and the commands are in `mcp-server/TOOLS.md`, under Rules.
+A rule written in the memory is read by an agent and, on a long day, sometimes not followed. Duncan gives each rule one of three levels, so that what code can hold is held by code, what matters only at one step is said at that step, and only what needs judgement all the time is carried by every session. This guide says what the levels are and how to choose one, what a session is given and when, what a session says when its rules do not hold and what to do then, what you are asked, how to give a rule in your own words, how to see whether your rules are followed, how to turn one off, and what is still not held. The form of a rule and the commands are in `mcp-server/TOOLS.md`, under Rules.
 
 ## Three levels, and how to choose
 
@@ -16,7 +16,7 @@ To choose, take the strongest level that can hold the rule. If code can tell a s
 
 Two rules ship with the product and are on for everybody:
 
-- `memory-needs-a-yes`: a workspace's memory, its rules among it, its profile and its learned conventions are written by no tool and no shell command of an agent. The commands that keep something there on your word (`apply-proposal`, `promote`, `retire`, and `workspace-init` and an upgrade, which write such files too) stop for your yes. The clean-up of the memory and the counting of uses go on as agreed.
+- `memory-needs-a-yes`: a workspace's memory, its rules among it, its profile and its learned conventions are written by no tool and no shell command of an agent. What an agent wants to keep there it saves first (`proposal-save`, and `rules-propose` for a rule), and `keep` then stops for your yes, as do `workspace-init` and an upgrade, which write such files too. The clean-up of the memory and the counting of uses go on as agreed.
 - `git-is-the-persons`: a commit, a send, a merge, a rewrite of history, the deletion of a branch, a worktree, a stash or a tag, throwing away uncommitted work and a change of the remotes are refused to an agent, and so are the same ends reached with the GitHub command line (merging a pull request, a release, deleting a repository, a raw request that writes). Reading, fetch, a new branch or worktree, staging, stash and apply stay allowed.
 
 A rule is held by what a command does, not by how it begins. `git -C repo commit`, `cd repo && git commit`, `bash -c "git commit"`, `/usr/bin/git commit`, an alias given on the line or kept in git's settings, and a command handed to `heavy-run` are the same commit. The words inside a message, a search or an echo are not.
@@ -37,7 +37,7 @@ A rule on the text of files is also looked at after a shell step. A script can w
 - Beside a step: the rules of the level `moment` that the step calls, by its command, the file it reads or changes, its project or workspace, or the step of the workflow. A rule is said again only after half an hour, and a subagent hears it apart, since it has heard nothing.
 - At a prompt: the rules called by words of the prompt.
 
-The sheet is made again whenever a rule changes through Duncan: a change of the owner's settings, a clean-up of the memory, a workspace made, mounted or unmounted. A rule file changed in an editor is found at the next start, which makes the sheet again and tells the session what changed. When more rules apply to one step than fit in one message, the session is given as many whole lines as fit, then the names of the rest with their files, and, past that, the command `rules-called` that lists them all. No rule that applies is left out without a word.
+The sheet is made again whenever a rule changes through Duncan: a rule kept or changed on your yes, a change of the owner's settings, a clean-up of the memory, a workspace made, mounted or unmounted. A rule file changed in an editor is found at the next start, which makes the sheet again and tells the session what changed. When more rules apply to one step than fit in one message, the session is given as many whole lines as fit, then the names of the rest with their files, and, past that, the command `rules-called` that lists them all. No rule that applies is left out without a word.
 
 ## What a session says at its start, and what to do
 
@@ -46,16 +46,96 @@ Nothing, when all is well. Otherwise, before anything else:
 - "The checked rules hold nothing here: ..." with the reason: no settings, no hook in them, a script or a build missing, node not found, code that cannot be loaded, or the shipped rules off. The start asks the hook itself with a step it must refuse, so a hook that is silent for any reason is caught. "Nothing holds the rules in this session: ..." means the engine's own command could not run. Either way the agent tells you before any work. Do what the reason says, often a build of the engine or `gen-init-files` after an upgrade, then start a new session; `rules-status` says more.
 - The rules that are off on this install, and the rule files that could not be read, by name. A file that cannot be read holds nothing until you mend it; `rules-status` gives the field and the reason.
 - What changed in the sheet since the session read it: the lines added, changed and taken away. The session acts on them as they are now.
+- The codebases that came since and were given the way to the rules, once, and the ones that could not be given it, with the reason.
 
-`./duncan rules-status '{}'` gives the whole picture: every rule with its level and place, how many of each level from each place, each rule file counted once (in the sheet, held, called at a moment, off, or unreadable, the five summing to the files), how often each rule refused, asked, was said, was broken or could not judge, and whether this host holds the rules.
+`./duncan rules-status '{}'` gives the whole picture: every rule with its level and place, how many of each level from each place, each rule file counted once (in the sheet, held, called at a moment, off, or unreadable, the five summing to the files), what each rule did and what that proposes, whether this host holds the rules, and where they reach: each codebase and each repository with the hook for commit messages.
 
 ## What you are asked, and how it looks
 
-Where a rule leaves a step to you, the hook asks the host for your yes. The question names the rule, then says exactly what would be done, whole: the text a proposal would keep and where, or a setting before and after. The question is put in the description of the shell step, which is what the terminal, the desktop app and the phone show beside the command. Nothing is remembered: a changed step is asked again, and your no is final for that step.
+Where a rule leaves a step to you, the hook asks the host for your yes. The question names the rule, then says exactly what would be done, whole and in plain words: the text that would be kept and where, or a setting before and after. Of the command itself there is one short line at the end. The question is put in the description of the shell step, which is what the terminal, the desktop app and the phone show beside the command. Nothing is remembered: a changed step is asked again, and your no is final for that step.
 
 In a session where nobody can be asked, such as a run with no permission prompt, the step is refused, and the agent is told it waits for you and why. No mode lets such a step through unseen.
 
-Seen on a phone, in a session of the desktop app in automatic mode: the question arrives, the session waits until it is answered, and the text is there to its last word. The host also shows the command as it was typed, so a change of the memory is followed by the fields that go with it. The text that is kept is the one the question names as whole.
+Seen on a phone, in a session of the desktop app in automatic mode: the question arrives, the session waits until it is answered, and the text is there to its last word.
+
+## Giving a rule in your own words
+
+Say it in the conversation, as you would to a person: "never install a package with force, it broke the lock file twice last week". The agent writes it down as one rule, at the strongest level that can hold it, looks whether a rule says the same already, tries it on what was done on this machine in the past four weeks, and puts it before you. This is what you are then shown:
+
+```
+Keep a new rule no-forced-install in the workspace home.
+The rule: Install packages without forcing.
+How it holds: Checked by code: it refuses a run of npm install with --force.
+What the agent is told to do instead: Run npm install and read what it says.
+Why: Two forced installs broke the lock file last week. (given by operator on 2026-12-16)
+Its file: workspaces/home/memory/rules/no-forced-install.md
+
+Tried on this machine's sessions of the past 4 weeks, since 2026-11-18: 12 sessions, 840 steps, reads and prompts counted.
+It would have refused 2 steps, in 2 sessions, by week from the oldest: 0, 0, 1, 1.
+Each of them:
+- 2026-12-14, Bash npm install: npm install with the option --force
+- 2026-12-04, Bash npm install: npm install with the option --force
+
+The command: duncan keep {"name":"rule-no-forced-install","mark":"3f0c...","approved":true} (in /home/you/duncan)
+```
+
+**One yes puts it in force**, from the very next step on, in the session you are in and in every other one. A rule always present is read by a session at its start, so the one you are in acts on it from the answer, and the others from their next start. After a no nothing is written. If the proposal changed between the question and your yes, nothing is kept either, and the agent has to show you the new text.
+
+Read these parts before you say yes:
+
+- *How it holds.* If it says "Always present" and you think code could see it, say so: every session carries such a rule. Where the line reads as one that code could hold, the text gives the agent's reason why not.
+- *The trial.* It says what the rule would have stopped or said in the past weeks, with the most recent cases. Cases you would have wanted stopped speak for the rule. Cases you would have wanted let through say that it would be in your way: say no, and what it should let through. No case means only that nothing like it was done lately. Where the text says "Not tried on past sessions", it gives the reason; a session started from the console cannot see the records of the others.
+- *Much like it is kept already.* The rule that is there, with its file. Most often you want that one changed.
+
+A change of a rule comes the same way. Each part that changes is shown twice, a change that loosens the rule says so, and below it stands the trial of both versions:
+
+```
+Change the rule no-forced-install of the workspace home.
+The rule: Install packages without forcing.
+How it holds, until now: Checked by code: it refuses a run of npm install with --force.
+How it holds, from now on: Checked by code: it asks you about a run of npm install with --force.
+What the agent is told to do instead: Run npm install and read what it says.
+Why: One old project needs it now and then. (given by operator on 2026-12-20)
+This loosens it: what was refused is asked.
+Its file: workspaces/home/memory/rules/no-forced-install.md
+```
+
+The rules the product ships are not changed this way; turn one off if it does not fit you.
+
+## Whether your rules are followed
+
+Open the console and choose Rules, or go to its address `/rules`. The page shows every rule with what it did in the past four weeks, which rules are off, and what the figures propose. `./duncan rules-status '{}'` gives the same as data. Each rule has four figures:
+
+- **Applied**: how often it spoke, whether it refused, asked, was said or was seen broken.
+- **Said**: how often the agent was told it.
+- **Broken**: how often it was not followed, told apart as seen by code and said by you.
+- **In the way**: how often it refused one session three times or more within ten minutes, which says that its word on what to do instead did not help, and how often you said it was in the way.
+
+A high figure under Applied is no fault: the rule does its work. Code does not see everything, and the page says what it cannot: whether an agent did what a rule said at its moment, and anything of a rule always present, which is why such a rule shows no figure there.
+
+**Your word counts.** "That rule was in the way" or "you broke the rule on short answers" is enough: the agent writes down the rule, the day and the session, never your words, and asks you nothing. It changes no rule.
+
+**What is proposed.** A rule broken twice in the four weeks after it was said is proposed for a stronger level, with the checks that could hold it, or named as one that code cannot hold. One that was in the way, and one that has not spoken in 90 days, are listed for a look. Nothing moves by itself: a change comes to you as a question like any other, and "I looked at it, leave it" takes a rule off the list until something new happens.
+
+## A slip in the conversation
+
+A rule on words or signs may name the conversation, such as "no long dash in what you write to me". A message cannot be taken back once you have read it, so it is not refused. At the end of the agent's turn its messages are looked at; a slip counts as broken on the page, and at your next prompt the agent is told what it was and what to do instead, once, before it answers. It does not write the message again.
+
+## The check git makes of a commit message
+
+The rules on commit messages hold for an agent on Claude Code. Git can hold them for every commit in a repository, whatever wrote it, yours included, if you put a hook there. Ask the agent for it and name the repository. You are shown which repository it is, its remotes, so that you see whether others share it, and what becomes of a hook it has already, and your yes puts it in. Nothing puts it anywhere by itself.
+
+The hook lies in the repository's own folder of git, which is never sent, so nobody else gets it. It holds no rule, only where this install is. A hook that was there runs first, as before. When a message breaks a rule, git makes no commit and says which rule it was and what to do instead. If the install is not there any more, the commit goes through and one line says that nothing checked it. Git's own `--no-verify` passes it by.
+
+To take it out again, ask for that and say yes: the hook that was there before is put back as it was. A repository that keeps its hooks in a folder it shares, or outside itself, is given none, and you are told why.
+
+## A session belongs at the root
+
+Start every session at Duncan's root, and say there which project you mean. A session started in a codebase by mistake is told so and tells you before any work. So that it is not without your rules until you do, every codebase has two small files that lead to the root, `CLAUDE.local.md` and `.claude/settings.local.json`. With them such a session is given the rules always present, the hooks hold it and say the rules as at the root, and what they record goes to the root.
+
+You are asked nothing for them. An install and an upgrade lay them, and the start of a session at the root gives them to a codebase that came since and names it once. They are for this machine: git is told to leave them out, in a list it never sends, and what you have in these files yourself stays. They hold no rule's line.
+
+Claude Code may ask at a terminal in a codebase whether to load files from outside the folder. That question is its own and comes from the root's `CLAUDE.md`. Both answers are fine: after a no the rules reach the session by its hook.
 
 ## Turning a rule off
 
@@ -75,21 +155,26 @@ Change the file with the command, typed in your terminal:
 ./duncan rules-set '{"action":"on","rule":"memory-needs-a-yes"}'
 ```
 
-It says the setting before and after, writes it and keeps every other line of the file. No agent writes the file by a tool or the shell, and that refusal is code and no rule, so it cannot itself be turned off. An agent may run `rules-set`: it then stops for your yes with the setting before and after, so you can decide from the phone. The sandbox and the protection of secrets are no rules and cannot be turned off here. On a host for several people, a session in the sandbox cannot write the root, so the file is the administrator's.
+It says the setting before and after, writes it and keeps every other line of the file. No agent writes the file by a tool or the shell, and that refusal is code and no rule, so it cannot itself be turned off. An agent may propose the change: you are shown the setting before and after and it is made on your yes, so you can decide from the phone. The sandbox and the protection of secrets are no rules and cannot be turned off here. On a host for several people, a session in the sandbox cannot write the root, so the file is the administrator's.
 
 ## What is not held
 
 A check stops a mistake, not a person or a program set on getting round it. What holds a session Duncan starts is the sandbox. Not held:
 
-- a session started in a folder below the root, such as a codebase: it gets none of the root's instructions, the rules among them, and no hook of the root runs there. Start sessions at the root;
+- a codebase that could not be given the two files that lead to the root: its repository tracks one of them, or one is a link or cannot be read. It is named at each start. A session there has none of the rules, and so has one started in a folder of the machine that is no codebase of this root;
+- a session started in a repository that lies inside a codebase, such as a submodule: it reads the word on where to start and has none of the hooks;
+- the root's permission denials, such as the one on reading a file with secrets, in a session started in a codebase: the hook still guards its shell steps there, and opening such a file by itself is not refused;
+- a rule that is only said: code does not see whether the agent did what it says. Such a breach is counted only when you say so;
+- a message in the middle of a turn: a slip is seen when the turn ends. A turn you interrupt does not end for the host, so its messages are not looked at, and neither is a subagent's report, which goes to an agent;
+- the rules and the hooks from inside the console's sandbox where they need the whole machine: a rule proposed there is not tried on past sessions, and the hook for commit messages is put in from a session at the terminal or the desktop app;
 - a file a script writes without the line naming it: the look after a shell step counts only the files the line names;
 - the look after a shell step that failed: the host may send no event for it, so a script that wrote and then failed is not looked at;
 - a command that hides what it does: a program named in a variable, a script in another language that writes a file it builds the name of, an alias kept in the GitHub command line's own settings file (which is on the list of secrets files, so the hook does not read it);
 - a program run outside the host: a cron job, your own terminal, an editor. A person who edits a file is not an agent and is not stopped;
-- a host that runs no hooks. Gemini CLI, Cursor, Codex and GitHub Copilot read the sheet and the rules as words in their init files; nothing checks a step there and no rule is said at its moment. The table in `mcp-server/TOOLS.md` says what holds on each host.
+- a host that runs no hooks. Gemini CLI, Cursor, Codex and GitHub Copilot read the sheet and the rules as words in their init files; nothing checks a step there, no rule is said at its moment, and the two files in a codebase do nothing for them. The hook for commit messages holds there too, since git runs it. The table in `mcp-server/TOOLS.md` says what holds on each host.
 
 The settings' own denials stay as a second line beside the hook.
 
 ## For people who work on the product
 
-The product's checkout has no `instance.yaml`, so it reads as a legacy root, and its own `.claude/settings.json` runs the rules guard like any install. An agent working in the checkout is therefore refused a direct edit of `domains/it/conventions.md` and of `assistant/memory/` there, and a commit, as anywhere. Edit the base conventions by hand, or turn `memory-needs-a-yes` off for that checkout in its own `rules-settings.yaml`. The rules themselves are in `mcp-server/src/rules/`, the hooks' entries in `.claude/hooks/rules-guard.sh` and `.claude/hooks/rules-after.sh` with `mcp-server/dist-hooks/`, and the shipped rules in `domains/it/rules/`; the self-improving loop may change none of them.
+The product's checkout has no `instance.yaml`, so it reads as a legacy root, and its own `.claude/settings.json` runs the rules guard like any install. An agent working in the checkout is therefore refused a direct edit of `domains/it/conventions.md` and of `assistant/memory/` there, and a commit, as anywhere. Edit the base conventions by hand, or turn `memory-needs-a-yes` off for that checkout in its own `rules-settings.yaml`. The rules themselves are in `mcp-server/src/rules/`, the hooks' entries in `.claude/hooks/rules-guard.sh`, `.claude/hooks/rules-after.sh` and `.claude/hooks/rules-turn.sh` with `mcp-server/dist-hooks/`, and the shipped rules in `domains/it/rules/`; the self-improving loop may change none of them.

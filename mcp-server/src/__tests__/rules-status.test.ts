@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RULES_EVENTS_FILE } from "../rules/events";
+import { RULES_NOTES_FILE } from "../rules/follow";
+import { changeRepositoryHook } from "../rules/repository";
 import { RULES_SETTINGS_FILE } from "../rules/settings";
-import { rulesStatus, shortStatus } from "../rules/status";
+import { rulesStatus, shortStatus, startLines } from "../rules/status";
 import { hasBuiltCommand } from "./helpers/built-command";
 import { installEngineFolder } from "./helpers/hook-fixture";
 import { makeInstallFixture, treeRoot, type InstallFixture } from "./helpers/install-fixture";
@@ -59,7 +62,22 @@ describe("the full form", () => {
     expect(Object.values(parts).reduce((sum, count) => sum + count, 0)).toBe(files);
     expect(said.hosts[0]).toMatchObject({ host: "Claude Code", holds: false, why: expect.stringContaining("the checked rules hold nothing here: the hook's script") });
     expect(said.hosts[1]).toMatchObject({ holds: false, why: expect.stringContaining("words the agent reads") });
-    expect(said.reach).toContain("A session started in a folder below the root, such as a codebase, gets none of the root's instructions, the sheet included.");
+    expect(said.reach).toEqual({ root: expect.stringContaining("Every session starts at the root"), codebases: [], repositories: [] });
+  });
+
+  it("says for each rule whether it is followed, also for one that is off, what that proposes and what code cannot see", () => {
+    everyCase();
+    const now = new Date("2026-12-16T12:00:00.000Z");
+    const said = rulesStatus({ rootDir: root, engineDir: treeRoot }, { now });
+    const of = (name: string) => said.follow.rules.find((each) => each.name === name);
+    expect(said.follow.rules).toHaveLength(5);
+    expect(of("no-npm-publish")).toMatchObject({ off: false, span: { refused: 2, applied: 2, failed: 1 }, all: { refused: 2 }, lastAt: "2026-12-16T10:00:00.000Z" });
+    expect(said.follow.advice).toEqual([expect.objectContaining({ name: "no-npm-publish", kind: "in-the-way", why: "Its check failed once." })]);
+    expect(said.unseen).toHaveLength(4);
+    writeFileSync(join(root, RULES_SETTINGS_FILE), "off: [no-npm-publish]\n");
+    const later = rulesStatus({ rootDir: root, engineDir: treeRoot }, { now });
+    expect(later.off).toEqual(["no-npm-publish"]);
+    expect(later.follow.rules.find((each) => each.name === "no-npm-publish")).toMatchObject({ off: true, offAfterRefusal: true, span: { refused: 2 } });
   });
 
   it("says when the host runs no hook of the rules, or the settings cannot be read", () => {
@@ -74,6 +92,54 @@ describe("the full form", () => {
     mkdirSync(join(root, ".claude"), { recursive: true });
     writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'bash "$CLAUDE_PROJECT_DIR"/engine/1.0.0/.claude/hooks/rules-guard.sh' }] }] } }));
     expect(status().hosts[0]).toMatchObject({ host: "Claude Code", holds: true });
+  });
+});
+
+describe("where the rules reach", () => {
+  const repository = (name: string): string => {
+    const folder = join(root, "codebases", name);
+    mkdirSync(folder, { recursive: true });
+    spawnSync("git", ["init", "--quiet", folder]);
+    return folder;
+  };
+  const reach = () => status().reach;
+  const start = (): string => startLines({ rootDir: root, engineDir: treeRoot }).join("\n");
+  const POINTER = "CLAUDE.local.md";
+
+  it("names each codebase with whether its pointers are there, and the start says only what is not well or new", () => {
+    const orders = repository("orders");
+    expect(reach().codebases).toEqual([{ folder: "codebases/orders", hasPointers: false, why: `${POINTER} is not there or not as Duncan writes it; the next start of a session at the root mends that.` }]);
+    expect(start()).toContain("Given the way to the rules at this start, for a session started there by mistake: codebases/orders.");
+    expect(reach().codebases).toEqual([{ folder: "codebases/orders", hasPointers: true }]);
+    expect(start()).not.toContain("codebases/");
+    rmSync(join(orders, POINTER));
+    expect(reach().codebases[0]).toMatchObject({ hasPointers: false });
+    expect(start()).toContain("codebases/orders");
+    expect(reach().codebases[0]).toEqual({ folder: "codebases/orders", hasPointers: true });
+  });
+
+  it("names a codebase that cannot have them with the reason, at the start too", () => {
+    const shared = repository("shared");
+    writeFileSync(join(shared, POINTER), "Ours\n");
+    spawnSync("git", ["-C", shared, "add", "--force", POINTER]);
+    expect(reach().codebases).toEqual([{ folder: "codebases/shared", hasPointers: false, why: expect.stringContaining(`${POINTER} tracked by its repository`) }]);
+    expect(start()).toContain("The codebase codebases/shared could not be given the way to the rules");
+  });
+
+  it("names each repository with the hook for commit messages, and one whose hook was replaced or is gone, and the start says nothing of them", () => {
+    const orders = repository("orders");
+    const hook = join(orders, ".git", "hooks", "commit-msg");
+    changeRepositoryHook({ repository: orders, action: "put" }, root);
+    start();
+    const before = start();
+    expect(reach().repositories).toEqual([{ repository: realpathSync(orders), holds: true, why: expect.stringContaining("its hook is Duncan's: ") }]);
+    writeFileSync(hook, readFileSync(hook, "utf-8").replace(root, "/another/install"));
+    expect(reach().repositories).toEqual([expect.objectContaining({ holds: true, why: expect.stringContaining("another install") })]);
+    writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+    expect(reach().repositories).toEqual([expect.objectContaining({ holds: false, why: expect.stringContaining("another hook for commit messages stands where Duncan's was") })]);
+    rmSync(hook);
+    expect(reach().repositories).toEqual([expect.objectContaining({ holds: false, why: expect.stringContaining("is gone") })]);
+    expect(start()).toBe(before);
   });
 });
 
@@ -100,11 +166,35 @@ describe("the short form", () => {
     expect(said.byPlace).toEqual({ engine: 2 });
   });
 
+  it("says none of the figures, and the same with a long record", () => {
+    everyCase();
+    const before = startLines({ rootDir: root, engineDir: treeRoot });
+    expect(before.join(" ")).not.toContain("refused");
+    const line = JSON.stringify({ at: "2026-12-16T10:00:00.000Z", kind: "refused", rule: "no-npm-publish", place: "home", step: "Bash", session: "s1" });
+    writeFileSync(join(root, RULES_EVENTS_FILE), `${line}\n`.repeat(50_000));
+    expect(startLines({ rootDir: root, engineDir: treeRoot })).toEqual(before);
+  });
+
   it("counts a record whose lines are all broken without failing", () => {
     mkdirSync(join(root, "assistant", "rules"), { recursive: true });
     writeFileSync(join(root, RULES_EVENTS_FILE), "not json\n{}\n");
     expect(status().events).toEqual({ byRule: {}, broken: 2 });
     expect(shortStatus(status())).toEqual([]);
+  });
+});
+
+describe("rules-note", () => {
+  it("writes what the person said of a rule, with the session the host names, and refuses a name that fits none", async () => {
+    const install = await makeInstallFixture("rules-note-");
+    try {
+      const { noted } = install.run("rules-note", { rule: "memory-needs-a-yes", what: "in-the-way", session: "s1" });
+      expect(noted).toMatchObject({ rule: "memory-needs-a-yes", place: "engine", what: "in-the-way", session: "s1" });
+      expect(readFileSync(join(install.root, RULES_NOTES_FILE), "utf-8")).toBe(`${JSON.stringify(noted)}\n`);
+      const refused = install.runRaw("rules-note", { rule: "no-such", what: "broken" });
+      expect({ status: refused.status, stderr: refused.stderr }).toEqual({ status: 1, stderr: expect.stringContaining("No rule is named no-such") });
+    } finally {
+      await install.cleanup();
+    }
   });
 });
 
@@ -124,6 +214,6 @@ describe("the command", () => {
     expect(install.runRaw("rules-status", { short: true })).toMatchObject({ status: 0, stdout: "" });
     writeFileSync(join(install.root, RULES_SETTINGS_FILE), "off: [memory-needs-a-yes]\n");
     expect(install.runRaw("rules-status", { short: true }).stdout).toBe("Rules off on this install, by the owner's rules-settings.yaml: memory-needs-a-yes. They hold nothing here.\n");
-    expect(install.run("rules-status")).toMatchObject({ off: ["memory-needs-a-yes"], byLevel: { checked: 2 } });
+    expect(install.run("rules-status")).toMatchObject({ off: ["memory-needs-a-yes"], byLevel: { checked: 2 }, follow: { weeks: 4, rules: [expect.objectContaining({ off: false }), expect.objectContaining({ name: "memory-needs-a-yes", off: true })] } });
   });
 });

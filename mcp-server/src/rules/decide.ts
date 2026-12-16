@@ -1,14 +1,16 @@
 import { homedir } from "node:os";
 import { runCheck, type Act, type CheckAnswer, type CheckContext } from "./checks.js";
-import { readCommand, type CommandReading } from "./command.js";
+import { readCommand } from "./command.js";
 import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
 import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
 import { noteBefore } from "./after.js";
 import { HOOK_TEXT_LIMIT, momentSaying } from "./moments.js";
 import { PROBE_FIELD } from "./probe.js";
 import { GIT_RULE, gitGuard } from "./git-guard.js";
-import { duncanRunOf, heavyRunLine, MEMORY_RULE, memoryGuard, type DuncanRun } from "./memory-guard.js";
-import { parseSetInput, rulesSet, RulesSetRefusal } from "./set.js";
+import { duncanRunsOf, keepAsked, keepQuestion, MEMORY_RULE, memoryGuard, twoStepsFor, WITHOUT_HEAVY_RUN } from "./memory-guard.js";
+import { isOfMemory, proposalText } from "./proposals.js";
+import { RepositoryRefusal } from "./repository.js";
+import { RulesSetRefusal } from "./set.js";
 import { readRulesSettings, RULES_SETTINGS_FILE, SETTINGS_REFUSAL, writesRulesSettings, type RulesSettings } from "./settings.js";
 
 /**
@@ -49,6 +51,8 @@ export interface RuleFinding {
   rule: LoadedRule;
   acts: "refuse" | "ask";
   on: string;
+  /** What it broke on, as the check names it apart from the step's words. */
+  named?: string;
   /** For a question, what exactly would be done and on what, the text to be kept in full. */
   question?: string;
   /** For a refusal, what to do in its place when it differs from the rule's own. */
@@ -108,10 +112,22 @@ export function registerGuard(ruleName: string, guard: RuleGuard): void {
 function findingOf(rule: LoadedRule, answer: CheckAnswer): RuleFinding | "clear" | { cannotJudge: string } {
   if (answer.answer === "clear") return "clear";
   if (answer.answer === "cannot-judge") return { cannotJudge: answer.why };
-  return { rule, acts: rule.acts ?? "refuse", on: answer.on };
+  return { rule, acts: rule.acts ?? "refuse", on: answer.on, ...(answer.named === undefined ? {} : { named: answer.named }) };
 }
 
-function refusalLine(finding: RuleFinding): string {
+/** What one checked rule says of an act, by the engine's guard where it has one; a fault in a check is one that failed. */
+export function spokenBy(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | "failed" | { cannotJudge: string } {
+  if (rule.check === undefined) return "clear";
+  try {
+    const guard = rule.source.place === "engine" ? guards.get(rule.name) : undefined;
+    return guard?.(rule, act, context) ?? findingOf(rule, runCheck(rule.check, act, context));
+  } catch {
+    return "failed";
+  }
+}
+
+/** One refusal with its three parts: the rule, what broke it and what to do in its place. */
+export function refusalLine(finding: RuleFinding): string {
   return `Refused by the rule "${finding.rule.name}": ${finding.rule.rule} (${finding.on}). Instead: ${finding.instead ?? finding.rule.instead ?? "leave this step to the person"}`;
 }
 
@@ -136,43 +152,35 @@ const SETTINGS_RULE: LoadedRule = {
   source: { place: "engine", file: RULES_SETTINGS_FILE },
 };
 
-/** The runs of rules-set on a line, those that heavy-run would start among them. */
-function rulesSetRuns(reading: CommandReading, home: string, depth = 0): DuncanRun[] {
-  return reading.runs.flatMap((run) => {
-    const duncan = duncanRunOf(run, reading);
-    if (duncan?.command === "rules-set") return [duncan];
-    const wrapped = depth > 2 ? undefined : heavyRunLine(duncan);
-    return wrapped === undefined ? [] : rulesSetRuns(readCommand(wrapped.line, wrapped.folder ?? "/", home), home, depth + 1);
-  });
-}
+/** The person's word on each repository, held the same way. */
+const REPOSITORY_RULE: LoadedRule = { ...SETTINGS_RULE, name: "repository-hook", rule: "A hook goes into a repository, or out of it, only on the person's yes for that one." };
 
-const SET_FORM = "Give the change on the command line itself, written out whole in single quotes, so the owner sees it: ./duncan rules-set '<json>'.";
-
-/** An agent's rules-set stops for the owner's yes, with the setting before and after; in the code, so it cannot be turned off. */
-function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext): RuleFinding | undefined {
+/**
+ * What is the owner's alone stops for the owner's yes in the code, so that no switch of a rule opens
+ * it: a saved change of the settings or of a repository's hook, and, while the rule on the memory is off, a keep that cannot be
+ * read for what it keeps.
+ */
+function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
   if (act.kind !== "command") return undefined;
   const home = context.home ?? homedir();
-  const runs = rulesSetRuns(readCommand(act.command, act.cwd, home), home);
-  if (runs.length === 0) return undefined;
+  const runs = duncanRunsOf(readCommand(act.command, act.cwd, home), home);
   const refuse = (on: string, instead: string): RuleFinding => ({ rule: { ...SETTINGS_RULE, acts: "refuse" }, acts: "refuse", on, instead });
-  if (runs.length > 1) return refuse("rules-set more than once in one line", "Run each change on its own, so the owner gives a yes to each.");
-  const [run] = runs;
-  if (run.input === undefined) return refuse("rules-set with its input from a pipe, a file or a value made when the line runs", SET_FORM);
+  if (runs.some((run) => run.command === "rules-set")) return refuse("rules-set with its whole input on the line", twoStepsFor("rules-set"));
+  const keeps = runs.filter((run) => run.command === "keep");
+  if (keeps.length === 0) return undefined;
+  if (keeps.length > 1) return refuse("keep more than once in one line", "Run each on its own, so the owner gives a yes to each.");
+  const [keep] = keeps;
+  const asked = keepAsked(keep, context.rootDir);
+  if ("on" in asked) return isMemoryRuleOff ? refuse(asked.on, asked.instead) : undefined;
+  const { content } = asked.saved;
+  if (isOfMemory(content.kind)) return undefined;
+  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : SETTINGS_RULE;
+  if (keep.isWrapped) return refuse("keep through heavy-run", WITHOUT_HEAVY_RUN);
   try {
-    const answer = rulesSet(parseSetInput(JSON.parse(run.input)), { rootDir: context.rootDir, engineDir: context.rootDir }, { write: false, ruleNames: rules.map((rule) => rule.name) });
-    const shown = (list: string[]): string => (list.length === 0 ? "none" : list.join(", "));
-    const question = [
-      `Change ${answer.setting} on this install, in ${RULES_SETTINGS_FILE}:`,
-      `Before: ${shown(answer.before)}`,
-      `After: ${shown(answer.after)}`,
-      ...(answer.changed ? [] : ["(The command would change nothing.)"]),
-      "",
-      `The command: rules-set ${run.input} (in ${act.cwd})`,
-    ].join("\n");
-    return { rule: SETTINGS_RULE, acts: "ask", on: "rules-set", question };
+    const text = proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }, rules.map((rule) => rule.name));
+    return { rule, acts: "ask", on: "keep", question: keepQuestion(text, keep, act.cwd) };
   } catch (error) {
-    if (error instanceof RulesSetRefusal) return refuse(`rules-set: ${error.message}`, "Tell the owner what you would change and why.");
-    if (error instanceof SyntaxError) return refuse("rules-set with input that is not JSON", SET_FORM);
+    if (error instanceof RulesSetRefusal || error instanceof RepositoryRefusal) return { rule: { ...rule, acts: "refuse" }, acts: "refuse", on: `keep: ${error.message}`, instead: "Tell the owner what you would change and why." };
     throw error;
   }
 }
@@ -220,27 +228,18 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
   const off = new Set((context.settings ?? readRulesSettings(context.rootDir)).off);
   const findings: RuleFinding[] = [];
   try {
-    const settingsStep = settingsFinding(act, rules, context);
+    const settingsStep = settingsFinding(act, rules, context, off.has(MEMORY_RULE));
     if (settingsStep !== undefined) findings.push(settingsStep);
   } catch {
     event(SETTINGS_RULE, "failed");
   }
   for (const rule of rules) {
-    if (rule.level !== "checked" || rule.check === undefined || off.has(rule.name)) continue;
-    let spoken: RuleFinding | "clear" | { cannotJudge: string };
-    try {
-      const guard = rule.source.place === "engine" ? guards.get(rule.name) : undefined;
-      spoken = guard?.(rule, act, context) ?? findingOf(rule, runCheck(rule.check, act, context));
-    } catch {
-      event(rule, "failed");
-      continue;
-    }
+    if (rule.level !== "checked" || off.has(rule.name)) continue;
+    const spoken = spokenBy(rule, act, context);
     if (spoken === "clear") continue;
-    if ("cannotJudge" in spoken) {
-      event(rule, "cannot-judge");
-      continue;
-    }
-    findings.push(spoken);
+    if (spoken === "failed") event(rule, "failed");
+    else if ("cannotJudge" in spoken) event(rule, "cannot-judge");
+    else findings.push(spoken);
   }
 
   const refusals = findings.filter((finding) => finding.acts === "refuse");

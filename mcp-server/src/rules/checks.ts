@@ -11,7 +11,11 @@ import { runTextCheck } from "./text-checks.js";
  * values with the act; nothing in a rule is ever run or compiled.
  */
 
-export type CheckAnswer = { answer: "clear" } | { answer: "breaks"; on: string } | { answer: "cannot-judge"; why: string };
+export type CheckAnswer =
+  | { answer: "clear" }
+  /** `named` is what it broke on without the rest of the step's words, for what is kept after the step. */
+  | { answer: "breaks"; on: string; named?: string }
+  | { answer: "cannot-judge"; why: string };
 
 /** What an agent is about to do, as a hook is given it. */
 export type Act =
@@ -22,6 +26,8 @@ export type Act =
 export interface CheckContext {
   rootDir: string;
   home?: string;
+  /** What a file held before the act; read from the disk when not given, which a past step cannot be judged by. */
+  textBefore?: (path: string) => string;
 }
 
 const CLEAR: CheckAnswer = { answer: "clear" };
@@ -96,13 +102,14 @@ function checkCommand(check: CommandValues, act: Act, context: CheckContext): Ch
   const forbidsWords = (check.options?.length ?? 0) > 0 || (check.arguments?.length ?? 0) > 0;
   for (const run of runsOf(reading, check.program, check.subcommands)) {
     const words = wordsAfterSubcommand(run, hasSubcommands);
+    const command = hasSubcommands ? `${run.program} ${subcommandOf(run)}` : run.program;
     const option = check.options?.find((pattern) => hasOption(words, pattern));
-    if (option !== undefined) return { answer: "breaks", on: `${shown(run)} (the option ${option})` };
+    if (option !== undefined) return { answer: "breaks", on: `${shown(run)} (the option ${option})`, named: `${command} with the option ${option}` };
     const argument = check.arguments?.find((pattern) => nonOptions(words).some((word) => matchesStar(pattern, word)));
-    if (argument !== undefined) return { answer: "breaks", on: `${shown(run)} (the argument ${argument})` };
+    if (argument !== undefined) return { answer: "breaks", on: `${shown(run)} (the argument ${argument})`, named: `${command} with the argument ${argument}` };
     const missing = check.required?.find((pattern) => !hasOption(words, pattern));
-    if (missing !== undefined) return { answer: "breaks", on: `${shown(run)} (without the option ${missing})` };
-    if (!forbidsWords && (check.required?.length ?? 0) === 0) return { answer: "breaks", on: shown(run) };
+    if (missing !== undefined) return { answer: "breaks", on: `${shown(run)} (without the option ${missing})`, named: `${command} without the option ${missing}` };
+    if (!forbidsWords && (check.required?.length ?? 0) === 0) return { answer: "breaks", on: shown(run), named: command };
   }
   if (reading.unreadable.length > 0) return { answer: "cannot-judge", why: `part of the line could not be read: ${reading.unreadable.map((part) => `${part.text} (${part.reason})`).join("; ")}` };
   return CLEAR;
@@ -208,11 +215,11 @@ export function checkWritePath(act: Extract<Act, { kind: "write" }>, guarded: Pr
 export function checkCommandPaths(reading: CommandReading, cwd: string, guarded: ProtectedPaths, home: string, skip: (run: ProgramRun) => boolean = () => false): CheckAnswer {
   for (const redirection of reading.redirections) {
     if (!WRITING_REDIRECTIONS.has(redirection.operator)) continue;
-    if (redirection.path !== undefined && isProtected(redirection.path, guarded)) return { answer: "breaks", on: `${redirection.operator} ${redirection.target}` };
+    if (redirection.path !== undefined && isProtected(redirection.path, guarded)) return { answer: "breaks", on: `${redirection.operator} ${redirection.target}`, named: redirection.path };
   }
   for (const part of reading.unreadable) {
     const named = namesProtected(part.text, cwd, home, guarded);
-    if (named !== undefined) return { answer: "breaks", on: `${part.text} (could not be read, and names ${named})` };
+    if (named !== undefined) return { answer: "breaks", on: `${part.text} (could not be read, and names ${named})`, named };
   }
   let unknownFolder: ProgramRun | undefined;
   for (const run of reading.runs) {
@@ -220,7 +227,7 @@ export function checkCommandPaths(reading: CommandReading, cwd: string, guarded:
     const folder = run.git?.folder ?? run.folder;
     for (const argument of run.arguments) {
       const named = namesProtected(argument, folder, home, guarded, WHOLE_FOLDER_PROGRAMS.has(run.program));
-      if (named !== undefined) return { answer: "breaks", on: `${shown(run)} (names ${named})` };
+      if (named !== undefined) return { answer: "breaks", on: `${shown(run)} (names ${named})`, named };
     }
     if (folder === undefined && run.arguments.some((argument) => !argument.startsWith("-") && !isAbsolute(argument))) unknownFolder = run;
   }

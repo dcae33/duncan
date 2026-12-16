@@ -194,6 +194,7 @@ describe("the registration", () => {
         hooks: [
           { type: "command", command: command("turn-marker.sh", "end"), timeout: 5 },
           { type: "command", command: command("send-back.sh"), timeout: 420 },
+          { type: "command", command: command("rules-turn.sh"), timeout: 5 },
         ],
       },
     ]);

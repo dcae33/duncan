@@ -141,3 +141,35 @@ describe("a skill-patch dry run on the wrap-up playbook", () => {
     expect(await readFile(target, "utf-8")).toBe(playbook);
   });
 });
+
+describe("the playbooks that keep something on the person's word", () => {
+  const playbooks = ["wrap-up", "reflect"].map((name) => ({ name, text: read(`domains/it/playbooks/${name}/SKILL.md`) }));
+
+  it.each(playbooks)("$name takes the two steps, and gives no old form as the way", ({ text }) => {
+    expect(text).toContain("node mcp-server/dist/cli.js proposal-save '{ \"kind\": \"learned\"");
+    expect(text).toContain("node mcp-server/dist/cli.js keep '{ \"name\": \"{name}\", \"mark\": \"{mark}\", \"approved\": true }'");
+    expect(text).not.toMatch(/cli\.js (apply-proposal|promote|retire) /);
+    expect(text).toMatch(/on a host that runs no hooks [^\n]*the yes in the conversation/i);
+  });
+
+  it.each(playbooks)("$name sends a correction that is a rule through its own command, and reads or notes what is said of rules", ({ text }) => {
+    expect(text).toContain("`rules-propose`");
+    expect(text).toContain("`rules-note`");
+    expect(text).toMatch(/not? (longer )?into a memory file or the conventions by default/);
+  });
+
+  it("wrap-up says how to tell a rule from a fact", () => {
+    for (const phrase of ["**A rule or a fact.**", "Can it be followed or broken by a step, a text or an answer?", "node mcp-server/dist/cli.js rules-propose "]) expect(playbooks[0].text).toContain(phrase);
+  });
+
+  it("reflect reads what the status proposes and brings each kind with its figures", () => {
+    const { text } = playbooks[1];
+    expect(text).toContain("node mcp-server/dist/cli.js rules-status '{}'");
+    for (const kind of ["stronger", "not-held-by-code", "in-the-way", "silent"]) expect(text).toContain(`- \`${kind}\`:`);
+  });
+
+  it.each([["wrap-up", 49], ["reflect", 10]])("%s has no more lines with an em dash than before", (name, before) => {
+    const lines = playbooks.find((playbook) => playbook.name === name)!.text.split("\n").filter((line) => line.includes("\u2014"));
+    expect(lines.length).toBeLessThanOrEqual(before);
+  });
+});

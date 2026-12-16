@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { freshSetupState } from "../product/export.js";
 import { MANIFEST_FILE, parseManifest } from "../product/manifest.js";
 import { generateHostSettings, HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE } from "../self-improving/host-settings.js";
+import { layPointersInCodebases } from "../rules/reach.js";
 import { generateInitFiles, SUPPORTED_TOOLS } from "../self-improving/init-files.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, SKILLS_WRAPPER_HOME, syncWrappers } from "../self-improving/skill-wrappers.js";
 import { SETUP_STATE_PATH } from "../setup/state.js";
@@ -122,5 +123,6 @@ export async function installInit(engineDir: string, input: InstallInitInput): P
 
   const created = await initWorkspace(rootDir, input, { domain: DOMAIN, engine: freshEngineState(version) });
   const kept = await layInstall(rootDir, engineDir, version, [{ name: created.name, path: created.path }], created.default);
+  layPointersInCodebases(rootDir);
   return { root: rootDir, engineDir, version, workspace: created.name, kept, gitInit: gitInitCommand(rootDir) };
 }

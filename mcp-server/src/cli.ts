@@ -194,7 +194,7 @@ Commands:
   retire          Retire a skill + remove its wrappers (non-destructive, the retire half of decay) (requires: target, date, approved:true; optional reason, project, workspace). With workspaces, a workspace's own skill is archived in its skills folder and an engine skill gets a retired marker in a workspace, nothing in the engine moving; legacy mode archives the playbook
   sync-wrappers   Regenerate every host's wrappers from the instance's skills, the engine's playbooks and each workspace's skills (idempotent); removes a wrapper that carries the generated marker when its skill no longer resolves (a retired skill, an unmounted workspace's skill) and never one without the marker; reports the wrappers written, the wrappers removed (removed) and any name two workspaces hold (clashes)
   settle-clash    Record which workspace wins a skill name two workspaces hold, in config.json at the root (requires: kind (skills), name, winner, approved:true); refused when fewer than two workspaces hold the name or the winner does not hold it; settling a name again replaces its record; sync-wrappers then reports the clash as settled
-  gen-init-files  Regenerate the per-LLM init files (AGENTS.md, GEMINI.md, .cursorrules, copilot-instructions.md) from domains/it/init-source.md and the host's settings file from the engine's template, and in an install the launcher duncan at the root (idempotent); reports the files written and the host settings (an existing settings file with entries of its own is left as it is, and those entries are listed as waiting for the migration)
+  gen-init-files  Regenerate the per-LLM init files (AGENTS.md, GEMINI.md, .cursorrules, copilot-instructions.md) from domains/it/init-source.md and the host's settings file from the engine's template, and in an install the launcher duncan at the root (idempotent), and the way to the rules in every repository and worktree under codebases/, for a session started there by mistake: the files CLAUDE.local.md and .claude/settings.local.json, which git is told to leave out; reports the files written, the codebases that could not be given theirs with the reason, and the host settings (an existing settings file with entries of its own is left as it is, and those entries are listed as waiting for the migration)
   gen-stats       Regenerate docs/feature-map/stats.json from the repo and inject the figures into the feature-map page (no args) — idempotent
   gen-dashboard   Render project state into self-contained HTML under assistant/dashboard/ (optional: project) — read-only, regenerable
   serve           Start the local companion server, live-rendering project state on localhost (optional: port, default 7317) — long-running, localhost-only
@@ -206,9 +206,13 @@ Commands:
   memory-compact-check Check a compaction plan and print what would be refused (requires: workspace, plan path or object; optional firstPass) — read-only
   memory-compact-apply Apply a compaction plan to one workspace: refuses the whole plan if anything is wrong, leaves anything major unapplied, commits inside the workspace (requires: workspace, plan path or object; optional firstPass)
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
+  proposal-save   Save what the person will be asked to keep, writing nothing else (requires: kind, input): kind learned takes what apply-proposal takes, established what promote takes, retired-skill what retire takes, rules-settings what rules-set takes, each without approved, and repository-hook takes repository and action put|take-out, for git's own check of each commit message there; refuses what its keeping would refuse, and answers the proposal's name, its mark, the text to show the person and the command that keeps it
+  rules-propose   Propose a rule the person gave, or a change of one, and save it for their yes, writing nothing into the memory. A new rule takes the fields of its record (requires: name, rule, level always|moment|checked, given-by, given-on, reason in the person's words; when for a moment; check, acts and instead for a check; optional: applies, lets-through, workspace or project, why-not-stronger, how-it-differs). A change takes changes with the rule's name, the fields that change or taken-away:true, reason, given-by and given-on. Names each fault with its field, names a rule that says the same, tries the rule on the past four weeks' sessions on this machine, and answers as proposal-save does
+  rules-note      Write down what the person said of a rule, beside what code counted (requires: rule, what in-the-way|broken|looked-at; optional place, session): the rule, the day and the session, never the words; changes no rule and asks nobody, refuses a name that fits no rule
+  keep            Keep a saved proposal on the person's yes to its text (requires: name, mark, approved:true): does what the command of its kind does and closes it; refuses one that changed after it was shown, was kept already or is not there
   rules-set       Change the owner's settings for rules in rules-settings.yaml, one change a call (requires: action off|on, rule): says the setting before and after and writes it, keeping a person's other lines; refuses the guard of that file, the sandbox and the protection of secrets, a name that fits no rule, a folder that is no repository and a file that cannot be read, writing nothing
   rules-called    The whole list of the rules the last step of a session or subagent called, when more applied than a hook's text could name (requires: listener, as the hook's text gives it): each rule's name, line and file; read only
-  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, how often each rule refused, asked or could not judge, and whether this host holds them, asked of its hook; short prints only the lines a session's start says, or nothing: that the rules hold nothing here and why, what is off or unreadable, and what changed in the sheet since the session read it, which it then makes again
+  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, for each rule how often it applied, was said, stopped a step, was broken and was in the way, for the past four weeks and in all, what that proposes, what code cannot see, whether this host holds them, asked of its hook, and where they reach: the codebases with their pointers and the repositories with the hook for commit messages, each looked at now; short prints only the lines a session's start says, or nothing: that the rules hold nothing here and why, what is off or unreadable, what changed in the sheet since the session read it, which it then makes again, and the codebases that came since, which it gives the way to the rules
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
   review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name) — spends model tokens only with confirm
   models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
@@ -1272,6 +1276,8 @@ async function cmdPropose(data: any): Promise<void> {
   succeed(result);
 }
 
+const named = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
 async function cmdApplyProposal(data: any): Promise<void> {
   const { proposal, approved, date } = data;
   if (!proposal || approved !== true || !date) {
@@ -1282,33 +1288,10 @@ async function cmdApplyProposal(data: any): Promise<void> {
   const validation = validateProposal(proposal);
   if (!validation.valid) fail("Proposal validation failed", validation.errors);
 
-  const { applyInInstance } = await import("./self-improving/workspace-apply.js");
+  const { keepLearned } = await import("./rules/keep.js");
   const { config } = await import("./config.js");
-  const { join } = await import("node:path");
-
-  const resolved = {
-    ...proposal,
-    target: resolveAgainstRoot(config.rootDir, join, proposal.target),
-  };
   try {
-    // Workspace mode routes a memory-fact, profile-fact, convention-rule or skill to the workspace of
-    // `project` (or the named `workspace`), else the instance default; legacy mode applies the
-    // proposal as it always did.
-    const result = await applyInInstance(
-      config.instance,
-      resolved,
-      { approved: true, date, source: data.source, rootDir: config.rootDir, engineDir: engineDirForReading(config) },
-      {
-        ...(typeof data.workspace === "string" ? { workspace: data.workspace } : {}),
-        ...(typeof data.project === "string" ? { project: data.project } : {}),
-        ...(data.replace === true ? { replace: true } : {}),
-      },
-    );
-    succeed({
-      written: result.written,
-      ...(result.workspace === undefined ? {} : { workspace: result.workspace, reason: result.reason }),
-      ...(result.clash === undefined ? {} : { clash: result.clash }),
-    });
+    succeed(await keepLearned({ proposal, date, source: data.source, workspace: named(data.workspace), project: named(data.project), replace: data.replace === true }, config));
   } catch (error: any) {
     fail(error?.message ?? String(error));
   }
@@ -1896,6 +1879,47 @@ async function cmdHousekeeping(data: unknown): Promise<void> {
 }
 
 /** One change of the owner's settings for rules, said before and after. */
+async function cmdProposalSave(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { proposalSave } = await import("./rules/keep.js");
+  try {
+    succeed(await proposalSave(data, config));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdRulesNote(data: any): Promise<void> {
+  const { config } = await import("./config.js");
+  const { noteRule } = await import("./rules/follow.js");
+  const session = data?.session ?? process.env.CLAUDE_CODE_SESSION_ID;
+  try {
+    succeed({ noted: noteRule({ ...data, ...(session === undefined ? {} : { session }) }, { rootDir: config.rootDir, engineDir: config.engineDir }) });
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdRulesPropose(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { proposeRule } = await import("./rules/propose.js");
+  try {
+    succeed(await proposeRule(data, config));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdKeep(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { keep } = await import("./rules/keep.js");
+  try {
+    succeed(await keep(data, config));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
 async function cmdRulesSet(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
   const { parseSetInput, rulesSet, RulesSetRefusal } = await import("./rules/set.js");
@@ -1918,7 +1942,7 @@ async function cmdRulesCalled(data: unknown): Promise<void> {
   succeed({ listener: input.listener, at: called.at, count: called.rules.length, rules: called.rules });
 }
 
-/** The status of the rules, read only; with short, the lines a session's start says, or nothing, and the sheet made again when it is behind. */
+/** The status of the rules, read only; with short, the lines a session's start says, or nothing, with the sheet made again when it is behind and a codebase that came since given its pointers. */
 async function cmdRulesStatus(data: unknown): Promise<void> {
   const input = onlyFields(data, "rules-status", ["short"]);
   if (input.short !== undefined && typeof input.short !== "boolean") fail("Invalid rules-status input: short must be true or false");
@@ -2433,13 +2457,17 @@ async function rootFilesOf(config: { instance: import("./workspaces/instance.js"
   const { HOST_SETTINGS_FILE, generateHostSettings, settingsNotes } = await import("./self-improving/host-settings.js");
   const { SKILLS_WRAPPER_HOME, GEMINI_COMMANDS_HOME, CURSOR_COMMANDS_HOME } = await import("./self-improving/skill-wrappers.js");
   const { LAUNCHER_FILE } = await import("./self-improving/launcher.js");
+  const { layPointersInCodebases, refusedLines } = await import("./rules/reach.js");
   const fromRoot = (paths: string[]): string[] => paths.map((path) => relative(config.rootDir, path));
+  const pointers = layPointersInCodebases(config.rootDir, { dryRun: true });
   return {
     kinds: [
       `the init files (${SUPPORTED_TOOLS.map((tool) => tool.outputFile).join(", ")}) and the launcher ${LAUNCHER_FILE}`,
       `the host settings (${HOST_SETTINGS_FILE})`,
       ...settingsNotes(await generateHostSettings(config.rootDir, engineDir, { dryRun: true })),
       `the command wrappers of each host (${[SKILLS_WRAPPER_HOME, GEMINI_COMMANDS_HOME, CURSOR_COMMANDS_HOME].join(", ")})`,
+      ...(pointers.folders.length === 0 ? [] : [`the way to the rules in each codebase (${pointers.folders.join(", ")})`]),
+      ...refusedLines(pointers),
     ],
     files: [...SUPPORTED_TOOLS.map((tool) => tool.outputFile), HOST_SETTINGS_FILE],
     write: async () => {
@@ -2447,7 +2475,7 @@ async function rootFilesOf(config: { instance: import("./workspaces/instance.js"
       const wrappers = await writeWrappers(config.instance, config.rootDir, engineDir);
       const settings = initFiles.hostSettings;
       return {
-        written: [...fromRoot(initFiles.written), ...(settings.written ? fromRoot([settings.file]) : []), ...fromRoot(wrappers.written)],
+        written: [...fromRoot(initFiles.written), ...(settings.written ? fromRoot([settings.file]) : []), ...initFiles.pointers.changed, ...fromRoot(wrappers.written)],
         removedWrappers: fromRoot(wrappers.removed),
         needsOperator: [
           ...(settings.waitingForMigration === undefined
@@ -2664,23 +2692,12 @@ async function cmdPromote(data: any): Promise<void> {
     fail("Missing required: target (path), date (YYYY-MM-DD), approved:true (operator confirmation)");
   }
 
-  const { promote } = await import("./self-improving/usage.js");
-  const { openTelemetryDb, TELEMETRY_DB_PATH } = await import("./self-improving/telemetry.js");
+  const { keepEstablished } = await import("./rules/keep.js");
   const { config } = await import("./config.js");
-  const { fileExists, ensureDir } = await import("./utils/files.js");
-  const { join, dirname } = await import("node:path");
-
-  const targetPath = resolveAgainstRoot(config.rootDir, join, target);
-  if (!(await fileExists(targetPath))) fail(`promote target "${target}" not found`);
-
-  const dbPath = resolveAgainstRoot(config.rootDir, join, data.telemetryDb ?? TELEMETRY_DB_PATH);
-  await ensureDir(dirname(dbPath));
-  const db = openTelemetryDb(dbPath);
   try {
-    const result = await promote(targetPath, { date, db, scope: data.scope });
-    succeed(result);
-  } finally {
-    db.close();
+    succeed(await keepEstablished({ target, date, scope: data.scope }, config, data.telemetryDb));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
   }
 }
 
@@ -2763,39 +2780,10 @@ async function cmdRetire(data: any): Promise<void> {
     fail("Missing required: target (path to SKILL.md), date (YYYY-MM-DD), approved:true");
   }
 
+  const { keepRetired } = await import("./rules/keep.js");
   const { config } = await import("./config.js");
-  const { join, dirname, basename } = await import("node:path");
-  const { fileExists } = await import("./utils/files.js");
-  const { retireSkill, retireSkillInInstance } = await import("./self-improving/retire.js");
-  const { syncSkillsMap } = await import("./self-improving/skills-map.js");
-  const { removeWrapper } = await import("./self-improving/skill-wrappers.js");
-
-  const targetPath = resolveAgainstRoot(config.rootDir, join, target);
-  // With workspaces the target names the skill, which may sit in the engine or in a workspace.
-  if (config.instance.mode === "instance") {
-    try {
-      succeed(
-        await retireSkillInInstance(config.instance, config.engineDir, basename(dirname(targetPath)), { approved: true, date, reason: data.reason }, {
-          ...(typeof data.workspace === "string" ? { workspace: data.workspace } : {}),
-          ...(typeof data.project === "string" ? { project: data.project } : {}),
-        }),
-      );
-    } catch (error: any) {
-      fail(error?.message ?? String(error));
-    }
-  }
-  if (!(await fileExists(targetPath))) fail(`retire target "${target}" not found`);
-
   try {
-    const result = await retireSkill(targetPath, {
-      approved: true,
-      date,
-      reason: data.reason,
-    });
-    // Drop the retired skill from the active map and remove its Claude wrapper.
-    await syncSkillsMap(dirname(dirname(targetPath)));
-    await removeWrapper(config.rootDir, basename(dirname(targetPath)));
-    succeed(result);
+    succeed(await keepRetired({ target, date, reason: data.reason, workspace: named(data.workspace), project: named(data.project) }, config));
   } catch (error: any) {
     fail(error?.message ?? String(error));
   }
@@ -2847,12 +2835,15 @@ async function writeInitFiles(rootDir: string, engineDir: string) {
   const { generateHostSettings, settingsNotes } = await import("./self-improving/host-settings.js");
 
   const { sheetNotIgnored } = await import("./rules/sheet.js");
+  const { layPointersInCodebases, refusedLines } = await import("./rules/reach.js");
 
   const written = await generateInitFiles(rootDir, engineDir);
   const hostSettings = await generateHostSettings(rootDir, engineDir);
   const notIgnored = sheetNotIgnored(rootDir);
-  const notes = [...settingsNotes(hostSettings), ...(notIgnored === undefined ? [] : [notIgnored])];
-  return { files: written.length, written, hostSettings, notes };
+  // After the settings, whose hooks they name.
+  const pointers = layPointersInCodebases(rootDir);
+  const notes = [...settingsNotes(hostSettings), ...(notIgnored === undefined ? [] : [notIgnored]), ...refusedLines(pointers)];
+  return { files: written.length, written, hostSettings, pointers, notes };
 }
 
 async function cmdGenInitFiles(_data: any): Promise<void> {
@@ -3641,6 +3632,10 @@ async function main(): Promise<void> {
     "memory-compact-check": cmdMemoryCompactCheck,
     "memory-compact-apply": cmdMemoryCompactApply,
     "memory-fold": cmdMemoryFold,
+    "proposal-save": cmdProposalSave,
+    "rules-propose": cmdRulesPropose,
+    "rules-note": cmdRulesNote,
+    "keep": cmdKeep,
     "rules-set": cmdRulesSet,
     "rules-status": cmdRulesStatus,
     "rules-called": cmdRulesCalled,

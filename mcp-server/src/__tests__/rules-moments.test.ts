@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPEAT_AFTER_MS } from "../memory/reminder";
-import { HOOK_TEXT_LIMIT, calledRules, momentSaying, readCalled, type MomentEvent } from "../rules/moments";
+import { HOOK_TEXT_LIMIT, calledRules, momentSaying, readCalled, SLIP_HEADER, type MomentEvent } from "../rules/moments";
+import { keepSlips, SLIPS_FOLDER, type Slip } from "../rules/slips";
 import { RULES_EVENTS_FILE } from "../rules/events";
 import { RULES_SETTINGS_FILE } from "../rules/settings";
 
@@ -169,5 +170,45 @@ describe("how often", () => {
     expect(momentSaying({ prompt: "copy" }, context("s1", "agent-1")).said).toHaveLength(1);
     expect(momentSaying({ prompt: "copy" }, context("s1", "agent-2")).said).toHaveLength(1);
     expect(momentSaying({ prompt: "copy" }, context("s1", "agent-1")).text).toBe("");
+  });
+});
+
+describe("a slip of the last message", () => {
+  const slip = (rule: string, shown = "the sign —", times = 1): Slip => ({ rule, place: "home", line: `The line of ${rule}.`, instead: "Use a comma.", found: [{ shown, times }] });
+  const note = (session: string, ...slips: Slip[]): void => keepSlips(root, session, "2026-12-16T09:59:00Z", slips);
+  const next = (text = "go on", session = "s1", now = NOW): string => momentSaying({ prompt: text }, { ...context(session), now }).text;
+
+  it("is said at the next prompt, with the rule, the sign and how often, and not at the one after", () => {
+    note("s1", slip("plain-messages", "the sign —", 3));
+    expect(next()).toBe(`${SLIP_HEADER}\n- The line of plain-messages. (plain-messages) It held the sign — 3 times. Instead: Use a comma.`);
+    expect(SLIP_HEADER).toContain("Do not write that message again");
+    expect(next()).toBe("");
+    const events = readFileSync(join(root, RULES_EVENTS_FILE), "utf-8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events).toEqual([{ at: new Date(NOW).toISOString(), kind: "said", rule: "plain-messages", place: "home", step: "prompt", session: "s1" }]);
+  });
+
+  it("is said for each rule broken, and not at a step", () => {
+    note("s1", slip("plain-messages"), slip("short-words", '"delve"', 2));
+    expect(momentSaying(shell("npm run build"), context()).text).toBe("");
+    expect(next().split("\n").slice(1)).toEqual([expect.stringContaining("the sign — once"), expect.stringContaining('"delve" 2 times')]);
+  });
+
+  it("stands before the rules the prompt calls, both within what a hook carries", () => {
+    note("s1", ...Array.from({ length: 80 }, (_, index) => slip(`messages-${index}`)));
+    for (let number = 0; number < 60; number += 1) put("home", `rule-${number}`, rule(`rule-${number}`, "{ prompts: [deploy] }", `Rule ${number}, ${"said whole ".repeat(12).trim()}`));
+    const text = next("deploy it");
+    expect(text.length).toBeLessThanOrEqual(HOOK_TEXT_LIMIT);
+    expect(text.startsWith(SLIP_HEADER)).toBe(true);
+    expect(text).toMatch(/- and \d+ more rules; /);
+    expect(text).toContain("\n\nRules that apply now; act on each at this step:\n- Rule 0,");
+  });
+
+  it("of another session is left alone, and one never said goes after a day", () => {
+    note("s2", slip("plain-messages"));
+    const written = statSync(join(root, SLIPS_FOLDER, "s2.json")).mtimeMs;
+    expect(next("go on", "s1", written + 60_000)).toBe("");
+    expect(existsSync(join(root, SLIPS_FOLDER, "s2.json"))).toBe(true);
+    expect(next("go on", "s1", written + 25 * 60 * 60 * 1000)).toBe("");
+    expect(existsSync(join(root, SLIPS_FOLDER, "s2.json"))).toBe(false);
   });
 });

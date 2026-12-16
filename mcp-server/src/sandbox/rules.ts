@@ -9,7 +9,10 @@ import type { SignIn, WorkspaceFolder } from "../models/setting.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME } from "../self-improving/host-folders.js";
 import { AFTER_FOLDER } from "../rules/after.js";
 import { RULES_EVENTS_FILE } from "../rules/events.js";
+import { RULES_NOTES_FILE } from "../rules/follow.js";
 import { CALLED_FOLDER } from "../rules/moments.js";
+import { PROPOSALS_FOLDER } from "../rules/proposals.js";
+import { SLIPS_FOLDER } from "../rules/slips.js";
 
 /**
  * What a sandboxed session may see and write, stated once as data. Nothing here knows the tool that
@@ -145,12 +148,15 @@ const SYSTEM_FOLDERS = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib
 const TEMPORARY_FOLDER = "/tmp";
 
 /**
- * What the hooks of an install write, which a session run in the install must be able to write: the log
+ * What the hooks of an install write, and the commands an agent runs on the rules, which a session run in the install must be able to write: the log
  * of activity (and the context sensor's state beside it, written through a file renamed over the old
  * one, so the folder), the count of the memory reminders said, the record of what the rules refused,
  * asked, said and could not judge (the file alone), the guard's notes for the look after a shell step and
  * the lists of the rules a step called past what a hook's text can name, each read back by its own step
- * or listener only; the rest of the rules' folder stays read-only. Everything else the install holds
+ * or listener only, the slips of a conversation that wait to be said to it, the saved proposals, which
+ * are kept only by the person's yes to their text as it then stands, and the lines of the person's word
+ * on a rule; the rest of the rules' folder stays read-only, the list of the repositories that have the
+ * hook for commit messages among it, since that hook is put in outside. Everything else the install holds
  * stays read-only, for a reason each: the count of spending and the limit say what a session may
  * spend, the known failures sit beside what the tests passed (assistant/tests), the records of the
  * reviews (assistant/reviews) are read by the release build, so a session that could write one could
@@ -166,8 +172,8 @@ const TEMPORARY_FOLDER = "/tmp";
  */
 export const STARTER_FILES_IN_WORKING_FOLDER: readonly string[] = ["agent.pid"];
 
-export const HOOK_RECORD_FOLDERS: readonly string[] = ["assistant/activity", AFTER_FOLDER, CALLED_FOLDER];
-export const HOOK_RECORD_FILES: readonly string[] = ["assistant/self-improving/reminder-uses.jsonl", RULES_EVENTS_FILE];
+export const HOOK_RECORD_FOLDERS: readonly string[] = ["assistant/activity", AFTER_FOLDER, CALLED_FOLDER, SLIPS_FOLDER, PROPOSALS_FOLDER];
+export const HOOK_RECORD_FILES: readonly string[] = ["assistant/self-improving/reminder-uses.jsonl", RULES_EVENTS_FILE, RULES_NOTES_FILE];
 
 export const realPathOf = (path: string): string => {
   try {

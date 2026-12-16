@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide, runRulesGuard, type StepInput } from "../rules/decide";
 import { loadRules } from "../rules/load";
+import { contentOf, saveProposal } from "../rules/proposals";
 import { RULES_SETTINGS_FILE } from "../rules/settings";
 import { treeRoot } from "./helpers/install-fixture";
 
@@ -28,7 +29,10 @@ function decideOn(command: string, agent?: string) {
   return decide(step, loadRules({ rootDir: root, engineDir: treeRoot }).rules, { rootDir: root, home });
 }
 
-const line = (data: unknown): string => `./duncan rules-set '${JSON.stringify(data)}'`;
+/** Saves the change and gives the input of the keep that its saving answers. */
+const keepInput = (data: unknown): string => JSON.stringify({ ...saveProposal(root, contentOf("rules-settings", data)), approved: true });
+const line = (data: unknown): string => `./duncan keep '${keepInput(data)}'`;
+const OFF = { action: "off", rule: "git-is-the-persons" };
 const fileText = (): string => readFileSync(join(root, RULES_SETTINGS_FILE), "utf-8");
 
 describe("an agent's call", () => {
@@ -37,14 +41,14 @@ describe("an agent's call", () => {
     expect(decision).toMatchObject({ decision: "ask", rules: ["rules-settings"] });
     const question = decision.decision === "ask" ? decision.question : "";
     expect(question).toContain("Change the rules that are off on this install, in rules-settings.yaml:\nBefore: memory-needs-a-yes\nAfter: memory-needs-a-yes, git-is-the-persons");
-    expect(question).toContain(`The command: rules-set {"action":"off","rule":"git-is-the-persons"}`);
+    expect(question.split("\n").at(-1)).toBe(`The command: duncan keep ${keepInput(OFF)} (in ${root})`);
     expect(events).toEqual([expect.objectContaining({ kind: "asked", rule: "rules-settings", place: "engine" })]);
     expect(fileText()).toBe(written);
   });
 
   it("asks the same of a subagent, and through the built command", () => {
     expect(decideOn(line({ action: "on", rule: "memory-needs-a-yes" }), "agent-7")).toMatchObject({ decision: { decision: "ask" }, events: [expect.objectContaining({ agent: "agent-7" })] });
-    expect(decideOn(`node engine/1.0.16/mcp-server/dist/cli.js rules-set '{"action":"on","rule":"memory-needs-a-yes"}'`).decision).toMatchObject({ decision: "ask" });
+    expect(decideOn(line({ action: "on", rule: "memory-needs-a-yes" }).replace("./duncan", "node engine/1.0.16/mcp-server/dist/cli.js")).decision).toMatchObject({ decision: "ask" });
   });
 
   it("says, where nobody can be asked, that it is refused and why, through the hook's own reason", () => {
@@ -64,38 +68,60 @@ describe("an agent's call", () => {
 
 describe("the command hidden in another", () => {
   it.each([
-    ["inside a shell", `bash -c "./duncan rules-set '{\\"action\\":\\"off\\",\\"rule\\":\\"git-is-the-persons\\"}'"`],
-    ["after a change of folder and a list", `cd codebases && cd .. && true; ./duncan rules-set '{"action":"off","rule":"git-is-the-persons"}'`],
-    ["behind env and a full path", `env DUNCAN_QUIET=1 /srv/acme/install/duncan rules-set '{"action":"off","rule":"git-is-the-persons"}'`],
-    ["in a here document handed to a shell", `bash <<'EOF'\n./duncan rules-set '{"action":"off","rule":"git-is-the-persons"}'\nEOF`],
-    ["started by heavy-run", `./duncan heavy-run '{"command":["./duncan","rules-set","{\\"action\\":\\"off\\",\\"rule\\":\\"git-is-the-persons\\"}"]}'`],
-  ])("is found %s, and asked", (_how, command) => {
-    const { decision } = decideOn(command);
+    ["inside a shell", (input: string) => `bash -c "./duncan keep '${input.replace(/"/g, '\\"')}'"`],
+    ["after a change of folder and a list", (input: string) => `cd codebases && cd .. && true; ./duncan keep '${input}'`],
+    ["behind env and a full path", (input: string) => `env DUNCAN_QUIET=1 /srv/acme/install/duncan keep '${input}'`],
+    ["in a here document handed to a shell", (input: string) => `bash <<'EOF'\n./duncan keep '${input}'\nEOF`],
+  ])("is found %s, and asked", (_how, written) => {
+    const { decision } = decideOn(written(keepInput(OFF)));
     expect(decision).toMatchObject({ decision: "ask", rules: ["rules-settings"] });
     expect(decision.decision === "ask" && decision.question).toContain("After: memory-needs-a-yes, git-is-the-persons");
   });
 });
 
-describe("what is refused before the owner is asked", () => {
-  it.each([
-    ["input from a pipe", "echo '{}' | ./duncan rules-set"],
-    ["input made when the line runs", `./duncan rules-set "$(cat change.json)"`],
-    ["input that is not JSON", "./duncan rules-set off"],
-  ])("%s, with the form that can", (_what, command) => {
+describe.each([["off", written], ["on", "off: []\n"]])("what is refused before the owner is asked, with the rule on the memory %s", (_state, settings) => {
+  beforeEach(() => writeFileSync(join(root, RULES_SETTINGS_FILE), settings));
+  const reasonOn = (command: string): string => {
     const { decision } = decideOn(command);
-    expect(decision).toMatchObject({ decision: "deny", rules: ["rules-settings"] });
-    expect(decision.decision === "deny" && decision.reason).toContain("./duncan rules-set '<json>'");
+    expect(decision.decision).toBe("deny");
+    return decision.decision === "deny" ? decision.reason : "";
+  };
+
+  it.each([
+    ["on the line", `./duncan rules-set '${JSON.stringify(OFF)}'`],
+    ["from a pipe", "echo '{}' | ./duncan rules-set"],
+    ["through heavy-run", `./duncan heavy-run '${JSON.stringify({ command: ["./duncan", "rules-set", JSON.stringify(OFF)] })}'`],
+  ])("rules-set with its whole input, %s, with the two steps", (_how, command) => {
+    expect(reasonOn(command)).toContain(`./duncan proposal-save '{"kind":"rules-settings"`);
+  });
+
+  it.each([
+    ["from a pipe", "echo '{}' | ./duncan keep"],
+    ["made when the line runs", `./duncan keep "$(cat change.json)"`],
+  ])("a keep whose input comes %s, with the form that can", (_how, command) => {
+    expect(reasonOn(command)).toContain("./duncan keep '<json>'");
+  });
+
+  it("a keep through heavy-run, alone or beside another", () => {
+    const wrapped = `./duncan heavy-run '${JSON.stringify({ command: ["./duncan", "keep", keepInput(OFF)] })}'`;
+    expect(reasonOn(wrapped)).toContain("without heavy-run");
+    const fact = saveProposal(root, contentOf("established", { target: "workspaces/home/memory/orders.md", date: "2026-12-16" }));
+    expect(reasonOn(`${wrapped}; ./duncan keep '${JSON.stringify({ ...fact, approved: true })}'`)).toContain("Run each on its own");
   });
 
   it("two changes in one line, so each gets its own yes", () => {
-    const { decision } = decideOn(`${line({ action: "off", rule: "git-is-the-persons" })} && ${line({ action: "on", rule: "memory-needs-a-yes" })}`);
-    expect(decision.decision === "deny" && decision.reason).toContain("Run each change on its own");
+    expect(reasonOn(`${line(OFF)} && ${line({ action: "on", rule: "memory-needs-a-yes" })}`)).toContain("Run each on its own");
   });
 
   it("a change the command itself would refuse, with its reason", () => {
-    const { decision } = decideOn(line({ action: "off", rule: "sandbox" }));
-    expect(decision.decision === "deny" && decision.reason).toContain("the sandbox is no rule");
-    expect(fileText()).toBe(written);
+    expect(reasonOn(line({ action: "off", rule: "sandbox" }))).toContain("the sandbox is no rule");
+    expect(fileText()).toBe(settings);
     expect(existsSync(join(root, "assistant", "rules", "events.jsonl"))).toBe(false);
   });
+});
+
+it("a keep of the memory is not asked while the owner has that rule off, and one of the settings still is", () => {
+  const fact = saveProposal(root, contentOf("established", { target: "workspaces/home/memory/orders.md", date: "2026-12-16" }));
+  expect(decideOn(`./duncan keep '${JSON.stringify({ ...fact, approved: true })}'`).decision).toEqual({ decision: "allow" });
+  expect(decideOn(line(OFF)).decision).toMatchObject({ decision: "ask", rules: ["rules-settings"] });
 });

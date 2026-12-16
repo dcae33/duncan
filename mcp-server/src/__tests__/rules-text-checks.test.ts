@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCheck, type Act, type CheckContext } from "../rules/checks";
-import { countWord, hasTrailer } from "../rules/text-checks";
-import type { Check } from "../rules/record";
+import { countWord, hasTrailer, slipsIn, type TextValues } from "../rules/text-checks";
+import { levelInWords } from "../rules/in-words";
+import type { Check, Rule } from "../rules/record";
 
 const ROOT = "/install";
 const context: CheckContext = { rootDir: ROOT, home: "/home/acme" };
@@ -131,6 +132,35 @@ describe("words and signs in a text written to files of a kind", () => {
     const started = performance.now();
     expect(runCheck(noTells, writeAct("long.md", long), inFolder())).toEqual({ answer: "breaks", on: expect.stringContaining("worth noting") });
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe("words and signs in a message to the person", () => {
+  const onMessages: TextValues = { kind: "text", conversation: true, words: ["leverage"], phrases: ["worth noting"], signs: ["—"] };
+
+  it("finds each with how often, a word as itself and a sign as it stands", () => {
+    expect(slipsIn(onMessages, "We leverage it — twice — and leverage it again.")).toEqual([
+      { shown: '"leverage"', times: 2 },
+      { shown: "the sign —", times: 2 },
+    ]);
+  });
+
+  it("finds nothing in a clean message or in a longer word", () => {
+    expect(slipsIn(onMessages, "The books are deleveraged, and done.")).toEqual([]);
+  });
+
+  it("leaves a message alone when the rule is on files, and a file when it is on messages", () => {
+    expect(slipsIn({ ...onMessages, conversation: undefined, files: ["*.md"] }, "We leverage it — twice.")).toEqual([]);
+    const write: Act = { kind: "write", tool: "Write", path: "/install/notes.md", cwd: ROOT, content: "We leverage it." };
+    expect(runCheck(onMessages, write, context)).toEqual({ answer: "clear" });
+    expect(runCheck(onMessages, command('echo "We leverage it." > notes.md'), context)).toEqual({ answer: "clear" });
+  });
+
+  it("is said to the person apart from what is refused in files", () => {
+    const inWords = (check: Check): string => levelInWords({ name: "plain", rule: "Write plainly.", level: "checked", acts: "refuse", check, letsThrough: [], givenBy: "operator", givenOn: "2026-12-16", reason: "" } satisfies Rule);
+    const messages = 'message to you that holds "leverage", "worth noting" or "—" is recorded, and the agent is reminded before its next one.';
+    expect(inWords(onMessages)).toBe(`Checked by code: a ${messages}`);
+    expect(inWords({ ...onMessages, files: ["*.md"] })).toBe(`Checked by code: it refuses a text written to *.md that adds "leverage", "worth noting" or "—". A ${messages}`);
   });
 });
 

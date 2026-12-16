@@ -64,7 +64,20 @@ export function hasTrailer(message: string): boolean {
   return last.every((line) => /^[A-Za-z][A-Za-z0-9-]*: \S/.test(line));
 }
 
-type MessageValues = Extract<Check, { kind: "message" }>;
+export type MessageValues = Extract<Check, { kind: "message" }>;
+
+/** The shape of one commit message, whole, against a rule's values. */
+export function judgeCommitMessage(check: MessageValues, message: string): CheckAnswer {
+  const lines = message.trim().split("\n");
+  const maxLines = check["max-lines"];
+  if (maxLines !== undefined && lines.length > maxLines) return { answer: "breaks", on: `the message has ${lines.length} lines, more than ${maxLines}` };
+  const maxLength = check["max-length"];
+  const long = maxLength === undefined ? undefined : lines.find((line) => line.length > maxLength);
+  if (long !== undefined && maxLength !== undefined) return { answer: "breaks", on: `a line of the message has ${long.length} characters, more than ${maxLength}` };
+  if (check["no-trailer"] === true && hasTrailer(message)) return { answer: "breaks", on: "the message ends with a trailer" };
+  const word = check.words?.find((candidate) => countWord(message, candidate) > 0);
+  return word === undefined ? CLEAR : { answer: "breaks", on: `the message holds "${word}"` };
+}
 
 function checkMessage(check: MessageValues, act: Act, context: CheckContext): CheckAnswer {
   if (act.kind !== "command") return CLEAR;
@@ -74,31 +87,18 @@ function checkMessage(check: MessageValues, act: Act, context: CheckContext): Ch
     const message = commitMessage(run, reading);
     if (message === null) return { answer: "cannot-judge", why: "the commit's message is not on the line" };
     if (message === undefined) return { answer: "cannot-judge", why: "part of the commit's message is only made when the line runs" };
-    const lines = message.trim().split("\n");
-    const maxLines = check["max-lines"];
-    if (maxLines !== undefined && lines.length > maxLines) return { answer: "breaks", on: `the message has ${lines.length} lines, more than ${maxLines}` };
-    const maxLength = check["max-length"];
-    const long = maxLength === undefined ? undefined : lines.find((line) => line.length > maxLength);
-    if (long !== undefined && maxLength !== undefined) return { answer: "breaks", on: `a line of the message has ${long.length} characters, more than ${maxLength}` };
-    if (check["no-trailer"] === true && hasTrailer(message)) return { answer: "breaks", on: "the message ends with a trailer" };
-    const word = check.words?.find((candidate) => countWord(message, candidate) > 0);
-    if (word !== undefined) return { answer: "breaks", on: `the message holds "${word}"` };
+    const judged = judgeCommitMessage(check, message);
+    if (judged.answer === "breaks") return judged;
   }
   if (commits.length === 0 && reading.unreadable.length > 0) return { answer: "cannot-judge", why: "part of the line could not be read" };
   return CLEAR;
 }
 
 /** What a write tool adds to a file and what stood there before, as far as the act gives it. */
-function textOfWrite(act: Extract<Act, { kind: "write" }>): { added: string; before: string } | undefined {
+function textOfWrite(act: Extract<Act, { kind: "write" }>, textBefore: (path: string) => string): { added: string; before: string } | undefined {
   if (act.newText !== undefined) return { added: act.newText, before: act.oldText ?? "" };
   if (act.content === undefined) return undefined;
-  let before = "";
-  try {
-    before = readFileSync(resolve(act.cwd, act.path), "utf-8");
-  } catch {
-    // A new file had nothing before.
-  }
-  return { added: act.content, before };
+  return { added: act.content, before: textBefore(resolve(act.cwd, act.path)) };
 }
 
 export function fileMatches(patterns: string[], path: string, rootDir: string): boolean {
@@ -107,7 +107,28 @@ export function fileMatches(patterns: string[], path: string, rootDir: string): 
   return patterns.some((pattern) => (pattern.includes("/") ? matchesStar(pattern, fromRoot) || matchesStar(pattern, absolute) : matchesStar(pattern, basename(absolute))));
 }
 
-type TextValues = Extract<Check, { kind: "text" }>;
+export type TextValues = Extract<Check, { kind: "text" }>;
+
+/** One thing a text may not hold: a word or a phrase, found as itself, or a sign, found as it stands. */
+export interface Forbidden {
+  text: string;
+  kind: "word" | "sign";
+}
+
+export const forbiddenBy = (check: TextValues): Forbidden[] => [
+  ...[...(check.words ?? []), ...(check.phrases ?? [])].map((text) => ({ text, kind: "word" as const })),
+  ...(check.signs ?? []).map((text) => ({ text, kind: "sign" as const })),
+];
+export const countForbidden = (inText: string, { text, kind }: Forbidden): number => (kind === "word" ? countWord(inText, text) : countSign(inText, text));
+export const forbiddenShown = ({ text, kind }: Forbidden): string => (kind === "word" ? `"${text}"` : `the sign ${text}`);
+
+/** What a message to the person holds that a rule on the conversation forbids, and how often; none for a rule on files alone. */
+export function slipsIn(check: TextValues, message: string): { shown: string; times: number }[] {
+  if (check.conversation !== true) return [];
+  return forbiddenBy(check)
+    .map((forbidden) => ({ shown: forbiddenShown(forbidden), times: countForbidden(message, forbidden) }))
+    .filter(({ times }) => times > 0);
+}
 
 /** Programs whose output is the words they are given, so the line holds what they write. */
 const SAYING_PROGRAMS = new Set(["echo", "printf"]);
@@ -115,6 +136,7 @@ const TEXT_REDIRECTIONS = new Set([">", ">>", ">|", "&>", "&>>"]);
 /** Programs that move, copy or remove files whole and write no words of their own into one. */
 const NO_NEW_WORDS = new Set(["git", "cp", "mv", "rm", "mkdir", "touch", "chmod", "chown", "ln", "cat", "tee"]);
 
+/** A file's text now; a new file had nothing before. */
 function readOrEmpty(path: string): string {
   try {
     return readFileSync(path, "utf-8");
@@ -128,7 +150,7 @@ function readOrEmpty(path: string): string {
  * (a here document, or echo or printf, redirected into the file), and not judged where the text is made
  * when the line runs, such as a script that writes the file itself.
  */
-function checkShellText(check: TextValues, act: Extract<Act, { kind: "command" }>, context: CheckContext): CheckAnswer {
+function checkShellText(check: TextValues & { files: string[] }, act: Extract<Act, { kind: "command" }>, context: CheckContext): CheckAnswer {
   const reading = readCommand(act.command, act.cwd, context.home ?? homedir());
   const home = context.home ?? homedir();
   let unknown: string | undefined;
@@ -149,7 +171,7 @@ function checkShellText(check: TextValues, act: Extract<Act, { kind: "command" }
       unknown ??= `the text written to ${redirection.path} is only made when the line runs`;
       continue;
     }
-    const found = judgeAdded(check, { added: written, before: redirection.operator.endsWith(">>") ? "" : readOrEmpty(redirection.path) }, redirection.path);
+    const found = judgeAdded(check, { added: written, before: redirection.operator.endsWith(">>") ? "" : (context.textBefore ?? readOrEmpty)(redirection.path) }, redirection.path);
     if (found.answer === "breaks") return found;
   }
   for (const run of reading.runs) {
@@ -162,20 +184,18 @@ function checkShellText(check: TextValues, act: Extract<Act, { kind: "command" }
 }
 
 function judgeAdded(check: TextValues, text: { added: string; before: string }, path: string): CheckAnswer {
-  const added = (count: (inText: string) => number): boolean => count(text.added) > count(text.before);
-  const word = [...(check.words ?? []), ...(check.phrases ?? [])].find((candidate) => added((inText) => countWord(inText, candidate)));
-  if (word !== undefined) return { answer: "breaks", on: `"${word}" in ${path}` };
-  const sign = check.signs?.find((candidate) => added((inText) => countSign(inText, candidate)));
-  if (sign !== undefined) return { answer: "breaks", on: `the sign ${sign} in ${path}` };
-  return CLEAR;
+  const added = forbiddenBy(check).find((forbidden) => countForbidden(text.added, forbidden) > countForbidden(text.before, forbidden));
+  return added === undefined ? CLEAR : { answer: "breaks", on: `${forbiddenShown(added)} in ${path}` };
 }
 
 function checkText(check: TextValues, act: Act, context: CheckContext): CheckAnswer {
-  if (act.kind === "command") return checkShellText(check, act, context);
+  const { files } = check;
+  if (files === undefined) return CLEAR;
+  if (act.kind === "command") return checkShellText({ ...check, files }, act, context);
   if (act.kind !== "write") return CLEAR;
   const path = resolve(act.cwd, act.path);
-  if (!fileMatches(check.files, path, context.rootDir)) return CLEAR;
-  const text = textOfWrite(act);
+  if (!fileMatches(files, path, context.rootDir)) return CLEAR;
+  const text = textOfWrite(act, context.textBefore ?? readOrEmpty);
   if (text === undefined) return { answer: "cannot-judge", why: `the text written to ${path} was not given` };
   return judgeAdded(check, text, path);
 }

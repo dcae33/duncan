@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
 import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap";
@@ -8,6 +8,7 @@ import { findHidden } from "../sandbox/hidden";
 import { describeSandbox, machineFacts, makeSandboxFolders, removePlacedFolders, type PlacedFolder, type SandboxDescription } from "../sandbox/rules";
 import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back";
 import { builtCommand } from "./helpers/built-command";
+import { at, message, prompt, text, usage, writeLines } from "./helpers/claude-transcript";
 import { installEngineFolder } from "./helpers/hook-fixture";
 import { itInSandbox, machineCheck, runSync, sandboxTestRoot, type Ran } from "./helpers/sandbox-fixture";
 
@@ -238,6 +239,34 @@ describe("what a session cannot write, with no rule in its settings", () => {
     expect(other.stdout).toContain("Read-only file system");
     expect(existsSync(join(root, "assistant/rules/other.jsonl"))).toBe(false);
     expect(existsSync(join(root, "assistant/rules/events.jsonl"))).toBe(true);
+  }, 60_000);
+
+  /** A command of Duncan's as the agent runs it from inside. */
+  const command = (name: string, input: unknown): Ran => inside(["/usr/bin/env", `DUNCAN_ROOT=${root}`, "node", cli, name, JSON.stringify(input)]);
+
+  itInSandbox("a proposal is saved, and a rule is proposed whose text says that it was not tried on past sessions and why", () => {
+    const fact = command("proposal-save", { kind: "learned", input: { proposal: { type: "memory-fact", target: "orders-closed.md", change: "Add the fact.", rationale: "Said today.", evidence: [{ kind: "operator-correction", ref: "session-1" }], confidence: 0.9, layer: "personal", dedupKey: "fact:orders-closed", body: "Orders are closed on Sunday.", memory: { name: "orders-closed", description: "Orders are closed on Sunday", type: "project" } }, date: "2026-12-16", workspace: "main" } });
+    expect({ status: fact.status, stderr: fact.stderr }).toEqual({ status: 0, stderr: "" });
+    const rule = command("rules-propose", { name: "no-lists", rule: "Answers hold no list.", reason: "He reads on a phone.", level: "always", workspace: "main", "given-by": "operator", "given-on": "2026-12-16", "why-not-stronger": "Code cannot tell a needed list from one that is not." });
+    expect({ status: rule.status, stderr: rule.stderr }).toEqual({ status: 0, stderr: "" });
+    expect((JSON.parse(rule.stdout) as { text: string }).text).toContain("Not tried on past sessions: this session was started by Duncan, whose sandbox does not show it the records of other sessions.");
+    expect(readdirSync(join(root, "assistant", "rules", "proposals"))).toHaveLength(2);
+    expect(existsSync(join(root, "workspaces", "main", "memory", "rules", "no-lists.md"))).toBe(false);
+  }, 60_000);
+
+  itInSandbox("a slip in a message is noted and said at the next prompt, and the person's word on a rule is written", async () => {
+    put(
+      join(root, "workspaces", "main", "memory", "rules", "no-dash.md"),
+      '---\nname: no-dash\nrule: No long dash.\nlevel: checked\ncheck: { kind: text, conversation: true, signs: ["\u2014"] }\nacts: refuse\ninstead: Use a comma.\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n',
+    );
+    const session = { sessionId: "s1" };
+    await writeLines(join(root, "transcript.jsonl"), [prompt(session, at(0)), ...message(session, at(1), "m1", usage(1, 0, 0, 1), [text("It works \u2014 mostly.")])]);
+    expect(hook("rules-turn.sh", "Stop").status).toBe(0);
+    expect(readdirSync(join(root, "assistant", "rules", "slips"))).toEqual(["s1.json"]);
+    expect(hook("memory-reminder.sh", "UserPromptSubmit", { prompt: "Go on." }).stdout).toContain("no-dash");
+    expect(readdirSync(join(root, "assistant", "rules", "slips"))).toEqual([]);
+    expect(command("rules-note", { rule: "no-dash", what: "in-the-way" }).status).toBe(0);
+    expect(lines(join(root, "assistant", "rules", "notes.jsonl"))).toHaveLength(1);
   }, 60_000);
 
   itInSandbox("what the hooks write is the only part of the install that takes a write", () => {

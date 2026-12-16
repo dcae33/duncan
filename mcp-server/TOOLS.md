@@ -708,6 +708,8 @@ The loop lets the repo improve with use — new skills, skill patches, profile/m
 | Command | Purpose | Key fields | Writes? |
 |---|---|---|---|
 | `propose` | Evaluate a batch of candidate proposals → ranked, deduped approve-list (validate → route → constitution → dedup → gate → autonomy; rejection-aware). | `candidates[]`, `substrateFiles?[]`, `threshold?`, `telemetryDb?` | read-only |
+| `proposal-save` | Save what the person will be asked to keep, and answer the text to show them; see [Rules](#rules). | `kind`, `input` | yes (the proposal alone) |
+| `keep` | Keep a saved proposal on the person's yes to its text; see [Rules](#rules). | `name`, `mark`, `approved:true` | yes (approval-gated) |
 | `apply-proposal` | Persist one **approved** proposal to its routed layer with provenance frontmatter (memory-fact / profile-fact / skill-create / skill-patch / convention-rule / decay). With workspaces mounted, a `memory-fact` and a `profile-fact` land in one workspace: the one named by `workspace`, else the workspace of `project`, else the workspace of the project in the memory file's name, else the instance default; the result then carries `workspace` and `reason` (`workspace`, `project`, `default-unscoped`, `default-unresolved` or `default-conflict`, the last when two workspaces hold the project name, or `held` when a patched skill already sits in that workspace). A `convention-rule` is appended to that workspace's `conventions.md`, under `## Learned Conventions` (created when absent), never to the engine's file. A `skill-create` is written to that workspace's `skills/<name>/SKILL.md`, and the instance's map `assistant/skills-map.md` is refreshed; a name another workspace already holds is refused with the ways out (write into that workspace with `workspace`, choose another name, or pass `replace:true`), and with `replace:true` the result carries the `clash`. A `skill-patch` changes a skill a workspace holds in place; an engine skill is first copied into the workspace (its whole folder, the copy recording `engine-version` and `engine-fingerprint` of the file it was taken from) and the copy is changed. A skill proposal may name the engine's playbook path as its `target`: only the skill's name is read from it. A `decay` of a `SKILL.md` retires the skill the way `retire` does. Legacy mode writes every type where it always did. A `skill-patch` **adds** to the playbook: appended by default, or at the end of a named section with `patch: {mode:"section", anchor:"## 4. ..."}`; `mode:"replace"` is opt-in and refused if it would cut the body below half without `allowShrink:true`. A `skill-create` needs `description` (written with `name` = the skill's directory). | `proposal` (`patch?`, `description?`), `approved:true`, `date`, `source?`, `project?`, `workspace?`, `replace?` | yes (approval-gated) |
 | `record-funnel` | Record one proposal-funnel event (surfaced / accepted / rejected / persisted). Creates the telemetry DB on first use. | `event`, `proposalType`, `dedupKey`, `date`, `scope?`, `telemetryDb?` | yes (telemetry) |
 | `record-use` | Record a use of an accreted item: bump `use-count` / `last-used`, log a usage event, report `promotable`. | `target`, `date`, `threshold?`, `scope?` | yes |
@@ -718,7 +720,7 @@ The loop lets the repo improve with use — new skills, skill patches, profile/m
 | `retire` | Retire a skill non-destructively and remove its generated wrappers across every tool (`.claude/skills`, `.gemini/commands`, `.cursor/commands`), the retire half of decay. With workspaces mounted, `target` names the skill (an engine playbook path works): a skill a workspace holds is archived in that workspace's `skills/_archive/`, and an engine skill gets a `RETIRED.yaml` marker (`retired-on`, `reason`) in `skills/<name>/` of the workspace of `project`, else the default, which takes it out of the instance's skills while nothing in the engine moves; a workspace's changed copy of an engine skill is archived and marked in the same workspace, so the engine's does not come back. The instance's map is rebuilt and the result names the `workspace` with the `archivedTo` folder, the `marker`, or both. Legacy mode archives the playbook (moved to `_archive/`, marked retired). | `target`, `date`, `approved:true`, `reason?`, `project?`, `workspace?` | yes (approval-gated) |
 | `sync-wrappers` | Regenerate every playbook's thin custom-command wrappers for each supported tool: Claude (`.claude/skills/<name>/SKILL.md`), Gemini CLI (`.gemini/commands/<name>.toml`), and Cursor (`.cursor/commands/<name>.md`), from the instance's skills: the engine's playbooks and each workspace's skills, one set per name, from the file that wins. Each wrapper is a pointer to that file by its path from the root (`domains/it/playbooks/<name>/SKILL.md` in the single-root layout, under `engine/{version}/` in an install, `workspaces/{ws}/skills/<name>/SKILL.md` for a workspace's skill), never a copy, so the skill stays the single source of truth. A retired skill gets none. A wrapper is removed when it carries its host's generated marker and its skill is not in the set just resolved (a retired skill, or a skill of a workspace that is no longer mounted); a skill folder or command file without the marker was written by a person and is never touched, and a Claude skill folder left empty by the removal goes with it. The wrappers are written under the root. Idempotent, so a second run removes nothing; reports the count per tool, every path written, `removed` (the wrappers taken away, empty when there were none), and `clashes`: each name two workspaces hold (made by hand or by a later mount), with the later listed workspace as the `winner`, reported on every sync until the operator settles it with `settle-clash`, after which it is listed with `settled: true` and the chosen winner. A settled record whose winner no longer holds the name is listed under `staleSettled` and changes nothing. | none | yes (derived) |
 | `settle-clash` | Record which workspace wins a skill name two workspaces hold, in the root's `config.json` (`settledClashes`, each record with `kind`, `name` and `winner`), keeping every other key and the file's indentation and creating the file when absent. The record makes its winner win whatever the order in `instance.yaml`; creating an item on that name is no longer refused. Refused, with a message saying what was found, without `approved:true`, for a kind other than `skills`, for a root with no `instance.yaml`, for a name fewer than two workspaces hold, for a winner that does not hold it, and for a settings file that is not a JSON object. Settling a name again replaces its record. Returns `{ record, clash, settingsFile }`, `clash` being the clash as the resolution now sees it (`settled: true`). | `kind`, `name`, `winner`, `approved:true` | writes `config.json` at the root |
-| `gen-init-files` | Regenerate the per-LLM init files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md`) from the engine's `domains/it/init-source.md` and the root's `init-overrides`, and the host's settings file `.claude/settings.json` from the engine's `mcp-server/templates/product/settings.json`, with every hook command and the status line pointing at the hook scripts in the engine folder (`.claude/hooks/...` in the single-root layout, `engine/{version}/.claude/hooks/...` in an install). Idempotent. In an install it also writes the launcher `duncan` at the root, rewritten only when its content differs and never written where the engine is the root. Returns `files`, `written` and `hostSettings` (`file`, `written`, and `waitingForMigration` or `skipped`). What an install adds of its own belongs in `.claude/settings.local.json`, which the host merges itself and this command never reads or writes. A settings file that holds entries the template does not have (allowed paths, other keys) is left as it is and those entries are listed under `waitingForMigration`; a file holding only generated hooks, current or from another engine version, is rewritten. | none | yes (derived) |
+| `gen-init-files` | Regenerate the per-LLM init files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md`) from the engine's `domains/it/init-source.md` and the root's `init-overrides`, and the host's settings file `.claude/settings.json` from the engine's `mcp-server/templates/product/settings.json`, with every hook command and the status line pointing at the hook scripts in the engine folder (`.claude/hooks/...` in the single-root layout, `engine/{version}/.claude/hooks/...` in an install). Idempotent. In an install it also writes the launcher `duncan` at the root, rewritten only when its content differs and never written where the engine is the root. It gives every codebase [its pointers](#the-pointers-in-every-codebase). Returns `files`, `written`, `hostSettings` (`file`, `written`, and `waitingForMigration` or `skipped`) and `pointers` (`folders`, `changed`, and `refused` with each `why`). What an install adds of its own belongs in the root's `.claude/settings.local.json`, which the host merges itself and this command never reads or writes. A settings file that holds entries the template does not have (allowed paths, other keys) is left as it is and those entries are listed under `waitingForMigration`; a file holding only generated hooks, current or from another engine version, is rewritten. | none | yes (derived) |
 | `loop-metrics` | "Is it helping?" digest: proposal funnel accept/reject rates, promotion + usage totals, top recurring violations, plus the **posture section** (below). Zeroed when no telemetry yet. | `telemetryDb?` | read-only |
 | `memory-scan` | What needs compacting and whether a run is due; see its section. | `workspace?`, `dueLine?` | read-only |
 | `memory-compact-apply` | Apply a compaction plan to one workspace, the one path without per-item approval; see its section. | `workspace`, `plan`, `firstPass?` | writes, commits inside the workspace |
@@ -752,10 +754,10 @@ The checks are a closed set the engine carries. Their values are plain words, ph
 | `path` | `paths` (from the root, `~/`, or absolute) | `{ kind: path, paths: [secrets/*] }` |
 | `step-before` | `program`, `subcommand`, `needs` | `{ kind: step-before, program: duncan, subcommand: claim-task, needs: "workspaces/*/projects/*/plans/*.review.md" }` |
 | `message` | `max-lines`, `max-length`, `no-trailer`, `words` | `{ kind: message, max-lines: 1, no-trailer: true }` |
-| `text` | `files`, `words`, `phrases`, `signs` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }` |
+| `text` | `files`, `conversation`, `words`, `phrases`, `signs` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }` |
 | `agent-order` | `must-hold`, `models` | `{ kind: agent-order, must-hold: [no commit] }` |
 
-A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal (`refused`), question (`asked`), saying of a rule (`said`), breach found after a step (`broken`), check that could not judge (`cannot-judge`) and fault (`failed`) is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step, the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
+A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal (`refused`), question (`asked`), saying of a rule (`said`), breach found after a step or in a message (`broken`), check that could not judge (`cannot-judge`) and fault (`failed`) is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step (a tool's name, `prompt`, `message` or `commit`), the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
 
 A rule of the level `checked` whose check is `text` is also looked at after a shell step, by the `PostToolUse` hook `rules-after.sh`: before the step the guard counts each of the rule's signs in every file the line names, and after it the look counts again. More than before tells the agent the rule, the sign and the file, and is a `broken` line; nothing is undone. A file over 2 MiB is recorded as `cannot-judge`. A file the line does not name is not looked for, and a step for which the host sends no event after it, such as one that failed, is not looked at.
 
@@ -777,11 +779,11 @@ The rules guard says what a step calls beside a step it lets through, before a s
 
 ### The sheet: .ai/rules.md
 
-One generated file at the root holds the line of every rule of the level `always` that is not off, of the product and of every mounted workspace, under a heading for each place with the workspace's name and boundary, and the lines of a workspace's `memory/CORE.md` word for word, a line in both there once. It has no limit of characters and holds no reason or history. Claude Code's `CLAUDE.md` loads it whole by the line `@.ai/rules.md`; the other hosts' init files tell them to read it before anything else. It is made by `gen-init-files`, `rules-set`, `memory-compact-apply`, `workspace-init`, `workspace-mount` and `workspace-unmount`, and by a session's start when it is behind the rule files, which then tells the session what changed. It is written whole or not at all. It holds rules of workspaces that never leave the machine, so it is the instance's: the ignore file leaves it out, no export holds it, and in a root that is a repository whose git does not ignore it, the command that makes it gives the line to add.
+One generated file at the root holds the line of every rule of the level `always` that is not off, of the product and of every mounted workspace, under a heading for each place with the workspace's name and boundary, and the lines of a workspace's `memory/CORE.md` word for word, a line in both there once. It has no limit of characters and holds no reason or history. Claude Code's `CLAUDE.md` loads it whole by the line `@.ai/rules.md`; the other hosts' init files tell them to read it before anything else. It is made by `gen-init-files`, `rules-set`, `keep` of a rule or a setting, `memory-compact-apply`, `workspace-init`, `workspace-mount` and `workspace-unmount`, and by a session's start when it is behind the rule files, which then tells the session what changed. It is written whole or not at all. It holds rules of workspaces that never leave the machine, so it is the instance's: the ignore file leaves it out, no export holds it, and in a root that is a repository whose git does not ignore it, the command that makes it gives the line to add.
 
 ### The owner's file: rules-settings.yaml
 
-At the install's root, the owner's alone: `off`, the names of the rules that hold nothing on this install. Absent means every rule stands. A file that cannot be read turns nothing off; a name that fits no rule is reported. No agent writes it by a tool or the shell, a refusal in the code that no setting turns off; an agent's `rules-set` stops for the owner's yes.
+At the install's root, the owner's alone: `off`, the names of the rules that hold nothing on this install. Absent means every rule stands. A file that cannot be read turns nothing off; a name that fits no rule is reported. No agent writes it by a tool or the shell, a refusal in the code that no setting turns off; an agent proposes a change as `rules-settings` by `proposal-save`, and `keep` stops for the owner's yes.
 
 ### rules-set
 
@@ -792,7 +794,89 @@ One change of the owner's file a call.
 | `action` | string | yes | `off`, `on` |
 | `rule` | string | yes | The rule's name |
 
-Returns `setting`, `before`, `after`, `changed`, `file` and `said`, and makes the sheet again. Keeps every other line and comment of the file. Refuses, writing nothing: turning off the guard of the file, the sandbox or the protection of secrets (none of them a rule), a name that fits no rule, and a file that cannot be read.
+The owner's own command; an agent saves the same change as `rules-settings` by `proposal-save`. Returns `setting`, `before`, `after`, `changed`, `file` and `said`, and makes the sheet again. Keeps every other line and comment of the file. Refuses, writing nothing: turning off the guard of the file, the sandbox or the protection of secrets (none of them a rule), a name that fits no rule, and a file that cannot be read.
+
+### proposal-save and keep
+
+What the person is asked to keep goes two steps. `proposal-save` writes down what would be kept and nothing else, and answers the text to show; `keep` does it on the person's yes. On Claude Code the rules guard stops `keep` and shows the person that text, made again from what is saved, with the short command as its last line. The yes there is the one that counts, and an agent cannot give it.
+
+`proposal-save` takes `kind` and `input`:
+
+| Kind | `input` | What `keep` does |
+|---|---|---|
+| `learned` | what `apply-proposal` takes, without `approved` | Writes a memory fact, a line of the profile, a skill, a change of one or a convention, or archives what is no longer used |
+| `established` | what `promote` takes, without `approved` | Clears `provisional` |
+| `retired-skill` | what `retire` takes, without `approved` | Archives the skill |
+| `rule` | none here: `rules-propose` makes it, so that its trial cannot be made up | Writes, changes or removes the rule's file and makes the sheet again |
+| `rules-settings` | what `rules-set` takes: `action`, `rule` | Turns a rule off or on in the owner's file |
+| `repository-hook` | `repository`, a folder; `action`, `put` or `take-out` | Puts the hook for commit messages into that repository, or takes it out; see below |
+
+Returns `name`, a short name for the proposal; `mark`, made from its exact content; `text`, to show the person as it stands; and `keep`, the command line to run after the yes. What the keeping would refuse is refused here, and nothing is saved. A proposal stays 14 days in `assistant/rules/proposals/`.
+
+`keep` takes `name`, `mark` and `approved:true`, and returns `kept`, `kind` and `result`. It refuses a proposal that changed after it was shown, one that was kept already and one that is not there. For a rule the result says from when it holds: from the next step on, and for a rule always present the line to act on, since the session read its sheet at its start.
+
+**The old forms.** `apply-proposal`, `promote`, `retire` and `rules-set` still do their work when a person runs them. From an agent on Claude Code the guard refuses them and names the two steps, since their question would be a line of JSON. A person who turned the rule `memory-needs-a-yes` off by the owner's file gets the first three without a question, as before.
+
+### rules-propose
+
+A rule the person gave, or a change of one, made into its record and saved as a proposal. Nothing is written into the memory.
+
+| Field | Required | Description |
+|---|---|---|
+| `name`, `rule`, `level`, `given-by`, `given-on` | yes | As in the rule's file |
+| `reason` | yes | Why, in the person's words |
+| `when` | for a moment | As in the rule's file |
+| `check`, `acts`, `instead` | for a check | As in the rule's file |
+| `applies`, `lets-through` | no | As in the rule's file |
+| `workspace` or `project` | no | Where the rule goes: that workspace, the project's, else the default one. The product's own rules are not proposed here |
+| `why-not-stronger` | when asked for | Why the rule cannot have a stronger level. Asked for when its line reads as one that code could check or that has a moment |
+| `how-it-differs` | when asked for | What sets it apart from a rule that says much the same |
+
+Every fault is named at once, each with its field. **Likeness:** the line is compared with every rule of every place and with the lines of `memory/CORE.md`. One that shares at least half the words of the shorter line is named with its file, and the new rule is refused without `how-it-differs`; most often it is a change of the rule that is there. The line of a rule in a workspace that never leaves the machine is refused for one that may.
+
+A change takes `changes`, the rule's name; the fields that change, `null` for one that goes, or `taken-away:true`; and `reason`, `given-by` and `given-on` of the change. The person is shown each changed part as it was and as it will be, and is told when the change loosens the rule.
+
+**The trial.** The rule is put to the steps of the past four weeks' sessions on this machine, by the code that would judge them in a session, and the text says what it would have caught: how often, in how many sessions and weeks, the five most recent, what it could not judge, and for a change what is newly caught and no longer caught. A rule on messages is tried on past messages to the person. Of a session it keeps only what that text holds: for each example the day, the kind of step, the file or the head of the command, and what the rule broke on, never the step's other words. Where it was not tried the text says so and why: in a session Duncan started, whose sandbox does not show the records of other sessions, or on a machine that has none. A trial stops after its time and says how much it read.
+
+Returns what `proposal-save` returns; `keep` puts the rule in force.
+
+### rules-note
+
+Writes down what the person said of a rule, beside what code counted. It asks nobody and changes no rule.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `rule` | string | yes | The rule's name |
+| `what` | string | yes | `in-the-way`, `broken` or `looked-at` |
+| `place` | string | when two places hold the name | `engine`, or the workspace |
+| `session` | string | no | Else the session the host names |
+
+One line in `assistant/rules/notes.jsonl`: the day, the rule, its place, what was said and the session. Any other field is refused, so the person's words are never kept.
+
+### A rule on the conversation
+
+A check of the kind `text` takes `conversation: true`, beside `files` or in their place: its words, phrases and signs then hold for the agent's messages to the person too. `Stop`, the host's event at a turn's end, runs `rules-turn.sh`, which reads the messages of that turn from the session's own record and puts them to these rules. A message that breaks one is a `broken` line with the step `message`, and nothing is written again. At the next prompt the agent is told once, before its answer, which rule it was, what the message held and what to do instead. An install with no such rule ends the hook before node starts.
+
+Not looked at: a turn the person interrupts, for which the host sends no end; a subagent's report, which goes to an agent; a slip in the middle of a turn is seen at its end.
+
+### The hook for commit messages
+
+Git itself can hold the rules of the check `message`, whatever wrote the commit, in a repository the person names. Saved as `./duncan proposal-save '{"kind":"repository-hook","input":{"repository":"<folder>","action":"put"}}'` and kept like the rest; `take-out` takes it out again. Nothing puts it anywhere by itself.
+
+The question names the repository, its remotes, the hook it has already and the file. The file is `commit-msg` in the repository's own folder of git, which git never sends; it holds where the install is and no rule. A hook that was there is kept as `commit-msg.before-duncan`, still runs first, and its refusal stands; taking Duncan's out puts it back as it was. Refused, with nothing written: a folder that is no repository or lies inside one, and a repository that reads its hooks from its working folder or from outside itself, where others would get them.
+
+A message a rule forbids is refused with the rule and what to do instead, git makes no commit, and the refusal is a line with the step `commit`. A rule that asks refuses here, since git has nobody to ask. Where the install cannot be reached the commit goes through and one line says that nothing checked it. A commit made with git's own `--no-verify` passes by the hook.
+
+### The pointers in every codebase
+
+A session starts at the root. For one started in a codebase by mistake, every repository in `codebases/` or one folder further down, and every worktree of theirs below it, has two files of the person's own, with no question for each:
+
+| File | What it holds of Duncan's |
+|---|---|
+| `.claude/settings.local.json` | The hooks the root's settings run, each told the root; the start's hook once more, which says that the session belongs at the root and gives it the sheet |
+| `CLAUDE.local.md` | That a session starts at the root, which folder that is, to tell the person before any work, and the two files to read |
+
+They are laid by `install-init`, by `gen-init-files` and so by an upgrade, and by a session's start at the root for a codebase that came since, which says its name. What the person has in these files stays. Git is told to leave them out in the repository's `info/exclude`, which git never sends. They hold no rule's line. A codebase whose repository tracks one of the two files, or where one is a link or cannot be read, gets none and is named with the reason; a checkout that is a root of Duncan itself gets the second file alone, since it runs hooks of its own. A sheet longer than 9,000 characters is given there in whole lines, with how many are left and the file to read.
 
 ### rules-status
 
@@ -806,10 +890,25 @@ Without input, read only:
 | `off` | The rules off by the owner's file |
 | `unreadable`, `settingsFaults` | The rule files that could not be read, with each field and reason, and the faults of the owner's file |
 | `events` | Per rule how often it was `refused`, `asked`, `said`, `broken`, could not judge or `failed`, and the count of broken lines of the record |
+| `follow` | For each rule its figures for the past four weeks (`span`) and for the whole record (`all`), when it last spoke (`lastAt`), and `advice`, what the figures propose; below |
+| `unseen` | What code cannot see of a rule, a sentence for each level |
 | `hosts` | Whether each host holds the rules. For Claude Code the hook the root's settings name is asked, as the host starts it, with an invented step a shipped rule refuses (a push, or a write into the memory when the git rule is off); only the refusal counts as proof, nothing is recorded and nothing is run. Otherwise `why` says what was seen: no settings, no entry, a missing script, no build, no node, code that cannot be loaded, the shipped rules off, or no refusal |
-| `reach` | Where the rules reach: a session started at the root. A session started in a folder below the root, such as a codebase, gets none of the root's instructions, the sheet included |
+| `reach` | Where the rules reach here, looked at when it is asked. `root`: every session starts at the root. `codebases`: each with whether it has its pointers, and `why` not: they cannot be written there, or they are gone or changed. `repositories`: each that was given the hook for commit messages, with whether the hook still `holds` and what stands there |
 
-With `{"short":true}` it prints the lines a session's start says, or nothing: that the checked rules hold nothing here and why, the rules that are off, the files that could not be read, and what changed in the sheet since the session read it, which it then makes again. That form writes the sheet.
+With `{"short":true}` it prints the lines a session's start says, or nothing: that the checked rules hold nothing here and why, the rules that are off, the files that could not be read, what changed in the sheet since the session read it, which it then makes again, the codebases that came since, which it gives their pointers, and the ones that cannot have them. That form writes the sheet and the pointers.
+
+How each figure is counted:
+
+| Figure | Counts |
+|---|---|
+| `applied` | Every time the rule spoke: `said`, `refused`, `asked` and `broken` together |
+| `said`, `refused`, `asked` | It was told to the agent; it stopped a step; it put one to the person |
+| `broken` | Breaches code saw: a text a shell step wrote, a slip in a message |
+| `saidBroken`, `saidInTheWay` | What the person said, by `rules-note`; never added to what code saw |
+| `refusedAgain` | How often it refused one session three times or more within ten minutes, so that its word on what to do instead did not carry |
+| `cannotJudge`, `failed` | Steps it could not judge, and faults of its check; each was let through |
+
+Code does not see a step that a check looked at and let through, what was answered to a question, or whether an agent did what a rule said at its moment; of a rule always present it counts nothing. So such a rule shows as broken only on the person's word. `advice` lists a rule with its reason: `stronger`, broken twice in the span after it was said, with the checks that fit its moment; `not-held-by-code`, the same where none fits; `in-the-way`, by the person's word, refusals again and again, the owner turning it off after it refused, a fault, or ten steps it could not judge; `silent`, nothing in 90 days. Nothing changes a level by itself. The console shows the same on its page `/rules`.
 
 ### rules-called
 
@@ -823,15 +922,15 @@ Returns `listener`, `at`, `count` and `rules`, each with `name`, `line` and `fil
 
 ### Rules by host
 
-| Host | Checked | At the moment | Always present | The person's yes | Said at the start | Tested |
-|---|---|---|---|---|---|---|
-| Claude Code | Held: the `PreToolUse` hook `rules-guard.sh` before each shell step, read, write, edit and start of an agent, and `rules-after.sh` after a shell step, in a session and its subagents | Held: said by `rules-guard.sh` beside a step it lets through, and by `memory-reminder.sh` at a prompt | Held: `CLAUDE.md` imports `.ai/rules.md`, whole | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook, which asks the guard whether it holds | tested with the installed command line against a stand-in for the model service: the sheet whole in a session, its subagent, a continued conversation and a session of the console's host; a rule said beside a step and a breach told after one; a hook that cannot load said at the start. The desktop app and the phone not yet |
-| Gemini CLI | No: words in `GEMINI.md` | No | Words: `GEMINI.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
-| Cursor | No: words in `.cursorrules` | No | Words: `.cursorrules` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
-| Codex | No: words in `AGENTS.md` | No | Words: `AGENTS.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
-| GitHub Copilot | No: words in `.github/copilot-instructions.md` | No | Words: `.github/copilot-instructions.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | not tested |
+| Host | Checked | At the moment | Always present | The person's yes | Said at the start | A commit's message, by git | Tested |
+|---|---|---|---|---|---|---|---|
+| Claude Code | Held: the `PreToolUse` hook `rules-guard.sh` before each shell step, read, write, edit and start of an agent, `rules-after.sh` after a shell step, in a session and its subagents, and `rules-turn.sh` at a turn's end | Held: said by `rules-guard.sh` beside a step it lets through, and by `memory-reminder.sh` at a prompt | Held: `CLAUDE.md` imports `.ai/rules.md`, whole | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook, which asks the guard whether it holds | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | tested with the installed command line against a stand-in for the model service: the sheet whole in a session, its subagent, a continued conversation and a session of the console's host; a rule said beside a step and a breach told after one; a hook that cannot load said at the start; a rule proposed, shown and kept; a slip in a message said at the next prompt; a session started in a codebase. The hook for commit messages tested with git. The desktop app and the phone not yet |
+| Gemini CLI | No: words in `GEMINI.md` | No | Words: `GEMINI.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| Cursor | No: words in `.cursorrules` | No | Words: `.cursorrules` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| Codex | No: words in `AGENTS.md` | No | Words: `AGENTS.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| GitHub Copilot | No: words in `.github/copilot-instructions.md` | No | Words: `.github/copilot-instructions.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
 
-On a host with no hooks the rules are words the agent reads, and a rule of the level `moment` is not said at all; the commands that keep something in the memory still ask for `approved`. On every host the rules reach a session started at the root, and a session started in a folder below it, such as a codebase, gets none of the root's instructions. Tested means a real session on that host, or its installed command line against the stand-in, showed the rules reaching the model. A host's sayings ship only after a real session on that host has shown the injection reaching the model.
+On a host with no hooks the rules are words the agent reads, and a rule of the level `moment` is not said at all; the commands that keep something in the memory still ask for `approved`. On every host a session starts at the root. One started in a codebase by mistake has the pointers on Claude Code, and nothing of the rules on the others. Tested means a real session on that host, or its installed command line against the stand-in, showed the rules reaching the model. A host's sayings ship only after a real session on that host has shown the injection reaching the model.
 
 ## memory-scan
 

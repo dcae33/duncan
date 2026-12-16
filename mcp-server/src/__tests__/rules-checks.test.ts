@@ -38,11 +38,11 @@ describe("the command check", () => {
     ["an option it must have and lacks", mustDryRun, "./duncan upgrade"],
     ["a program and subcommand it may not run", noNpmPublish, "cd pkg && npm publish --access public"],
   ])("breaks on %s", (_name, check, line) => {
-    expect(runCheck(check, command(line), context)).toEqual({ answer: "breaks", on: expect.any(String) });
+    expect(runCheck(check, command(line), context)).toMatchObject({ answer: "breaks", on: expect.any(String) });
   });
 
   it("names what it broke on", () => {
-    expect(runCheck(noForce, command("git push -f origin home"), context)).toEqual({ answer: "breaks", on: "git push -f origin home (the option -f)" });
+    expect(runCheck(noForce, command("git push -f origin home"), context)).toEqual({ answer: "breaks", on: "git push -f origin home (the option -f)", named: "git push with the option -f" });
   });
 
   it.each([
@@ -83,7 +83,7 @@ describe("the path check", () => {
     ["a line it could not read that names it", command("$EDITOR workspaces/home/memory/a.md")],
     ["a path in the home", { kind: "command", command: "touch ~/../../install/workspaces/home/profile.md", cwd: ROOT } as Act],
   ])("breaks on %s", (_name, act) => {
-    expect(runCheck(memory, act, context)).toEqual({ answer: "breaks", on: expect.any(String) });
+    expect(runCheck(memory, act, context)).toMatchObject({ answer: "breaks", on: expect.any(String) });
   });
 
   it.each([

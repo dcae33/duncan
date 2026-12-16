@@ -6,7 +6,7 @@ import { readCommand } from "./command.js";
 import { recordEvents, type RuleEvent } from "./events.js";
 import type { LoadedRule } from "./load.js";
 import { HOOK_TEXT_LIMIT, listenerOf } from "./moments.js";
-import { countSign, countWord, fileMatches } from "./text-checks.js";
+import { countForbidden, fileMatches, forbiddenBy, forbiddenShown, type Forbidden } from "./text-checks.js";
 
 /**
  * A text a script writes is not on the line, so the check on texts cannot judge it before the step.
@@ -22,9 +22,7 @@ export const LOOK_LIMIT_BYTES = 2 * 1024 * 1024;
 /** The longest a shell step runs on the host; a note older than that belongs to a step that never ended. */
 const STEP_LONGEST_MS = 10 * 60 * 1000;
 
-interface SignCount {
-  text: string;
-  kind: "word" | "sign";
+interface SignCount extends Forbidden {
   before: number;
 }
 
@@ -67,8 +65,6 @@ function textOf(path: string): string | null {
   }
 }
 
-const countOf = (text: string, sign: { text: string; kind: "word" | "sign" }): number => (sign.kind === "word" ? countWord(text, sign.text) : countSign(text, sign.text));
-
 /** Take away the notes of this listener's steps that never ended; a note of a step still running is younger. */
 function clearStale(folder: string, listener: string, now: number): void {
   let names: string[];
@@ -92,7 +88,7 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
   const folder = join(context.rootDir, AFTER_FOLDER);
   const listener = listenerOf(step.session ?? "", step.agent);
   clearStale(folder, listener, context.now);
-  const textRules = rules.filter((rule) => rule.level === "checked" && rule.check?.kind === "text" && !(context.off ?? []).includes(rule.name));
+  const textRules = rules.filter((rule) => rule.level === "checked" && rule.check?.kind === "text" && rule.check.files !== undefined && !(context.off ?? []).includes(rule.name));
   if (textRules.length === 0 || step.toolUseId === undefined || step.toolUseId === "") return;
   const home = context.home ?? homedir();
   const reading = readCommand(step.command, step.cwd, home);
@@ -105,12 +101,11 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
   const looks: Look[] = [];
   for (const rule of textRules) {
     const check = rule.check;
-    if (check?.kind !== "text") continue;
-    const signs = [...[...(check.words ?? []), ...(check.phrases ?? [])].map((text) => ({ text, kind: "word" as const })), ...(check.signs ?? []).map((text) => ({ text, kind: "sign" as const }))];
+    if (check?.kind !== "text" || check.files === undefined) continue;
     for (const path of paths) {
       if (!fileMatches(check.files, path, context.rootDir)) continue;
       const text = textOf(path);
-      looks.push({ rule: rule.name, place: rule.source.place, line: rule.rule, ...(rule.instead === undefined ? {} : { instead: rule.instead }), file: path, signs: text === null ? null : signs.map((sign) => ({ ...sign, before: countOf(text, sign) })) });
+      looks.push({ rule: rule.name, place: rule.source.place, line: rule.rule, ...(rule.instead === undefined ? {} : { instead: rule.instead }), file: path, signs: text === null ? null : forbiddenBy(check).map((sign) => ({ ...sign, before: countForbidden(text, sign) })) });
     }
   }
   if (looks.length === 0) return;
@@ -149,11 +144,11 @@ export function lookAfter(rootDir: string, toolUseId: string, now: number): Brea
       events.push(event(look, "cannot-judge"));
       continue;
     }
-    const broken = look.signs.map((sign) => ({ sign, more: countOf(text, sign) - sign.before })).filter(({ more }) => more > 0);
+    const broken = look.signs.map((sign) => ({ sign, more: countForbidden(text, sign) - sign.before })).filter(({ more }) => more > 0);
     if (broken.length === 0) continue;
     events.push(event(look, "broken"));
     const shown = relative(rootDir, look.file).startsWith("..") ? look.file : relative(rootDir, look.file);
-    for (const { sign, more } of broken) breaches.push({ rule: look.rule, line: look.line, ...(look.instead === undefined ? {} : { instead: look.instead }), file: shown, sign: sign.kind === "word" ? `"${sign.text}"` : `the sign ${sign.text}`, more });
+    for (const { sign, more } of broken) breaches.push({ rule: look.rule, line: look.line, ...(look.instead === undefined ? {} : { instead: look.instead }), file: shown, sign: forbiddenShown(sign), more });
   }
   recordEvents(rootDir, events);
   return breaches;

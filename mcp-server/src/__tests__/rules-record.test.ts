@@ -66,12 +66,22 @@ describe("one rule file", () => {
     ["a checked rule with no check", { ...CHECKED, check: undefined }, "check", "names its check"],
     ["a refusing rule with nothing to do instead", { ...CHECKED, instead: undefined }, "instead", "what to do in place"],
     ["a check on a rule of another level", { ...ALWAYS, check: "{ kind: path, paths: [x] }" }, "check", "belongs to a checked rule"],
+    ["a check on texts that names neither files nor the conversation", { ...CHECKED, check: "{ kind: text, words: [delve] }" }, "check.files", "does not name the conversation"],
+    ["the same with the conversation named as not meant", { ...CHECKED, check: "{ kind: text, conversation: false, words: [delve] }" }, "check.files", "does not name the conversation"],
     ["no giver", { ...ALWAYS, "given-by": undefined }, "given-by", "is missing"],
     ["an unknown field", { ...ALWAYS, run: "rm -rf /" }, "frontmatter", "unknown field"],
   ])("refuses %s, naming the field", (_name, fields, field, reason) => {
     const defined = Object.fromEntries(Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined));
     const reading = readRule(ruleText(defined));
     expect("faults" in reading && reading.faults).toEqual(expect.arrayContaining([{ field, reason: expect.stringContaining(reason) }]));
+  });
+
+  it.each([
+    ["files alone", '{ kind: text, files: ["*.md"], words: [delve] }', { files: ["*.md"] }],
+    ["the conversation alone", "{ kind: text, conversation: true, words: [delve] }", { conversation: true }],
+    ["both", '{ kind: text, files: ["*.md"], conversation: true, words: [delve] }', { files: ["*.md"], conversation: true }],
+  ])("reads a check on texts that names %s", (_name, check, where) => {
+    expect(readRule(ruleText({ ...CHECKED, check }))).toMatchObject({ rule: { check: { kind: "text", words: ["delve"], ...where } } });
   });
 
   it("refuses a rule with no reason below it", () => {

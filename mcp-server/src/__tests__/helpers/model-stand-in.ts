@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type RequestListener, type ServerResponse } from "node:http";
 import { createServer as createEncryptedServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -15,8 +16,8 @@ export interface StandInTokens {
   cacheCreation?: number;
 }
 
-/** One answer to a message: a text, or the use of a tool; `open` leaves its stream without an end. */
-export type StandInReply = ({ text: string } | { tool: string; input: Record<string, unknown> }) & { tokens?: StandInTokens; open?: boolean };
+/** One answer to a message: a text, or the use of a tool with the words `saying` before it; `open` leaves its stream without an end. */
+export type StandInReply = ({ text: string } | { tool: string; input: Record<string, unknown>; saying?: string }) & { tokens?: StandInTokens; open?: boolean };
 
 /** A reply that depends on the text of the conversation's first user message, such as the paths a request names, or on the whole request, such as how many results of tools it holds. */
 export type StandInReplyOf = (firstUserText: string, request: Record<string, unknown>) => StandInReply;
@@ -106,25 +107,29 @@ const usageOf = (tokens: StandInTokens = {}): Json => ({
   cache_creation_input_tokens: tokens.cacheCreation ?? 0,
 });
 
-const blockOf = (reply: StandInReply, number: number): Json =>
-  "text" in reply ? { type: "text", text: reply.text } : { type: "tool_use", id: `toolu_${number}`, name: reply.tool, input: reply.input };
+const textBlock = (text: string): Json => ({ type: "text", text });
+const blocksOf = (reply: StandInReply, toolUse: string): Json[] =>
+  "text" in reply ? [textBlock(reply.text)] : [...(reply.saying === undefined ? [] : [textBlock(reply.saying)]), { type: "tool_use", id: toolUse, name: reply.tool, input: reply.input }];
 
 function streamMessage(response: ServerResponse, message: Json, reply: StandInReply): void {
   const send = (type: string, data: Json): void => void response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
-  const [block] = message.content as Json[];
   const usage = message.usage as Json;
   response.writeHead(200, { "content-type": "text/event-stream" });
   send("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...usage, output_tokens: 1 } } });
-  send("content_block_start", { index: 0, content_block: "text" in reply ? { type: "text", text: "" } : { ...block, input: {} } });
-  if (reply.open === true) return;
-  send("content_block_delta", { index: 0, delta: "text" in reply ? { type: "text_delta", text: reply.text } : { type: "input_json_delta", partial_json: JSON.stringify(reply.input) } });
-  send("content_block_stop", { index: 0 });
+  for (const [index, block] of (message.content as Json[]).entries()) {
+    send("content_block_start", { index, content_block: block.type === "text" ? textBlock("") : { ...block, input: {} } });
+    if (reply.open === true) return;
+    send("content_block_delta", { index, delta: block.type === "text" ? { type: "text_delta", text: block.text } : { type: "input_json_delta", partial_json: JSON.stringify(block.input) } });
+    send("content_block_stop", { index });
+  }
   send("message_delta", { delta: { stop_reason: message.stop_reason, stop_sequence: null }, usage });
   send("message_stop", {});
   response.end();
 }
 
 export async function startModelStandIn(options: StandInOptions = {}): Promise<ModelStandIn> {
+  // As the service gives them: a name of a step is never given again, by which a reader of records tells a step from a copy.
+  const series = randomUUID().slice(0, 8);
   const received: ReceivedRequest[] = [];
   const messageBodies: Json[] = [];
   const replies = options.replies ?? [{ text: "ok" }];
@@ -158,7 +163,7 @@ export async function startModelStandIn(options: StandInOptions = {}): Promise<M
       if (options.refuseMessages !== undefined) return refuse(options.refuseMessages);
 
       replied += 1;
-      const message = { id: `msg_${replied}`, type: "message", role: "assistant", model, content: [blockOf(reply, replied)], stop_reason: "text" in reply ? "end_turn" : "tool_use", stop_sequence: null, usage: usageOf(reply.tokens) };
+      const message = { id: `msg_${replied}`, type: "message", role: "assistant", model, content: blocksOf(reply, `toolu_${series}_${replied}`), stop_reason: "text" in reply ? "end_turn" : "tool_use", stop_sequence: null, usage: usageOf(reply.tokens) };
       if (body.stream === true) streamMessage(response, message, reply);
       else answer(response, 200, message);
     })();

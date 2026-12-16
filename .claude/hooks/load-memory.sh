@@ -30,10 +30,18 @@
 # A run that continues a conversation (the input's source is resume, or fork for a copy of one)
 # already holds what the start printed, so the hook prints nothing and does nothing then. Any other
 # source, an input it cannot read or none is a start.
+#
+# In a folder below the root the pointers there (src/rules/reach.ts) run this hook twice, told the root:
+# once as at the root, and before it once with the word "below", which prints only that a session
+# belongs at the root and then the sheet, since the host drops what the root's CLAUDE.md imports there
+# without a word. Each run has a hook's whole room for itself.
 set -euo pipefail
 
+started_in=""
 if [[ ! -t 0 ]]; then
-  started_as="$(sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' 2>/dev/null | head -n 1 || true)"
+  input="$(cat 2>/dev/null || true)"
+  started_as="$(sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' <<< "$input" 2>/dev/null | head -n 1 || true)"
+  started_in="$(sed -n 's/.*"cwd"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' <<< "$input" 2>/dev/null | head -n 1 || true)"
   case "$started_as" in resume | fork) exit 0 ;; esac
 fi
 
@@ -44,6 +52,8 @@ cli="$engine/mcp-server/dist/cli.js"
 instance="$root/instance.yaml"
 budget=9000
 core_limit=3000
+# What a hook's text may hold, less the words before and after the sheet.
+sheet_limit=9000
 
 # Say compaction is due, when it is, and leave the rest of the budget to what follows.
 print_due_line() {
@@ -179,6 +189,34 @@ workspace_rows() {
 workspace_boundary() {
   sed -n 's/^boundary:[ \t]*//p' "$root/$1/workspace.yaml" 2>/dev/null | head -n 1 | tr -d '"\047\r '
 }
+
+# Whether the person allowed the host to load what the root's CLAUDE.md imports into the folder of this
+# session, as the host keeps it in its own file; the sheet then arrives with it. Not known is no.
+sheet_arrives() {
+  sheet_loaded || return 1
+  NODE_OPTIONS= node -e 'const [, file, folder] = process.argv; process.exit(JSON.parse(require("fs").readFileSync(file, "utf8")).projects[folder].hasClaudeMdExternalIncludesApproved === true ? 0 : 1)' "${CLAUDE_CONFIG_DIR:-${HOME:-}}/.claude.json" "$started_in" 2>/dev/null
+}
+
+# Where a session belongs, then the sheet: whole, or the whole lines that fit and how many are left.
+print_below() {
+  local sheet="$root/.ai/rules.md" text kept
+  echo "This session was started in ${started_in:-a folder below the root} and not at Duncan's root, $root, where a session of Duncan belongs. Tell the person so before any work. Every path and every command that Duncan names is read from the root."
+  [[ -s "$sheet" ]] && ! sheet_arrives || return 0
+  text="$(cat "$sheet")"
+  echo
+  if ((${#text} <= sheet_limit)); then
+    printf '%s\n' "$text"
+    return 0
+  fi
+  kept="${text:0:$sheet_limit}"
+  kept="${kept%$'\n'*}"
+  printf '%s\n(%s more lines of these rules do not fit here: read %s before any work)\n' "$kept" "$(($(count_lines "$text") - $(count_lines "$kept")))" "$sheet"
+}
+
+if [[ "${1:-}" == below ]]; then
+  print_below
+  exit 0
+fi
 
 print_rules_status
 

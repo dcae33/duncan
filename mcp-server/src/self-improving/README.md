@@ -4,8 +4,10 @@ The self-improving loop: the repo gets better with use — it proposes new skill
 skill patches, and profile/memory facts; the operator approves item-by-item; the
 substrate accretes. **Phase 0** locked the data-model contracts (below). **Phase 1**
 adds the first producer and approval surface (the producer surface, further below):
-`/wrap-up` reflects on a session, `propose` ranks candidates, the operator approves,
-`apply-proposal` persists. Confirm-before-persist holds for every path but one: memory compaction, `memory-compact-apply`, applies on its own by the operator's decision of 2026-11-04, and is bounded by what it refuses (see Memory compaction below).
+`/wrap-up` reflects on a session, `propose` ranks candidates, `proposal-save` saves one
+with the text to show, the operator approves and `keep` persists it. `apply-proposal`,
+`promote` and `retire` do the same work for a person who runs them; from an agent on Claude
+Code the rules guard refuses them and names the two steps. Confirm-before-persist holds for every path but one: memory compaction, `memory-compact-apply`, applies on its own by the operator's decision of 2026-11-04, and is bounded by what it refuses (see Memory compaction below).
 
 ## Phase 0 — contracts
 
@@ -68,6 +70,8 @@ is side-effect-free and unit-tested; telemetry side effects go through the CLI.
 | `usage.ts` | `recordUsage` bumps `use-count`/`last-used`, logs a usage event, and reports `promotable` once an item crosses the threshold; `promote` clears `provisional` on **operator confirmation** (not automatic). **Usage-earned permanence**: real use, not a pre-add count, is what qualifies an item to stick. |
 
 **CLI commands** (the agent-facing surface, used by `/wrap-up`):
+- `proposal-save '{kind, input}'` → saves what will be asked and answers its `name`, its `mark`, the `text` to show and the command that keeps it. The kinds `learned`, `established` and `retired-skill` take what the three commands below take, without `approved`.
+- `keep '{name, mark, approved:true}'` → does what the command of its kind does, once, on the operator's yes to that text; refused when the proposal changed after it was shown. A correction that is a rule goes through `rules-propose` instead (see `mcp-server/TOOLS.md`, Rules).
 - `propose '{candidates[], substrateFiles?[], threshold?, telemetryDb?}'` → ranked approve-list with per-item disposition. Read-only. Loads the operator autonomy config and recent rejections if present.
 - `apply-proposal '{proposal, approved:true, date, project?, workspace?}'` → persists one approved item. Confirm-before-persist; refuses without `approved:true`. With workspaces mounted, a memory-fact or profile-fact lands in one workspace (`workspace`, else the workspace of `project`, else the instance default) and the result names it with a `reason`.
 - `record-funnel '{event, proposalType, dedupKey, date, telemetryDb?}'` → records one funnel transition. **This is what creates the telemetry DB on first use** (gitignored, personal).
@@ -97,7 +101,7 @@ candidate ─▶ flag-similar (over SKILLS map) ─▶ agent compares the flagge
    ├─ distinct  → skill-create
    ├─ variation → skill-patch (survivor)
    └─ overlap   → MERGE = skill-patch survivor + retire absorbed
-                   └─▶ operator approves as one unit ─▶ apply patch, then retire (archive)
+                   └─▶ operator approves each ─▶ keep the patch, then the retirement (archive)
 ```
 
 **CLI:** `skills-map` (rebuild the index over `domains/it/playbooks`), `flag-similar '{candidate, skillsDir?, threshold?}'` (read-only), `retire '{target, date, approved:true, reason?}'` (archive playbook + remove wrapper), `sync-wrappers '{}'` (regenerate all `.claude/skills` wrappers from playbooks, idempotent). Nothing merges or retires without approval.
@@ -125,7 +129,7 @@ Keeps the substrate bounded, and adds the on-demand cadence.
 | `retire.ts` (`archiveFile`) | Generalized non-destructive archive for a single file-based item (memory file): move to `_archive/` + mark retired. Pairs with `retireSkill` for skill dirs. |
 | `apply.ts` (`decay`) | On approval, archives the target — skill dir via retire, memory file via `archiveFile`. Never deletes; recoverable from `_archive/`. |
 
-**Flow:** `scan-stale` flags candidates → operator approves → `apply-proposal` a `decay` → archived (not deleted). Decay is confirm-before-persist; nothing is removed automatically.
+**Flow:** `scan-stale` flags candidates → `proposal-save` a `decay` → operator approves → `keep` → archived (not deleted). Decay is confirm-before-persist; nothing is removed automatically.
 
 **`/reflect` skill** runs the loop on demand (distinct from `/wrap-up`'s session capture): improvement proposals + decay scan + the `loop-metrics` digest, as one operator-reviewed batch. It is the constitution-declared reflection skill.
 

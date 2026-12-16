@@ -121,15 +121,16 @@ describe("the description of each kind of session Duncan starts", () => {
   it("a session in the install writes, of the install, only what its hooks record, and the records that hold an agent in check stay read-only", () => {
     const description = descriptionFor({ workingFolder: install.rootDir, writesWorkingFolder: false });
     const root = install.rootDir;
-    expect(HOOK_RECORD_FOLDERS).toEqual(["assistant/activity", "assistant/rules/after", "assistant/rules/called"]);
-    expect(HOOK_RECORD_FILES).toEqual(["assistant/self-improving/reminder-uses.jsonl", "assistant/rules/events.jsonl"]);
+    expect(HOOK_RECORD_FOLDERS).toEqual(["assistant/activity", "assistant/rules/after", "assistant/rules/called", "assistant/rules/slips", "assistant/rules/proposals"]);
+    expect(HOOK_RECORD_FILES).toEqual(["assistant/self-improving/reminder-uses.jsonl", "assistant/rules/events.jsonl", "assistant/rules/notes.jsonl"]);
     expect(accessOf(description, join(root, "assistant", "rules", "events.jsonl"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "rules", "after", "toolu_01.json"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "rules", "called", "session-1.json"))).toBe("writable");
+    for (const path of ["slips/session-1.json", "proposals/rule-short.json", "notes.jsonl"]) expect(accessOf(description, join(root, "assistant", "rules", path))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "activity", "events.jsonl"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "activity", "context-budget.json.1.tmp"))).toBe("writable");
     expect(accessOf(description, join(root, "assistant", "self-improving", "reminder-uses.jsonl"))).toBe("writable");
-    const protectedRecords = ["spending-limit.yaml", "session-sandbox.yaml", "assistant/models/spent.json", "assistant/tests/billing/known-failures.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.kept/a.test.ts", "assistant/host/host.json", "assistant/host/sessions/index.json", "assistant/rules/other.jsonl", "assistant/rules/events.jsonl.tmp", "assistant/graph/graph.db", "assistant/self-improving/telemetry.db", "assistant/metrics/snapshots.jsonl", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "engine/1.0.0/mcp-server/dist/cli.js", "workspaces/main/memory/MEMORY.md"];
+    const protectedRecords = ["spending-limit.yaml", "session-sandbox.yaml", "assistant/models/spent.json", "assistant/tests/billing/known-failures.json", "assistant/tests/sub-agents/a1.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.json", "assistant/reviews/billing/2026-12-14T10-20-30Z-01.kept/a.test.ts", "assistant/host/host.json", "assistant/host/sessions/index.json", "assistant/rules/other.jsonl", "assistant/rules/repositories.json", "assistant/rules/notes.jsonl.tmp", "rules-settings.yaml", ".ai/rules.md", "assistant/rules/events.jsonl.tmp", "assistant/graph/graph.db", "assistant/self-improving/telemetry.db", "assistant/metrics/snapshots.jsonl", ".claude/settings.json", ".claude/hooks/turn-marker.sh", "engine/1.0.0/mcp-server/dist/cli.js", "workspaces/main/memory/MEMORY.md"];
     for (const path of protectedRecords) expect([path, accessOf(description, join(root, path))]).toEqual([path, "read-only"]);
   });
 
@@ -140,7 +141,7 @@ describe("the description of each kind of session Duncan starts", () => {
       const description = descriptionFor({ workingFolder, writesWorkingFolder: false });
       expect(accessOf(description, join(install.rootDir, "assistant", "activity", "events.jsonl"))).not.toBe("writable");
       expect(accessOf(description, join(install.rootDir, "assistant", "self-improving", "reminder-uses.jsonl"))).not.toBe("writable");
-      expect(accessOf(description, join(install.rootDir, "assistant", "rules", "events.jsonl"))).not.toBe("writable");
+      for (const path of ["events.jsonl", "notes.jsonl", "slips/s1.json", "proposals/a.json"]) expect(accessOf(description, join(install.rootDir, "assistant", "rules", path))).not.toBe("writable");
     }
   });
 

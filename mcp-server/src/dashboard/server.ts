@@ -8,6 +8,7 @@ import { renderProjectPage, waitingMark, withTop, type WaitingSessions } from ".
 import { config } from "../config.js";
 import { projectsDirFor } from "../utils/files.js";
 import { projectsDirs } from "../workspaces/resolve.js";
+import { loadRulesView, renderRulesPage } from "./rules-view.js";
 import { benchmarkPlaces, type BenchmarkPlaces } from "../benchmark/places.js";
 import { legacyInstance } from "../workspaces/instance.js";
 import { engineDirForReading } from "../workspaces/layers.js";
@@ -150,7 +151,8 @@ function readJsonBody(req: IncomingMessage): Promise<any> {
  * the same URL shape the static M3 links already use, so the templates are
  * reused unchanged. `/knowledge/{slug}`, `/knowledge/{slug}?q=` (search) and
  * `/knowledge/{slug}/{topic}` serve a project's knowledge base. `/benchmarks` lists the benchmark
- * rounds and `/benchmarks/{round}` shows one, from the run records only.
+ * rounds and `/benchmarks/{round}` shows one, from the run records only. `/rules` shows whether the
+ * rules hold and are followed.
  */
 
 /** Default companion port; override via the serve command's `port`. */
@@ -199,6 +201,7 @@ export function routeForPath(pathname: string):
   | { kind: "knowledge-page"; slug: string; topic: string }
   | { kind: "what-changed"; slug: string; name: string }
   | { kind: "benchmarks" }
+  | { kind: "rules" }
   | { kind: "benchmark-round"; round: string }
   | { kind: "session"; id: string }
   | { kind: "session-items"; id: string }
@@ -221,6 +224,7 @@ export function routeForPath(pathname: string):
   if (benchmarksMatch) {
     return benchmarksMatch[1] === undefined ? { kind: "benchmarks" } : { kind: "benchmark-round", round: benchmarksMatch[1] };
   }
+  if (pathname === "/rules") return { kind: "rules" };
   const cardsMatch = pathname.match(/^\/cards\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
   if (cardsMatch) return { kind: "cards", slug: cardsMatch[1], milestone: cardsMatch[2] };
   const timelineMatch = pathname.match(/^\/timeline\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
@@ -566,6 +570,10 @@ export async function handleRequest(
     }
     if (route.kind === "timeline") {
       sendPage(res, await renderTimeline(route.slug, route.milestone));
+      return;
+    }
+    if (route.kind === "rules") {
+      sendPage(res, renderRulesPage(loadRulesView({ rootDir: config.rootDir, engineDir: engineDirForReading(config) })));
       return;
     }
     if (route.kind === "benchmarks") {

@@ -757,3 +757,56 @@ describe("the look after a shell step", () => {
     expect(look(await read(settingsFile()))).toHaveLength(1);
   });
 });
+
+describe("the look at a turn's end", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  type Entry = { type: string; command: string; timeout: number };
+  type Settings = { hooks: Record<string, { hooks: Entry[] }[]>; permissions: { allow: string[] } };
+  const read = async (path: string): Promise<Settings> => JSON.parse(await readFile(path, "utf-8"));
+  const look = (settings: Settings): Entry[] => settings.hooks.Stop.flatMap((group) => group.hooks).filter((entry) => entry.command.includes("rules-turn.sh"));
+
+  async function engineWith(folder: string, template: string): Promise<string> {
+    await mkdir(join(folder, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(folder, HOST_SETTINGS_TEMPLATE), template, "utf-8");
+    return folder;
+  }
+  const shippedEngine = async (): Promise<string> => engineWith(engineDir, await readFile(shippedPath, "utf-8"));
+
+  it("runs when a turn ends and not when a subagent does, in the shipped settings and the tree's own", async () => {
+    for (const path of [shippedPath, checkoutPath]) {
+      const settings = await read(path);
+      expect(look(settings)).toEqual([{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-turn.sh"', timeout: 5 }]);
+      expect(JSON.stringify(settings.hooks.SubagentStop)).not.toContain("rules-turn.sh");
+    }
+  });
+
+  it("is in the settings made for a fresh install, inside its engine folder", async () => {
+    await generateHostSettings(root, await shippedEngine());
+    expect(look(await read(settingsFile()))[0].command).toBe('BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/engine/1.0.0/.claude/hooks/rules-turn.sh"');
+  });
+
+  describe("in an install whose settings the version before made", () => {
+    beforeEach(async () => {
+      const previous = await read(shippedPath);
+      for (const group of previous.hooks.Stop) group.hooks = group.hooks.filter((entry) => !entry.command.includes("rules-turn.sh"));
+      await generateHostSettings(root, await engineWith(join(root, "engine", "1.0.15"), text(previous)));
+      expect(look(await read(settingsFile()))).toEqual([]);
+    });
+
+    it("is gained when they are made again, and only named by a dry run", async () => {
+      await shippedEngine();
+      expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+      expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+      expect(look(await read(settingsFile()))).toHaveLength(1);
+    });
+
+    it("waits where the person has an entry of their own, which is named", async () => {
+      const own = await read(settingsFile());
+      own.permissions.allow.push("Bash(make orders:*)");
+      await writeFile(settingsFile(), text(own), "utf-8");
+      expect(await generateHostSettings(root, await shippedEngine())).toMatchObject({ written: false, waitingForMigration: [expect.stringContaining("make orders")] });
+      expect(look(await read(settingsFile()))).toEqual([]);
+    });
+  });
+});

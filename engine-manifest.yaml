@@ -68,6 +68,7 @@ engine:
   - "README.md"
   - "LICENSE"
   - "NOTICE"
+  - "SECURITY.md"
   - "CHANGELOG.md"
   - "UPGRADE.md"
   - ".ai/README.md"

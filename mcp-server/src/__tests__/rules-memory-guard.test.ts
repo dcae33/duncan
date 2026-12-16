@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide, type StepInput } from "../rules/decide";
 import { loadRules } from "../rules/load";
+import { closeProposal, contentOf, openProposal, PROPOSALS_FOLDER, saveProposal } from "../rules/proposals";
 import { treeRoot } from "./helpers/install-fixture";
 
 let root: string;
@@ -49,7 +50,7 @@ describe.each(PLACES)("%s", (_place, rootOf, pathOf) => {
     const [tool, input] = make();
     const decision = decideOn(rootOf(), tool, input);
     expect(decision).toMatchObject({ decision: "deny", rules: ["memory-needs-a-yes"] });
-    expect(decision.decision === "deny" && decision.reason).toContain("Propose the change with propose");
+    expect(decision.decision === "deny" && decision.reason).toContain("Propose it, a rule with rules-propose and the rest with proposal-save");
   });
 
   it("refuses the same from a subagent", () => {
@@ -62,24 +63,66 @@ describe.each(PLACES)("%s", (_place, rootOf, pathOf) => {
 });
 
 describe("the commands that keep something on the person's word", () => {
-  const proposal = { type: "memory-fact", target: "workspaces/home/memory/feedback_short.md", change: "---\nname: short\n---\n\nKeep answers short, said on 2026-12-16.\n", evidence: [{ kind: "operator-correction", ref: "session" }], dedupKey: "feedback:short", confidence: 0.9, layer: "memory" };
+  const proposal = { type: "memory-fact", target: "workspaces/home/memory/feedback_short.md", change: "---\nname: short\n---\n\nKeep answers short, said on 2026-12-16.\n", evidence: [{ kind: "operator-correction", ref: "session" }], dedupKey: "feedback:short", confidence: 0.9, layer: "personal" };
   const line = (command: string, data: unknown): string => `./duncan ${command} '${JSON.stringify(data)}'`;
 
-  it("asks for apply-proposal, with the text that will be kept, whole, and where", () => {
-    const decision = decideOn(root, "Bash", { command: line("apply-proposal", { proposal, approved: true, date: "2026-12-16", project: "billing" }) });
-    expect(decision).toMatchObject({ decision: "ask", rules: ["memory-needs-a-yes"] });
-    const question = decision.decision === "ask" ? decision.question : "";
-    expect(question).toContain("Keep a memory-fact in the workspace of the project billing: workspaces/home/memory/feedback_short.md (layer memory), dated 2026-12-16.");
-    expect(question).toContain(`The text that will be kept, whole:\n${proposal.change}`);
+  const FACT = { proposal, date: "2026-12-16", project: "billing" };
+  const keepLine = (kind: string, input: unknown, rootDir = root): string => {
+    const { name, mark } = saveProposal(rootDir, contentOf(kind, input));
+    return line("keep", { name, mark, approved: true });
+  };
+  const reasonOf = (decision: ReturnType<typeof decideOn>): string => (decision.decision === "deny" ? decision.reason : "");
+
+  it.each([
+    ["learned", FACT, ["Keep a memory-fact in the workspace of the project billing: workspaces/home/memory/feedback_short.md (layer personal), dated 2026-12-16.", `The text that will be kept, whole:\n${proposal.change}`]],
+    ["established", { target: "workspaces/home/memory/feedback_short.md", date: "2026-12-16" }, ["Mark workspaces/home/memory/feedback_short.md as established"]],
+    ["retired-skill", { target: "workspaces/home/skills/old/SKILL.md", date: "2026-12-16", reason: "unused" }, ["Retire the skill workspaces/home/skills/old/SKILL.md, dated 2026-12-16, because: unused"]],
+    ["rule", { place: "home", file: "workspaces/home/memory/rules/short.md", text: "---\nname: short\nrule: Answer short.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nLong ones are not read.\n", reason: "Long ones are not read.", trial: "It adds 16 characters." }, ["Keep a new rule short in the workspace home.\nThe rule: Answer short.", "Its file: workspaces/home/memory/rules/short.md\n\nIt adds 16 characters."]],
+  ])("asks for a saved proposal of the kind %s, with its text whole and the short command as the last line", (kind, input, texts) => {
+    const command = keepLine(kind, input);
+    for (const agent of [undefined, "agent-7"]) {
+      const decision = decideOn(root, "Bash", { command }, agent);
+      expect(decision).toMatchObject({ decision: "ask", rules: ["memory-needs-a-yes"] });
+      const lines = decision.decision === "ask" ? decision.question.split("\n") : [];
+      for (const text of texts) expect(lines.join("\n")).toContain(text);
+      expect(lines.at(-1)).toBe(`The command: ${command.replace("./duncan keep '", "duncan keep ").replace(/'$/, "")} (in ${root})`);
+      expect(lines.slice(0, -1).join("\n")).not.toMatch(/[{}]/);
+    }
   });
 
-  it("asks for the same written through the built command and through a subagent", () => {
-    expect(decideOn(root, "Bash", { command: `node engine/1.0.16/mcp-server/dist/cli.js apply-proposal '${JSON.stringify({ proposal, approved: true, date: "2026-12-16" })}'` }, "agent-7")).toMatchObject({ decision: "ask" });
+  it("asks for the same written through the built command", () => {
+    expect(decideOn(root, "Bash", { command: keepLine("learned", FACT).replace("./duncan", "node engine/1.0.16/mcp-server/dist/cli.js") })).toMatchObject({ decision: "ask" });
+  });
+
+  it("refuses a keep whose proposal changed after it was shown, is not there, or was kept", () => {
+    const command = keepLine("learned", FACT);
+    const { name, mark } = saveProposal(root, contentOf("learned", FACT));
+    const file = join(root, PROPOSALS_FOLDER, `${name}.json`);
+    const saved = readFileSync(file, "utf-8");
+    writeFileSync(file, saved.replace("Keep answers short", "Keep answers long"));
+    expect(reasonOf(decideOn(root, "Bash", { command }))).toContain("it changed after it was shown");
+    writeFileSync(file, saved);
+    closeProposal(root, openProposal(root, name, mark));
+    expect(reasonOf(decideOn(root, "Bash", { command }))).toContain("was kept already");
+    expect(reasonOf(decideOn(root, "Bash", { command: line("keep", { name: "not-there", mark, approved: true }) }))).toContain("No proposal is saved under the name not-there.");
+    expect(reasonOf(decideOn(root, "Bash", { command: line("keep", { approved: true }) }))).toContain("Run the keep command that proposal-save or rules-propose answered");
+  });
+
+  it.each(["apply-proposal", "promote", "retire"])("refuses %s with its whole input, naming the two steps, in a session, a subagent and through heavy-run", (command) => {
+    const input = JSON.stringify({ proposal, target: "a", approved: true, date: "2026-12-16" });
+    for (const [written, agent] of [[`./duncan ${command} '${input}'`, undefined], [`./duncan ${command} '${input}'`, "agent-7"], [`cat input.json | ./duncan ${command}`, undefined], [line("heavy-run", { command: ["./duncan", command, input.replace(/'/g, "")] }), undefined]] as const) {
+      const decision = decideOn(root, "Bash", { command: written }, agent);
+      expect(decision).toMatchObject({ decision: "deny", rules: ["memory-needs-a-yes"] });
+      for (const step of ["./duncan proposal-save", "run the keep command it gives"]) expect(reasonOf(decision)).toContain(step);
+    }
+  });
+
+  it("lets a proposal be saved, whatever file it names", () => {
+    expect(decideOn(root, "Bash", { command: line("proposal-save", { kind: "learned", input: FACT }) })).toEqual({ decision: "allow" });
+    expect(decideOn(root, "Bash", { command: line("rules-propose", { rule: "Write nothing into workspaces/home/memory/rules/short.md by hand." }) })).toEqual({ decision: "allow" });
   });
 
   it.each([
-    ["promote", { target: "workspaces/home/memory/feedback_short.md", date: "2026-12-16", approved: true }, "Mark workspaces/home/memory/feedback_short.md as established"],
-    ["retire", { target: "workspaces/home/skills/old/SKILL.md", date: "2026-12-16", approved: true, reason: "unused" }, "Retire the skill workspaces/home/skills/old/SKILL.md, dated 2026-12-16, because: unused"],
     ["workspace-init", { name: "orders", sphere: "work", boundary: "never-leaves" }, "Create the workspace orders at workspaces/orders"],
     ["upgrade", { dryRun: false }, "Apply the upgrade"],
   ])("asks for %s, saying what it keeps", (command, data, said) => {
@@ -93,33 +136,31 @@ describe("the commands that keep something on the person's word", () => {
   });
 
   it.each([
-    ["from a pipe", `cat proposal.json | ./duncan apply-proposal`],
-    ["from a redirection", `./duncan apply-proposal < proposal.json`],
-    ["from a file read when the line runs", `./duncan apply-proposal "$(cat proposal.json)"`],
-    ["from a variable", `./duncan apply-proposal "$PROPOSAL"`],
+    ["from a pipe", `cat proposal.json | ./duncan keep`],
+    ["from a redirection", `./duncan keep < proposal.json`],
+    ["from a file read when the line runs", `./duncan keep "$(cat proposal.json)"`],
+    ["from a variable", `./duncan keep "$PROPOSAL"`],
   ])("refuses a keeping command whose input comes %s, with the form that can", (_name, command) => {
     const decision = decideOn(root, "Bash", { command });
     expect(decision).toMatchObject({ decision: "deny" });
     expect(decision.decision === "deny" && decision.reason).toContain("Give the JSON on the command line itself");
   });
 
-  it("refuses a keeping command handed to heavy-run, where the person would not be asked", () => {
-    const wrapped = line("heavy-run", { command: ["./duncan", "apply-proposal", JSON.stringify({ proposal, approved: true, date: "2026-12-16" })], cwd: "." });
-    const decision = decideOn(root, "Bash", { command: wrapped });
+  it("refuses a keep handed to heavy-run, where the person would not be asked", () => {
+    const { name, mark } = saveProposal(root, contentOf("learned", FACT));
+    const decision = decideOn(root, "Bash", { command: line("heavy-run", { command: ["./duncan", "keep", JSON.stringify({ name, mark, approved: true })], cwd: "." }) });
     expect(decision).toMatchObject({ decision: "deny", rules: ["memory-needs-a-yes"] });
-    expect(decision.decision === "deny" && decision.reason).toContain("without heavy-run");
+    expect(reasonOf(decision)).toContain("without heavy-run");
   });
 
   it("lets a heavy job that keeps nothing through", () => {
     expect(decideOn(root, "Bash", { command: line("heavy-run", { command: ["npm", "test"], cwd: "codebases/billing" }) })).toEqual({ decision: "allow" });
   });
 
-  it("refuses two keeping commands in one line, so each gets its own yes", () => {
-    expect(decideOn(root, "Bash", { command: `${line("promote", { target: "a", date: "2026-12-16", approved: true })} && ${line("retire", { target: "b", date: "2026-12-16", approved: true })}` })).toMatchObject({ decision: "deny" });
-  });
-
-  it("refuses a keeping command beside a direct write", () => {
-    expect(decideOn(root, "Bash", { command: `${line("promote", { target: "a", date: "2026-12-16", approved: true })} && echo x >> workspaces/home/profile.md` })).toMatchObject({ decision: "deny" });
+  it("refuses two keeps in one line, so each gets its own yes, and a keep beside a direct write", () => {
+    const [first, second] = [keepLine("learned", FACT), keepLine("established", { target: "a", date: "2026-12-16" })];
+    expect(decideOn(root, "Bash", { command: `${first} && ${second}` })).toMatchObject({ decision: "deny" });
+    expect(decideOn(root, "Bash", { command: `${first} && echo x >> workspaces/home/profile.md` })).toMatchObject({ decision: "deny" });
   });
 });
 

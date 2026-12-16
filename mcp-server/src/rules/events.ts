@@ -17,7 +17,7 @@ export interface RuleEvent {
   kind: RuleEventKind;
   rule: string;
   place: string;
-  /** The tool of the step (Bash, Read, Write, Edit, Agent), or prompt for a saying at the person's prompt. */
+  /** The tool of the step (Bash, Read, Write, Edit, Agent), prompt for a saying at the person's prompt, message for what was written to the person, or commit for a message git itself had checked. */
   step: string;
   session: string | null;
   /** Set when the step was a subagent's. */

@@ -1,0 +1,343 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { proposalSchema, validateProposal, type Proposal } from "../self-improving/proposal.js";
+import { checkInWords, levelInWords } from "./in-words.js";
+import type { RulesPlaces } from "./load.js";
+import { readRule, type Rule } from "./record.js";
+import { repositoryHookText, type RepositoryHookInput } from "./repository.js";
+import { parseSetInput, rulesSet, type SetInput } from "./set.js";
+import { RULES_SETTINGS_FILE } from "./settings.js";
+
+/**
+ * What is to be shown to the person before it is kept: one file of machine data for each saved
+ * proposal, with a short name and a mark made from its exact content. The text the person reads is
+ * made from the content each time and never read from the file, and a file changed after it was saved
+ * no longer fits the mark it was shown under, so what is kept is what was shown.
+ */
+
+export const PROPOSALS_FOLDER = "assistant/rules/proposals";
+
+/** Each kind, with the command that keeps the same thing from its whole input; for a rule and a repository's hook, the one that saves it, since no other keeps one. */
+export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-settings": "rules-set", "repository-hook": "proposal-save" } as const;
+export type ProposalKind = keyof typeof PROPOSAL_KINDS;
+/** The kinds that change the memory of a place; the owner's switch of the rule on the memory speaks of these alone. */
+export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule"] as const;
+export const isOfMemory = (kind: ProposalKind): boolean => (MEMORY_KINDS as readonly string[]).includes(kind);
+
+export interface LearnedInput {
+  proposal: Proposal;
+  date: string;
+  source?: string;
+  project?: string;
+  workspace?: string;
+  replace?: boolean;
+}
+
+export interface EstablishedInput {
+  target: string;
+  date: string;
+  scope?: string;
+}
+
+export interface RetiredSkillInput {
+  target: string;
+  date: string;
+  reason?: string;
+  project?: string;
+  workspace?: string;
+}
+
+/** A new rule, a change of one or one taken away: the file as it was and as it will be, and what the person is told beside them. */
+export interface RuleInput {
+  place: string;
+  /** From the root. */
+  file: string;
+  /** The whole text the file will have; absent for a rule taken away. */
+  text?: string;
+  /** The whole text it has; absent for a new rule. */
+  was?: string;
+  reason: string;
+  trial: string;
+  whyNotStronger?: string;
+  alike?: string;
+  howItDiffers?: string;
+  loosens?: string;
+}
+
+export type ProposalContent =
+  | { kind: "learned"; input: LearnedInput }
+  | { kind: "established"; input: EstablishedInput }
+  | { kind: "retired-skill"; input: RetiredSkillInput }
+  | { kind: "rule"; input: RuleInput }
+  | { kind: "rules-settings"; input: SetInput }
+  | { kind: "repository-hook"; input: RepositoryHookInput };
+
+export interface SavedProposal {
+  name: string;
+  content: ProposalContent;
+  /** The day and time it was kept; a kept one is closed. */
+  keptAt?: string;
+}
+
+/** Why a proposal cannot be saved or read, in words for the agent. */
+export class ProposalFault extends Error {}
+
+/** How long a proposal nobody answered, or one that was kept, stays on the machine. */
+const STAYS_FOR_MS = 14 * 24 * 60 * 60 * 1000;
+const NAME_FORM = /^[a-z0-9][a-z0-9-]{0,80}$/;
+/** Half of the digest, which still leaves no way to make two contents of one mark. */
+const MARK_LENGTH = 32;
+
+type Fields = Record<string, unknown>;
+
+const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The fields a kind takes and no other, each a text but for those named apart, so that nothing is kept that the text does not say. */
+function fieldsOf(kind: ProposalKind, data: unknown, needed: string[], optional: string[], others: string[] = []): Fields {
+  if (!isFields(data)) throw new ProposalFault(`A proposal of the kind ${kind} needs its fields as a JSON object.`);
+  const allowed = [...needed, ...optional, ...others];
+  const unknown = Object.keys(data).filter((field) => !allowed.includes(field));
+  if (unknown.length > 0) throw new ProposalFault(`A proposal of the kind ${kind} does not take ${unknown.join(", ")} (allowed: ${allowed.join(", ")}).`);
+  const wrong = [...needed, ...optional].filter((field) => (data[field] !== undefined || needed.includes(field)) && (typeof data[field] !== "string" || data[field].trim() === ""));
+  if (wrong.length > 0) throw new ProposalFault(`A proposal of the kind ${kind} needs ${wrong.join(", ")} as a text.`);
+  return Object.fromEntries(allowed.filter((field) => data[field] !== undefined).map((field) => [field, data[field]]));
+}
+
+/** The content of a proposal, read from what an agent or a file gives; a fault names the field. */
+export function contentOf(kind: unknown, data: unknown): ProposalContent {
+  switch (kind) {
+    case "learned": {
+      const { proposal, ...input } = fieldsOf(kind, data, ["date"], ["source", "project", "workspace"], ["proposal", "replace"]);
+      const { valid, errors } = validateProposal(proposal);
+      if (!valid) throw new ProposalFault(`The proposal is not valid: ${errors.join("; ")}.`);
+      if (input.replace !== undefined && typeof input.replace !== "boolean") throw new ProposalFault("A proposal of the kind learned needs replace as true or false.");
+      return { kind, input: { ...input, proposal: proposalSchema.parse(proposal) } as LearnedInput };
+    }
+    case "established":
+      return { kind, input: fieldsOf(kind, data, ["target", "date"], ["scope"]) as unknown as EstablishedInput };
+    case "retired-skill":
+      return { kind, input: fieldsOf(kind, data, ["target", "date"], ["reason", "project", "workspace"]) as unknown as RetiredSkillInput };
+    case "rule": {
+      const input = fieldsOf(kind, data, ["place", "file", "reason", "trial"], ["text", "was", "whyNotStronger", "alike", "howItDiffers", "loosens"]) as unknown as RuleInput;
+      rulesOf(input);
+      return { kind, input };
+    }
+    case "rules-settings":
+      return { kind, input: parseSetInput(data) };
+    case "repository-hook": {
+      const input = fieldsOf(kind, data, ["repository", "action"], []) as unknown as RepositoryHookInput;
+      if (!["put", "take-out"].includes(input.action)) throw new ProposalFault("A proposal of the kind repository-hook needs action as put or take-out.");
+      return { kind, input };
+    }
+    default:
+      throw new ProposalFault(`No kind of proposal is named ${String(kind)} (the kinds: ${Object.keys(PROPOSAL_KINDS).join(", ")}).`);
+  }
+}
+
+/** The same value with the fields of every object in one order, so that the same content has one form. */
+function inOrder(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(inOrder);
+  if (!isFields(value)) return value;
+  return Object.fromEntries(Object.keys(value).sort().map((field) => [field, inOrder(value[field])]));
+}
+
+export const markOf = (content: ProposalContent): string => createHash("sha256").update(JSON.stringify(inOrder(content))).digest("hex").slice(0, MARK_LENGTH);
+
+const placeOf = ({ workspace, project }: { workspace?: string; project?: string }): string =>
+  workspace !== undefined ? `the workspace ${workspace}` : project !== undefined ? `the workspace of the project ${project}` : "the default workspace";
+
+const HOW_PATCHED = { append: "added at the end of the skill", section: "added to a section of the skill", replace: "put in place of the skill's whole text" } as const;
+
+function learnedText({ proposal, date, source, replace, ...place }: LearnedInput): string {
+  const { patch } = proposal;
+  return [
+    `Keep a ${proposal.type} in ${placeOf(place)}: ${proposal.target} (layer ${proposal.layer}), dated ${date}.`,
+    ...(proposal.description === undefined ? [] : [`What it is: ${proposal.description}`]),
+    ...(proposal.type === "skill-patch" ? [`How: ${HOW_PATCHED[patch?.mode ?? "append"]}${patch?.anchor === undefined ? "" : `, under ${patch.anchor}`}${patch?.allowShrink === true ? ", also when it becomes much shorter" : ""}.`] : []),
+    ...(replace === true ? ["It may take a name that another workspace holds."] : []),
+    "The text that will be kept, whole:",
+    proposal.change,
+    "",
+    `Noted with it: ${[...(source === undefined ? [] : [source]), ...proposal.evidence.map((reference) => reference.ref)].join("; ")} (key ${proposal.dedupKey}).`,
+  ].join("\n");
+}
+
+/** The rule as it is and as it will be, read from the texts of its file. */
+export function rulesOf({ was, text }: RuleInput): { before?: Rule; after?: Rule } {
+  const read = (fileText: string): Rule => {
+    const reading = readRule(fileText);
+    if ("faults" in reading) throw new ProposalFault(`The proposal holds no rule that can be read: ${reading.faults.map(({ field, reason }) => `${field} ${reason}`).join("; ")}.`);
+    return reading.rule;
+  };
+  if (was === undefined && text === undefined) throw new ProposalFault("A proposal of the kind rule needs the rule's text as it will be or as it was.");
+  return { ...(was === undefined ? {} : { before: read(was) }), ...(text === undefined ? {} : { after: read(text) }) };
+}
+
+/** What a person reads of a rule, each with its heading; every field an agent acts on is there. */
+const readOf = (rule: Rule | undefined): Map<string, string> =>
+  new Map(
+    rule === undefined
+      ? []
+      : [
+          ["The rule", rule.rule],
+          ["How it holds", levelInWords(rule)],
+          ...(rule.applies === undefined ? [] : ([["When it applies", rule.applies]] as [string, string][])),
+          ...(rule.instead === undefined ? [] : ([["What the agent is told to do instead", rule.instead]] as [string, string][])),
+          ...(rule.letsThrough.length === 0 ? [] : ([["What it lets through", rule.letsThrough.join("; ")]] as [string, string][])),
+        ],
+  );
+
+function ruleProposalText(input: RuleInput): string {
+  const { before, after } = rulesOf(input);
+  const { place, file, reason, whyNotStronger, alike, howItDiffers, loosens, trial } = input;
+  const name = (after ?? before)?.name;
+  const was = readOf(before);
+  const willBe = readOf(after);
+  const isChange = before !== undefined && after !== undefined;
+  const lines = [...new Set([...was.keys(), ...willBe.keys()])].flatMap((heading) => {
+    const [old, now] = [was.get(heading), willBe.get(heading)];
+    return isChange && old !== now ? [`${heading}, until now: ${old ?? "(nothing)"}`, `${heading}, from now on: ${now ?? "(nothing)"}`] : [`${heading}: ${now ?? old}`];
+  });
+  const hasNewCheck = before?.check !== undefined && after?.check !== undefined && checkInWords(before.check) !== checkInWords(after.check);
+  return [
+    `${isChange ? "Change the" : after === undefined ? "Take away the" : "Keep a new"} rule ${name} ${after !== undefined && before === undefined ? "in" : "of"} the workspace ${place}.`,
+    ...lines,
+    `Why: ${reason}`,
+    ...(loosens === undefined ? [] : [`This loosens it: ${loosens}.`]),
+    ...(hasNewCheck ? ["What it checks is not the same: what that newly catches or lets through is in the trial below."] : []),
+    ...(whyNotStronger === undefined ? [] : [`Code could hold it at a stronger level. Why not: ${whyNotStronger}`]),
+    ...(alike === undefined ? [] : [`Much like it is kept already:\n${alike}`]),
+    ...(howItDiffers === undefined ? [] : [`How this one differs: ${howItDiffers}`]),
+    `Its file${after === undefined ? ", which goes" : ""}: ${file}`,
+    "",
+    trial,
+  ].join("\n");
+}
+
+function settingsText(input: SetInput, places: RulesPlaces, ruleNames?: string[]): string {
+  const answer = rulesSet(input, places, { write: false, ...(ruleNames === undefined ? {} : { ruleNames }) });
+  const shown = (list: string[]): string => (list.length === 0 ? "none" : list.join(", "));
+  return [
+    `Change ${answer.setting} on this install, in ${RULES_SETTINGS_FILE}:`,
+    `Before: ${shown(answer.before)}`,
+    `After: ${shown(answer.after)}`,
+    ...(answer.changed ? [] : ["(It would change nothing.)"]),
+  ].join("\n");
+}
+
+/** What the person is shown: what will be kept, whole, and where. A change of the settings, or of a repository's hook, that cannot be made is refused here. */
+export function proposalText(content: ProposalContent, places: RulesPlaces, ruleNames?: string[]): string {
+  switch (content.kind) {
+    case "learned":
+      return learnedText(content.input);
+    case "established":
+      return `Mark ${content.input.target} as established${content.input.scope === undefined ? "" : ` for ${content.input.scope}`}, dated ${content.input.date}. Its text is not changed.`;
+    case "retired-skill": {
+      const { target, date, reason, workspace, project } = content.input;
+      const where = workspace === undefined && project === undefined ? "" : ` in ${placeOf({ workspace, project })}`;
+      return `Retire the skill ${target}${where}, dated ${date}${reason === undefined ? "" : `, because: ${reason}`}. It is archived, not deleted.`;
+    }
+    case "rule":
+      return ruleProposalText(content.input);
+    case "rules-settings":
+      return settingsText(content.input, places, ruleNames);
+    case "repository-hook":
+      return repositoryHookText(content.input, places.rootDir);
+  }
+}
+
+function aboutOf(content: ProposalContent): string {
+  switch (content.kind) {
+    case "rule":
+      return basename(content.input.file, ".md");
+    case "rules-settings":
+      return `${content.input.rule}-${content.input.action}`;
+    case "repository-hook":
+      return `${basename(content.input.repository)}-${content.input.action}`;
+    case "learned":
+      return targetName(content.input.proposal.target);
+    default:
+      return targetName(content.input.target);
+  }
+}
+
+/** A short name a person can read and say, from what the proposal is about. */
+function nameFor(content: ProposalContent): string {
+  const about = aboutOf(content);
+  const kind = content.kind === "learned" ? content.input.proposal.type : content.kind;
+  return `${kind}-${about}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/-+$/, "");
+}
+
+const targetName = (target: string): string => (basename(target) === "SKILL.md" ? basename(dirname(target)) : basename(target).replace(/\.md\b/, ""));
+
+const fileOf = (rootDir: string, name: string): string => join(rootDir, PROPOSALS_FOLDER, `${name}.json`);
+
+function writeSaved(rootDir: string, { name, content, keptAt }: SavedProposal): void {
+  mkdirSync(join(rootDir, PROPOSALS_FOLDER), { recursive: true });
+  writeFileSync(fileOf(rootDir, name), `${JSON.stringify({ ...content, ...(keptAt === undefined ? {} : { keptAt }) }, null, 2)}\n`, "utf-8");
+}
+
+const isSaved = (rootDir: string, name: string): boolean => statSync(fileOf(rootDir, name), { throwIfNoEntry: false }) !== undefined;
+
+/** Save a proposal, or find it where the same content waits already; an answered one or another content never loses its file. */
+export function saveProposal(rootDir: string, content: ProposalContent, now = Date.now()): { name: string; mark: string } {
+  clearOldProposals(rootDir, now);
+  const mark = markOf(content);
+  const base = nameFor(content);
+  for (let number = 1; ; number += 1) {
+    const name = number === 1 ? base : `${base}-${number}`;
+    if (!isSaved(rootDir, name)) {
+      writeSaved(rootDir, { name, content });
+      return { name, mark };
+    }
+    if (holdsOpen(rootDir, name, mark)) return { name, mark };
+  }
+}
+
+function holdsOpen(rootDir: string, name: string, mark: string): boolean {
+  try {
+    const saved = readProposal(rootDir, name);
+    return saved.keptAt === undefined && markOf(saved.content) === mark;
+  } catch {
+    return false;
+  }
+}
+
+/** A saved proposal by its name; one that is not there or cannot be read is a fault that names it. */
+export function readProposal(rootDir: string, name: string): SavedProposal {
+  if (!NAME_FORM.test(name) || !isSaved(rootDir, name)) throw new ProposalFault(`No proposal is saved under the name ${name}.`);
+  try {
+    const { kind, input, keptAt } = JSON.parse(readFileSync(fileOf(rootDir, name), "utf-8")) as Fields;
+    return { name, content: contentOf(kind, input), ...(typeof keptAt === "string" ? { keptAt } : {}) };
+  } catch (error) {
+    throw new ProposalFault(`The saved proposal ${name} cannot be read: ${(error as Error).message}`);
+  }
+}
+
+/** The proposal that a name and a mark speak of, still open and as it was shown; anything else is a fault that says what to do. */
+export function openProposal(rootDir: string, name: string, mark: string): SavedProposal {
+  const saved = readProposal(rootDir, name);
+  if (saved.keptAt !== undefined) throw new ProposalFault(`The proposal ${name} was kept already, on ${saved.keptAt.slice(0, 10)}; nothing is kept twice.`);
+  if (markOf(saved.content) !== mark) throw new ProposalFault(`The proposal ${name} does not fit the mark ${mark}: it changed after it was shown. Save it again and show the person its new text.`);
+  return saved;
+}
+
+/** A kept proposal is closed, so that it is not kept again. */
+export const closeProposal = (rootDir: string, saved: SavedProposal, now = Date.now()): void => writeSaved(rootDir, { ...saved, keptAt: new Date(now).toISOString() });
+
+/** Take away what has lain longer than its time, answered or not; also a file that cannot be read. */
+export function clearOldProposals(rootDir: string, now = Date.now()): void {
+  const folder = join(rootDir, PROPOSALS_FOLDER);
+  let names: string[];
+  try {
+    names = readdirSync(folder);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(folder, name);
+    const saved = statSync(path, { throwIfNoEntry: false });
+    if (saved !== undefined && now - saved.mtimeMs > STAYS_FOR_MS) rmSync(path, { force: true });
+  }
+}

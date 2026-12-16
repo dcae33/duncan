@@ -175,6 +175,8 @@ export function renderFirstPage(view: FirstPageView): string {
     <h2>Opened elsewhere</h2>
     <p class="muted">Sessions of this install opened in a terminal, an editor or the vendor's own app in the last seven days. They can only be read here.</p>
     ${view.desk.length === 0 ? '<p class="muted">None in the last seven days.</p>' : `<div class="sessions">${view.desk.map((session) => deskLine(session, view)).join("")}</div>`}
+    <h2>Rules</h2>
+    <p><a href="/rules">Whether the rules hold and are followed</a></p>
     ${portfolioBody(view.model)}
     <script src="${FIRST_PAGE_SCRIPT_PATH}"></script>`;
   return page("Console", body, FIRST_PAGE_STYLE);

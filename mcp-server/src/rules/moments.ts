@@ -8,6 +8,7 @@ import { loadMemoryMoments, loadRules, workspaceFolders, type LoadedRule, type R
 import { duncanRunOf } from "./memory-guard.js";
 import type { Moment } from "./record.js";
 import { readRulesSettings } from "./settings.js";
+import { clearOldSlips, dropSlips, readSlips, type Slip } from "./slips.js";
 
 /**
  * Which rules a moment calls: a prompt, or a step an agent is about to take. A command is read for
@@ -78,7 +79,7 @@ interface Where {
 
 const fromRoot = (root: string, path: string, cwd: string): string => relative(root, isAbsolute(path) ? path : resolve(cwd, path));
 
-function whereOf(event: MomentEvent, context: MomentContext): Where {
+function whereOf(event: MomentEvent, context: RulesPlaces & { home?: string }): Where {
   const root = context.rootDir;
   if ("prompt" in event) return { reads: [], changes: [], commands: [], steps: [], prompt: event.prompt, folders: event.cwd === undefined ? [] : [relative(root, event.cwd)] };
   const where: Where = { reads: [], changes: [], commands: [], steps: [], folders: [relative(root, event.cwd)] };
@@ -169,11 +170,17 @@ function calledBy(when: Moment, where: Where, workspaces: () => { place: string;
   return { by: byStep ? "step" : "prompt", narrowed };
 }
 
+/** Whether a moment calls on one event, for a rule that is not in force yet. */
+export const momentCalls = (when: Moment, event: MomentEvent, context: RulesPlaces & { home?: string }): boolean =>
+  calledBy(when, whereOf(event, context), () => foldersOf(context.rootDir)) !== undefined;
+
+const foldersOf = (rootDir: string): { place: string; folder: string }[] => workspaceFolders(rootDir).map(({ place, dir }) => ({ place, folder: relative(rootDir, dir) }));
+
 /** Every rule a moment calls, the most narrowly matched first and one called by the step before one called by a word. */
 export function calledRules(event: MomentEvent, context: MomentContext): CalledRule[] {
   const where = whereOf(event, context);
   let folders: { place: string; folder: string }[] | undefined;
-  const workspaces = (): { place: string; folder: string }[] => (folders ??= workspaceFolders(context.rootDir).map(({ place, dir }) => ({ place, folder: relative(context.rootDir, dir) })));
+  const workspaces = (): { place: string; folder: string }[] => (folders ??= foldersOf(context.rootDir));
   const rules = context.loaded ?? loadRules(context).rules;
   const off = context.off ?? readRulesSettings(context.rootDir, rules.map((rule) => rule.name)).off;
   const candidates = [
@@ -208,7 +215,7 @@ const unnamedLine = (count: number, listener: string): string =>
  * The text of the rules to say: whole lines while they fit the hook's text, then the rest by name and
  * file, and past that their count with the one command that lists them all.
  */
-export function sayingOf(rules: CalledRule[], listener = "no-session"): MomentAnswer {
+export function sayingOf(rules: CalledRule[], listener = "no-session", limit = HOOK_TEXT_LIMIT): MomentAnswer {
   if (rules.length === 0) return { said: [], named: [], unnamed: [], text: "" };
   const nameLine = (rule: CalledRule): string => `- ${rule.name} (${rule.file})`;
   const wholeLine = (rule: CalledRule): string => `- ${rule.line} (${rule.file})`;
@@ -222,22 +229,59 @@ export function sayingOf(rules: CalledRule[], listener = "no-session"): MomentAn
     const withThis = lengthOf([HEADER, ...said.map(wholeLine), wholeLine(rules[index])]);
     // The names of all that would follow must fit too, or a rule could go unsaid.
     const restRoom = rest.length === 0 ? 0 : NAMED_HEADER.length + 2 + lengthOf(rest.map(nameLine));
-    if (withThis + restRoom > HOOK_TEXT_LIMIT) break;
+    if (withThis + restRoom > limit) break;
     said.push(rules[index]);
   }
   const named: CalledRule[] = [];
   const unnamed: CalledRule[] = [];
   const rest = rules.slice(index);
-  const allNamesFit = lengthOf([HEADER, ...said.map(wholeLine), "", NAMED_HEADER, ...rest.map(nameLine)]) <= HOOK_TEXT_LIMIT;
+  const allNamesFit = lengthOf([HEADER, ...said.map(wholeLine), "", NAMED_HEADER, ...rest.map(nameLine)]) <= limit;
   for (const rule of rest) {
     const room = lengthOf([HEADER, ...said.map(wholeLine), "", NAMED_HEADER, ...named.map(nameLine), nameLine(rule)]) + (allNamesFit ? 0 : closingRoom);
-    if (unnamed.length === 0 && room <= HOOK_TEXT_LIMIT) named.push(rule);
+    if (unnamed.length === 0 && room <= limit) named.push(rule);
     else unnamed.push(rule);
   }
   const lines = [HEADER, ...said.map(wholeLine)];
   if (named.length > 0 || unnamed.length > 0) lines.push("", NAMED_HEADER, ...named.map(nameLine));
   if (unnamed.length > 0) lines.push("", unnamedLine(unnamed.length, listener));
   return { said, named, unnamed, text: lines.join("\n") };
+}
+
+export const SLIP_HEADER = "Your last message to the person broke a rule on how you write to them. Do not write that message again; the rule holds from this message on:";
+const SIGNS_SHOWN = 5;
+
+/** The text of the slips that wait, within half of what a hook carries, so that the rules a prompt calls have their room. */
+function slipText(slips: Slip[]): string {
+  const lineOf = ({ rule, line, instead, found }: Slip): string => {
+    const signs = found.slice(0, SIGNS_SHOWN).map(({ shown, times }) => `${shown} ${times === 1 ? "once" : `${times} times`}`);
+    const more = found.length - signs.length;
+    return `- ${line} (${rule}) It held ${signs.join(", ")}${more > 0 ? `, and ${more} more` : ""}.${instead === undefined ? "" : ` Instead: ${instead}`}`;
+  };
+  const lines = [SLIP_HEADER];
+  for (const [index, slip] of slips.entries()) {
+    if ([...lines, lineOf(slip)].join("\n").length > HOOK_TEXT_LIMIT / 2) {
+      lines.push(`- and ${slips.length - index} more rules; ./duncan rules-status '{}' shows each rule that was broken.`);
+      break;
+    }
+    lines.push(lineOf(slip));
+  }
+  return lines.join("\n");
+}
+
+/** What the last turn's messages broke, said once at the next prompt and recorded as said; "" when nothing waits. */
+function slipSaying(context: MomentContext, listener: string): string {
+  try {
+    clearOldSlips(context.rootDir, context.now);
+    const slips = readSlips(context.rootDir, listener)?.slips ?? [];
+    if (slips.length === 0) return "";
+    const text = slipText(slips);
+    dropSlips(context.rootDir, listener);
+    const session = context.session === "" ? null : context.session;
+    recordEvents(context.rootDir, slips.map(({ rule, place }): RuleEvent => ({ at: new Date(context.now).toISOString(), kind: "said", rule, place, step: "prompt", session })));
+    return text;
+  } catch {
+    return "";
+  }
 }
 
 function readSaid(path: string): Record<string, number> {
@@ -271,20 +315,23 @@ export function readCalled(rootDir: string, listener: string): { at: string; rul
 /**
  * What to say at a moment, said again only after the time the reminders keep, for a session and for
  * each of its subagents apart. Each rule said is a line in the record of events, and the sayings of
- * memory files of today are logged for their use counts.
+ * memory files of today are logged for their use counts. At a prompt, what the last messages broke
+ * stands first.
  */
 export function momentSaying(event: MomentEvent, context: MomentContext): MomentAnswer {
-  const called = calledRules(event, context);
-  if (called.length === 0) return { said: [], named: [], unnamed: [], text: "" };
   const listener = listenerOf(context.session, context.agent);
+  const opening = "prompt" in event ? slipSaying(context, listener) : "";
+  const called = calledRules(event, context);
+  if (called.length === 0) return { said: [], named: [], unnamed: [], text: opening };
   const statePath = join(context.stateDir ?? tmpdir(), `duncan-reminders-${listener}.json`);
   const heard = readSaid(statePath);
   const fresh = called.filter((rule) => {
     const last = heard[rule.file];
     return typeof last !== "number" || context.now - last >= REPEAT_AFTER_MS;
   });
-  const answer = sayingOf(fresh, listener);
-  if (answer.text === "") return answer;
+  const separator = opening === "" ? "" : "\n\n";
+  const answer = sayingOf(fresh, listener, HOOK_TEXT_LIMIT - opening.length - separator.length);
+  if (answer.text === "") return { ...answer, text: opening };
   const told = [...answer.said, ...answer.named];
   try {
     for (const rule of told) heard[rule.file] = context.now;
@@ -320,5 +367,5 @@ export function momentSaying(event: MomentEvent, context: MomentContext): Moment
       // A missed count must not cost the saying.
     }
   }
-  return answer;
+  return { ...answer, text: `${opening}${separator}${answer.text}` };
 }

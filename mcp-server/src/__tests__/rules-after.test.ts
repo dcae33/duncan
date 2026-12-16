@@ -132,6 +132,12 @@ describe("the note of a step", () => {
     expect(notes()).toEqual([]);
   });
 
+  it("is not written for a rule on the conversation alone", () => {
+    writeFileSync(join(root, "workspaces", "home", "memory", "rules", "plain-notes.md"), RULE.replace('files: ["*.md"]', "conversation: true"));
+    expect(shellStep("node write.mjs notes.md 'It works — mostly.'")).toMatchObject({ before: "", after: "" });
+    expect(readEvents(root).events).toEqual([]);
+  });
+
   it("is silent on input it cannot read after the step", () => {
     for (const input of ["", "not json", "null", JSON.stringify({ tool_use_id: 7 }), JSON.stringify({ tool_use_id: "toolu_unknown" })]) expect(runAfterLook(input, root)).toBe("");
   });

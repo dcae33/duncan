@@ -231,14 +231,24 @@ const FILE_KIND = /(?:^|[\s`(*])(?:\*|[\w-]+)?\.(md|ts|tsx|js|mjs|cjs|scss|css|h
 
 const wordIn = (line: string, word: string): boolean => new RegExp(`(?<![\\w-])${word.replace(/[-]/g, "\\-")}(?![\\w-])`).test(line);
 
-/** What can be seen of a line without a model: a command named, a kind of file, a step of the workflow, or a topic that has a trigger already. */
-function candidateOf(line: string, triggered: { name: string; rule: string }[], heading: string): Omit<AlwaysCandidate, "line" | "file"> | undefined {
+/** A level a line could have, as far as code can see it. */
+export type LevelSeen = Pick<AlwaysCandidate, "could" | "why">;
+
+/** What can be seen of a line alone, without a model: a command named, a kind of file or a step of the workflow. */
+export function levelSeenIn(line: string): LevelSeen | undefined {
   const program = PROGRAMS.find((name) => wordIn(line, name));
   if (program !== undefined) return { could: "checked", why: `it names the command ${program}, which a check can read, or a moment can say it at` };
   const kind = FILE_KIND.exec(line)?.[1];
   if (kind !== undefined) return { could: "moment", why: `it names a kind of file, .${kind}, at which it can be said` };
   const step = WORKFLOW_STEPS.find((name) => wordIn(line, name));
   if (step !== undefined) return { could: "moment", why: `it names a step of the workflow, ${step}, at which it can be said` };
+  return undefined;
+}
+
+/** The same, or a topic that has a trigger already. */
+function candidateOf(line: string, triggered: { name: string; rule: string }[], heading: string): LevelSeen | undefined {
+  const seen = levelSeenIn(line);
+  if (seen !== undefined) return seen;
   const headingWords = heading.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const topic = triggered.find((entry) => likeness(line, entry.rule) >= 0.5 || headingWords.some((word) => word.length > 2 && entry.name.split(/[_-]/).includes(word)));
   if (topic !== undefined) return { could: "moment", why: `its topic, ${topic.name}, carries a trigger already` };

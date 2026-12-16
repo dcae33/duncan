@@ -52,12 +52,16 @@ export const CHECK_VALUES = {
     "no-trailer": z.boolean().optional(),
     words: plainValues.optional(),
   }),
-  text: z.strictObject({
-    files: plainValues.min(1, "names no kind of file"),
-    words: plainValues.optional(),
-    phrases: plainValues.optional(),
-    signs: plainValues.optional(),
-  }),
+  text: z
+    .strictObject({
+      files: plainValues.min(1, "names no kind of file").optional(),
+      /** Whether it also holds for what the agent writes to the person. */
+      conversation: z.boolean().optional(),
+      words: plainValues.optional(),
+      phrases: plainValues.optional(),
+      signs: plainValues.optional(),
+    })
+    .refine((values) => values.files !== undefined || values.conversation === true, { path: ["files"], error: "names no kind of file, and the check does not name the conversation either (conversation: true)" }),
   "agent-order": z.strictObject({
     "must-hold": plainValues.optional(),
     models: plainValues.optional(),
@@ -167,7 +171,7 @@ function zodFaults(error: z.ZodError, data: unknown, prefix = ""): RuleFault[] {
   return error.issues.map((issue) => {
     const field = [prefix, ...issue.path.map(String)].filter((part) => part !== "").join(".") || "frontmatter";
     if (issue.code === "unrecognized_keys") return { field, reason: `has an unknown field ${issue.keys.map((key) => `"${key}"`).join(", ")}` };
-    if (valueAt(data, issue.path) === undefined) return { field, reason: "is missing" };
+    if (issue.code !== "custom" && valueAt(data, issue.path) === undefined) return { field, reason: "is missing" };
     if (issue.code === "invalid_type") return { field, reason: `is a value of the wrong kind: ${issue.expected} expected` };
     if (issue.code === "invalid_value") return { field, reason: `is not one of ${issue.values.map(String).join(", ")}` };
     return { field, reason: issue.message };

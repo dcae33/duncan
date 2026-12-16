@@ -46,6 +46,8 @@ describe("routeForPath", () => {
     expect(routeForPath("/")).toEqual({ kind: "portfolio" });
     expect(routeForPath("/index.html")).toEqual({ kind: "portfolio" });
     expect(routeForPath("/alpha.html")).toEqual({ kind: "project", slug: "alpha" });
+    expect(routeForPath("/rules")).toEqual({ kind: "rules" });
+    expect(routeForPath("/rules/deep")).toEqual({ kind: "none" });
     expect(routeForPath("/nope/deep")).toEqual({ kind: "none" });
   });
 });
@@ -58,6 +60,7 @@ describe("the companion server", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("Portfolio");
+    expect(html).toContain('<a href="/rules">');
     expect(html).toContain("<h1>Sessions</h1>");
     expect(html).toContain("alpha.html");
     expect(html).toContain("beta.html");
