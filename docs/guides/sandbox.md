@@ -16,7 +16,7 @@ Writable:
 - a temporary folder of its own, which is `/tmp` inside and lies on disk;
 - a folder of its own for the CLI's records, which is dropped with the session;
 - the transcripts folder the CLI keeps for the session's working folder, so the night and the benchmark find the transcript afterwards. A session whose working folder is the install or a workspace, such as the recall eval, writes its transcript into its own folder instead, and your conversations kept for that folder are not seen;
-- a session of the console's host, which works at the install's root, writes only the workspaces (wherever they lie), the `codebases` folder, the scratch folder `.ai/scratch`, the two records of the hooks named under [Duncan's records](#duncans-records), and a folder of its own under `assistant/host/` for its conversation and for what it asks the person. The root, the engine, the rest of `assistant/`, the hooks and settings of the install and of every repository in it, and each repository's git hooks and configuration stay read-only. [`host-sessions.md`](host-sessions.md) has the whole list;
+- a session of the console's host, which works at the install's root, writes only the workspaces (wherever they lie), the `codebases` folder, the scratch folder `.ai/scratch`, the records of the hooks named under [Duncan's records](#duncans-records), and a folder of its own under `assistant/host/` for its conversation and for what it asks the person. The root, the engine, the rest of `assistant/`, the hooks and settings of the install and of every repository in it, and each repository's git hooks and configuration stay read-only. [`host-sessions.md`](host-sessions.md) has the whole list;
 - the registry of heavy jobs, which every session shares;
 - on the subscription, the CLI's sign-in file, the one file of the CLI's folder it writes.
 
@@ -76,11 +76,12 @@ The session's folder lies under the system's lasting temporary folder, `/var/tmp
 
 ## Duncan's records
 
-A session that works in the install runs the install's hooks inside, and some of what they record is written. It can write `assistant/activity`, where the hooks log each turn, and `assistant/self-improving/reminder-uses.jsonl`, the count of reminders said. It cannot write, from any tool and by any route:
+A session that works in the install runs the install's hooks inside, and some of what they record is written. It can write `assistant/activity`, where the hooks log each turn, `assistant/self-improving/reminder-uses.jsonl`, the count of reminders said, and `assistant/rules/events.jsonl`, the record of what the rules guard refused, asked or could not judge (that one file: the rest of `assistant/rules/` stays read-only). It cannot write, from any tool and by any route:
 - the spending limit and its count (`spending-limit.yaml`, `assistant/models`);
 - the known failures of the tests and what the tests passed (`assistant/tests`);
 - the host's record and the index of its sessions (`assistant/host`), which a session of the host can read and write only through its own folder;
 - the records of the reviews of a change and the tests their reviewers wrote (`assistant/reviews`), which the release build reads;
+- the owner's settings for rules (`rules-settings.yaml`), which only the owner changes;
 - the generated settings and hooks (`.claude`) and the engine;
 - the graph's index, the rest of the loop's records, the metrics and the workspaces.
 

@@ -19,6 +19,8 @@ This is the **on-demand cadence** for the self-improving loop, decoupled from `/
 ### 1. Propose improvements (accrete)
 Draft operator-grounded candidate proposals from recent work exactly as `/wrap-up` does (skill-create / skill-patch / profile-fact / memory-fact / convention-rule), run them through `propose`, present the ranked approve-list with each item's type, destination layer, and confidence, and on approval `apply-proposal` (pass `project` or `workspace` so a `profile-fact` or `memory-fact` lands in the workspace of the project it is about, else the default workspace; never in a may-sync workspace when it is about a never-leaves workspace's projects). Reuse the create-vs-patch-vs-merge scan from `/wrap-up` (`flag-similar` over the skills map). See the `/wrap-up` skill for the full producer guidance — do not duplicate it; this skill just runs it on demand.
 
+Which yes counts is as in `/wrap-up`: on Claude Code the rules guard puts each `apply-proposal` to the operator at the hook with its text, whole, so the list is shown for a no or a changed text and the yes at that question keeps the item; on a host that runs no hooks the yes in the conversation counts.
+
 ### 2. Scan for decay (forget)
 Surface stale accreted items to retire, so the substrate stays bounded and accurate:
 
@@ -26,7 +28,7 @@ Surface stale accreted items to retire, so the substrate stays bounded and accur
 node mcp-server/dist/cli.js scan-stale '{ "date": "YYYY-MM-DD" }'
 ```
 
-It scans the profile and memory of every mounted workspace (add `"workspace":"{ws}"` to scan one). It returns ranked decay candidates, each naming its file under `workspaces/{ws}/`, with a reason — never-earned provisional items (used 0× past their trial) and long-unused established ones. **Present them; nothing decays automatically.** For each candidate the operator approves, propose a `decay` (routed through propose/approve), then apply it — the item is **archived, never deleted** (recoverable from `_archive/`):
+It scans the profile and memory of every mounted workspace (add `"workspace":"{ws}"` to scan one). It returns ranked decay candidates, each naming its file under `workspaces/{ws}/`, with a reason — never-earned provisional items (used 0× past their trial) and long-unused established ones. **Present them; nothing decays automatically.** For each candidate the operator does not turn down, propose a `decay` (routed through propose/approve), then apply it, the yes at the hook's question keeping it on Claude Code and the yes in the conversation on a host without hooks — the item is **archived, never deleted** (recoverable from `_archive/`):
 
 ```bash
 node mcp-server/dist/cli.js apply-proposal '{ "proposal": { "type": "decay", "target": "...", "change": "<reason>", ... }, "approved": true, "date": "YYYY-MM-DD" }'

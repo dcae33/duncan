@@ -87,7 +87,7 @@ Four smaller things, said plainly:
 
 ### What a session writes of Duncan's own records
 
-When a session works in the install, the hooks run inside and two records are written: `assistant/activity` and `assistant/self-improving/reminder-uses.jsonl`. The records that say what an agent may do or what it has spent cannot be written from inside: the spending limit and its count, the known failures of the tests, the generated settings and hooks, the engine and the sandbox's own setting. Two things follow. A session's start no longer refreshes the graph index, and the hook that sends an agent back to its tests remembers nothing from inside.
+When a session works in the install, the hooks run inside and three records are written: `assistant/activity`, `assistant/self-improving/reminder-uses.jsonl` and `assistant/rules/events.jsonl`. The records that say what an agent may do or what it has spent cannot be written from inside: the spending limit and its count, the known failures of the tests, the generated settings and hooks, the engine and the sandbox's own setting. Two things follow. A session's start no longer refreshes the graph index, and the hook that sends an agent back to its tests remembers nothing from inside.
 
 The registry of heavy jobs is seen and written by every sandboxed session. A session can read other jobs' command lines and folders there, and could make a job wait or let one start too soon. That is the price of counting heavy jobs across the whole machine.
 

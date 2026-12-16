@@ -58,7 +58,7 @@ It writes where its work is, as one at the root by hand would:
 - every workspace of the install, wherever it lies;
 - the `codebases` folder;
 - the scratch folder `.ai/scratch`, which is made when it is missing;
-- what the install's own hooks record when they run inside: `assistant/activity` and `assistant/self-improving/reminder-uses.jsonl`;
+- what the install's own hooks record when they run inside: `assistant/activity`, `assistant/self-improving/reminder-uses.jsonl` and `assistant/rules/events.jsonl`;
 - a folder of its own under `assistant/host/` that holds the conversation the command line keeps for it, and the place where it writes what it asks you. Nothing else of `assistant/` is writable.
 
 It cannot write, by any tool and any route:

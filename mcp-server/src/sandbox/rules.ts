@@ -7,6 +7,7 @@ import { HEAVY_JOBS_DIR_ENV, resolveHeavyJobsDir } from "../heavy/settings.js";
 import { CODEBASES_FOLDER } from "../instance-migration/worktrees.js";
 import type { SignIn, WorkspaceFolder } from "../models/setting.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME } from "../self-improving/host-folders.js";
+import { RULES_EVENTS_FILE } from "../rules/events.js";
 
 /**
  * What a sandboxed session may see and write, stated once as data. Nothing here knows the tool that
@@ -144,7 +145,8 @@ const TEMPORARY_FOLDER = "/tmp";
 /**
  * What the hooks of an install write, which a session run in the install must be able to write: the log
  * of activity (and the context sensor's state beside it, written through a file renamed over the old
- * one, so the folder) and the count of the memory reminders said. Everything else the install holds
+ * one, so the folder), the count of the memory reminders said, and the record of what the rules refused,
+ * asked and could not judge (the file alone, so the rest of its folder stays read-only). Everything else the install holds
  * stays read-only, for a reason each: the count of spending and the limit say what a session may
  * spend, the known failures sit beside what the tests passed (assistant/tests), the records of the
  * reviews (assistant/reviews) are read by the release build, so a session that could write one could
@@ -161,7 +163,7 @@ const TEMPORARY_FOLDER = "/tmp";
 export const STARTER_FILES_IN_WORKING_FOLDER: readonly string[] = ["agent.pid"];
 
 export const HOOK_RECORD_FOLDERS: readonly string[] = ["assistant/activity"];
-export const HOOK_RECORD_FILES: readonly string[] = ["assistant/self-improving/reminder-uses.jsonl"];
+export const HOOK_RECORD_FILES: readonly string[] = ["assistant/self-improving/reminder-uses.jsonl", RULES_EVENTS_FILE];
 
 export const realPathOf = (path: string): string => {
   try {

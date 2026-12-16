@@ -206,6 +206,8 @@ Commands:
   memory-compact-check Check a compaction plan and print what would be refused (requires: workspace, plan path or object; optional firstPass) — read-only
   memory-compact-apply Apply a compaction plan to one workspace: refuses the whole plan if anything is wrong, leaves anything major unapplied, commits inside the workspace (requires: workspace, plan path or object; optional firstPass)
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
+  rules-set       Change the owner's settings for rules in rules-settings.yaml, one change a call (requires: action off|on, rule): says the setting before and after and writes it, keeping a person's other lines; refuses the guard of that file, the sandbox and the protection of secrets, a name that fits no rule, a folder that is no repository and a file that cannot be read, writing nothing
+  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, how often each rule refused, asked or could not judge, and whether this host holds them; short prints only the lines a session's start says, or nothing
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
   review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name) — spends model tokens only with confirm
   models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
@@ -1890,6 +1892,32 @@ async function cmdHousekeeping(data: unknown): Promise<void> {
   } catch (error) {
     fail((error as Error).message);
   }
+}
+
+/** One change of the owner's settings for rules, said before and after. */
+async function cmdRulesSet(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { parseSetInput, rulesSet, RulesSetRefusal } = await import("./rules/set.js");
+  try {
+    succeed(rulesSet(parseSetInput(data), { rootDir: config.rootDir, engineDir: config.engineDir }));
+  } catch (error) {
+    if (error instanceof RulesSetRefusal) fail(error.message);
+    throw error;
+  }
+}
+
+/** The status of the rules, read only; with short, the lines a session's start says, or nothing. */
+async function cmdRulesStatus(data: unknown): Promise<void> {
+  const input = onlyFields(data, "rules-status", ["short"]);
+  if (input.short !== undefined && typeof input.short !== "boolean") fail("Invalid rules-status input: short must be true or false");
+  const { config } = await import("./config.js");
+  const { rulesStatus, shortStatus } = await import("./rules/status.js");
+  const status = rulesStatus({ rootDir: config.rootDir, engineDir: config.engineDir });
+  if (input.short === true) {
+    const lines = shortStatus(status);
+    return finishWith(0, "stdout", lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+  }
+  succeed(status);
 }
 
 /** Print, then end through the one shared exit. */
@@ -3580,6 +3608,8 @@ async function main(): Promise<void> {
     "memory-compact-check": cmdMemoryCompactCheck,
     "memory-compact-apply": cmdMemoryCompactApply,
     "memory-fold": cmdMemoryFold,
+    "rules-set": cmdRulesSet,
+    "rules-status": cmdRulesStatus,
     "memory-recall-eval": cmdMemoryRecallEval,
     "review-change": cmdReviewChange,
     "models-setup": cmdModelsSetup,

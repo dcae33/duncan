@@ -51,6 +51,7 @@ Override, which takes precedence over any host-LLM default: persist a new conven
 ## Safety rules
 
 - Git: no commits, no pushes, nothing destructive. Agents may run anything that sets up or carries out the work: fetch, create branches and worktrees (from `origin/main` with `--no-track`), switch branches in their own worktree, stash, stage, apply patches. They never `commit`, `push`, `merge`, `rebase`, `reset`, `cherry-pick` or `revert`, never delete a branch, worktree, stash or tag, and never discard uncommitted work (`restore`, `clean`, `checkout -- <path>`, forced switches). Surface a suggested commit message; the operator commits and pushes. Never push to `origin` and never commit to `main` or `master`: branch and let the operator merge.
+- The rules guard (a hook, on Claude Code) holds the git rule and the memory: it refuses a refused act however it is written and says what to do instead; do that and never look for another way to write it. Where it puts a step to the person, wait for the answer. A workspace's `memory/`, `profile.md` and `conventions.md`, and `rules-settings.yaml`, change only through the commands that ask the person. On a host that runs no hooks, these rules are words and hold as written.
 - **Never create, drop or migrate databases** without explicit operator approval.
 - Heavy jobs (a test suite, a build, a type-check, lint) run only through `node mcp-server/dist/cli.js heavy-run '{"command":[...],"cwd":"..."}'`, never bare: it fits them to the memory left. The tests of a change run with `tests-for`.
 

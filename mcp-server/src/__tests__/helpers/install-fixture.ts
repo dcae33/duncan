@@ -30,6 +30,7 @@ const SHIPPED = [
   "domains/it/init-overrides",
   "domains/it/agent-rules.md",
   "domains/it/conventions.md",
+  "domains/it/rules",
   "domains/it/prompts",
   "mcp-server/TOOLS.md",
   "mcp-server/configs",

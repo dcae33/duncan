@@ -21,6 +21,9 @@
 #
 # When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
 #
+# First of all come the rules that are off on this install and the rule files that could not be read,
+# one line each, from rules-status. With nothing to say it prints nothing and takes nothing.
+#
 # A run that continues a conversation (the input's source is resume, or fork for a copy of one)
 # already holds what the start printed, so the hook prints nothing and does nothing then. Any other
 # source, an input it cannot read or none is a start.
@@ -64,26 +67,67 @@ print_titles() {
   fi
 }
 
-# Core rules for "label<TAB>file" lines, each under a heading. Only when they cannot all fit the
-# limit does each get an equal share, cut at a line end.
+# Say the rules that are off and the rule files that could not be read, when there are any.
+print_rules_status() {
+  local lines
+  [[ -f "$cli" ]] || return 0
+  lines="$(node "$cli" rules-status '{"short":true}' 2>/dev/null || true)"
+  [[ -n "$lines" ]] || return 0
+  printf '%s\n\n' "$lines"
+  budget=$((budget - ${#lines} - 2))
+}
+
+# The non-empty lines of a text.
+count_lines() {
+  local count
+  count="$(printf '%s\n' "$1" | grep -c . || true)"
+  echo "${count:-0}"
+}
+
+# Core rules for "label<TAB>file" lines, each under a heading. When they cannot all fit the limit,
+# the shares go by need: the smaller files whole, the larger ones what is left in equal parts, so
+# only the excess is left out, and each cut says how many lines are missing and where they are.
 print_core() {
-  local rows="$1" label file count=0 total=0 share text
+  local rows="$1" label file count=0 total=0 text index left room size fair kept missing shown
+  local -a labels=() files=() sizes=() shares=()
   while IFS=$'\t' read -r label file; do
     [[ -n "$file" && -s "$file" ]] || continue
     text="$(cat "$file")"
+    labels+=("$label")
+    files+=("$file")
+    sizes+=("${#text}")
     count=$((count + 1))
     total=$((total + ${#text}))
   done <<< "$rows"
   ((count > 0)) || return 0
-  if ((total > core_limit)); then share=$((core_limit / count)); else share=$core_limit; fi
-  while IFS=$'\t' read -r label file; do
-    [[ -n "$file" && -s "$file" ]] || continue
-    echo "## Core rules: $label"
+  if ((total > core_limit)); then
+    room=$core_limit
+    left=$count
+    while read -r size index; do
+      fair=$((room / left))
+      if ((size < fair)); then shares[index]=$size; else shares[index]=$fair; fi
+      room=$((room - shares[index]))
+      left=$((left - 1))
+    done < <(for index in "${!sizes[@]}"; do printf '%s %s\n' "${sizes[index]}" "$index"; done | sort -n)
+  else
+    for index in "${!sizes[@]}"; do shares[index]=$core_limit; done
+  fi
+  for index in "${!files[@]}"; do
+    text="$(cat "${files[index]}")"
+    echo "## Core rules: ${labels[index]}"
     echo "Act on these without being asked."
     echo
-    print_titles "$(cat "$file")" "$share" "(core rules cut here: over the limit)"
+    if ((${#text} > shares[index])); then
+      kept="${text:0:${shares[index]}}"
+      kept="${kept%$'\n'*}"
+      missing=$(($(count_lines "$text") - $(count_lines "$kept")))
+      shown="${files[index]#"$root"/}"
+      printf '%s\n(core rules cut here, over the limit: %s more %s in %s)\n' "$kept" "$missing" "$([[ $missing == 1 ]] && echo line || echo lines)" "$shown"
+    else
+      printf '%s\n' "$text"
+    fi
     echo
-  done <<< "$rows"
+  done
 }
 
 # The mounted workspaces as "name<TAB>path" lines, in instance order. A path that is absolute or
@@ -119,6 +163,8 @@ workspace_rows() {
 workspace_boundary() {
   sed -n 's/^boundary:[ \t]*//p' "$root/$1/workspace.yaml" 2>/dev/null | head -n 1 | tr -d '"\047\r '
 }
+
+print_rules_status
 
 # Workspace mode: instance.yaml lists the workspaces.
 if [[ -f "$instance" ]]; then

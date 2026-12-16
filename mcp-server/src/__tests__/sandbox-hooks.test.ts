@@ -68,6 +68,7 @@ beforeEach(async () => {
   put(join(root, "assistant", "self-improving", "telemetry.db"), "x");
   put(join(root, "assistant", "metrics", "snapshots.jsonl"), "x\n");
   put(join(root, "AGENTS.md"), "rules\n");
+  put(join(root, "rules-settings.yaml"), "off: []\n");
   const built = spawnSync("node", [cli, "refresh-graph", '{"force":true}'], { env: { ...process.env, DUNCAN_ROOT: root }, encoding: "utf-8" });
   if (built.status !== 0) throw new Error(`the fixture's graph was not made: ${built.stderr}`);
   if (machineCheck.available) description = await sandboxOf(home);
@@ -171,6 +172,7 @@ describe("what a session cannot write, with no rule in its settings", () => {
     ["the index of the graph", "assistant/graph/graph.db"],
     ["the loop's telemetry beside the file of uses", "assistant/self-improving/telemetry.db"],
     ["the install's rules", "AGENTS.md"],
+    ["the owner's settings for rules", "rules-settings.yaml"],
   ];
 
   for (const [what, path] of protectedRecords) {
@@ -205,6 +207,21 @@ describe("what a session cannot write, with no rule in its settings", () => {
     expect(ran.stdout).toContain('"address":"http://127.0.0.1:7317"');
     expect(ran.stdout).toContain("Read-only file system");
     expect(readFileSync(record, "utf-8")).toBe(HOST);
+  }, 60_000);
+
+  itInSandbox("the rules guard's refusal leaves its line in the rules' record, and nothing else of its folder takes a write", () => {
+    put(
+      join(root, "workspaces", "main", "memory", "rules", "no-force-push.md"),
+      "---\nname: no-force-push\nrule: Never send a branch with force.\nlevel: checked\ncheck: { kind: command, program: git, subcommands: [push], options: [--force] }\nacts: refuse\ninstead: Send it without force.\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n",
+    );
+    const ran = hook("rules-guard.sh", "PreToolUse", { tool_name: "Bash", tool_input: { command: "git push --force origin home" } });
+    expect(ran.status).toBe(0);
+    expect(ran.stdout).toContain('"permissionDecision":"deny"');
+    expect(lines(join(root, "assistant", "rules", "events.jsonl")).map((line) => JSON.parse(line) as Record<string, unknown>)).toEqual([expect.objectContaining({ kind: "refused", rule: "no-force-push", session: "s1" })]);
+    const other = script(`( echo x > '${join(root, "assistant/rules/other.jsonl")}' ) 2>&1; ( mv '${join(root, "assistant/rules/events.jsonl")}' '${join(root, "assistant/rules/moved.jsonl")}' ) 2>&1`);
+    expect(other.stdout).toContain("Read-only file system");
+    expect(existsSync(join(root, "assistant/rules/other.jsonl"))).toBe(false);
+    expect(existsSync(join(root, "assistant/rules/events.jsonl"))).toBe(true);
   }, 60_000);
 
   itInSandbox("what the hooks write is the only part of the install that takes a write", () => {

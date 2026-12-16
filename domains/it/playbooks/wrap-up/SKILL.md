@@ -200,6 +200,8 @@ It returns each item with a disposition: `surfaced` (ready, strongest-first; con
 
 **Present the approve-list.** Show each surfaced proposal with its **type, destination layer (product vs personal), and confidence** so the operator sees where it would go *before* approving. Always show the layer — personal facts route to the parent, skills/conventions to the product. Take a per-item decision.
 
+**Which yes counts.** On Claude Code the rules guard stops `apply-proposal`, `promote` and `retire` at the hook and puts the item to the operator with its text, whole, and where it goes. So that the operator is not asked twice, the approve-list above is for saying no or changing a text, and the yes that keeps each item is the one given at that question: run the command for every item the operator did not turn down, one item a command, and wait for the answer. A no there keeps nothing and counts as a rejection. On a host that runs no hooks nothing stops the command, so the yes in the conversation is the one that counts, and only items it approved are run.
+
 **Persist approved items** one at a time with `apply-proposal` (it refuses to write without `approved: true`, refuses constitution-protected targets, and refuses a personal-typed proposal aimed at a product path):
 
 ```bash
@@ -212,7 +214,7 @@ node mcp-server/dist/cli.js apply-proposal '{ "proposal": { ... }, "approved": t
 node mcp-server/dist/cli.js record-use '{ "target": "domains/it/playbooks/{name}/SKILL.md", "date": "YYYY-MM-DD" }'
 ```
 
-`record-use` bumps `use-count`/`last-used`, logs a usage event, and reports `promotable: true` once the item crosses the usage threshold. **Promotion is operator-confirmed, not automatic** — when an item is promotable, surface it ("skill X used N× — promote to established?") and on approval run `promote`:
+`record-use` bumps `use-count`/`last-used`, logs a usage event, and reports `promotable: true` once the item crosses the usage threshold. **Promotion is operator-confirmed, not automatic** — when an item is promotable, surface it ("skill X used N× — promote to established?") and on approval run `promote` (on Claude Code its question at the hook is that approval, as for `apply-proposal` above):
 
 ```bash
 node mcp-server/dist/cli.js promote '{ "target": "domains/it/playbooks/{name}/SKILL.md", "date": "YYYY-MM-DD", "approved": true }'

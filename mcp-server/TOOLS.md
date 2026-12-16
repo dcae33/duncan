@@ -727,6 +727,66 @@ The loop lets the repo improve with use — new skills, skill patches, profile/m
 
 `validate` and `quality-gate` also record their findings as violation telemetry (best-effort, non-fatal) so recurring mistakes feed `loop-metrics`.
 
+## Rules
+
+A rule is one markdown file: the product's in `domains/it/rules/`, a workspace's in `memory/rules/` of that workspace. The frontmatter holds what a session acts on; the text below is the reason in the giver's words and the history, and no session is given it. A file that cannot be read is named with its field and reason and silences no other.
+
+| Field | Required | Description |
+|---|---|---|
+| `name` | yes | Lower-case words with dashes; one rule a name in one place |
+| `rule` | yes | The one line to act on |
+| `level` | yes | `checked` (held by code), `moment` (said when it applies) or `always` (given to every session) |
+| `applies` | no | When it applies, in plain words |
+| `check` | checked only | One of the checks below, with its values |
+| `acts` | checked only | `refuse`, or `ask` for the person's yes |
+| `instead` | when it refuses | What to do in place of the refused act |
+| `lets-through` | no | The cases it lets through |
+| `given-by`, `given-on` | yes | Who gave it, and when (YYYY-MM-DD) |
+
+The checks are a closed set the engine carries. Their values are plain words, phrases with a star for anything, and paths; a rule holds no regular expression and no program, so a rule from a shared workspace can neither run something nor make a check slow. A value over 200 characters, with a line break or more than four stars, or a list over 100 values, is refused by the reader.
+
+| Check | Values | Example |
+|---|---|---|
+| `command` | `program`, `subcommands`, `options`, `arguments`, `required` | `{ kind: command, program: git, subcommands: [push], options: [--force, -f] }` |
+| `path` | `paths` (from the root, `~/`, or absolute) | `{ kind: path, paths: [secrets/*] }` |
+| `step-before` | `program`, `subcommand`, `needs` | `{ kind: step-before, program: duncan, subcommand: claim-task, needs: "workspaces/*/projects/*/plans/*.review.md" }` |
+| `message` | `max-lines`, `max-length`, `no-trailer`, `words` | `{ kind: message, max-lines: 1, no-trailer: true }` |
+| `text` | `files`, `words`, `phrases`, `signs` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }` |
+| `agent-order` | `must-hold`, `models` | `{ kind: agent-order, must-hold: [no commit] }` |
+
+A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal, question, check that could not judge and fault is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step, the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
+
+### The owner's file: rules-settings.yaml
+
+At the install's root, the owner's alone: `off`, the names of the rules that hold nothing on this install. Absent means every rule stands. A file that cannot be read turns nothing off; a name that fits no rule is reported. No agent writes it by a tool or the shell, a refusal in the code that no setting turns off; an agent's `rules-set` stops for the owner's yes.
+
+### rules-set
+
+One change of the owner's file a call.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | `off`, `on` |
+| `rule` | string | yes | The rule's name |
+
+Returns `setting`, `before`, `after`, `changed`, `file` and `said`. Keeps every other line and comment of the file. Refuses, writing nothing: turning off the guard of the file, the sandbox or the protection of secrets (none of them a rule), a name that fits no rule, and a file that cannot be read.
+
+### rules-status
+
+Read only. Without input: the rules with their level, place, file and whether they are off; the counts by level and by place; what is off; the rule files that could not be read and the owner's file's faults; per rule how often it refused, asked, could not judge or failed, with the broken lines of the record; and whether each host holds the rules. With `{"short":true}`: only the lines a session's start says, one for the rules that are off and one for the files that could not be read, or nothing.
+
+### Rules by host
+
+| Host | Checked rules | The person's yes | Said at the start | Status |
+|---|---|---|---|---|
+| Claude Code | Yes: the `PreToolUse` hook `rules-guard.sh` before each shell step, write, edit and start of an agent, in a session and its subagents | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook | tested with the installed command line against a stand-in for the model service; the desktop app and the phone not yet |
+| Gemini CLI | No: words in `GEMINI.md` | No | No: `rules-status` | not tested |
+| Cursor | No: words in `.cursorrules` | No | No: `rules-status` | not tested |
+| Codex | No: words in `AGENTS.md` | No | No: `rules-status` | not tested |
+| GitHub Copilot | No: words in `.github/copilot-instructions.md` | No | No: `rules-status` | not tested |
+
+On a host with no hooks the rules are words the agent reads; the commands that keep something in the memory still ask for `approved`.
+
 ## memory-scan
 
 What needs compacting in a workspace's memory, and whether a run is due. Read-only and free: it starts no model.

@@ -38,6 +38,11 @@ export const CONSTITUTION_FILES: readonly string[] = [
   "mcp-server/src/memory/scan.ts",
   "domains/it/playbooks/compact-memory/",
   ".claude/skills/compact-memory/",
+  // What holds the rules: their modules, the hook's entry and the rules the product ships.
+  "mcp-server/src/rules/",
+  ".claude/hooks/rules-guard.sh",
+  "mcp-server/dist-hooks/rules-guard.mjs",
+  "domains/it/rules/",
 ];
 
 /** Normalize a target path: strip a leading "./" and any leading slash. */
@@ -48,13 +53,14 @@ function normalize(target: string): string {
 /**
  * Whether a target path is constitution-protected. A target matches when it
  * equals a protected file, or falls under a protected directory entry, or when
- * a protected file path is a suffix of the target (tolerating absolute paths).
+ * a protected path ends the target or a folder of it (tolerating absolute paths).
  */
 export function isConstitutionTarget(target: string): boolean {
   const normalizedTarget = normalize(target);
   return CONSTITUTION_FILES.some((entry) => {
     if (entry.endsWith("/")) {
-      return normalizedTarget === entry.slice(0, -1) || normalizedTarget.startsWith(entry);
+      // An install keeps the engine under engine/{version}/, so a folder counts wherever it sits.
+      return normalizedTarget === entry.slice(0, -1) || normalizedTarget.endsWith(`/${entry.slice(0, -1)}`) || normalizedTarget.startsWith(entry) || normalizedTarget.includes(`/${entry}`);
     }
     return normalizedTarget === entry || normalizedTarget.endsWith(`/${entry}`);
   });

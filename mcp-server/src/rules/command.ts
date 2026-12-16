@@ -1,0 +1,641 @@
+import { homedir } from "node:os";
+import { basename, resolve } from "node:path";
+import { parseShell } from "../heavy/shell.js";
+
+/**
+ * A shell command line read for what it would run: each program with its arguments and the folder it
+ * would run in, wherever the line puts it. The structure the heavy guard's reader refuses (subshells,
+ * groups, command substitution, here documents, a text handed to a shell) is cut out here and read in
+ * turn, and the words of each simple command are read by that reader. Nothing is ever run: a part
+ * whose program is only known when the line runs is named as unreadable and the rest is read.
+ */
+
+export interface GitReading {
+  /** The subcommand as git would run it, an alias given on the line replaced by what it stands for. */
+  subcommand: string | null;
+  arguments: string[];
+  /** The folder the options before the subcommand point at; undefined when the line makes it at run time. */
+  folder: string | undefined;
+  /** The options before the subcommand, as written. */
+  options: string[];
+  /** The values of each -c before the subcommand, as name=value. */
+  config: string[];
+  /** The name the line used when it was an alias. */
+  alias?: string;
+}
+
+export interface ProgramRun {
+  /** The program's name, without the folder it was named by. */
+  program: string;
+  /** The program as written. */
+  path: string;
+  arguments: string[];
+  /** The folder the program would run in; undefined when the line makes it at run time. */
+  folder: string | undefined;
+  /** What the run sits inside, outermost first: a wrapper, a shell given a text, a substitution. */
+  through: string[];
+  git?: GitReading;
+}
+
+export interface Redirection {
+  operator: string;
+  target: string;
+  /** The target as a path, when the folder it is read from is known. */
+  path: string | undefined;
+  /** The program whose output goes there, when the command has one. */
+  run?: ProgramRun;
+  /** What the command is given on standard input by a here document or a here string. */
+  inputs: string[];
+}
+
+export interface UnreadablePart {
+  text: string;
+  reason: string;
+}
+
+export interface CommandReading {
+  runs: ProgramRun[];
+  redirections: Redirection[];
+  unreadable: UnreadablePart[];
+  /** What a substitution gives, by the word that stands for it, where the line itself holds it: a here document handed to cat. */
+  outputs: Record<string, string>;
+}
+
+interface Folder {
+  path: string | undefined;
+}
+
+interface Segment {
+  text: string;
+  subshell?: string;
+  redirections: { operator: string; target: string }[];
+  /** Texts given on standard input by a here document or a here string. */
+  inputs: string[];
+  /** Commands substituted into the words, read when the segment's turn comes so that an earlier change of folder holds for them. */
+  substitutions: { text: string; kind: string }[];
+}
+
+const MAX_DEPTH = 8;
+const PLACEHOLDER = "__duncan_substitution_";
+const PLACEHOLDER_PATTERN = /__duncan_substitution_[a-z0-9]+__/g;
+/** `cat` given a here document: the one substitution whose output the line holds whole. */
+const HERE_DOCUMENT_TO_CAT = /^\s*cat\s*<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n([\s\S]*?)\n\t*\3\s*$/;
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "busybox"]);
+const KEYWORDS = new Set(["!", "if", "then", "else", "elif", "while", "until", "do", "{", "}"]);
+const SKIPPED_SEGMENTS = new Set(["for", "case", "select", "function", "fi", "done", "esac", "in"]);
+const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source", "--list-cmds"]);
+const REDIRECTION = /^(\d*|&)(>>|>\||>|<>|<)(&\d*-?|&-)?/;
+
+const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
+const isMadeAtRunTime = (word: string): boolean => word.includes("$") || word.includes(PLACEHOLDER) || /[*?[]/.test(word);
+
+/** The index just past the closing character that matches the opening one at `start`, quotes and nesting followed, or -1. */
+function matchingClose(text: string, start: number, open: string, close: string): number {
+  let depth = 0;
+  let index = start;
+  while (index < text.length) {
+    const character = text[index];
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (character === "'") {
+      const end = text.indexOf("'", index + 1);
+      if (end === -1) return -1;
+      index = end + 1;
+      continue;
+    }
+    if (character === '"') {
+      index = closingDoubleQuote(text, index);
+      if (index === -1) return -1;
+      continue;
+    }
+    if (character === "`") {
+      const end = closingBacktick(text, index);
+      if (end === -1) return -1;
+      index = end;
+      continue;
+    }
+    if (character === open) depth++;
+    else if (character === close) {
+      depth--;
+      if (depth === 0) return index + 1;
+    }
+    index++;
+  }
+  return -1;
+}
+
+function closingBacktick(text: string, start: number): number {
+  let index = start + 1;
+  while (index < text.length) {
+    if (text[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (text[index] === "`") return index + 1;
+    index++;
+  }
+  return -1;
+}
+
+function closingDoubleQuote(text: string, start: number): number {
+  let index = start + 1;
+  while (index < text.length) {
+    const character = text[index];
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (character === '"') return index + 1;
+    if (character === "`") {
+      const end = closingBacktick(text, index);
+      if (end === -1) return -1;
+      index = end;
+      continue;
+    }
+    if (text.startsWith("$(", index)) {
+      const end = matchingClose(text, index + 1, "(", ")");
+      if (end === -1) return -1;
+      index = end;
+      continue;
+    }
+    index++;
+  }
+  return -1;
+}
+
+/** One word from `start`, its quoting removed, and where it ends. */
+function wordAt(text: string, start: number): { word: string; end: number } {
+  let index = start;
+  while (text[index] === " " || text[index] === "\t") index++;
+  let word = "";
+  while (index < text.length && !/[\s;&|<>()]/.test(text[index])) {
+    const character = text[index];
+    if (character === "'") {
+      const end = text.indexOf("'", index + 1);
+      if (end === -1) return { word, end: text.length };
+      word += text.slice(index + 1, end);
+      index = end + 1;
+      continue;
+    }
+    if (character === '"') {
+      const end = closingDoubleQuote(text, index);
+      if (end === -1) return { word, end: text.length };
+      word += text.slice(index + 1, end - 1);
+      index = end;
+      continue;
+    }
+    if (character === "\\" && index + 1 < text.length) {
+      word += text[index + 1];
+      index += 2;
+      continue;
+    }
+    word += character;
+    index++;
+  }
+  return { word, end: index };
+}
+
+class Reader {
+  readonly reading: CommandReading = { runs: [], redirections: [], unreadable: [], outputs: {} };
+  private substitutions = 0;
+
+  constructor(private readonly home: string) {}
+
+  /** Read a shell text: cut it into simple commands, then read each in order with the folder they share. */
+  readText(text: string, folder: Folder, through: string[], depth: number): void {
+    if (depth > MAX_DEPTH) {
+      this.reading.unreadable.push({ text, reason: "it nests shells deeper than can be followed" });
+      return;
+    }
+    const segments = this.cut(text, folder, through, depth);
+    for (const segment of segments) {
+      let run: ProgramRun | undefined;
+      if (segment.subshell !== undefined) {
+        this.readText(segment.subshell, { ...folder }, [...through, "( )"], depth + 1);
+      } else {
+        for (const substitution of segment.substitutions) this.readText(substitution.text, { ...folder }, [...through, substitution.kind], depth + 1);
+        const before = this.reading.runs.length;
+        this.readSegment(segment, folder, through, depth);
+        run = this.reading.runs[before];
+      }
+      for (const redirection of segment.redirections) {
+        const path = isMadeAtRunTime(redirection.target) || folder.path === undefined ? undefined : this.pathOf(folder.path, redirection.target);
+        this.reading.redirections.push({ ...redirection, path, ...(run === undefined ? {} : { run }), inputs: segment.inputs });
+      }
+    }
+  }
+
+  private pathOf(folder: string, target: string): string {
+    if (target === "~") return this.home;
+    if (target.startsWith("~/")) return resolve(this.home, target.slice(2));
+    return resolve(folder, target);
+  }
+
+  /** Split a text into its simple commands; substitutions are read where they stand and left as a placeholder word. */
+  private cut(text: string, folder: Folder, through: string[], depth: number): Segment[] {
+    const segments: Segment[] = [];
+    const empty = (): Segment => ({ text: "", redirections: [], inputs: [], substitutions: [] });
+    let current: Segment = empty();
+    const pendingDocuments: { delimiter: string; stripTabs: boolean; segment: Segment }[] = [];
+    let index = 0;
+    let atWordStart = true;
+
+    const finish = (): void => {
+      if (current.text.trim() !== "" || current.redirections.length > 0 || current.inputs.length > 0 || current.substitutions.length > 0) segments.push(current);
+      current = empty();
+      atWordStart = true;
+    };
+    const substitute = (inner: string, kind: string): void => {
+      const placeholder = `${PLACEHOLDER}${this.substitutions++}__`;
+      current.substitutions.push({ text: inner, kind });
+      current.text += placeholder;
+      const document = kind === "$( )" ? HERE_DOCUMENT_TO_CAT.exec(inner) : null;
+      if (document !== null && (document[2] !== "" || !/[$`\\]/.test(document[4]))) {
+        this.reading.outputs[placeholder] = (document[1] === "-" ? document[4].replace(/^\t+/gm, "") : document[4]).replace(/\n+$/, "");
+      }
+    };
+    const unreadableRest = (reason: string): void => {
+      this.reading.unreadable.push({ text: text.slice(index), reason });
+      index = text.length;
+    };
+
+    while (index < text.length) {
+      const character = text[index];
+
+      if (character === "\n") {
+        finish();
+        index++;
+        for (const document of pendingDocuments.splice(0)) {
+          const lines: string[] = [];
+          while (index < text.length) {
+            const lineEnd = text.indexOf("\n", index) === -1 ? text.length : text.indexOf("\n", index);
+            const line = text.slice(index, lineEnd);
+            index = lineEnd + 1;
+            if ((document.stripTabs ? line.replace(/^\t+/, "") : line) === document.delimiter) break;
+            lines.push(line);
+          }
+          document.segment.inputs.push(lines.join("\n"));
+        }
+        continue;
+      }
+      if (character === " " || character === "\t") {
+        current.text += character;
+        index++;
+        atWordStart = true;
+        continue;
+      }
+      if (atWordStart && character === "#") {
+        while (index < text.length && text[index] !== "\n") index++;
+        continue;
+      }
+      if (character === "\\" && text[index + 1] === "\n") {
+        index += 2;
+        continue;
+      }
+
+      if (atWordStart && text.startsWith("<<<", index)) {
+        const { word, end } = wordAt(text, index + 3);
+        current.inputs.push(word);
+        index = end;
+        continue;
+      }
+      if (atWordStart && text.startsWith("<<", index)) {
+        const stripTabs = text[index + 2] === "-";
+        const { word, end } = wordAt(text, index + (stripTabs ? 3 : 2));
+        pendingDocuments.push({ delimiter: word, stripTabs, segment: current });
+        index = end;
+        continue;
+      }
+      if ((character === "<" || character === ">") && text[index + 1] === "(") {
+        const end = matchingClose(text, index + 1, "(", ")");
+        if (end === -1) return unreadableRest("a process substitution is not closed"), segments;
+        substitute(text.slice(index + 2, end - 1), `${character}( )`);
+        index = end;
+        atWordStart = false;
+        continue;
+      }
+      const redirection = atWordStart ? REDIRECTION.exec(text.slice(index, index + 8)) : null;
+      if (redirection !== null) {
+        const operator = redirection[0];
+        index += operator.length;
+        if (redirection[3] === undefined) {
+          const { word, end } = wordAt(text, index);
+          if (word !== "-") current.redirections.push({ operator: operator.replace(/^\d+/, ""), target: word });
+          index = end;
+        }
+        current.text += " ";
+        atWordStart = true;
+        continue;
+      }
+
+      const operator = ["&&", "||", "|&", ";;", "|", ";", "&"].find((candidate) => text.startsWith(candidate, index));
+      if (operator !== undefined) {
+        finish();
+        index += operator.length;
+        continue;
+      }
+
+      if (character === "(") {
+        const end = matchingClose(text, index, "(", ")");
+        if (end === -1) return unreadableRest("a parenthesis is not closed"), segments;
+        if (current.text.trim() === "") {
+          finish();
+          segments.push({ ...empty(), subshell: text.slice(index + 1, end - 1) });
+        } else {
+          this.reading.unreadable.push({ text: text.slice(index, end), reason: "a parenthesis stands where a word was expected" });
+        }
+        index = end;
+        atWordStart = false;
+        continue;
+      }
+      if (text.startsWith("$((", index)) {
+        const end = matchingClose(text, index + 1, "(", ")");
+        if (end === -1) return unreadableRest("an arithmetic expansion is not closed"), segments;
+        current.text += `${PLACEHOLDER}x__`;
+        index = end;
+        atWordStart = false;
+        continue;
+      }
+      if (text.startsWith("$(", index)) {
+        const end = matchingClose(text, index + 1, "(", ")");
+        if (end === -1) return unreadableRest("a command substitution is not closed"), segments;
+        substitute(text.slice(index + 2, end - 1), "$( )");
+        index = end;
+        atWordStart = false;
+        continue;
+      }
+      if (character === "`") {
+        const end = closingBacktick(text, index);
+        if (end === -1) return unreadableRest("a backquote is not closed"), segments;
+        substitute(text.slice(index + 1, end - 1).replace(/\\([`$\\])/g, "$1"), "` `");
+        index = end;
+        atWordStart = false;
+        continue;
+      }
+      if (character === "'") {
+        const end = text.indexOf("'", index + 1);
+        if (end === -1) return unreadableRest("a quote is not closed"), segments;
+        current.text += text.slice(index, end + 1);
+        index = end + 1;
+        atWordStart = false;
+        continue;
+      }
+      if (character === '"') {
+        const end = closingDoubleQuote(text, index);
+        if (end === -1) return unreadableRest("a quote is not closed"), segments;
+        current.text += '"';
+        let inner = index + 1;
+        while (inner < end - 1) {
+          if (text[inner] === "\\") {
+            current.text += text.slice(inner, inner + 2);
+            inner += 2;
+          } else if (text.startsWith("$((", inner)) {
+            const close = matchingClose(text, inner + 1, "(", ")");
+            current.text += `${PLACEHOLDER}x__`;
+            inner = close;
+          } else if (text.startsWith("$(", inner)) {
+            const close = matchingClose(text, inner + 1, "(", ")");
+            substitute(text.slice(inner + 2, close - 1), "$( )");
+            inner = close;
+          } else if (text[inner] === "`") {
+            const close = closingBacktick(text, inner);
+            substitute(text.slice(inner + 1, close - 1).replace(/\\([`$\\])/g, "$1"), "` `");
+            inner = close;
+          } else {
+            current.text += text[inner];
+            inner++;
+          }
+        }
+        current.text += '"';
+        index = end;
+        atWordStart = false;
+        continue;
+      }
+      if (character === "\\") {
+        current.text += text.slice(index, index + 2);
+        index += 2;
+        atWordStart = false;
+        continue;
+      }
+      current.text += character;
+      index++;
+      atWordStart = false;
+    }
+    finish();
+    return segments;
+  }
+
+  private readSegment(segment: Segment, folder: Folder, through: string[], depth: number): void {
+    if (segment.text.trim() === "") return;
+    const parsed = parseShell(segment.text);
+    if (parsed === null) {
+      this.reading.unreadable.push({ text: segment.text.trim(), reason: "its words could not be read" });
+      return;
+    }
+    const words = parsed.flatMap((part) => part.words.map((word) => word.text));
+    this.readWords(words, segment, folder, through, depth);
+  }
+
+  /** Read one simple command's words: the words that only set the scene first, then the program. */
+  private readWords(given: string[], segment: Segment, folder: Folder, through: string[], depth: number): void {
+    let words = given;
+    while (words.length > 0 && KEYWORDS.has(words[0])) words = words.slice(1);
+    if (words.length === 0 || SKIPPED_SEGMENTS.has(words[0])) return;
+
+    let runFolder: Folder = folder;
+    const wrappers: string[] = [];
+    for (;;) {
+      while (words.length > 0 && isAssignment(words[0])) words = words.slice(1);
+      if (words.length === 0) return;
+      const name = basename(words[0]);
+      const unwrapped = this.unwrap(name, words.slice(1), runFolder, [...through, ...wrappers], depth);
+      if (unwrapped === undefined) break;
+      if (unwrapped === null) return;
+      wrappers.push(name);
+      words = unwrapped.rest;
+      runFolder = unwrapped.folder;
+    }
+    const context = [...through, ...wrappers];
+    const [path, ...args] = words;
+    if (isMadeAtRunTime(path)) {
+      this.reading.unreadable.push({ text: segment.text.trim(), reason: "the program's name is only known when the line runs" });
+      return;
+    }
+    const program = basename(path);
+
+    if (program === "cd" || program === "pushd") {
+      folder.path = this.changedFolder(folder.path, args.find((arg) => !arg.startsWith("-") || arg === "-"));
+    }
+    const run: ProgramRun = { program, path, arguments: args, folder: runFolder.path, through: context };
+    if (program === "git") run.git = this.readGit(args, runFolder, context, depth);
+    this.reading.runs.push(run);
+
+    if (SHELLS.has(program)) this.readShellArguments(program, args, segment, runFolder, context, depth);
+    else if (program === "eval") this.readText(args.join(" "), folder, [...context, "eval"], depth + 1);
+    else if (program === "find") this.readFindActions(args, runFolder, context, segment, depth);
+  }
+
+  /**
+   * The words after a wrapper that only sets the scene, with the folder it gives; undefined when the
+   * program is no such wrapper, null when it runs nothing.
+   */
+  private unwrap(name: string, args: string[], folder: Folder, through: string[], depth: number): { rest: string[]; folder: Folder } | null | undefined {
+    let index = 0;
+    let runFolder = folder;
+    const takeOptions = (withValue: Set<string>, onValue?: (option: string, value: string) => void): void => {
+      while (index < args.length && args[index].startsWith("-") && args[index] !== "-") {
+        const option = args[index];
+        if (option === "--") {
+          index++;
+          return;
+        }
+        const [flag, inlineValue] = option.startsWith("--") && option.includes("=") ? [option.slice(0, option.indexOf("=")), option.slice(option.indexOf("=") + 1)] : [option, undefined];
+        if (withValue.has(flag)) {
+          const value = inlineValue ?? args[index + 1];
+          onValue?.(flag, value ?? "");
+          index += inlineValue === undefined ? 2 : 1;
+        } else index++;
+      }
+    };
+    const chdir = (value: string): void => {
+      runFolder = { path: isMadeAtRunTime(value) || folder.path === undefined ? undefined : resolve(folder.path, value) };
+    };
+    switch (name) {
+      case "env": {
+        let split: string | undefined;
+        takeOptions(new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]), (option, value) => {
+          if (option === "-C" || option === "--chdir") chdir(value);
+          if (option === "-S" || option === "--split-string") split = value;
+        });
+        while (index < args.length && isAssignment(args[index])) index++;
+        if (split !== undefined) {
+          this.readText([split, ...args.slice(index)].join(" "), { ...runFolder }, [...through, "env -S"], depth + 1);
+          return null;
+        }
+        return { rest: args.slice(index), folder: runFolder };
+      }
+      case "sudo":
+      case "doas": {
+        takeOptions(new Set(["-u", "-g", "-h", "-p", "-C", "-D", "--chdir", "-r", "-t", "-U", "-T", "--user", "--group", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"]), (option, value) => {
+          if (option === "-D" || option === "--chdir") chdir(value);
+        });
+        return { rest: args.slice(index), folder: runFolder };
+      }
+      case "command":
+        if (args.some((arg) => arg === "-v" || arg === "-V")) return null;
+        takeOptions(new Set());
+        return { rest: args.slice(index), folder: runFolder };
+      case "exec":
+        takeOptions(new Set(["-a"]));
+        return { rest: args.slice(index), folder: runFolder };
+      case "nohup":
+      case "time":
+        takeOptions(new Set());
+        return { rest: args.slice(index), folder: runFolder };
+      case "nice":
+        takeOptions(new Set(["-n", "--adjustment"]));
+        return { rest: args.slice(index), folder: runFolder };
+      case "timeout":
+        takeOptions(new Set(["-s", "--signal", "-k", "--kill-after"]));
+        return { rest: args.slice(index + 1), folder: runFolder };
+      case "xargs": {
+        takeOptions(new Set(["-I", "-i", "-n", "-P", "-L", "-l", "-s", "-d", "-E", "-e", "-a", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-lines", "--max-chars", "--replace", "--eof", "--process-slot-var"]));
+        const rest = args.slice(index);
+        return { rest: rest.length === 0 ? ["echo"] : rest, folder: runFolder };
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  private changedFolder(current: string | undefined, target: string | undefined): string | undefined {
+    if (target === undefined || target === "~") return this.home;
+    if (target === "-" || isMadeAtRunTime(target)) return undefined;
+    if (target.startsWith("~/")) return resolve(this.home, target.slice(2));
+    return current === undefined ? (target.startsWith("/") ? resolve(target) : undefined) : resolve(current, target);
+  }
+
+  /** A shell handed a text by its option for one, or on its standard input by a here document or a here string. */
+  private readShellArguments(program: string, args: string[], segment: Segment, folder: Folder, through: string[], depth: number): void {
+    let index = 0;
+    let takesText = false;
+    while (index < args.length && /^[-+]/.test(args[index]) && args[index] !== "--") {
+      const option = args[index];
+      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(option)) takesText = true;
+      index += option === "-o" || option === "+o" || option === "-O" || option === "+O" ? 2 : 1;
+    }
+    if (args[index] === "--") index++;
+    if (takesText) {
+      if (index < args.length) this.readText(args[index], { ...folder }, [...through, `${program} -c`], depth + 1);
+      return;
+    }
+    const readsInput = index >= args.length || args.slice(0, index).some((option) => /^-[A-Za-z]*s/.test(option));
+    if (readsInput) for (const input of segment.inputs) this.readText(input, { ...folder }, [...through, `${program} <<`], depth + 1);
+  }
+
+  /** The programs find runs for what it finds. */
+  private readFindActions(args: string[], folder: Folder, through: string[], segment: Segment, depth: number): void {
+    for (let index = 0; index < args.length; index++) {
+      if (!["-exec", "-execdir", "-ok", "-okdir"].includes(args[index])) continue;
+      const end = args.findIndex((arg, position) => position > index && (arg === ";" || arg === "+"));
+      const action = args.slice(index + 1, end === -1 ? args.length : end);
+      if (action.length > 0) this.readWords(action, { ...segment, inputs: [] }, { ...folder }, [...through, `find ${args[index]}`], depth + 1);
+      index = end === -1 ? args.length : end;
+    }
+  }
+
+  private readGit(args: string[], folder: Folder, through: string[], depth: number): GitReading {
+    let gitFolder = folder.path;
+    const options: string[] = [];
+    const config: string[] = [];
+    let index = 0;
+    while (index < args.length && args[index].startsWith("-")) {
+      const option = args[index];
+      if (option === "--") {
+        index++;
+        break;
+      }
+      const [flag, inlineValue] = option.startsWith("--") && option.includes("=") ? [option.slice(0, option.indexOf("=")), option.slice(option.indexOf("=") + 1)] : [option, undefined];
+      const takesValue = GIT_VALUE_OPTIONS.has(flag) && inlineValue === undefined;
+      const value = inlineValue ?? (takesValue ? args[index + 1] : undefined);
+      options.push(...(takesValue ? [option, value ?? ""] : [option]));
+      if (flag === "-C" && value !== undefined) gitFolder = isMadeAtRunTime(value) || gitFolder === undefined ? undefined : resolve(gitFolder, value);
+      if (flag === "-c" && value !== undefined) config.push(value);
+      index += takesValue ? 2 : 1;
+    }
+    const written = args[index];
+    let subcommand: string | null = written ?? null;
+    let rest = args.slice(index + 1);
+    let alias: string | undefined;
+    const aliasValue = written === undefined ? undefined : [...config].reverse().find((entry) => entry.toLowerCase().startsWith(`alias.${written.toLowerCase()}=`));
+    if (aliasValue !== undefined && written !== undefined) {
+      alias = written;
+      const standsFor = aliasValue.slice(aliasValue.indexOf("=") + 1);
+      if (standsFor.startsWith("!")) {
+        this.readText(`${standsFor.slice(1)} ${rest.join(" ")}`, { path: gitFolder }, [...through, `git alias ${written}`], depth + 1);
+        subcommand = null;
+      } else {
+        const aliasWords = parseShell(standsFor)?.flatMap((part) => part.words.map((word) => word.text)) ?? [];
+        subcommand = aliasWords[0] ?? null;
+        rest = [...aliasWords.slice(1), ...rest];
+      }
+    }
+    return { subcommand, arguments: rest, folder: gitFolder, options, config, ...(alias === undefined ? {} : { alias }) };
+  }
+}
+
+/** A word with each substitution the line holds whole put in place, or undefined when part of it is only made at run time. */
+export function wordAsWritten(word: string, reading: CommandReading): string | undefined {
+  if (/\$[A-Za-z_{(0-9@*#?!$-]/.test(word)) return undefined;
+  const filled = word.replace(PLACEHOLDER_PATTERN, (placeholder) => reading.outputs[placeholder] ?? placeholder);
+  return filled.includes(PLACEHOLDER) ? undefined : filled;
+}
+
+/** Read a command line for the programs it would run, from the folder it is run in. */
+export function readCommand(line: string, cwd: string, home: string = homedir()): CommandReading {
+  const reader = new Reader(home);
+  reader.readText(line, { path: cwd }, [], 0);
+  return reader.reading;
+}

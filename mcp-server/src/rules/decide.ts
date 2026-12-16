@@ -1,0 +1,289 @@
+import { homedir } from "node:os";
+import { runCheck, type Act, type CheckAnswer, type CheckContext } from "./checks.js";
+import { readCommand, type CommandReading } from "./command.js";
+import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
+import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
+import { GIT_RULE, gitGuard } from "./git-guard.js";
+import { duncanRunOf, heavyRunLine, MEMORY_RULE, memoryGuard, type DuncanRun } from "./memory-guard.js";
+import { parseSetInput, rulesSet, RulesSetRefusal } from "./set.js";
+import { readRulesSettings, RULES_SETTINGS_FILE, SETTINGS_REFUSAL, writesRulesSettings, type RulesSettings } from "./settings.js";
+
+/**
+ * From what a hook is given before a step, decide: let it through, refuse it with the way to do it
+ * right, or ask the person. A refusal wins over a question, and every rule that spoke is named. A
+ * question is for that one step: nothing is remembered, so a changed step is asked again. A check that
+ * could not judge, and a fault in a check, let the step through and are recorded.
+ */
+
+/** The longest question the host was seen to carry whole; a longer one is refused, since a person approves only what he sees. */
+export const QUESTION_LIMIT = 100_000;
+
+export interface StepInput {
+  /** The host's tool: Bash, Write, Edit, MultiEdit, NotebookEdit, Agent, Task. */
+  tool: string;
+  input: Record<string, unknown>;
+  cwd: string;
+  session: string | null;
+  /** Set when a subagent takes the step. */
+  agent?: string;
+}
+
+export type Decision = { decision: "allow" } | { decision: "deny"; reason: string; rules: string[] } | { decision: "ask"; question: string; reason: string; rules: string[] };
+
+export interface DecideContext extends CheckContext {
+  now?: () => Date;
+  /** The owner's settings; read from the root when not given. */
+  settings?: RulesSettings;
+}
+
+/** The name the refusal of a write to the owner's settings is recorded under; it is the code's own and no rule. */
+export const SETTINGS_GUARD = "rules-settings";
+
+/** What a rule says of a step once its check has spoken. */
+export interface RuleFinding {
+  rule: LoadedRule;
+  acts: "refuse" | "ask";
+  on: string;
+  /** For a question, what exactly would be done and on what, the text to be kept in full. */
+  question?: string;
+  /** For a refusal, what to do in its place when it differs from the rule's own. */
+  instead?: string;
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** The act a step is, or null for a tool no rule reads. */
+export function actOf(step: StepInput): Act | null {
+  const input = step.input;
+  switch (step.tool) {
+    case "Bash":
+      return { kind: "command", command: text(input.command), cwd: step.cwd };
+    case "Write":
+      return { kind: "write", tool: step.tool, path: text(input.file_path), cwd: step.cwd, content: text(input.content) };
+    case "Edit":
+      return { kind: "write", tool: step.tool, path: text(input.file_path), cwd: step.cwd, oldText: text(input.old_string), newText: text(input.new_string) };
+    case "MultiEdit": {
+      const edits = Array.isArray(input.edits) ? (input.edits as Record<string, unknown>[]) : [];
+      return { kind: "write", tool: step.tool, path: text(input.file_path), cwd: step.cwd, oldText: edits.map((edit) => text(edit.old_string)).join("\n"), newText: edits.map((edit) => text(edit.new_string)).join("\n") };
+    }
+    case "NotebookEdit":
+      return { kind: "write", tool: step.tool, path: text(input.notebook_path), cwd: step.cwd, newText: text(input.new_source) };
+    case "Agent":
+    case "Task":
+      return { kind: "agent", prompt: text(input.prompt), ...(typeof input.model === "string" ? { model: input.model } : {}), ...(typeof input.subagent_type === "string" ? { agentType: input.subagent_type } : {}) };
+    default:
+      return null;
+  }
+}
+
+/** The step as a person reads it in a question. */
+export function stepShown(act: Act): string {
+  if (act.kind === "command") return `Run in ${act.cwd}:\n${act.command}`;
+  if (act.kind === "write") return `${act.tool} ${act.path}`;
+  return `Start an agent${act.model === undefined ? "" : ` on ${act.model}`} with the order:\n${act.prompt}`;
+}
+
+/**
+ * A guard of the engine's own that speaks for a shipped rule in place of its generic check, for what a
+ * check of plain values cannot say: which command keeps a text, and what exactly the person is asked.
+ * Undefined hands the step to the rule's own check.
+ */
+export type RuleGuard = (rule: LoadedRule, act: Act, context: DecideContext) => RuleFinding | "clear" | { cannotJudge: string } | undefined;
+
+const guards = new Map<string, RuleGuard>([
+  [MEMORY_RULE, memoryGuard],
+  [GIT_RULE, gitGuard],
+]);
+
+/** Give a shipped rule its guard. */
+export function registerGuard(ruleName: string, guard: RuleGuard): void {
+  guards.set(ruleName, guard);
+}
+
+function findingOf(rule: LoadedRule, answer: CheckAnswer): RuleFinding | "clear" | { cannotJudge: string } {
+  if (answer.answer === "clear") return "clear";
+  if (answer.answer === "cannot-judge") return { cannotJudge: answer.why };
+  return { rule, acts: rule.acts ?? "refuse", on: answer.on };
+}
+
+function refusalLine(finding: RuleFinding): string {
+  return `Refused by the rule "${finding.rule.name}": ${finding.rule.rule} (${finding.on}). Instead: ${finding.instead ?? finding.rule.instead ?? "leave this step to the person"}`;
+}
+
+function waitingReason(findings: RuleFinding[]): string {
+  const names = findings.map((finding) => `"${finding.rule.name}"`).join(", ");
+  return (
+    `This step waits for the person's yes (the rule ${names}). The question is put to the person where the session has someone to answer it, ` +
+    `in the terminal, the desktop app or the phone. Where nobody can be asked, it is refused: give the person the step and its reason, and go on with the rest.`
+  );
+}
+
+/** The owner's word on the settings, held by the code as if it were a shipped rule that cannot be turned off. */
+const SETTINGS_RULE: LoadedRule = {
+  name: SETTINGS_GUARD,
+  rule: `The owner's settings for rules (${RULES_SETTINGS_FILE}) change only on the owner's yes.`,
+  level: "checked",
+  acts: "ask",
+  letsThrough: [],
+  givenBy: "product",
+  givenOn: "2026-12-16",
+  reason: "",
+  source: { place: "engine", file: RULES_SETTINGS_FILE },
+};
+
+/** The runs of rules-set on a line, those that heavy-run would start among them. */
+function rulesSetRuns(reading: CommandReading, home: string, depth = 0): DuncanRun[] {
+  return reading.runs.flatMap((run) => {
+    const duncan = duncanRunOf(run, reading);
+    if (duncan?.command === "rules-set") return [duncan];
+    const wrapped = depth > 2 ? undefined : heavyRunLine(duncan);
+    return wrapped === undefined ? [] : rulesSetRuns(readCommand(wrapped.line, wrapped.folder ?? "/", home), home, depth + 1);
+  });
+}
+
+const SET_FORM = "Give the change on the command line itself, written out whole in single quotes, so the owner sees it: ./duncan rules-set '<json>'.";
+
+/** An agent's rules-set stops for the owner's yes, with the setting before and after; in the code, so it cannot be turned off. */
+function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext): RuleFinding | undefined {
+  if (act.kind !== "command") return undefined;
+  const home = context.home ?? homedir();
+  const runs = rulesSetRuns(readCommand(act.command, act.cwd, home), home);
+  if (runs.length === 0) return undefined;
+  const refuse = (on: string, instead: string): RuleFinding => ({ rule: { ...SETTINGS_RULE, acts: "refuse" }, acts: "refuse", on, instead });
+  if (runs.length > 1) return refuse("rules-set more than once in one line", "Run each change on its own, so the owner gives a yes to each.");
+  const [run] = runs;
+  if (run.input === undefined) return refuse("rules-set with its input from a pipe, a file or a value made when the line runs", SET_FORM);
+  try {
+    const answer = rulesSet(parseSetInput(JSON.parse(run.input)), { rootDir: context.rootDir, engineDir: context.rootDir }, { write: false, ruleNames: rules.map((rule) => rule.name) });
+    const shown = (list: string[]): string => (list.length === 0 ? "none" : list.join(", "));
+    const question = [
+      `Change ${answer.setting} on this install, in ${RULES_SETTINGS_FILE}:`,
+      `Before: ${shown(answer.before)}`,
+      `After: ${shown(answer.after)}`,
+      ...(answer.changed ? [] : ["(The command would change nothing.)"]),
+      "",
+      `The command: rules-set ${run.input} (in ${act.cwd})`,
+    ].join("\n");
+    return { rule: SETTINGS_RULE, acts: "ask", on: "rules-set", question };
+  } catch (error) {
+    if (error instanceof RulesSetRefusal) return refuse(`rules-set: ${error.message}`, "Tell the owner what you would change and why.");
+    if (error instanceof SyntaxError) return refuse("rules-set with input that is not JSON", SET_FORM);
+    throw error;
+  }
+}
+
+export interface DecideResult {
+  decision: Decision;
+  events: RuleEvent[];
+}
+
+export function decide(step: StepInput, rules: LoadedRule[], context: DecideContext): DecideResult {
+  const act = actOf(step);
+  if (act === null) return { decision: { decision: "allow" }, events: [] };
+  const at = (context.now ?? (() => new Date()))().toISOString();
+  const events: RuleEvent[] = [];
+  const event = (rule: LoadedRule, kind: RuleEventKind): void => {
+    events.push({ at, kind, rule: rule.name, place: rule.source.place, step: step.tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) });
+  };
+
+  const settingsWrite = writesRulesSettings(act, context.rootDir, context.home);
+  if (settingsWrite.answer === "breaks") {
+    events.push({ at, kind: "refused", rule: SETTINGS_GUARD, place: "engine", step: step.tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) });
+    return { decision: { decision: "deny", reason: `Refused (${settingsWrite.on}): ${SETTINGS_REFUSAL}`, rules: [SETTINGS_GUARD] }, events };
+  }
+
+  const off = new Set((context.settings ?? readRulesSettings(context.rootDir)).off);
+  const findings: RuleFinding[] = [];
+  try {
+    const settingsStep = settingsFinding(act, rules, context);
+    if (settingsStep !== undefined) findings.push(settingsStep);
+  } catch {
+    event(SETTINGS_RULE, "failed");
+  }
+  for (const rule of rules) {
+    if (rule.level !== "checked" || rule.check === undefined || off.has(rule.name)) continue;
+    let spoken: RuleFinding | "clear" | { cannotJudge: string };
+    try {
+      const guard = rule.source.place === "engine" ? guards.get(rule.name) : undefined;
+      spoken = guard?.(rule, act, context) ?? findingOf(rule, runCheck(rule.check, act, context));
+    } catch {
+      event(rule, "failed");
+      continue;
+    }
+    if (spoken === "clear") continue;
+    if ("cannotJudge" in spoken) {
+      event(rule, "cannot-judge");
+      continue;
+    }
+    findings.push(spoken);
+  }
+
+  const refusals = findings.filter((finding) => finding.acts === "refuse");
+  const questions = findings.filter((finding) => finding.acts === "ask");
+  if (refusals.length > 0) {
+    for (const finding of refusals) event(finding.rule, "refused");
+    const asked = questions.length === 0 ? "" : `\nThe rule ${questions.map((finding) => `"${finding.rule.name}"`).join(", ")} would also ask the person's yes for this step.`;
+    return { decision: { decision: "deny", reason: `${refusals.map(refusalLine).join("\n")}${asked}`, rules: findings.map((finding) => finding.rule.name) }, events };
+  }
+  if (questions.length === 0) return { decision: { decision: "allow" }, events };
+
+  const question = questions.map((finding) => `The rule "${finding.rule.name}" asks for your yes: ${finding.rule.rule}\n${finding.question ?? stepShown(act)}`).join("\n\n");
+  if (question.length > QUESTION_LIMIT) {
+    for (const finding of questions) event(finding.rule, "refused");
+    return {
+      decision: {
+        decision: "deny",
+        reason: `The question for the rule ${questions.map((finding) => `"${finding.rule.name}"`).join(", ")} would be ${question.length} characters, more than the ${QUESTION_LIMIT} a question carries whole, and a person approves only what he sees. Split the step into smaller ones.`,
+        rules: questions.map((finding) => finding.rule.name),
+      },
+      events,
+    };
+  }
+  for (const finding of questions) event(finding.rule, "asked");
+  return { decision: { decision: "ask", question, reason: waitingReason(questions), rules: questions.map((finding) => finding.rule.name) }, events };
+}
+
+/** Decide and write the record; a record that cannot be written changes nothing. */
+export function decideAndRecord(step: StepInput, rules: LoadedRule[], context: DecideContext): Decision {
+  const { decision, events } = decide(step, rules, context);
+  recordEvents(context.rootDir, events);
+  return decision;
+}
+
+/** Tools whose input has a description the permission host is shown, where a question's words reach the person. */
+const DESCRIBED_TOOLS = new Set(["Bash"]);
+
+/** The hook's stdout for one PreToolUse input: a refusal, a question, or nothing to let the step through. */
+export function runRulesGuard(input: string, places: RulesPlaces & { home?: string }): string {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(input) as Record<string, unknown>;
+  } catch {
+    return "";
+  }
+  if (parsed === null || typeof parsed !== "object") return "";
+  const tool = parsed.tool_name;
+  const toolInput = parsed.tool_input;
+  if (typeof tool !== "string" || toolInput === null || typeof toolInput !== "object" || Array.isArray(toolInput)) return "";
+  const step: StepInput = {
+    tool,
+    input: toolInput as Record<string, unknown>,
+    cwd: typeof parsed.cwd === "string" && parsed.cwd !== "" ? parsed.cwd : places.rootDir,
+    session: typeof parsed.session_id === "string" ? parsed.session_id : null,
+    ...(typeof parsed.agent_id === "string" ? { agent: parsed.agent_id } : {}),
+  };
+  if (actOf(step) === null) return "";
+  const { rules } = loadRules(places);
+  const settings = readRulesSettings(places.rootDir, rules.map((rule) => rule.name));
+  const decision = decideAndRecord(step, rules, { rootDir: places.rootDir, settings, ...(places.home === undefined ? {} : { home: places.home }) });
+  if (decision.decision === "allow") return "";
+  if (decision.decision === "deny") return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } });
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "ask",
+      permissionDecisionReason: `${decision.question}\n\n${decision.reason}`,
+      ...(DESCRIBED_TOOLS.has(tool) ? { updatedInput: { ...step.input, description: decision.question } } : {}),
+    },
+  });
+}

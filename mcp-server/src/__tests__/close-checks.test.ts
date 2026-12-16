@@ -232,9 +232,10 @@ describe("a check's own entry", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       return runJob(command, cwd, kind);
     };
-    const [first, second] = await Promise.all([task(project, "", runners), task(project, "", runners)]);
-    expect(first.closes).toBe(true);
-    expect(second.closes).toBe(false);
+    const both = await Promise.all([task(project, "", runners), task(project, "", runners)]);
+    // Either of the two may take the entry first.
+    expect(both.filter((checked) => checked.closes)).toHaveLength(1);
+    const [second] = both.filter((checked) => !checked.closes);
     expect(second.checks.notStarted).toMatch(new RegExp(`^the tests were not run because a check is already running in codebases/${project.name}: the tests of task P1\\.1, started at `));
     expect(second.message).toContain("Task P1.1 stays open: the tests were not run because a check is already running");
     expect(runners.calls).toHaveLength(1);

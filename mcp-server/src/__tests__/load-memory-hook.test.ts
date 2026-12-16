@@ -114,7 +114,7 @@ describe("core rules", () => {
     const long = Array.from({ length: 200 }, (_, n) => `Rule number ${n} says something worth keeping.`).join("\n");
     await withCore(long, CORE_LIFE);
     const out = runHook();
-    expect(out).toContain("(core rules cut here: over the limit)");
+    expect(out).toMatch(/\(core rules cut here, over the limit: \d+ more lines in workspaces\/work\/memory\/CORE\.md\)/);
     expect(out).toContain("Rule number 0 says");
     expect(out).not.toContain("Rule number 199 says");
     expect(out).toMatch(/keeping\.\n\(core rules cut here/);
@@ -132,6 +132,97 @@ describe("core rules", () => {
       expect(out).toContain("Rule number 59 says");
       expect(out.length).toBeLessThan(10_000);
     }
+  });
+});
+
+describe("the core rules of several workspaces past their limit", () => {
+  /** A text of exactly the given length, in lines of rules, with no line end at its close. */
+  const sized = (length: number, label: string): string => {
+    const lines = Array.from({ length: Math.ceil(length / 20) + 1 }, (_, number) => `${label} rule ${String(number).padStart(3, "0")} says what to do here.`);
+    const text = lines.join("\n").slice(0, length);
+    return text.endsWith("\n") ? `${text.slice(0, -1)}.` : text;
+  };
+  const lineCount = (text: string): number => text.split("\n").filter((line) => line !== "").length;
+  /** What the hook keeps of a text for a share, cut at a line end, and how many lines it leaves out. */
+  const keptOf = (text: string, share: number): { kept: string; missing: number } => {
+    const cut = text.slice(0, share);
+    const kept = cut.includes("\n") ? cut.slice(0, cut.lastIndexOf("\n")) : cut;
+    return { kept, missing: lineCount(text) - lineCount(kept) };
+  };
+
+  it("leaves out only the excess, with two workspaces of 2,784 and 356 characters, and says how many lines and where", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    const work = sized(2784, "Work");
+    const life = sized(356, "Life");
+    expect([work.length, life.length]).toEqual([2784, 356]);
+    await writeFile(join(root, "workspaces", "work", "memory", "CORE.md"), `${work}\n`, "utf-8");
+    await writeFile(join(root, "workspaces", "life", "memory", "CORE.md"), `${life}\n`, "utf-8");
+    const out = runHook();
+    expect(out).toContain(`Act on these without being asked.\n\n${life}\n\n`);
+    const { kept, missing } = keptOf(work, 3000 - 356);
+    expect(kept.length).toBeGreaterThan(2784 - 140 - 45);
+    expect(missing).toBeGreaterThan(0);
+    expect(missing).toBeLessThanOrEqual(5);
+    expect(out).toContain(`${kept}\n(core rules cut here, over the limit: ${missing} more ${missing === 1 ? "line" : "lines"} in workspaces/work/memory/CORE.md)`);
+  });
+
+  it("gives the smaller files whole and the one far over what is left, with three workspaces", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX }, "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\n  - name: life\n    path: workspaces/life\n  - name: billing\n    path: workspaces/billing\n");
+    await mkdir(join(root, "workspaces", "billing", "memory"), { recursive: true });
+    const work = sized(8000, "Work");
+    const life = sized(300, "Life");
+    const billing = sized(500, "Billing");
+    await writeFile(join(root, "workspaces", "work", "memory", "CORE.md"), work, "utf-8");
+    await writeFile(join(root, "workspaces", "life", "memory", "CORE.md"), life, "utf-8");
+    await writeFile(join(root, "workspaces", "billing", "memory", "CORE.md"), billing, "utf-8");
+    const out = runHook();
+    expect(out).toContain(`${life}\n\n`);
+    expect(out).toContain(`${billing}\n\n`);
+    const { kept, missing } = keptOf(work, 3000 - 300 - 500);
+    expect(out).toContain(`${kept}\n(core rules cut here, over the limit: ${missing} more lines in workspaces/work/memory/CORE.md)`);
+    expect(out).not.toContain("Billing rule 012 says what to do here.\n(core rules cut here");
+  });
+});
+
+describe("the rules that are off or cannot be read, at the start", () => {
+  const ruleText = (name: string, level = "level: always\n"): string => `---\nname: ${name}\nrule: The line of ${name}.\n${level}given-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n`;
+
+  async function withRules(): Promise<void> {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    await writeFile(join(root, "workspaces", "work", "memory", "CORE.md"), "Commits: one short line per repo.\n", "utf-8");
+    await mkdir(join(root, "workspaces", "work", "memory", "rules"), { recursive: true });
+    await writeFile(join(root, "workspaces", "work", "memory", "rules", "short-answers.md"), ruleText("short-answers"), "utf-8");
+  }
+
+  /** A CLI that hands every call to the built one but rules-status, which it cannot answer. */
+  async function cliWithoutStatus(): Promise<void> {
+    await mkdir(join(root, "mcp-server", "dist"), { recursive: true });
+    await writeFile(join(root, "mcp-server", "dist", "cli.js"), `if (process.argv[2] === "rules-status") process.exit(1);\nimport(${JSON.stringify(pathToFileURL(builtCommand()).href)});\n`, "utf-8");
+  }
+
+  withBuild("prints, with nothing to say, exactly what it prints when the status cannot be asked", async () => {
+    await withRules();
+    await delegatingCli();
+    const said = runHook({ DUNCAN_ROOT: root });
+    await cliWithoutStatus();
+    expect(said).toBe(runHook({ DUNCAN_ROOT: root }));
+    expect(said.startsWith("## Core rules: workspace work\n")).toBe(true);
+  });
+
+  withBuild("says a rule that is off first, ahead of the core rules", async () => {
+    await withRules();
+    await writeFile(join(root, "rules-settings.yaml"), "off: [short-answers]\n", "utf-8");
+    await delegatingCli();
+    const out = runHook({ DUNCAN_ROOT: root });
+    expect(out.startsWith("Rules off on this install, by the owner's rules-settings.yaml: short-answers. They hold nothing here.\n\n## Core rules: workspace work\n")).toBe(true);
+    expect(out).toContain("Short answers");
+  });
+
+  withBuild("says a rule file that cannot be read, with its fault", async () => {
+    await withRules();
+    await writeFile(join(root, "workspaces", "work", "memory", "rules", "no-level.md"), ruleText("no-level", ""), "utf-8");
+    await delegatingCli();
+    expect(runHook({ DUNCAN_ROOT: root })).toContain("Rule files that could not be read, so what they say does not hold: workspaces/work/memory/rules/no-level.md (level: is missing). rules-status says more.\n\n## Core rules");
   });
 });
 

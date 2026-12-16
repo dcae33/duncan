@@ -74,6 +74,8 @@ engine:
 
   # The IT domain's mechanism: the rules, the init sources, personas, prompts and the playbooks the
   # product ships, with the evals and benchmark contracts and the benchmark harness configuration.
+  # The rules the product ships, one file a rule, read by the rules' hook beside each workspace's own.
+  - "domains/it/rules/**"
   - "domains/it/agent-rules.md"
   - "domains/it/init-source.md"
   - "domains/it/init-overrides/**"
@@ -110,8 +112,13 @@ instance:
   - "domains/it/projects/**"
 
   # The personal assistant layer: profile, memory, decisions, growth, journal, reports, metrics, nights,
-  # and the machine data beside it, the host's record and index of sessions (assistant/host/) among it.
+  # and the machine data beside it, the host's record and index of sessions (assistant/host/) and the
+  # record of what the rules refused and asked (assistant/rules/) among it.
   - "assistant/**"
+
+  # What the owner of this install decides about rules: the rules that are off. It holds
+  # for this install alone.
+  - "rules-settings.yaml"
 
   # Memory, in the repository and at the root; personal files.
   - "memory/**"

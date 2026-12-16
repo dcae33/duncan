@@ -112,6 +112,9 @@ Thumbs.db
 # The running host's record of itself, and the index of its sessions: machine data
 /assistant/host/
 
+# What the rules refused, asked and could not judge, one line each: machine data
+/assistant/rules/
+
 # Benchmark run and check records, calibration configurations and the launch registry: machine data
 /assistant/benchmarks/
 /assistant/launch-registry.yaml

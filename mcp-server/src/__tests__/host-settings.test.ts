@@ -589,3 +589,67 @@ describe("the secrets guard in the shipped template", () => {
     expect(await readFile(settingsFile(), "utf-8")).toContain('/engine/1.0.0/.claude/hooks/secrets-guard.sh');
   });
 });
+
+describe("the rules guard in the shipped template", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  const MATCHER = "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|Task";
+  const guard = { type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-guard.sh"', timeout: 5 };
+  type Settings = { permissions: { allow: string[] }; hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
+  const read = async (path: string): Promise<Settings> => JSON.parse(await readFile(path, "utf-8"));
+  const namesTheGuard = (settings: Settings): boolean => settings.hooks.PreToolUse.some((group) => group.hooks.some((hook) => hook.command.includes("rules-guard.sh")));
+
+  async function engineWithShippedTemplate(): Promise<void> {
+    await mkdir(join(engineDir, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engineDir, HOST_SETTINGS_TEMPLATE), await readFile(shippedPath, "utf-8"), "utf-8");
+  }
+
+  /** The settings file as 1.0.15 generated it, without the rules guard. */
+  async function installWithPreviousSettings(): Promise<void> {
+    const shipped = await read(shippedPath);
+    const previous = { ...shipped, hooks: { ...shipped.hooks, PreToolUse: shipped.hooks.PreToolUse.filter((group) => group.matcher !== MATCHER) } };
+    const oldEngine = join(root, "engine", "1.0.15");
+    await mkdir(join(oldEngine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(oldEngine, HOST_SETTINGS_TEMPLATE), text(previous), "utf-8");
+    await generateHostSettings(root, oldEngine);
+    expect(namesTheGuard(await read(settingsFile()))).toBe(false);
+    await engineWithShippedTemplate();
+  }
+
+  it("runs before the shell, the write tools and the start of an agent, in the template and in the checkout's own settings", async () => {
+    for (const path of [shippedPath, checkoutPath]) {
+      expect((await read(path)).hooks.PreToolUse).toContainEqual({ matcher: MATCHER, hooks: [guard] });
+    }
+  });
+
+  it("is in the settings made for a fresh install, inside its engine folder", async () => {
+    await engineWithShippedTemplate();
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    const written = await read(settingsFile());
+    expect(written.hooks.PreToolUse).toContainEqual({ matcher: MATCHER, hooks: [{ ...guard, command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/engine/1.0.0/.claude/hooks/rules-guard.sh"' }] });
+  });
+
+  it("is gained by an install whose settings 1.0.15 made, in a dry run and for real", async () => {
+    await installWithPreviousSettings();
+    expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+    expect(namesTheGuard(await read(settingsFile()))).toBe(false);
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect(namesTheGuard(await read(settingsFile()))).toBe(true);
+  });
+
+  it("keeps a person's own entry: the file is held as it is and names the entry, and gains the guard once the person moves it", async () => {
+    await installWithPreviousSettings();
+    const generated = await read(settingsFile());
+    generated.permissions.allow.push("Read(/mine/**)");
+    await writeFile(settingsFile(), text(generated), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.allow: "Read(/mine/**)"'] });
+    const held = await read(settingsFile());
+    expect(held.permissions.allow).toContain("Read(/mine/**)");
+    expect(namesTheGuard(held)).toBe(false);
+
+    held.permissions.allow = held.permissions.allow.filter((rule) => rule !== "Read(/mine/**)");
+    await writeFile(settingsFile(), text(held), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect(namesTheGuard(await read(settingsFile()))).toBe(true);
+  });
+});
