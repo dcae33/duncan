@@ -105,6 +105,15 @@ const REFUSED_GIT: [string, string][] = [
   ["the reflog expired", "reflog expire --expire=now --all"],
   ["a note written", 'notes add -m "x" HEAD'],
   ["objects pruned", "prune"],
+  ["everything checked out away by a path", "checkout ./"],
+  ["everything checked out away by git's own word for the top", "checkout :/"],
+  ["files written over from the index", "checkout-index -f -a"],
+  ["the work read over", "read-tree -u --reset HEAD"],
+  ["a branch moved by a worktree", "worktree add -B main ../orders-api-two"],
+  ["a branch moved by a forced fetch", "fetch origin +main:main"],
+  ["a send of a subtree", "subtree push --prefix dist origin pages"],
+  ["a send of large files", "lfs push origin main"],
+  ["a commit whose message names a dry run", "commit -m --dry-run"],
 ];
 
 /** The forms a line can take, the folder option among them. */
@@ -132,6 +141,16 @@ describe("the refusal", () => {
     const reason = refused("git -C codebases/orders-api commit -m x && git -C codebases/orders-api push");
     expect(reason).toContain("makes a commit");
     expect(reason).toContain("sends to a remote");
+  });
+
+  it("holds for a folder that shares its name with the first part of a branch", () => {
+    mkdirSync(join(repository, ".git", "refs", "heads", "src"), { recursive: true });
+    writeFileSync(join(repository, ".git", "refs", "heads", "src", "cleanup"), "0123456789012345678901234567890123456789\n");
+    refused("git -C codebases/orders-api checkout src");
+  });
+
+  it.each(["npm version patch", "npm --prefix mcp-server version 1.2.0", "gh repo create orders --source=. --push", "gh -R acme/orders-api pr merge 3"])("holds for what does it by another program: %s", (command) => {
+    refused(command);
   });
 
   it("holds a subagent the same", () => {
@@ -215,6 +234,16 @@ describe("the GitHub command line", () => {
 
 describe("what the rules allow", () => {
   it.each([
+    "git commit --dry-run",
+    "git push --help",
+    "git stash push -m drop",
+    "git stash -m drop",
+    "git tag -n 3",
+    "git rm -n notes.md",
+    "git fetch origin +refs/heads/main:refs/remotes/origin/main",
+    "git worktree add ../orders-api-two -b two",
+    "npm version",
+    "npm version patch --no-git-tag-version",
     "git status",
     "git -C codebases/orders-api log --oneline -5",
     "git -C codebases/orders-api diff --stat",

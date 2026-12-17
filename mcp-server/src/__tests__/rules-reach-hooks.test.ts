@@ -1,7 +1,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 // host-settings -> utils/files -> config (import.meta).
 jest.mock("../config.js", () => ({ loadConfig: () => ({}) }));
@@ -135,6 +135,60 @@ const PUSH = { command: "git push origin trunk" };
     expect(below).not.toContain("Answers stay short.");
     answered(false);
     expect(said(codebase, "SessionStart", START)[0]).toContain("Answers stay short.");
+  });
+
+  describe("further down, in a worktree or in a repository inside it", () => {
+    const hostFile = (): string => join(base, ".claude.json");
+    const allowedUnder = (folder: string): void => put(hostFile(), JSON.stringify({ projects: { [folder]: { hasClaudeMdExternalIncludesApproved: true } } }));
+    /** What the first run of the start's hook prints in a folder, by the settings of the codebase or worktree it belongs to. */
+    const startIn = (folder: string, top = folder): string => said(folder, "SessionStart", START, join(relative(folder, top), LOCAL_SETTINGS))[0];
+    const SHEET_LINE = "Answers stay short.";
+    let below: string;
+    let worktree: string;
+    beforeEach(() => {
+      below = join(codebase, "src", "orders");
+      mkdirSync(below, { recursive: true });
+      worktree = join(root, "codebases", ".worktrees", "orders");
+      git(codebase, "worktree", "add", worktree);
+      mkdirSync(join(worktree, "src"));
+      layPointers(worktree, root);
+    });
+
+    it("is not given the sheet a second time once the host keeps the yes under the repository's top", () => {
+      const places = (): string[] => [startIn(below, codebase), startIn(worktree), startIn(join(worktree, "src"), worktree)];
+      for (const given of places()) expect(given).toContain(SHEET_LINE);
+      allowedUnder(codebase);
+      for (const given of places()) {
+        expect(given).toContain("where a session of Duncan belongs");
+        expect(given).not.toContain(SHEET_LINE);
+      }
+    });
+
+    it.each<[string, () => void]>([
+      ["the yes lies under the folder itself, where the host does not look", () => allowedUnder(below)],
+      ["the yes lies under another folder", () => allowedUnder(root)],
+      ["the host's file knows no folder", () => put(hostFile(), "{}")],
+      ["the host's file is not valid", () => put(hostFile(), "{ no JSON")],
+      ["the host's file is missing", () => undefined],
+      ["the repository cannot be told", () => {
+        allowedUnder(codebase);
+        rmSync(join(codebase, ".git", "HEAD"));
+      }],
+    ])("is given the sheet when %s", (_name, make) => {
+      make();
+      expect(startIn(below, codebase)).toContain(SHEET_LINE);
+    });
+
+    it("is given the sheet in a repository inside a codebase whose yes is the outer one's", () => {
+      const inside = join(codebase, "vendor", "parts");
+      mkdirSync(inside, { recursive: true });
+      git(inside, "init");
+      layPointers(inside, root);
+      allowedUnder(codebase);
+      expect(startIn(inside)).toContain(SHEET_LINE);
+      allowedUnder(inside);
+      expect(startIn(inside)).not.toContain(SHEET_LINE);
+    });
   });
 
   it("is refused a push and a write to a workspace's memory, and told a rule at its step", () => {

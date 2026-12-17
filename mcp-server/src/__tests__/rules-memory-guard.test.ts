@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide, type StepInput } from "../rules/decide";
@@ -62,6 +62,59 @@ describe.each(PLACES)("%s", (_place, rootOf, pathOf) => {
   });
 });
 
+const MEMORY = "workspaces/home/memory";
+const PROJECT = "workspaces/home/projects/orders";
+
+describe("the everyday ways to write there", () => {
+  it.each([
+    ["a here document to a language", `python3 - <<'EOF'\nopen("${MEMORY}/a.md", "w").write("it's")\nEOF`],
+    ["a redirection with no space", `echo x>${MEMORY}/a.md`],
+    ["a name given before", `FILE=${MEMORY}/a.md; sed -i s/a/b/ "$FILE"`],
+    ["a folder given a name", `DIR=${MEMORY}; echo x > "$DIR/a.md"`],
+    ["a loop over the files", `for f in ${MEMORY}/*.md; do sed -i 's/a/b/' "$f"; done`],
+    ["files handed on by xargs", `grep -rl foo ${MEMORY} | xargs sed -i s/a/b/`],
+    ["a copy into it", `cp -r drafts ${MEMORY}`],
+    ["the removal of what is above it", "rm -r workspaces/home"],
+    ["a pattern over every workspace", `sed -i s/a/b/ "workspaces/**/*.md"`],
+    ["what find hands on", `find ${MEMORY} -name '*.md' -exec sed -i s/a/b/ {} +`],
+  ])("refuses %s", (_name, command) => {
+    expect(decideOn(root, "Bash", { command })).toMatchObject({ decision: "deny", rules: ["memory-needs-a-yes"] });
+  });
+
+  it("refuses a write by the real place of a root opened through a link", () => {
+    const link = `${root}-link`;
+    symlinkSync(root, link);
+    try {
+      expect(decideOn(link, "Write", { file_path: join(realpathSync(root), MEMORY, "a.md"), content: "x" })).toMatchObject({ decision: "deny" });
+    } finally {
+      rmSync(link);
+    }
+  });
+});
+
+describe("the work beside it goes on", () => {
+  it.each([
+    `rm ${PROJECT}/notes.md`,
+    `mv workspaces/home/inbox/a.md ${PROJECT}/a.md`,
+    `rsync -a ${PROJECT}/assets/ codebases/app/assets/`,
+    `find ${PROJECT} -type f -exec wc -l {} +`,
+    `find workspaces -name '*.md' -exec grep -l rule {} +`,
+    `echo x > ${PROJECT}/memory/notes.md`,
+    `[ -f ${MEMORY}/a.md ] && echo yes`,
+    `if [[ -f ${MEMORY}/a.md && -s workspaces/home/profile.md ]]; then echo yes; fi`,
+    `awk '/rule/' ${MEMORY}/a.md | cut -c1-80`,
+    `cp ${MEMORY}/a.md /tmp/a.md`,
+    `tar czf /tmp/home.tgz ${MEMORY}`,
+    `gh pr create --title "Docs" --body "It names ${MEMORY}/a.md"`,
+    `for f in ${MEMORY}/*.md; do head -5 "$f"; done`,
+    `python3 -c "print(open('${MEMORY}/a.md').read())"`,
+    `python3 - <<'EOF'\ntext = open("src/cli.ts").read()\nopen("src/cli.ts", "w").write(text.replace("/** The old", "/** The new **"))\nEOF`,
+    `node - <<'EOF'\nrequire("fs").writeFileSync("${PROJECT}/todos.md", "It is kept in ${MEMORY}/a.md for good.")\nEOF`,
+  ])("lets through: %s", (command) => {
+    expect(decideOn(root, "Bash", { command })).toEqual({ decision: "allow" });
+  });
+});
+
 describe("the commands that keep something on the person's word", () => {
   const proposal = { type: "memory-fact", target: "workspaces/home/memory/feedback_short.md", change: "---\nname: short\n---\n\nKeep answers short, said on 2026-12-16.\n", evidence: [{ kind: "operator-correction", ref: "session" }], dedupKey: "feedback:short", confidence: 0.9, layer: "personal" };
   const line = (command: string, data: unknown): string => `./duncan ${command} '${JSON.stringify(data)}'`;
@@ -78,6 +131,7 @@ describe("the commands that keep something on the person's word", () => {
     ["established", { target: "workspaces/home/memory/feedback_short.md", date: "2026-12-16" }, ["Mark workspaces/home/memory/feedback_short.md as established"]],
     ["retired-skill", { target: "workspaces/home/skills/old/SKILL.md", date: "2026-12-16", reason: "unused" }, ["Retire the skill workspaces/home/skills/old/SKILL.md, dated 2026-12-16, because: unused"]],
     ["rule", { place: "home", file: "workspaces/home/memory/rules/short.md", text: "---\nname: short\nrule: Answer short.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nLong ones are not read.\n", reason: "Long ones are not read.", trial: "It adds 16 characters." }, ["Keep a new rule short in the workspace home.\nThe rule: Answer short.", "Its file: workspaces/home/memory/rules/short.md\n\nIt adds 16 characters."]],
+    ["rules-move", { workspace: "home", group: "answers", plan: "/plans/move.yaml", planMark: "0", rules: [{ file: "memory/CORE.md", origin: "core", line: "Answer short.", records: ["---\nname: short\nrule: Answer short.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nAs before.\n"], marks: [] }], files: [], uncommitted: [] }, ["Move the group answers of the workspace home: 1 rule.", "1. Answer short.\n   Today: a core rule, which every session is given at its start."]],
   ])("asks for a saved proposal of the kind %s, with its text whole and the short command as the last line", (kind, input, texts) => {
     const command = keepLine(kind, input);
     for (const agent of [undefined, "agent-7"]) {
@@ -120,6 +174,8 @@ describe("the commands that keep something on the person's word", () => {
   it("lets a proposal be saved, whatever file it names", () => {
     expect(decideOn(root, "Bash", { command: line("proposal-save", { kind: "learned", input: FACT }) })).toEqual({ decision: "allow" });
     expect(decideOn(root, "Bash", { command: line("rules-propose", { rule: "Write nothing into workspaces/home/memory/rules/short.md by hand." }) })).toEqual({ decision: "allow" });
+    expect(decideOn(root, "Bash", { command: line("rules-move-back", { group: "answers" }) })).toEqual({ decision: "allow" });
+    expect(decideOn(root, "Bash", { command: line("rules-move-save", { plan: "workspaces/home/memory/plan.yaml", group: "answers" }) })).toEqual({ decision: "allow" });
   });
 
   it.each([

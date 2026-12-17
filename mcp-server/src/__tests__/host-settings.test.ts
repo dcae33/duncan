@@ -162,6 +162,35 @@ describe("the shipped settings", () => {
     expect(JSON.parse(own).permissions.allow).not.toContain("Bash(curl:*)");
     expect(JSON.parse(own).permissions.allow).not.toContain("Bash(wget:*)");
   });
+
+  it("let nothing of Duncan's launcher through, so the host still asks for it in a session that asks for each step", async () => {
+    const shippedText = await readFile(join(__dirname, "..", "..", "templates", "product", "settings.json"), "utf-8");
+    const own = await readFile(join(__dirname, "..", "..", "..", ".claude", "settings.json"), "utf-8");
+    /** Whether an allowed entry covers a shell line: its words with a star for anything, or their beginning with ":*". */
+    const covers = (entry: string, line: string): boolean => {
+      const words = /^Bash(?:\((.*)\))?$/.exec(entry);
+      if (words === null) return false;
+      const pattern = (words[1] ?? "*").replace(/:\*$/, "*").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+      return new RegExp(`^${pattern}$`).test(line);
+    };
+    const lines = ["./duncan proposal-save '{}'", "./duncan rules-propose '{}'", "./duncan keep '{}'", "./duncan heavy-run '{}'"];
+    expect(covers("Bash(./duncan:*)", lines[0])).toBe(true);
+    for (const allow of [shippedText, own].map((each) => JSON.parse(each).permissions.allow as string[])) {
+      expect(allow.filter((entry) => lines.some((line) => covers(entry, line)))).toEqual([]);
+    }
+  });
+
+  it("leave a person's own entry for the launcher in their local file as it is when they are made again", async () => {
+    await engineWithTemplate(engineDir);
+    const localFile = join(root, ".claude", "settings.local.json");
+    await mkdir(join(root, ".claude"), { recursive: true });
+    const local = text({ permissions: { allow: ["Bash(./duncan:*)"] } });
+    await writeFile(localFile, local, "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false });
+    expect(await readFile(localFile, "utf-8")).toBe(local);
+    expect(await readFile(settingsFile(), "utf-8")).not.toContain("./duncan");
+  });
 });
 
 describe("in the single-root layout", () => {

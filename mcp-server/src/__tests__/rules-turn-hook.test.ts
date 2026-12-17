@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readEvents } from "../rules/events";
@@ -10,6 +10,7 @@ import { at, message, prompt, text, usage, writeLines } from "./helpers/claude-t
 /** The look at a turn's end, started as the host starts it: bash on the adapter, the input on standard input. */
 
 const mcpRoot = join(__dirname, "..", "..");
+const treeRoot = join(mcpRoot, "..");
 const S = { sessionId: "session-1" };
 const ruleFile = (check: string): string => `---\nname: plain-messages\nrule: A message holds no dash of that kind.\nlevel: checked\ncheck: ${check}\nacts: refuse\ninstead: Use a comma.\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n`;
 const ON_MESSAGES = ruleFile('{ kind: text, conversation: true, signs: ["—"] }');
@@ -61,7 +62,9 @@ function putRule(folder: string, content: string): void {
   });
 
   it("does not start node where no rule file names the conversation", async () => {
-    putRule("workspaces/home", ruleFile('{ kind: text, files: ["*.md"], signs: ["—"] }'));
+    // The word in a rule's reason is none, as the shipped rule on writing has it.
+    putRule("workspaces/home", `${ruleFile('{ kind: text, files: ["*.md"], signs: ["—"] }')}\nNot looked at: the conversation.\n`);
+    cpSync(join(treeRoot, "domains", "it", "rules"), join(hooks, "..", "..", "domains", "it", "rules"), { recursive: true });
     await turnSays("It works — mostly.");
     const called = join(root, "called");
     const programs = join(root, "programs");

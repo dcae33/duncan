@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EMPTY_MOMENT, type Check, type Moment, type Rule } from "../rules/record";
-import { trialText, tryRule, type Outcome, type Trial, type Tried, type TrialOptions } from "../rules/trial";
+import { countAskedSigns, trialText, tryRule, type Outcome, type OwnUse, type Trial, type SignsCounted, type Tried, type TrialOptions } from "../rules/trial";
 import { bash, message, prompt, sessionPath, text, toolUse, usage, writeLines, writeSubagent, type Block, type Line } from "./helpers/claude-transcript";
 
 const NOW = new Date("2026-12-16T12:00:00.000Z");
@@ -35,9 +35,14 @@ function step(session: string, day: string, block: (id: string) => Block): void 
 }
 const run = (session: string, day: string, command: string): void => step(session, day, (id) => bash(id, command));
 const write = (session: string, day: string, path: string, content: string): void => step(session, day, (id) => toolUse(id, "Write", { file_path: join(root, path), content }));
-function say(session: string, day: string, words: string): void {
+/** A prompt as the host records one a person typed; what it writes beside another is given. */
+function say(session: string, day: string, words: string, beside: Record<string, unknown> = { origin: { kind: "human" }, turnOrigin: "human", entrypoint: "cli" }): void {
   steps++;
-  add(session, [prompt({ sessionId: session, cwd: root }, time(day), words)]);
+  add(session, [{ ...prompt({ sessionId: session, cwd: root }, time(day), words), ...beside }]);
+}
+function answer(session: string, day: string, words: string): void {
+  steps++;
+  add(session, message({ sessionId: session, cwd: root }, time(day), `a${steps}`, usage(1, 0, 0, 1), [text(words)]));
 }
 
 const base = { name: "tried", rule: "The line of the rule.", letsThrough: [], givenBy: "operator", givenOn: "2026-12-16", reason: "Why." };
@@ -143,6 +148,7 @@ it("gives for a rule always present only what it adds to every session", async (
   const tried = await trial({ ...base, level: "always" });
   expect("outcome" in tried && tried.outcome).toEqual<Outcome>({ level: "always", characters: 24 });
   expect(trialText(tried)).toBe("It adds 24 characters to what every session carries; it speaks at no step, so there is nothing to try.");
+  expect(trialText(await trial({ ...base, level: "always", for: "main-session" }))).toBe("It adds 24 characters to what every main session carries; it speaks at no step, so there is nothing to try.");
 });
 
 describe("a rule that names the conversation", () => {
@@ -208,4 +214,198 @@ it("says that it was not tried, and why, where the past cannot be seen or holds 
   expect(trialText(await trial(rule))).toBe("Not tried on past sessions: no session of the past 4 weeks is recorded here.");
   expect(trialText(await trial(rule, { transcriptRoot: join(records, "missing") }))).toMatch(/^Not tried on past sessions: the host's records of sessions cannot be read/);
   expect(trialText(await trial(rule, { environment: { DUNCAN_STARTED_SESSION: "1" } }))).toMatch(/started by Duncan/);
+});
+
+describe("a rule on texts, counted in the person's own words", () => {
+  const rule = checked({ kind: "text", files: ["*.md"], words: ["heretofore"], patterns: ["chat-markup"], weak: { together: 2, words: ["whilst", "thereof"] } });
+  const own = async (of: Rule = rule, more?: Partial<TrialOptions>): Promise<OwnUse> => {
+    const tried = await trial(of, more);
+    if ("notTried" in tried || tried.own === undefined) throw new Error(JSON.stringify(tried));
+    return tried.own;
+  };
+
+  it("counts each sign by message and by day, and how often the number of weak signs was reached in one", async () => {
+    say("s1", WEEKS[1], "Heretofore, and heretofore again, whilst it rained.");
+    say("s1", WEEKS[1], "The door thereof, heretofore.");
+    say("s2", WEEKS[3], "Wait whilst it opens, and the door thereof.");
+    expect(await own()).toEqual({
+      messages: 3,
+      read: 3,
+      leftOut: 0,
+      refused: [{ shown: '"heretofore"', messages: 2, days: 1, last: WEEKS[1] }, { shown: "the pattern chat-markup", messages: 0, days: 0 }],
+      weak: [{ shown: '"whilst"', messages: 2, days: 2, last: WEEKS[3] }, { shown: '"thereof"', messages: 2, days: 2, last: WEEKS[3] }],
+      together: 1,
+    });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["a program's, in a session of its own", { turnOrigin: "sdk", promptSource: "sdk", entrypoint: "sdk-cli" }],
+    ["a program's, under the name of the person's app", { turnOrigin: "sdk", promptSource: "sdk", entrypoint: "claude-desktop" }],
+    ["one whose origin is not the person", { origin: { kind: "task-notification" }, turnOrigin: "human", entrypoint: "cli" }],
+    ["a program's, as an older host records it", { entrypoint: "sdk-ts" }],
+    ["one of which nothing says who wrote it", {}],
+  ])("leaves out a prompt that is not told to be the person's: %s", async (_name, beside) => {
+    say("s1", WEEKS[3], "Heretofore it rained.", beside);
+    say("s2", WEEKS[3], "It rains.");
+    expect(await own()).toMatchObject({ messages: 1, leftOut: 1, refused: [{ messages: 0 }, { messages: 0 }] });
+  });
+
+  it("takes a prompt of an older host that names the person's program", async () => {
+    say("s1", WEEKS[3], "Heretofore it rained.", { entrypoint: "claude-desktop" });
+    expect(await own()).toMatchObject({ messages: 1, refused: [{ messages: 1 }, {}] });
+  });
+
+  it("leaves out what in a prompt is not the person's: a block, a quoted line, a line an agent wrote before in the session", async () => {
+    answer("s1", WEEKS[3], "The gate is shut.\n\n- It was open heretofore.");
+    say("s1", WEEKS[3], "Look:\n```\nheretofore\n```\n> heretofore\n  - It was open heretofore.\nWhy?");
+    say("s1", WEEKS[3], "- It was open heretofore.");
+    expect(await own()).toMatchObject({ messages: 1, refused: [{ messages: 0 }, {}] });
+    say("s2", WEEKS[3], "- It was open heretofore.");
+    expect(await own()).toMatchObject({ messages: 2, refused: [{ messages: 1 }, {}] });
+  });
+
+  it("leaves out what the host marks as pasted into a prompt or added to it, and keeps the words around it", async () => {
+    say("s1", WEEKS[3], 'Read this: <pasted_content id="a1">\nheretofore\n</pasted_content id="a1"> Whilst it lasts?');
+    say("s1", WEEKS[3], '<artifact-view-context artifact="b2">heretofore</artifact-view-context>\n\nHeretofore it rained.');
+    say("s1", WEEKS[3], '<pasted_content id="c3">\nheretofore');
+    expect(await own()).toMatchObject({ messages: 2, refused: [{ messages: 1 }, {}] });
+  });
+
+  it("leaves out what the host writes as a prompt and what a subagent was told, and takes a command as it was typed", async () => {
+    for (const words of ["<task-notification>heretofore</task-notification>", "<local-command-stdout>heretofore</local-command-stdout>", "[Request interrupted by user] heretofore"]) say("s1", WEEKS[3], words);
+    const human = { origin: { kind: "human" } };
+    say("s1", WEEKS[3], "heretofore, the whole text of the command", { ...human, isMeta: true });
+    say("s1", WEEKS[3], "<command-message>wrap-up</command-message>\n<command-name>/wrap-up</command-name>\n<command-args>as heretofore</command-args>");
+    await writeSubagent(records, root.replace(/[^A-Za-z0-9]/g, "-"), "s1", "a1", [{ ...prompt({ sessionId: "s1", agentId: "a1", cwd: root }, time(WEEKS[3]), "heretofore"), ...human }], {});
+    expect(await own()).toMatchObject({ messages: 1, leftOut: 0, refused: [{ messages: 1 }, {}] });
+  });
+
+  it("opens with a sign the rule would refuse and the person writes, and gives no word of theirs", async () => {
+    say("s1", WEEKS[3], "Heretofore the secret gate was shut, whilst it rained.");
+    const words = trialText(await trial(rule)).split("\n");
+    expect(words[0]).toBe('You write yourself what this rule would refuse: "heretofore" in 1 of your 1 message, on 1 day, last on 2026-12-15.');
+    expect(words[1]).toContain("proposed as one that counts only with others, or left out; which of the two, or neither, is yours to decide");
+    expect(words[2]).toMatch(/^Tried on this machine's sessions/);
+    expect(words).toContain("Its signs were counted in your own words, 1 message.");
+    expect(words).toContain('Of the signs that count only together, "whilst" in 1 of your 1 message, on 1 day, last on 2026-12-15. Their number was reached in none of them.');
+    expect(words.join()).not.toContain("secret");
+  });
+
+  it("says so when none of it stands in their words, and when none of their messages was found", async () => {
+    say("s1", WEEKS[3], "It rained.");
+    expect(trialText(await trial(rule))).toMatch(/^Tried on[^]*\nIts signs were counted in your own words, 1 message\.\nNothing it would refuse stands in them\.\nOf the signs that count only together, none stands in them\./);
+    lines.clear();
+    say("s1", WEEKS[3], "It rained.", {});
+    expect(trialText(await trial(rule))).toContain("None of your own messages was found in these weeks, so its signs were not counted in your words. 1 prompt was left out, since a program wrote it or nothing says who did.");
+  });
+
+  it("counts the rule as it would be in a change, and nothing for a rule of another check or one that goes", async () => {
+    say("s1", WEEKS[3], "Heretofore it rained.");
+    const milder = checked({ kind: "text", files: ["*.md"], words: ["whilst"] });
+    expect(trialText(await trial({ before: rule, after: milder }))).toContain("Nothing it would refuse stands in them.");
+    expect(await trial({ before: rule, after: null })).not.toHaveProperty("own");
+    expect(await trial(checked({ kind: "command", program: "git" }))).not.toHaveProperty("own");
+  });
+
+  it("stops with the time a trial has and says how many messages were read", async () => {
+    for (let index = 0; index < 5; index++) say("s1", WEEKS[3], "Heretofore it rained.");
+    let now = 0;
+    const tried = await trial(checked({ kind: "text", conversation: true, words: ["heretofore"] }), { limitMs: 5, clock: () => now++ });
+    expect(tried).toMatchObject({ own: { messages: 5, read: 4, refused: [{ messages: 4 }] } });
+    expect(trialText(tried)).toContain("counted in your own words, 4 messages of 5, since the time was up.");
+  });
+});
+
+it("says of a rule on messages alone what was tried: messages, and no step", async () => {
+  run("s1", WEEKS[3], "git status");
+  answer("s1", WEEKS[3], "Done.");
+  answer("s1", WEEKS[3], "Heretofore it rained.");
+  const onMessages = checked({ kind: "text", conversation: true, words: ["heretofore"] });
+  expect(trialText(await trial(onMessages)).split("\n")[0]).toBe("Tried on this machine's sessions of the past 4 weeks, since 2026-11-18: 1 session, 2 messages to you.");
+  const onBoth = checked({ kind: "text", files: ["*.md"], conversation: true, words: ["heretofore"] });
+  expect(trialText(await trial({ before: onMessages, after: onBoth })).split("\n")[0]).toContain("1 session, 1 step, reads and prompts counted.");
+});
+
+it("says of weak signs that they refuse nothing, and how often their number would have been reached", async () => {
+  write("s1", WEEKS[2], "one.md", "Heretofore it rained.");
+  write("s1", WEEKS[3], "both.md", "Heretofore it rained, and thereupon it stopped.");
+  answer("s2", WEEKS[3], "Heretofore it rained, and thereupon it stopped.");
+  const weak = { together: 2, words: ["heretofore", "thereupon"] };
+  const alone = checked({ kind: "text", files: ["*.md"], conversation: true, weak });
+  const words = trialText(await trial(alone)).split("\n");
+  expect(words[1]).toBe("It refuses nothing. The number from which its signs count would have been reached at 1 step that writes a text, in 1 session, by week from the oldest: 0, 0, 0, 1, and in 1 message to you, in 1 session, by week from the oldest: 0, 0, 0, 1. The agent is shown them then and asked to read the text again.");
+  expect(words.slice(2, 4)).toEqual(["Each of them:", "- 2026-12-15, Write both.md"]);
+  expect(words.join("\n")).not.toMatch(/would have (refused|recorded)/);
+
+  const beside = trialText(await trial(checked({ kind: "text", files: ["*.md"], words: ["rained"], weak })));
+  expect(beside).toContain("It would have refused 2 steps");
+  expect(beside).toContain("The number from which its weak signs count, which refuse nothing, would have been reached at 1 step that writes a text");
+});
+
+describe("signs counted by themselves, before a rule names one", () => {
+  async function count(input: unknown, more: Partial<TrialOptions> = {}): Promise<SignsCounted> {
+    for (const [session, made] of lines) await writeLines(sessionPath(records, root.replace(/[^A-Za-z0-9]/g, "-"), session), made);
+    return countAskedSigns(input, { rootDir: root, engineDir: root, transcriptRoot: records, now: NOW, environment: {}, ...more });
+  }
+
+  beforeEach(() => {
+    say("s1", WEEKS[0], "Heretofore it rained.");
+    answer("s1", WEEKS[0], "It rained heretofore, whilst the gate was shut.");
+    say("s1", WEEKS[3], "Heretofore the secret gate was shut, and the door thereof.");
+    answer("s1", WEEKS[3], "In summary, whilst it rains.");
+    say("s2", WEEKS[3], "Heretofore, a program writes.", { turnOrigin: "sdk" });
+  });
+
+  it("gives for each sign the messages and days of the person and of the agent, one in both, in one and in none", async () => {
+    expect(await count({ words: ["heretofore", "whilst", "whereupon"], phrases: ["door thereof"], signs: ["!"], patterns: ["closing-words"] })).toEqual({
+      from: "2026-11-18",
+      weeks: 4,
+      person: { messages: 2, read: 2, leftOut: 1 },
+      agent: { messages: 2, read: 2 },
+      signs: [
+        { sign: '"heretofore"', person: { messages: 2, days: 2 }, agent: { messages: 1, days: 1 } },
+        { sign: '"whilst"', person: { messages: 0, days: 0 }, agent: { messages: 2, days: 2 } },
+        { sign: '"whereupon"', person: { messages: 0, days: 0 }, agent: { messages: 0, days: 0 } },
+        { sign: '"door thereof"', person: { messages: 1, days: 1 }, agent: { messages: 0, days: 0 } },
+        { sign: "the sign !", person: { messages: 0, days: 0 }, agent: { messages: 0, days: 0 } },
+        { sign: "the pattern closing-words", person: { messages: 0, days: 0 }, agent: { messages: 1, days: 1 } },
+      ],
+      unread: 0,
+    });
+  });
+
+  it("looks back as many weeks as asked", async () => {
+    expect(await count({ words: ["heretofore"], weeks: 1 })).toMatchObject({ weeks: 1, person: { messages: 1 }, agent: { messages: 1 } });
+  });
+
+  it("reads the records at the place it is given, and says where none can be read", async () => {
+    expect(await count({ words: ["heretofore"], records }, { transcriptRoot: join(records, "another") })).toMatchObject({ person: { messages: 2 } });
+    await expect(count({ words: ["heretofore"], records: join(records, "missing") })).rejects.toThrow(/^Nothing was counted: the host's records of sessions cannot be read from here/);
+  });
+
+  it("gives the places of a sample when asked, by session, day and line, and no word", async () => {
+    const answered = await count({ words: ["heretofore"], sample: 5 });
+    expect(answered.sample).toEqual([{ session: "s1", day: WEEKS[0], line: 1 }, { session: "s1", day: WEEKS[3], line: 3 }]);
+    expect(JSON.stringify(answered)).not.toContain("secret");
+    expect((await count({ words: ["heretofore"], sample: 1 })).sample).toHaveLength(1);
+  });
+
+  it("says what could not be read, and how far it got when the time was up", async () => {
+    add("s1", ["{ not a record"]);
+    let now = 0;
+    expect(await count({ words: ["heretofore"] }, { limitMs: 4, clock: () => now++ })).toMatchObject({ unread: 1, person: { messages: 2, read: 2 }, agent: { messages: 2, read: 1 } });
+  });
+
+  it.each([
+    ["no sign", {}, "No sign is given: name at least one under words, phrases, signs, patterns."],
+    ["a pattern that is none", { patterns: ["long-sentences"] }, "patterns.0 is not one of chat-markup"],
+    ["a word too long", { words: ["x".repeat(201)] }, "words.0 is longer than 200 characters"],
+    ["too many words", { words: Array.from({ length: 101 }, (_, index) => `w${index}`) }, "words holds more than 100 values"],
+    ["an unknown field", { expression: "x.*" }, "rules-signs does not take expression"],
+    ["weeks that are none", { words: ["x"], weeks: 0 }, "weeks is not a whole number from 1 to 52"],
+    ["a sample that is none", { words: ["x"], sample: 1.5 }, "sample is not a whole number from 1 to 50"],
+    ["records that are no path", { words: ["x"], records: 3 }, "records is not the path of a folder"],
+  ])("refuses %s, naming the field", async (_name, input, reason) => {
+    await expect(count(input)).rejects.toThrow(reason);
+  });
 });

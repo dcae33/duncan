@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROPOSALS_FOLDER } from "../rules/proposals";
-import { bash, message, sessionPath, usage, writeLines } from "./helpers/claude-transcript";
+import { bash, message, prompt, sessionPath, usage, writeLines } from "./helpers/claude-transcript";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 
 let install: InstallFixture;
@@ -36,6 +36,7 @@ beforeEach(async () => {
   await writeLines(sessionPath(join(install.base, "home", ".claude", "projects"), install.root.replace(/[^A-Za-z0-9]/g, "-"), "past"), [
     ...message(session, yesterday, "m1", usage(1, 0, 0, 1), [bash("t1", "npm install --force")]),
     ...message(session, yesterday, "m2", usage(1, 0, 0, 1), [bash("t2", "npm install --global")]),
+    { ...prompt(session, yesterday, "It was dry heretofore."), origin: { kind: "human" } },
   ]);
 });
 afterEach(() => install.cleanup());
@@ -65,6 +66,22 @@ describe("a rule the person gave, proposed", () => {
     const { text } = propose(ALWAYS).answer;
     expect(text).toContain("How it holds: Always present: every session is given it at its start.");
     expect(text).toContain("It adds 38 characters to what every session carries");
+  });
+
+  it("says in the proposal that the person writes a refused sign themselves, and says nothing so of one they do not", () => {
+    const onTexts = (word: string): Record<string, unknown> => ({ ...CHECKED, name: `no-${word}`, rule: `Write ${word} nowhere.`, check: { kind: "text", files: ["*.md"], words: [word] }, instead: "Use a plain word." });
+    expect(propose(onTexts("heretofore")).answer.text).toMatch(/\n\nYou write yourself what this rule would refuse: "heretofore" in 1 of your 1 message, on 1 day, last on \d{4}-\d\d-\d\d\.\n/);
+    const { text } = propose(onTexts("whereupon")).answer;
+    expect(text).not.toContain("You write yourself");
+    expect(text).toContain("Nothing it would refuse stands in them.");
+  });
+
+  it("has a command that counts signs by themselves, named in the help, and writes nothing", () => {
+    const { status, stdout } = install.runBuiltRaw(install.engineDir, "rules-signs", { words: ["heretofore"] });
+    expect({ status, answer: JSON.parse(stdout) as unknown }).toMatchObject({ status: 0, answer: { person: { messages: 1 }, agent: { messages: 0 }, signs: [{ sign: '"heretofore"', person: { messages: 1, days: 1 } }] } });
+    expect(install.runBuiltRaw(install.engineDir, "rules-signs", { word: "x" })).toMatchObject({ status: 1, stderr: expect.stringContaining("does not take word") });
+    expect(install.runBuiltRaw(install.engineDir, "help", {}).stdout).toMatch(/^ {2}rules-signs {2}/m);
+    expect(existsSync(rulesFolder())).toBe(false);
   });
 
   it("gives the same proposal the same name and mark, and saves it once", () => {

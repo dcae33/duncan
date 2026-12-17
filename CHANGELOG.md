@@ -2,6 +2,37 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.16 (2026-12-17)
+
+Your rules are held by code where code can hold them, said at the step they speak of, and given whole to every session.
+
+### New
+- **A rule is one file at one of three levels.** A rule file in a workspace's `memory/rules/` has its line, its level and your reason. `checked` is held by code before a step, `moment` is said at the step it speaks of, and `always` is given to every session. `rules-status` lists every rule with its level and place, and counts each file once.
+- **Two guards ship with the product and are on.** `git-is-the-persons` refuses an agent each commit, push, merge and whatever loses work, however the command is written. `memory-needs-a-yes` refuses an agent every write into a workspace's memory, its profile and its conventions, and names the way that asks you. A refusal says which rule, why, and what to do in its place.
+- **The rules always present come whole.** They stand in one generated file, `.ai/rules.md`, which `CLAUDE.md` loads. It has no limit of characters; the start of a session gave at most 3,000 of the core rules before. A rule with `for: main-session` is given to the session you talk to and to no agent it starts.
+- **Rules are said at their step.** A rule of the level `moment` is said beside a command, a file that is read or changed, a project, a step of the workflow or words of a prompt. When more apply than fit, the rest are named, and `rules-called` lists them all.
+- **Give a rule in your own words.** The agent makes it into one rule with `rules-propose`, at the strongest level that can hold it, and tries it on the past four weeks of sessions on this machine. You see the whole text and what it would have caught, and one yes puts it in force from the next step.
+- **See whether rules are followed.** The console has a page of the rules at `/rules`: how often each applied, was said, was broken and was in the way, and what that proposes. Say that a rule was in the way or was broken, and the agent notes it with `rules-note`, never your words.
+- **A slip in the conversation.** A rule may name the agent's messages to you. A slip is recorded at the end of the turn, and the agent is reminded once, before its next answer.
+- **Git can check a commit message,** in a repository you name, whatever wrote the commit. Nothing puts the hook there but your yes, and a hook that was there still runs first.
+- **Every codebase has the way to the rules.** A session started in a codebase by mistake says so, and is given the rules until you start one at the root.
+- **Signs that count only together.** A rule on texts can name weak signs. One alone is let through; from a number on in one section the agent is shown them and reads the text again. Eight named patterns find what is no fixed word, such as a placeholder never filled in. Each part of such a rule names its source, and `rules-signs` counts a sign in your own messages before a rule names it.
+- **The shipped rule on machine phrasing.** `plain-writing` is made from the English Wikipedia's page on the signs of such writing and four studies. It refuses what a chat program left behind and placeholders never filled in. Some seventy words, a few phrases and patterns and the long dash are weak signs. `plain-writing-commits` refuses the same two in a commit message, and `plain-writing-guide` names the guide on writing, `domains/it/writing.md`.
+- **A task that writes text gets the guide on writing.** A plan or a task declares `textWork: text`, and claiming it hands the guide over whole. No other task holds a line of it. The review of a plan names a task that seems to write text and declares nothing.
+- **Move the rules you have.** Core rules, reminders and learned conventions go into rule files a group at a time, with `rules-move-check`, `rules-move-save` and `keep`. Each group is one question, one commit and a report with the count before and after, and `rules-move-back` takes it back.
+- **A security page,** `SECURITY.md`: what Duncan protects, where that ends and how to report a flaw.
+
+### Changes
+- **What is kept goes two steps.** `proposal-save` writes down what would be kept, and `keep` does it on your yes to its text. On Claude Code the question names what would be written and where, in plain words. `apply-proposal`, `promote` and `retire` still work for a person, and are refused to an agent.
+- **You decide which rules are off,** in `rules-settings.yaml` at the root, by `rules-set`. Every start of a session says which ones are.
+- **A start says when nothing holds the rules.** The hook is asked with a step it must refuse, so a hook that is silent for any reason is named with the reason.
+- **The clean-up of the memory counts no characters of core rules.** It proposes which of them could move to a check or a moment.
+- **The generated settings gain three hooks:** the rules guard before a step, the look after a shell step, and the look at a turn's end.
+
+### Guides and reference
+- A new guide, `docs/guides/rules.md`: the levels, what you are asked, how to give a rule, take one apart, move the ones you have or turn one off, and what is not held. The reference in `mcp-server/TOOLS.md` has the section Rules, with a table of what holds on each host. The `README.md` is written again.
+- The product's own texts pass its rule on writing, and a test holds them to it.
+
 ## 1.0.15 (2026-12-15)
 
 An install on a machine that cannot build the sandbox is a trial of Duncan, and no setting runs a session outside the sandbox.

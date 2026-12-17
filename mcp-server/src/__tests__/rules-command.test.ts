@@ -47,6 +47,27 @@ describe("a commit, however the line writes it", () => {
     ["after if", `if true; then git commit -m x; fi`],
     ["in a loop", `while true; do git commit -m x; done`],
     ["through eval", `eval "git commit -m x"`],
+    ["with a message in a here document that holds an apostrophe", `git add -A && git commit -m "$(cat <<'EOF'\nfix: the export\n\nDon't drop the last row.\nEOF\n)"`],
+    ["with a message in a here document that holds a quote and a parenthesis", `git commit -m "$(cat <<'EOF'\nfix: say "hi (once\nEOF\n)"`],
+    ["with a here document closed beside its bracket", `git commit -m "$(cat <<EOF\nfix: it's done\nEOF)"`],
+    ["with a message whose escapes the shell reads", `git commit -m $'fix: it\\'s done'`],
+    ["before a quote that is never closed", `git commit -m x && echo "open`],
+    ["after a comment with an apostrophe inside brackets", `echo $(date # it's late\n) && git commit -m x`],
+    ["in a function of one line", `save() { git commit -m x; }; save`],
+    ["in a function with its keyword", `function save { git commit -m x; }; save`],
+    ["in a case", `case "$1" in a) git commit -m x ;; esac`],
+    ["in a subshell inside a loop", `for r in a b; do (cd $r && git commit -m x); done`],
+    ["in a shell with a bundle of options that ends in a value", `bash -euo pipefail -c 'git commit -m x'`],
+    ["after setsid", `setsid git commit -m x`],
+    ["after stdbuf", `stdbuf -oL git commit -m x`],
+    ["after flock", `flock /tmp/lock git commit -m x`],
+    ["in a text handed to flock", `flock /tmp/lock -c "git commit -m x"`],
+    ["in a text handed to npx", `npx -c "git commit -m x"`],
+    ["in a text piped into a shell", `echo "git commit -m x" | bash`],
+    ["in a here document piped into a shell", "cat <<'EOF' | sh\ngit commit -m x\nEOF"],
+    ["beside a redirection with no space", `git commit -m x>/dev/null 2>&1`],
+    ["after a test", `[[ -n "$x" && ( $y == a || $y > b ) ]] && git commit -m x`],
+    ["after the word that looks like a test", `echo [[ ; git commit -m x`],
     ["nested several deep", `bash -c "sh -c 'echo \\$(git commit -m x)'"`],
   ])("%s", (_name, line) => {
     expect(commits(line)).toHaveLength(1);
@@ -140,7 +161,21 @@ describe("what it cannot read", () => {
   });
 });
 
+describe("what the line gives a name", () => {
+  it("holds the values of assignments and of a loop's words", () => {
+    expect(read(`FILE=notes.md; export DIR=docs; for f in a.md b.md; do cat "$f"; done`).values).toEqual({ FILE: ["notes.md"], DIR: ["docs"], f: ["a.md", "b.md"] });
+  });
+
+  it("reads a test as a program and not as a name made when the line runs", () => {
+    expect(read(`[ -f a.md ] && [[ -f b.md ]]`)).toMatchObject({ runs: [{ program: "[" }, { program: "[[" }], unreadable: [] });
+  });
+});
+
 describe("redirections", () => {
+  it("sees one that stands right after a word", () => {
+    expect(read("echo x>notes.md").redirections).toMatchObject([{ operator: ">", path: `${CWD}/notes.md`, run: { program: "echo", arguments: ["x"] } }]);
+  });
+
   it("gives each target as a path from the folder the line is in at that point", () => {
     const reading = read(`echo x > notes.md; cd /work/billing && echo y >> log.txt 2>&1; cat < in.txt`);
     expect(reading.redirections).toEqual([

@@ -13,10 +13,12 @@ import type { LoadedInstance } from "../workspaces/instance.js";
 import { checkNameFree, engineDirForReading, layerWriteTarget, resolveNamedItems } from "../workspaces/layers.js";
 import { writeTarget } from "../workspaces/personal.js";
 import { workspaceRulesFolders } from "./load.js";
-import { closeProposal, contentOf, openProposal, ProposalFault, proposalText, saveProposal, type EstablishedInput, type LearnedInput, type ProposalContent, type RetiredSkillInput, type RuleInput, rulesOf } from "./proposals.js";
+import { keepMoveGroup, takeMoveBack } from "./move-keep.js";
+import { closeProposal, contentOf, openProposal, ProposalFault, proposalText, MADE_KINDS, saveProposal, type EstablishedInput, type LearnedInput, type ProposalContent, type RetiredSkillInput, type RuleInput, rulesOf } from "./proposals.js";
+import type { Rule, RuleLevel } from "./record.js";
 import { changeRepositoryHook } from "./repository.js";
 import { rulesSet } from "./set.js";
-import { writeSheet } from "./sheet.js";
+import { sheetMadeAgain } from "./sheet.js";
 
 /**
  * Where something is kept on the person's word: the two commands that save a proposal and keep it by
@@ -81,6 +83,12 @@ function ruleFile({ file, was }: RuleInput, rootDir: string): string {
   return path;
 }
 
+/** What a main session was given at its start, and so has to take from the answer. */
+const READ_AT_START: Partial<Record<RuleLevel | NonNullable<Rule["for"]>, string>> = {
+  always: " This session read its sheet at its start, so act on the line as it stands here.",
+  "main-session": " A main session is given it at its start, so act on the line as it stands here.",
+};
+
 /** Write a rule's file, or take it away, and make the sheet of the rules always present again; a sheet that cannot be written is said and undoes nothing. */
 export function keepRule(input: RuleInput, places: KeepPlaces): unknown {
   const path = ruleFile(input, places.rootDir);
@@ -90,21 +98,18 @@ export function keepRule(input: RuleInput, places: KeepPlaces): unknown {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, input.text, "utf-8");
   }
-  let sheet: string;
-  try {
-    const { path: sheetPath, notIgnored } = writeSheet({ rootDir: places.rootDir, engineDir: engineDirForReading(places) });
-    sheet = `${sheetPath} was made again.${notIgnored === undefined ? "" : ` ${notIgnored}`}`;
-  } catch (error) {
-    sheet = `The rule is kept, and the sheet of the rules always present could not be made again: ${(error as Error).message}. The start of the next session tries again.`;
-  }
+  const sheet = sheetMadeAgain({ rootDir: places.rootDir, engineDir: engineDirForReading(places) });
   if (after === undefined) return { removed: input.file, rule: before?.rule, holds: "No longer, from the next step on.", sheet };
   return {
     written: input.file,
     rule: after.rule,
-    holds: after.level === "always" ? "From the next step on. This session read its sheet at its start, so act on the line as it stands here." : "From the next step on.",
+    holds: `From the next step on.${READ_AT_START[after.for ?? after.level] ?? ""}`,
     sheet,
   };
 }
+
+/** The same places with the engine folder a rule is read from. */
+export const movePlaces = (places: KeepPlaces): KeepPlaces => ({ rootDir: places.rootDir, engineDir: engineDirForReading(places), instance: places.instance });
 
 function keepContent(content: ProposalContent, places: KeepPlaces): unknown {
   switch (content.kind) {
@@ -116,6 +121,10 @@ function keepContent(content: ProposalContent, places: KeepPlaces): unknown {
       return keepRetired(content.input, places);
     case "rule":
       return keepRule(content.input, places);
+    case "rules-move":
+      return keepMoveGroup(content.input, movePlaces(places));
+    case "rules-move-back":
+      return takeMoveBack(content.input, movePlaces(places));
     case "rules-settings":
       return rulesSet(content.input, places);
     case "repository-hook":
@@ -133,7 +142,7 @@ function skillFile(places: KeepPlaces, target: string, refusal: string): string 
 
 /** Refuse at the saving what the keeping would refuse, so that the person is not asked for nothing. */
 async function checkContent(content: ProposalContent, places: KeepPlaces): Promise<void> {
-  if (content.kind === "rules-settings" || content.kind === "repository-hook" || content.kind === "rule") return;
+  if (content.kind === "rules-settings" || content.kind === "repository-hook" || content.kind === "rule" || content.kind === "rules-move" || content.kind === "rules-move-back") return;
   if (content.kind === "established") {
     if (!existsSync(resolve(places.rootDir, content.input.target))) throw new Error(`promote target "${content.input.target}" not found`);
     return;
@@ -177,6 +186,7 @@ const isFields = (value: unknown): value is Record<string, unknown> => typeof va
 export async function proposalSave(data: unknown, places: KeepPlaces): Promise<SavedAnswer> {
   if (!isFields(data) || Object.keys(data).some((field) => !["kind", "input"].includes(field))) throw new ProposalFault("proposal-save takes kind and input, and nothing else.");
   if (data.kind === "rule") throw new ProposalFault("A rule is proposed with rules-propose, which makes its record, tries it on past sessions and saves it.");
+  if (MADE_KINDS.includes(String(data.kind))) throw new ProposalFault("A group of a move is saved with rules-move-save, which checks its plan first, and its taking back with rules-move-back.");
   const content = contentOf(data.kind, data.input);
   await checkContent(content, places);
   return savedAnswer(content, places);

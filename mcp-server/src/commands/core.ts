@@ -268,14 +268,16 @@ export async function claimTaskCore(data: any): Promise<any> {
   let planInvariants: string[] = [];
   let doneWhen: DoneWhenEntry[] = [];
   let uiWork: string | null = null;
+  let isTextWork = false;
   let designSystemOverride: string | null = null;
   if (planFile) {
     const planContent = await readMarkdown(planFile);
     const allTasks = parsePlanTasks(planContent);
     planInvariants = parsePlanInvariants(planContent);
     doneWhen = parseDoneWhen(planContent);
-    const { resolveUiWork, resolveDesignSystemOverride } = await import("../design/resolve.js");
+    const { resolveUiWork, resolveTextWork, resolveDesignSystemOverride } = await import("../design/resolve.js");
     uiWork = resolveUiWork(planContent, taskId);
+    isTextWork = resolveTextWork(planContent, taskId) === "text";
     designSystemOverride = resolveDesignSystemOverride(planContent, taskId);
     const task = allTasks.find((t) => t.task === taskId);
     if (task) {
@@ -315,7 +317,25 @@ export async function claimTaskCore(data: any): Promise<any> {
     const designSystem = await loadDesignSystemForClaim(project, designSystemOverride);
     if (designSystem) result.designSystem = designSystem;
   }
+  if (isTextWork) result.writingGuide = await writingGuideForClaim();
   return result;
+}
+
+/** The product's guide on writing, from the engine's folder. */
+const WRITING_GUIDE = "domains/it/writing.md";
+
+/** The guide whole, so the agent that claims a task with text to write need not be told to open it; one that cannot be read is said and stops no claim. */
+async function writingGuideForClaim(): Promise<{ path: string; text: string } | { path: string; fault: string }> {
+  const { config } = await import("../config.js");
+  const { join, relative } = await import("node:path");
+  const { readFile } = await import("node:fs/promises");
+  const file = join(config.engineDir, WRITING_GUIDE);
+  const path = relative(config.rootDir, file);
+  try {
+    return { path, text: await readFile(file, "utf8") };
+  } catch (error) {
+    return { path, fault: `The guide on writing could not be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), so this task was claimed without it. Tell the person.` };
+  }
 }
 
 /**

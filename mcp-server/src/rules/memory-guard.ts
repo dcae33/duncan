@@ -1,11 +1,11 @@
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { shellQuote } from "../heavy/shell.js";
-import { checkCommandPaths, checkWritePath, protectedPaths, type Act, type ProtectedPaths } from "./checks.js";
+import { checkCommandPaths, checkWritePath, protectedPaths, throughLinks, type Act, type ProtectedPaths } from "./checks.js";
 import { readCommand, wordAsWritten, type CommandReading, type ProgramRun } from "./command.js";
 import type { DecideContext, RuleFinding } from "./decide.js";
 import { workspaceFolders, type LoadedRule } from "./load.js";
-import { isOfMemory, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, proposalText, type SavedProposal } from "./proposals.js";
+import { isOfMemory, MADE_KINDS, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, proposalText, type SavedProposal } from "./proposals.js";
 
 /**
  * The guard of the shipped rule on the memory: the memory folder of every workspace (its rules
@@ -18,13 +18,13 @@ import { isOfMemory, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, proposalText, t
 export const MEMORY_RULE = "memory-needs-a-yes";
 
 /** The commands that keep something there from their whole input, which a person at a terminal uses and an agent does not. */
-const WHOLE_INPUT_COMMANDS = new Set<string>(MEMORY_KINDS.filter((kind) => kind !== "rule").map((kind) => PROPOSAL_KINDS[kind]));
+const WHOLE_INPUT_COMMANDS = new Set<string>(MEMORY_KINDS.filter((kind) => !MADE_KINDS.includes(kind)).map((kind) => PROPOSAL_KINDS[kind]));
 /** The commands that keep something in those files, which the person is asked about. */
 const KEEPING_COMMANDS = new Set(["keep", ...WHOLE_INPUT_COMMANDS, "workspace-init", "upgrade"]);
 /** The clean-up of the memory and the counting of uses, let through as agreed. */
 const AGREED_COMMANDS = new Set(["memory-compact-apply", "memory-fold", "record-use"]);
 /** Saving a proposal writes no file of the memory, whatever file its input names. */
-const ANSWERED_COMMANDS = new Set([...KEEPING_COMMANDS, ...AGREED_COMMANDS, "proposal-save", "rules-propose"]);
+const ANSWERED_COMMANDS = new Set([...KEEPING_COMMANDS, ...AGREED_COMMANDS, "proposal-save", "rules-propose", "rules-move-save", "rules-move-back"]);
 
 export interface DuncanRun {
   command: string;
@@ -65,7 +65,7 @@ export function memoryPaths(rootDir: string, rule?: LoadedRule): ProtectedPaths 
     legacy ? join(rootDir, "domains", "it", "conventions.md") : join(dir, "conventions.md"),
   ]);
   const declared = rule?.check?.kind === "path" ? protectedPaths(rule.check.paths, { rootDir }).patterns : [];
-  return { patterns: [...new Set([...patterns, ...declared])] };
+  return { patterns: throughLinks(rootDir, [...new Set([...patterns, ...declared])]), byFolder: true };
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

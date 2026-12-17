@@ -72,7 +72,7 @@ describe("a script that writes into a file the line names", () => {
     expect(JSON.parse(after).hookSpecificOutput.hookEventName).toBe("PostToolUse");
     expect(told(after)).toContain('the sign — in notes.md, 1 more time than before, breaks the rule "plain-notes": The notes hold no dash of that kind and no stock words. Instead: Use a comma or a period, and a plain word.');
     expect(readFileSync(join(root, "notes.md"), "utf-8")).toBe("Billing — orders");
-    expect(kinds()).toEqual(["cannot-judge plain-notes", "broken plain-notes"]);
+    expect(kinds()).toEqual(["broken plain-notes"]);
     expect(runAfterLook(JSON.stringify({ tool_use_id: id }), root, NOW + 2000)).toBe("");
     expect(notes()).toEqual([]);
   });
@@ -85,7 +85,7 @@ describe("a script that writes into a file the line names", () => {
 
   it("is silent for a clean text, and leaves no note behind", () => {
     expect(shellStep("node write.mjs notes.md 'Billing, orders.'").after).toBe("");
-    expect(kinds()).toEqual(["cannot-judge plain-notes"]);
+    expect(kinds()).toEqual([]);
     expect(notes()).toEqual([]);
   });
 
@@ -105,7 +105,12 @@ describe("a script that writes into a file the line names", () => {
   it("records a file too large to read in the time a hook has as not judged, and says nothing", () => {
     writeFileSync(join(root, "big.md"), "x".repeat(LOOK_LIMIT_BYTES + 1));
     expect(shellStep("node write.mjs big.md 'Billing — orders'").after).toBe("");
-    expect(kinds()).toEqual(["cannot-judge plain-notes", "cannot-judge plain-notes"]);
+    expect(kinds()).toEqual(["cannot-judge plain-notes"]);
+  });
+
+  it("records as not judged a step that also writes where the line does not say", () => {
+    shellStep("TARGET=other.md; node write.mjs notes.md 'Billing, orders.' && echo more > \"$(echo $TARGET)\"");
+    expect(kinds()).toEqual(["cannot-judge plain-notes"]);
   });
 });
 
@@ -132,6 +137,18 @@ describe("the note of a step", () => {
     expect(notes()).toEqual([]);
   });
 
+  it("is not written for a file the rule leaves out, with a refused sign or weak ones, and is for its neighbour", () => {
+    const leavesOut = RULE.replace('files: ["*.md"]', 'files: ["*.md"], except-files: ["records/*"]').replace("words: [leverage] }", "weak: { together: 2, words: [whilst, thereof] } }").replace("acts: refuse", 'acts: refuse\nsources: { weak: ["own correction, 2026-02-03"] }');
+    writeFileSync(join(root, "workspaces", "home", "memory", "rules", "plain-notes.md"), leavesOut);
+    mkdirSync(join(root, "records"));
+    const text = "Wait whilst it opens, and the door thereof \u2014 late.";
+    expect(shellStep(`node write.mjs records/day.md '${text}'`).after).toBe("");
+    expect(readEvents(root).events).toEqual([]);
+    const { after } = shellStep(`node write.mjs day.md '${text}'`);
+    expect(told(after)).toContain("the sign — in day.md");
+    expect(told(after)).toContain('"whilst" once, "thereof" once');
+  });
+
   it("is not written for a rule on the conversation alone", () => {
     writeFileSync(join(root, "workspaces", "home", "memory", "rules", "plain-notes.md"), RULE.replace('files: ["*.md"]', "conversation: true"));
     expect(shellStep("node write.mjs notes.md 'It works — mostly.'")).toMatchObject({ before: "", after: "" });
@@ -140,5 +157,40 @@ describe("the note of a step", () => {
 
   it("is silent on input it cannot read after the step", () => {
     for (const input of ["", "not json", "null", JSON.stringify({ tool_use_id: 7 }), JSON.stringify({ tool_use_id: "toolu_unknown" })]) expect(runAfterLook(input, root)).toBe("");
+  });
+});
+
+describe("weak signs in what a shell step wrote", () => {
+  const WEAK = RULE.replace("name: plain-notes", "name: plain-words").replace("words: [leverage] }", "weak: { together: 2, words: [whilst, thereof] } }").replace("acts: refuse", 'acts: refuse\nsources: { weak: ["own correction, 2026-02-03"] }');
+  const together = "# Doors\n\nWait whilst it opens, and the door thereof.\n";
+
+  beforeEach(() => writeFileSync(join(root, "workspaces", "home", "memory", "rules", "plain-words.md"), WEAK));
+
+  it("are told once the step is done, where a script made the text, and recorded as said", () => {
+    const { before, after } = shellStep(`node write.mjs notes.md '${together}'`);
+    expect(before).toBe("");
+    expect(told(after)).toContain('In notes.md, under "Doors": "whilst" once, "thereof" once.');
+    expect(kinds().filter((kind) => kind.startsWith("said"))).toEqual(["said plain-words"]);
+    expect(notes()).toEqual([]);
+  });
+
+  it("are told at the step and not a second time, where the line holds the text", () => {
+    const { before, after } = shellStep(`cat > notes.md <<'EOF'\n${together}EOF`);
+    expect(told(before)).toContain('In notes.md, under "Doors": "whilst" once, "thereof" once.');
+    expect(after).toBe("");
+    expect(kinds().filter((kind) => kind.startsWith("said"))).toEqual(["said plain-words"]);
+  });
+
+  it("are not told for what stood there before, nor below the number", () => {
+    writeFileSync(join(root, "notes.md"), together);
+    expect(shellStep(`node write.mjs notes.md '${together}One more line.'`).after).toBe("");
+    expect(shellStep("node write.mjs other.md 'Wait whilst it opens.'").after).toBe("");
+  });
+
+  it("stand beside a breach of the same rule", () => {
+    const { after } = shellStep(`node write.mjs notes.md '${together}It opens \u2014 late.'`);
+    expect(told(after)).toContain("wrote into a file what a rule forbids");
+    expect(told(after)).toContain("mean something only together");
+    expect(kinds()).toEqual(expect.arrayContaining(["broken plain-words", "said plain-words"]));
   });
 });

@@ -78,6 +78,7 @@ engine:
   # The rules the product ships, one file a rule, read by the rules' hook beside each workspace's own.
   - "domains/it/rules/**"
   - "domains/it/agent-rules.md"
+  - "domains/it/writing.md"
   - "domains/it/init-source.md"
   - "domains/it/init-overrides/**"
   - "domains/it/reading-project-state.md"

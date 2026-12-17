@@ -1,7 +1,7 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize, resolve } from "node:path";
-import { readCommand, type CommandReading, type ProgramRun } from "./command.js";
+import { basename, isAbsolute, join, normalize, resolve } from "node:path";
+import { NAMING_PROGRAMS, readCommand, type CommandReading, type ProgramRun } from "./command.js";
 import type { Check } from "./record.js";
 import { runTextCheck } from "./text-checks.js";
 
@@ -15,7 +15,8 @@ export type CheckAnswer =
   | { answer: "clear" }
   /** `named` is what it broke on without the rest of the step's words, for what is kept after the step. */
   | { answer: "breaks"; on: string; named?: string }
-  | { answer: "cannot-judge"; why: string };
+  /** With lookedAtAfter, the look after the step judges the files the line names. */
+  | { answer: "cannot-judge"; why: string; lookedAtAfter?: true };
 
 /** What an agent is about to do, as a hook is given it. */
 export type Act =
@@ -116,23 +117,41 @@ function checkCommand(check: CommandValues, act: Act, context: CheckContext): Ch
 }
 
 /** Programs that only read the files they are given, so naming a protected path is no write. */
-const READING_PROGRAMS = new Set(["cd", "pushd", "cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ls", "wc", "diff", "cmp", "stat", "file", "du", "md5sum", "sha1sum", "sha256sum", "realpath", "readlink", "basename", "dirname", "test", "[", "echo", "printf", "bat", "tree", "jq", "yq", "column", "nl", "od", "xxd", "hexdump", "strings"]);
+const READING_PROGRAMS = new Set(["cd", "pushd", "cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ls", "wc", "diff", "cmp", "stat", "file", "du", "md5sum", "sha1sum", "sha256sum", "realpath", "readlink", "basename", "dirname", "test", "[", "[[", "echo", "printf", "bat", "tree", "jq", "column", "nl", "od", "xxd", "hexdump", "strings", "cut", "tac", "rev", "tr", "comm", "paste", "fold", "fmt", "cksum", "shasum", "sha512sum", "md5", "true", "false", ...NAMING_PROGRAMS]);
 const READING_GIT = new Set(["log", "show", "diff", "status", "blame", "grep", "ls-files", "cat-file", "rev-parse", "describe", "shortlog", "whatchanged"]);
 /** Steps of git that record or send files and leave each as it is on disk. */
 const LEAVING_GIT = new Set(["add", "commit", "push", "fetch", "tag", "branch"]);
 const WRITING_REDIRECTIONS = new Set([">", ">>", ">|", "<>", "&>", "&>>"]);
 
+const AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
+
+/** The programs find runs for what it finds. */
+function programsOfFind(run: ProgramRun): ProgramRun[] {
+  return run.arguments.flatMap((argument, index) => {
+    const path = run.arguments[index + 1];
+    if (!["-exec", "-execdir", "-ok", "-okdir"].includes(argument) || path === undefined) return [];
+    const end = run.arguments.findIndex((word, position) => position > index && (word === ";" || word === "+"));
+    return [{ ...run, program: basename(path), path, arguments: run.arguments.slice(index + 2, end === -1 ? undefined : end) }];
+  });
+}
+
 export function onlyReads(run: ProgramRun): boolean {
   if (run.program === "git") return READING_GIT.has(run.git?.subcommand ?? "") || LEAVING_GIT.has(run.git?.subcommand ?? "");
   if (run.program === "sed") return !run.arguments.some((argument) => /^-[A-Za-z]*i/.test(argument) || argument.startsWith("--in-place"));
   if (run.program === "sort") return !run.arguments.some((argument) => argument === "-o" || argument.startsWith("--output"));
-  if (run.program === "find") return !run.arguments.some((argument) => ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls"].includes(argument));
+  if (run.program === "find") return !run.arguments.some((argument) => ["-delete", "-fprint", "-fprintf", "-fls"].includes(argument)) && programsOfFind(run).every(onlyReads);
+  if (run.program === "yq") return !run.arguments.some((argument) => argument === "-i" || argument === "--inplace");
+  if (run.program === "uniq") return run.arguments.filter((argument) => !argument.startsWith("-")).length < 2;
+  if (AWKS.has(run.program)) return !run.arguments.some((argument) => argument === "-i" || /[>|]|system\s*\(/.test(argument));
+  if (run.program === "gh") return !run.arguments.some((argument) => ["download", "clone", "checkout"].includes(argument));
   return READING_PROGRAMS.has(run.program);
 }
 
 export interface ProtectedPaths {
   /** Each protected pattern as an absolute pattern. */
   patterns: string[];
+  /** Set where a star stands for one folder's name, and as the last part for all below. */
+  byFolder?: true;
 }
 
 export function protectedPaths(paths: string[], context: CheckContext): ProtectedPaths {
@@ -145,6 +164,17 @@ export function protectedPaths(paths: string[], context: CheckContext): Protecte
   };
 }
 
+/** The same patterns by the root's real place too, when it was opened through a link. */
+export function throughLinks(rootDir: string, patterns: string[]): string[] {
+  let real: string;
+  try {
+    real = realpathSync(rootDir);
+  } catch {
+    return patterns;
+  }
+  return real === rootDir ? patterns : [...patterns, ...patterns.filter((pattern) => pattern.startsWith(`${rootDir}/`)).map((pattern) => `${real}${pattern.slice(rootDir.length)}`)];
+}
+
 /**
  * Whether a path is protected, or is the folder that holds protected files. With `ancestors`, a folder
  * above them counts too, for a program that removes or moves what it is given whole.
@@ -152,28 +182,30 @@ export function protectedPaths(paths: string[], context: CheckContext): Protecte
 export function isProtected(path: string, guarded: ProtectedPaths, ancestors = false): boolean {
   const normal = normalize(path).replace(/\/+$/, "") || "/";
   return guarded.patterns.some((pattern) => {
-    if (matchesStar(pattern, normal) || matchesStar(pattern, `${normal}/`)) return true;
-    return ancestors && couldMatchBelow(pattern, normal === "/" ? "/" : `${normal}/`);
+    if (guarded.byFolder !== true && (matchesStar(pattern, normal) || matchesStar(pattern, `${normal}/`))) return true;
+    const reached = reachOf(pattern, normal);
+    return reached === "inside" ? guarded.byFolder === true : reached === "above" && ancestors;
   });
 }
 
-/** Whether some value that starts with the prefix matches the pattern. */
-function couldMatchBelow(pattern: string, prefix: string): boolean {
-  const closure = (positions: Set<number>): Set<number> => {
-    for (const position of positions) if (pattern[position] === "*") positions.add(position + 1);
-    return positions;
-  };
-  let positions = closure(new Set([0]));
-  for (const character of prefix) {
-    const next = new Set<number>();
-    for (const position of positions) {
-      if (pattern[position] === "*") next.add(position);
-      else if (pattern[position] === character) next.add(position + 1);
-    }
-    positions = closure(next);
-    if (positions.size === 0) return false;
+const partsOf = (path: string): string[] => path.split("/").filter((part) => part !== "");
+
+/** Whether one part of a path, which may hold stars of its own, can be the part of a pattern. */
+const partFits = (pattern: string, part: string): boolean => matchesStar(pattern, part) || (/[*?]/.test(part) && (pattern.includes("*") || matchesStar(part.replace(/\?/g, "*"), pattern)));
+
+/** Where a path lies to a pattern read folder by folder, the last star standing for all below: inside what it names, above it, or neither. */
+function reachOf(pattern: string, path: string): "inside" | "above" | "neither" {
+  const wanted = partsOf(pattern);
+  const given = partsOf(path);
+  const isWhole = wanted[wanted.length - 1] === "*";
+  const named = isWhole ? wanted.slice(0, -1) : wanted;
+  for (const [index, part] of given.entries()) {
+    // Two stars reach what lies below, told only from close above it: the same two are a mark in many a text.
+    if (part === "**") return index >= named.length - 2 ? "inside" : "neither";
+    if (index >= named.length) return isWhole ? "inside" : "neither";
+    if (!partFits(named[index], part)) return "neither";
   }
-  return true;
+  return given.length === named.length ? "inside" : "above";
 }
 
 /** Programs that remove or move a folder with all it holds. */
@@ -197,6 +229,40 @@ function namesProtected(text: string, folder: string | undefined, home: string, 
   return namedPaths(text, folder, home).find((path) => isProtected(path, guarded, ancestors));
 }
 
+/** Programs given a source and a place: only the place is written. */
+const COPYING_PROGRAMS = new Set(["cp", "scp", "rsync"]);
+/** Programs that run a text they are given on the line or on standard input. */
+const INTERPRETERS = /^(python|node|ruby|perl|php|deno|bun)[0-9.]*$/;
+const CODE_OPTIONS = new Set(["-c", "-e", "-p", "-pe", "--eval", "--print"]);
+/** What a text in a language says when it changes a file: the name of such an act, or the letter that opens a file for writing. */
+const CHANGES_FILES = /write|append|unlink|rename|remove|rmtree|rmSync|rmdir|copy|move|truncate|touch|mkdir|symlink|chmod|dump|delete|["'](?:[wax]b?\+?|r\+)["']/i;
+
+/** The paths a text in a language could change: each word it holds in quotes by itself, when it changes files at all. */
+function pathsInCode(code: string): string[] {
+  return CHANGES_FILES.test(code) ? [...code.matchAll(/(["'])([^"'\s]+)\1/g)].map((match) => match[2]).filter((word) => /[./]/.test(word) && !word.includes("*")) : [];
+}
+
+/** The words of a run that it could write to. */
+function writtenWords(run: ProgramRun): string[] {
+  if (COPYING_PROGRAMS.has(run.program) && !run.arguments.includes("--remove-source-files")) {
+    const target = run.arguments.find((argument, index) => ["-t", "--target-directory"].includes(run.arguments[index - 1]) || argument.startsWith("--target-directory="));
+    const places = run.arguments.filter((argument) => !argument.startsWith("-"));
+    return target !== undefined ? [target] : places.slice(-1);
+  }
+  if (run.program === "tar" && /^-{0,2}[A-Za-z]*c/.test(run.arguments[0] ?? "") && !/^--?(extract|get)/.test(run.arguments[0] ?? "")) return run.arguments.slice(1, 2);
+  if (!INTERPRETERS.test(run.program)) return run.arguments;
+  const isCode = (index: number): boolean => CODE_OPTIONS.has(run.arguments[index - 1]);
+  return [...run.arguments.filter((_argument, index) => !isCode(index)), ...[...run.arguments.filter((_argument, index) => isCode(index)), ...(run.inputs ?? [])].flatMap(pathsInCode)];
+}
+
+/** A word with each name the line gives a value put in place, once for each value. */
+function withValues(word: string, values: Record<string, string[]>): string[] {
+  const name = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/.exec(word);
+  const known = name === null ? undefined : values[name[1]];
+  if (name === null || known === undefined) return [word];
+  return [word, ...known.map((value) => word.replace(name[0], () => value))];
+}
+
 type PathValues = Extract<Check, { kind: "path" }>;
 
 function checkPath(check: PathValues, act: Act, context: CheckContext): CheckAnswer {
@@ -215,7 +281,8 @@ export function checkWritePath(act: Extract<Act, { kind: "write" }>, guarded: Pr
 export function checkCommandPaths(reading: CommandReading, cwd: string, guarded: ProtectedPaths, home: string, skip: (run: ProgramRun) => boolean = () => false): CheckAnswer {
   for (const redirection of reading.redirections) {
     if (!WRITING_REDIRECTIONS.has(redirection.operator)) continue;
-    if (redirection.path !== undefined && isProtected(redirection.path, guarded)) return { answer: "breaks", on: `${redirection.operator} ${redirection.target}`, named: redirection.path };
+    const path = redirection.path ?? withValues(redirection.target, reading.values).flatMap((target) => namedPaths(target, redirection.run?.folder, home)).find((named) => isProtected(named, guarded));
+    if (path !== undefined && isProtected(path, guarded)) return { answer: "breaks", on: `${redirection.operator} ${redirection.target}`, named: path };
   }
   for (const part of reading.unreadable) {
     const named = namesProtected(part.text, cwd, home, guarded);
@@ -225,7 +292,9 @@ export function checkCommandPaths(reading: CommandReading, cwd: string, guarded:
   for (const run of reading.runs) {
     if (onlyReads(run) || skip(run)) continue;
     const folder = run.git?.folder ?? run.folder;
-    for (const argument of run.arguments) {
+    // What xargs hands on is named by the rest of the line.
+    const handedOn = run.through.includes("xargs") ? reading.runs.filter((other) => other !== run).flatMap((other) => other.arguments) : [];
+    for (const argument of [...writtenWords(run).flatMap((word) => withValues(word, reading.values)), ...handedOn]) {
       const named = namesProtected(argument, folder, home, guarded, WHOLE_FOLDER_PROGRAMS.has(run.program));
       if (named !== undefined) return { answer: "breaks", on: `${shown(run)} (names ${named})`, named };
     }

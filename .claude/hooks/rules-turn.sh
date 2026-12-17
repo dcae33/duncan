@@ -18,7 +18,8 @@ while IFS= read -r folder; do
   rules+=("$root/$folder"/memory/rules/*.md)
 done < <(sed -n "s/^.*path:[[:space:]]*[\"']\{0,1\}\([^\"'#]*[^\"'#[:space:]]\).*$/\1/p" "$root/instance.yaml" 2>/dev/null || true)
 (( ${#rules[@]} > 0 )) || exit 0
-grep -qsw conversation "${rules[@]}" || exit 0
+# The field of a check, and not the word in a rule's reason.
+grep -qsE "conversation[\"']?[[:space:]]*:" "${rules[@]}" || exit 0
 [[ -f "$entry" ]] || exit 0
 
 # NODE_OPTIONS is cleared for the reason rules-guard.sh gives.

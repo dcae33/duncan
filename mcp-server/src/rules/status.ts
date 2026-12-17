@@ -8,7 +8,7 @@ import { codebasesReached, pointersAtStart, type CodebaseReached } from "./reach
 import { RULE_LEVELS, type RuleLevel } from "./record.js";
 import { repositoriesWithHook } from "./repository.js";
 import { readRulesSettings, RULES_SETTINGS_FILE } from "./settings.js";
-import { checkSheet, SHEET_FILE, type SheetCheck } from "./sheet.js";
+import { checkSheet, mainSessionRules, SHEET_FILE, type SheetCheck } from "./sheet.js";
 
 /**
  * The status of the rules on an install, read only: the rules by level and by where they come from,
@@ -21,6 +21,8 @@ import { checkSheet, SHEET_FILE, type SheetCheck } from "./sheet.js";
 export interface RuleShown {
   name: string;
   level: RuleLevel;
+  /** For whom, where a rule always present is not for every session and subagent. */
+  for?: LoadedRule["for"];
   place: string;
   file: string;
   off: boolean;
@@ -80,10 +82,11 @@ const reachOf = (rootDir: string): RulesReach => ({
   repositories: repositoriesWithHook(rootDir).map(({ repository, found }) => ({ repository, ...REPOSITORY_HOOK[found] })),
 });
 
-/** Every rule file counted once: in the sheet, held by a check, called by a moment, off, or unreadable. */
+/** Every rule file counted once: in the sheet, given to the main session alone, held by a check, called by a moment, off, or unreadable. */
 export interface RulesAccount {
   files: number;
   sheet: number;
+  mainSession: number;
   held: number;
   moment: number;
   off: number;
@@ -102,20 +105,21 @@ function standingOf(places: RulesPlaces, options: StatusOptions = {}): { standin
   const byLevel = Object.fromEntries(RULE_LEVELS.map((level) => [level, 0])) as Record<RuleLevel, number>;
   const byPlace: Record<string, number> = {};
   const byPlaceAndLevel: Record<string, Record<RuleLevel, number>> = {};
-  const account: RulesAccount = { files: rules.length + faults.length, sheet: 0, held: 0, moment: 0, off: 0, unreadable: faults.length };
+  const account: RulesAccount = { files: rules.length + faults.length, sheet: 0, mainSession: 0, held: 0, moment: 0, off: 0, unreadable: faults.length };
   for (const rule of rules) {
     byLevel[rule.level]++;
     byPlace[rule.source.place] = (byPlace[rule.source.place] ?? 0) + 1;
     byPlaceAndLevel[rule.source.place] ??= Object.fromEntries(RULE_LEVELS.map((level) => [level, 0])) as Record<RuleLevel, number>;
     byPlaceAndLevel[rule.source.place][rule.level]++;
     if (off.has(rule.name)) account.off++;
+    else if (rule.for === "main-session") account.mainSession++;
     else if (rule.level === "always") account.sheet++;
     else if (rule.level === "checked") account.held++;
     else account.moment++;
   }
   const hook = (options.probe ?? probeHook)(places);
   const standing: RulesStanding = {
-    rules: rules.map((rule) => ({ name: rule.name, level: rule.level, place: rule.source.place, file: rule.source.file, off: off.has(rule.name) })),
+    rules: rules.map((rule) => ({ name: rule.name, level: rule.level, ...(rule.for === undefined ? {} : { for: rule.for }), place: rule.source.place, file: rule.source.file, off: off.has(rule.name) })),
     byLevel,
     byPlace,
     byPlaceAndLevel,
@@ -185,13 +189,29 @@ export function sheetLines(check: SheetCheck): string[] {
   return lines;
 }
 
-/** Everything a session's start says of its rules, in order: whether they hold, what is off or unreadable, what changed in the sheet, and the codebases given their pointers now or not to be given them. */
+/** The room of the rules for the main session alone at the start, which the titles that follow give up. */
+const MAIN_SESSION_LIMIT = 4000;
+
+/** The rules for the main session alone, each whole; one that does not fit is named as missing. */
+export function mainSessionLines(rules: LoadedRule[]): string[] {
+  if (rules.length === 0) return [];
+  const lines = [`Rules for the main session alone, ${rules.length} in all. Act on each line as it stands; no agent you start is given them, and ${SHEET_FILE} does not hold them:`];
+  const missing: string[] = [];
+  for (const { name, rule } of rules) {
+    if ([...lines, `- ${rule}`].join("\n").length > MAIN_SESSION_LIMIT) missing.push(name);
+    else lines.push(`- ${rule}`);
+  }
+  if (missing.length > 0) lines.push(`- and ${missing.length} that did not fit here, so this session lacks them: ${missing.join(", ")}. Read each one's file before any work; rules-status names the files.`);
+  return lines;
+}
+
+/** Everything a session's start says of its rules, in order: whether they hold, the ones for the main session alone, what is off or unreadable, what changed in the sheet, and the codebases given their pointers now or not to be given them. */
 export function startLines(places: RulesPlaces): string[] {
   const { standing: status } = standingOf(places);
   const lines: string[] = [];
   const claude = status.hosts[0];
   if (!claude.holds) lines.push(`${claude.why.charAt(0).toUpperCase()}${claude.why.slice(1)}. Tell the person before any work; rules-status says more.`);
-  lines.push(...shortStatus(status));
+  lines.push(...mainSessionLines(mainSessionRules(places)), ...shortStatus(status));
   if (sheetLoaded(places.rootDir)) lines.push(...sheetLines(checkSheet(places, { refresh: true })));
   lines.push(...pointersAtStart(places.rootDir));
   return lines;

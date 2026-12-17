@@ -12,14 +12,15 @@ import { isOfMemory, proposalText } from "./proposals.js";
 import { RepositoryRefusal } from "./repository.js";
 import { RulesSetRefusal } from "./set.js";
 import { readRulesSettings, RULES_SETTINGS_FILE, SETTINGS_REFUSAL, writesRulesSettings, type RulesSettings } from "./settings.js";
+import { weakInAct, weakText, type WeakFile } from "./weak.js";
 
 /**
  * From what a hook is given before a step, decide: let it through, refuse it with the way to do it
  * right, or ask the person. A refusal wins over a question, and every rule that spoke is named. A
  * question is for that one step: nothing is remembered, so a changed step is asked again. A check that
  * could not judge, and a fault in a check, let the step through and are recorded. Beside a step let
- * through, the rules its moment calls are said, and before a shell step that may run, the files it
- * names are noted for the look after it.
+ * through, the weak signs its text puts together and the rules its moment calls are said, and before a
+ * shell step that may run, the files it names are noted for the look after it.
  */
 
 /** The longest question the host was seen to carry whole; a longer one is refused, since a person approves only what he sees. */
@@ -33,6 +34,8 @@ export interface StepInput {
   session: string | null;
   /** Set when a subagent takes the step. */
   agent?: string;
+  /** The host names the step, so the files its line names are looked at after it. */
+  isLookedAtAfter?: boolean;
 }
 
 export type Decision = { decision: "allow" } | { decision: "deny"; reason: string; rules: string[] } | { decision: "ask"; question: string; reason: string; rules: string[] };
@@ -57,6 +60,12 @@ export interface RuleFinding {
   question?: string;
   /** For a refusal, what to do in its place when it differs from the rule's own. */
   instead?: string;
+}
+
+/** Why a check could not judge a step, and whether the look after the step does. */
+interface NotJudged {
+  cannotJudge: string;
+  lookedAtAfter?: true;
 }
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -97,7 +106,7 @@ export function stepShown(act: Act): string {
  * check of plain values cannot say: which command keeps a text, and what exactly the person is asked.
  * Undefined hands the step to the rule's own check.
  */
-export type RuleGuard = (rule: LoadedRule, act: Act, context: DecideContext) => RuleFinding | "clear" | { cannotJudge: string } | undefined;
+export type RuleGuard = (rule: LoadedRule, act: Act, context: DecideContext) => RuleFinding | "clear" | NotJudged | undefined;
 
 const guards = new Map<string, RuleGuard>([
   [MEMORY_RULE, memoryGuard],
@@ -109,14 +118,14 @@ export function registerGuard(ruleName: string, guard: RuleGuard): void {
   guards.set(ruleName, guard);
 }
 
-function findingOf(rule: LoadedRule, answer: CheckAnswer): RuleFinding | "clear" | { cannotJudge: string } {
+function findingOf(rule: LoadedRule, answer: CheckAnswer): RuleFinding | "clear" | NotJudged {
   if (answer.answer === "clear") return "clear";
-  if (answer.answer === "cannot-judge") return { cannotJudge: answer.why };
+  if (answer.answer === "cannot-judge") return { cannotJudge: answer.why, ...(answer.lookedAtAfter === undefined ? {} : { lookedAtAfter: answer.lookedAtAfter }) };
   return { rule, acts: rule.acts ?? "refuse", on: answer.on, ...(answer.named === undefined ? {} : { named: answer.named }) };
 }
 
 /** What one checked rule says of an act, by the engine's guard where it has one; a fault in a check is one that failed. */
-export function spokenBy(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | "failed" | { cannotJudge: string } {
+export function spokenBy(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | "failed" | NotJudged {
   if (rule.check === undefined) return "clear";
   try {
     const guard = rule.source.place === "engine" ? guards.get(rule.name) : undefined;
@@ -238,7 +247,10 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
     const spoken = spokenBy(rule, act, context);
     if (spoken === "clear") continue;
     if (spoken === "failed") event(rule, "failed");
-    else if ("cannotJudge" in spoken) event(rule, "cannot-judge");
+    else if ("cannotJudge" in spoken) {
+      // What the look after the step judges is recorded there, once.
+      if (!(step.isLookedAtAfter === true && spoken.lookedAtAfter === true)) event(rule, "cannot-judge");
+    }
     else findings.push(spoken);
   }
 
@@ -274,6 +286,18 @@ export function decideAndRecord(step: StepInput, rules: LoadedRule[], context: D
   return decision;
 }
 
+/** The weak signs a step let through puts together in a file, each a saying of its rule; a fault in one rule silences no other. */
+function weakOf(act: Act, rules: LoadedRule[], off: string[], context: DecideContext): WeakFile[] {
+  return rules.flatMap((rule) => {
+    if (rule.level !== "checked" || rule.check?.kind !== "text" || off.includes(rule.name)) return [];
+    try {
+      return weakInAct(rule.check, act, context).map((found) => ({ ...found, line: rule.rule, rule: rule.name, place: rule.source.place }));
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** Tools whose input has a description the permission host is shown, where a question's words reach the person. */
 const DESCRIBED_TOOLS = new Set(["Bash"]);
 
@@ -306,23 +330,27 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
     cwd: typeof parsed.cwd === "string" && parsed.cwd !== "" ? parsed.cwd : places.rootDir,
     session: typeof parsed.session_id === "string" ? parsed.session_id : null,
     ...(typeof parsed.agent_id === "string" ? { agent: parsed.agent_id } : {}),
+    isLookedAtAfter: tool === "Bash" && typeof parsed.tool_use_id === "string" && parsed.tool_use_id !== "",
   };
   // A probe of the status asks for the decision alone: nothing is recorded, noted or said.
   const probe = parsed[PROBE_FIELD] === true;
-  const checked = actOf(step) !== null;
+  const act = actOf(step);
+  const checked = act !== null;
   if (!checked && !SAID_ONLY_TOOLS.has(tool)) return "";
   const { rules } = loadRules(places);
   const settings = readRulesSettings(places.rootDir, rules.map((rule) => rule.name));
+  let weak: WeakFile[] = [];
   if (checked) {
     const context = { rootDir: places.rootDir, settings, ...(places.home === undefined ? {} : { home: places.home }) };
     const decision = probe ? decide(step, rules, context).decision : decideAndRecord(step, rules, context);
     if (decision.decision === "deny") return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } });
+    if (decision.decision === "allow" && !probe) weak = weakOf(act, rules, settings.off, context);
     if (tool === "Bash" && !probe) {
       try {
         noteBefore(
           { command: typeof step.input.command === "string" ? step.input.command : "", cwd: step.cwd, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), ...(typeof parsed.tool_use_id === "string" ? { toolUseId: parsed.tool_use_id } : {}) },
           rules,
-          { rootDir: places.rootDir, now: places.now ?? Date.now(), off: settings.off, ...(places.home === undefined ? {} : { home: places.home }) },
+          { rootDir: places.rootDir, now: places.now ?? Date.now(), off: settings.off, weakTold: weak, ...(places.home === undefined ? {} : { home: places.home }) },
         );
       } catch {
         // Without the note the step is not looked at after; it is not stopped.
@@ -339,22 +367,32 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
       });
     }
   }
-  if (probe || !mayBeCalled(tool, rules, settings.off)) return "";
+  if (probe) return "";
+  const now = places.now ?? Date.now();
+  const weakSaid = weakText(weak, places.rootDir);
+  recordEvents(
+    places.rootDir,
+    weak.map(({ rule, place }) => ({ at: new Date(now).toISOString(), kind: "said", rule, place, step: tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) })),
+  );
   let said = "";
-  try {
-    said = momentSaying(
-      { tool, input: step.input, cwd: step.cwd },
-      {
-        ...places,
-        now: places.now ?? Date.now(),
-        session: step.session ?? "",
-        ...(step.agent === undefined ? {} : { agent: step.agent }),
-        loaded: rules,
-        off: settings.off,
-      },
-    ).text;
-  } catch {
-    // A saying that fails costs the step nothing.
-  }
+  if (mayBeCalled(tool, rules, settings.off)) {
+    try {
+      said = momentSaying(
+        { tool, input: step.input, cwd: step.cwd },
+        {
+          ...places,
+          now,
+          session: step.session ?? "",
+          ...(step.agent === undefined ? {} : { agent: step.agent }),
+          loaded: rules,
+          off: settings.off,
+          ...(weakSaid === "" ? {} : { opening: weakSaid }),
+        },
+      ).text;
+    } catch {
+      // A saying that fails costs the step nothing.
+      said = weakSaid;
+    }
+  } else said = weakSaid;
   return said === "" ? "" : JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: said } });
 }

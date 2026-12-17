@@ -466,11 +466,11 @@ const DATA = {
 
     { id:"self-improving-loop", tier:4, name:"Self-Improving Loop", cat:"loop", cvar:"--loop", status:"evolving", x:0.72, y:0.62,
       blurb:"The repo gets better with use — operator-approved at every step, nothing self-modifies silently.",
-      achieved:"propose (rank candidates → approve-list) → apply-proposal (persist with provenance) covers new skills, skill patches, memory/profile facts, and conventions. Items are born provisional and earn established via real use (record-use → operator-confirmed promote). Decay archives stale items non-destructively; a repeat-rejection blacklist durably silences declined proposals; loop-metrics answers 'is it helping?'.",
+      achieved:"propose (rank candidates → approve-list) → proposal-save (show what would be kept) → keep (on your yes, with provenance) covers new skills, skill patches, memory/profile facts, and conventions. Items are born provisional and earn established via real use (record-use → operator-confirmed promote). Decay archives stale items non-destructively; a repeat-rejection blacklist durably silences declined proposals; loop-metrics answers 'is it helping?'.",
       caveats:["confirm-before-persist everywhere — by design, never autonomous.","Telemetry needs Node ≥ 22.5 (node:sqlite).","Corpus is small — semantic backends aren't justified yet."],
       future:["FTS5 / embedding backend for the similarity flagger (plugs into the same seam).","A /loop cadence for periodic self-review (its own design-spec)."],
       spec:["self-improving-loop.md","producers-and-metric.md","decay-and-reflect.md"],
-      links:["cli propose / apply-proposal","src/self-improving/README.md"] },
+      links:["cli propose / proposal-save / keep","src/self-improving/README.md"] },
 
     { id:"telemetry", tier:4, name:"Telemetry Store", cat:"loop", cvar:"--loop", status:"shipped", x:0.86, y:0.74,
       blurb:"A scoped node:sqlite event log — born-structured data with no file equivalent.",
@@ -656,7 +656,7 @@ const DATA = {
       steps:[
         { s:"Just use it — sessions leave telemetry", cmd:"the loop records use", cvar:"--loop" },
         { s:"Wrap-up proposes improvements", cmd:"/wrap-up · propose", cvar:"--loop" },
-        { s:"Approve, and it persists with provenance", cmd:"apply-proposal", cvar:"--loop" },
+        { s:"Approve, and it persists with provenance", cmd:"proposal-save · keep", cvar:"--loop" },
         { s:"Stale items decay; repeats get blacklisted; recall stays lean", cmd:"decay · blacklist · recall", cvar:"--loop" },
       ] },
   ],

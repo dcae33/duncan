@@ -17,6 +17,8 @@ export interface TaskData {
   posture?: string;
   /** Optional UI-work override for this task (none|mixed|ui|explore) */
   uiWork?: string;
+  /** Optional text-work declaration for this task (none|text) */
+  textWork?: string;
   /** Optional design-system override for this task, when it is built against another system */
   designSystem?: string;
   /** Worktree-safe? */
@@ -77,6 +79,8 @@ export interface PlanData {
   posture?: string;
   /** Optional plan-level UI-work declaration (none|mixed|ui|explore) */
   uiWork?: string;
+  /** Optional plan-level text-work declaration (none|text) */
+  textWork?: string;
   /** Optional plan-level design-system override, on top of the project's own declaration */
   designSystem?: string;
   /** 2-3 sentence overview */
@@ -158,6 +162,7 @@ function renderTask(task: TaskData): string {
   lines.push(`  owner: ${task.owner}`);
   if (task.posture) lines.push(`  posture: ${task.posture}`);
   if (task.uiWork) lines.push(`  uiWork: ${task.uiWork}`);
+  if (task.textWork) lines.push(`  textWork: ${task.textWork}`);
   if (task.designSystem) lines.push(`  designSystem: ${task.designSystem}`);
   lines.push(`  parallel: ${task.parallel}`);
   lines.push(`  blockedBy: ${formatArray(task.blockedBy)}`);
@@ -177,6 +182,7 @@ export function renderPlan(data: PlanData): string {
   lines.push(`**Status**: ${data.status ?? "planned"}`);
   if (data.posture) lines.push(`**Posture**: ${data.posture}`);
   if (data.uiWork) lines.push(`**UI work**: ${data.uiWork}`);
+  if (data.textWork) lines.push(`**Text work**: ${data.textWork}`);
   if (data.designSystem) lines.push(`**Design system override**: ${data.designSystem}`);
   lines.push("");
 

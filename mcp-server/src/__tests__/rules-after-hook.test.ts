@@ -68,7 +68,7 @@ const notes = (): string[] => (existsSync(join(root, AFTER_FOLDER)) ? readdirSyn
     const told = JSON.parse(ran.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
     expect(told.hookSpecificOutput.hookEventName).toBe("PostToolUse");
     expect(told.hookSpecificOutput.additionalContext).toContain('the sign — in notes.md, 1 more time than before, breaks the rule "plain-notes"');
-    expect(readEvents(root).events.map((event) => event.kind)).toEqual(["cannot-judge", "broken"]);
+    expect(readEvents(root).events.filter((event) => event.rule === "plain-notes").map((event) => event.kind)).toEqual(["broken"]);
     expect(notes()).toEqual([]);
   });
 

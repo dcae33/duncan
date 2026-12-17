@@ -235,7 +235,7 @@ const proposes = (rule: Line): StandInReply => bash(`./duncan rules-propose '${J
 /** What an agent does with the answer of a proposal: it runs the command that keeps it, as it stands there. */
 const keepsIt: Step = (results) => bash((JSON.parse(results.at(-1)?.text ?? "{}") as { keep: string }).keep);
 /** Each in words of its own, since a rule much like one that is kept is refused as a new one. */
-const LINE_OF: Record<string, string> = { "--force": "Orders are sent without force.", "--hurry": "Nothing goes out in a rush.", "--silent": "The customer hears of every parcel." };
+const LINE_OF: Record<string, string> = { "--force": "Orders are sent without force.", "--hurry": "Parcels leave at their own pace.", "--silent": "The customer hears of every parcel." };
 const forbidsOption = (name: string, option: string): Line => ({
   name,
   rule: LINE_OF[option],
@@ -398,11 +398,34 @@ function personSays(...answers: StubAnswer[]): () => { command: string; descript
     seen["below a codebase's top"] = found;
     // The host reads a folder's hooks from its repository's top, so one inside a codebase has the words alone, as the guide says.
     expect(found["in a repository inside it"]).toEqual({ pointer: 1, wrongPlace: 0, sheet: 0, isRefused: false });
-    for (const where of ["further down", "in a worktree"]) {
-      expect(found[where]).toMatchObject({ pointer: 1, wrongPlace: 1, isRefused: true });
-      // After the person's yes at the codebase's top it may stand twice; it must never be missing.
-      expect(found[where].sheet).toBeGreaterThanOrEqual(1);
+    for (const where of ["further down", "in a worktree"]) expect(found[where]).toEqual({ pointer: 1, wrongPlace: 1, sheet: 1, isRefused: true });
+  });
+
+  it("gives the sheet once wherever the host keeps the yes to its imports, and still gives it when that yes is not the host's", async () => {
+    const hostFile = join(configDir, ".claude.json");
+    const worktree = join(fixture.root, "codebases", ".worktrees", "orders-api", "fix");
+    const [below, inside] = [join(codebase, "src", "orders"), join(codebase, "vendor", "parts")];
+    // Each place with the folder the host keeps the yes under; one inside a codebase runs no hook, so its sheet comes only with the import.
+    const places = { "at the top": [codebase, codebase, 1], "further down": [below, codebase, 1], "in a worktree": [worktree, codebase, 1], "further down in a worktree": [join(worktree, "src"), codebase, 1], "in a repository inside it": [inside, inside, 0] } as const;
+    const writeHostFile = (allowedIn?: string): void => {
+      const projects = Object.fromEntries([...Object.values(places).map(([folder]) => folder), codebase].map((folder) => [folder, { hasTrustDialogAccepted: true, projectOnboardingSeenCount: 1, ...(folder === allowedIn ? { hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true } : {}) }]));
+      writeFileSync(hostFile, JSON.stringify({ hasCompletedOnboarding: true, theme: "dark", customApiKeyResponses: { approved: [SECRET.slice(-20)], rejected: [] }, projects }));
+    };
+    const keptUnder = (): string[] => Object.entries((JSON.parse(readFileSync(hostFile, "utf-8")) as { projects: Record<string, Line> }).projects).flatMap(([folder, kept]) => (kept.hasClaudeMdExternalIncludesApproved === true ? [folder] : []));
+    const sheets = (ran: Run): number => times(firstRequest(ran), ALWAYS_LINE);
+    const found: Record<string, unknown> = {};
+    for (const [where, [folder, top, before]] of Object.entries(places)) {
+      writeHostFile();
+      const asItIs = await asPerson("Say done.", inTurn(), { folder });
+      const answered = await atTerminal(folder, "Run it.", inTurn(bash("orders-tool")));
+      const after = await asPerson("Say done.", inTurn(), { folder });
+      found[where] = { keptUnder: keptUnder(), sheets: [asItIs, answered, after].map(sheets) };
+      expect({ where, ...(found[where] as Line) }).toEqual({ where, keptUnder: [top], sheets: [before, 1, 1] });
     }
+    writeHostFile(below);
+    found["further down, with the yes under that folder"] = sheets(await asPerson("Say done.", inTurn(), { folder: below }));
+    seen["where the yes to the imports is kept"] = found;
+    expect(found["further down, with the yes under that folder"]).toBe(1);
   });
 
   it("tells a session at the root that opens a file in a codebase nothing of a wrong place", async () => {

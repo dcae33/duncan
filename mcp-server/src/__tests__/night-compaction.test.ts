@@ -91,6 +91,25 @@ const byId = (records: JobRecord[], jobId: string): JobRecord => {
 
 const agentCalls = (): { argv: string[] }[] => (existsSync(argvLog) ? readFileSync(argvLog, "utf-8").trim().split("\n").map((line) => JSON.parse(line)) : []);
 
+describe("the playbook the night follows", () => {
+  const repo = join(__dirname, "..", "..", "..");
+  const playbook = readFileSync(join(repo, "domains", "it", "playbooks", "compact-memory", "SKILL.md"), "utf-8");
+
+  it("proposes the move of a core rule in a flag, names the commands that make it and drops no core line itself", () => {
+    const core = playbook.split("\n").find((line) => line.startsWith("**Core rules**")) ?? "";
+    for (const phrase of ["propose a move of its level in a flag", "this plan makes no such move and drops no core line", "when the operator asks for it"]) expect(core).toContain(phrase);
+    const help = readFileSync(join(repo, "mcp-server", "src", "cli.ts"), "utf-8");
+    for (const command of ["rules-move-check", "rules-move-save", "rules-move-back", "keep"]) {
+      expect(core).toContain(`\`${command}\``);
+      expect(help).toMatch(new RegExp(`^ {2}${command} `, "m"));
+    }
+  });
+
+  it("says the three old commands are a person's and that an agent saves and keeps", () => {
+    expect(playbook).toContain("for a person who runs them, and are refused to an agent, which saves with `proposal-save` and keeps with `keep`");
+  });
+});
+
 describe("the night's memory compaction", () => {
   it("lists the job in the plan only when due, and a dry run starts nothing", async () => {
     const dry = await runNight({ dryRun: true }, fx.context("01:00:00", { compaction: { instance, cliPath: "/c.js", playbookPath: "/p.md" } }));

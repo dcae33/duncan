@@ -1,11 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decide, decideAndRecord, QUESTION_LIMIT, registerGuard, type StepInput } from "../rules/decide";
+import { decide, decideAndRecord, QUESTION_LIMIT, registerGuard, runRulesGuard, type StepInput } from "../rules/decide";
 import { readEvents, RULES_EVENTS_FILE } from "../rules/events";
 import type { LoadedRule } from "../rules/load";
 import { HOOK_TEXT_LIMIT } from "../rules/moments";
 import type { Check } from "../rules/record";
+import { PROBE_FIELD } from "../rules/probe";
+import { WEAK_HEADER } from "../rules/weak";
 
 const NOW = () => new Date("2026-12-16T10:00:00.000Z");
 
@@ -153,5 +155,61 @@ describe("the record", () => {
     writeFileSync(blocked, "not a folder");
     expect(decideAndRecord(bash("git push -f"), [noForce], { rootDir: blocked, now: NOW })).toMatchObject({ decision: "deny" });
     expect(decideAndRecord(bash("npm publish"), [askPublish], { rootDir: blocked, now: NOW })).toMatchObject({ decision: "ask" });
+  });
+});
+
+describe("weak signs a step puts together in a file", () => {
+  const TOGETHER = "Wait whilst it opens, and the door thereof.";
+  const guarded = (content: string, extra: Record<string, unknown> = {}): { permissionDecision?: string; additionalContext?: string } => {
+    const output = runRulesGuard(JSON.stringify({ session_id: "session-1", cwd: root, tool_name: "Write", tool_input: { file_path: join(root, "notes.md"), content }, ...extra }), { rootDir: root, engineDir: join(root, "engine"), now: NOW().getTime(), stateDir: root });
+    return output === "" ? {} : (JSON.parse(output) as { hookSpecificOutput: Record<string, string> }).hookSpecificOutput;
+  };
+  const said = (): string[] => readEvents(root).events.map(({ kind, rule, step }) => `${kind} ${rule} ${step}`);
+  const ruleFile = (name: string, level: string, fields: string): void =>
+    writeFileSync(join(root, "workspaces", "home", "memory", "rules", `${name}.md`), `---\nname: ${name}\nrule: The line of ${name}.\nlevel: ${level}\n${fields}\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n`);
+
+  beforeEach(() => {
+    writeFileSync(join(root, "instance.yaml"), "version: 1\ndefault: home\nworkspaces:\n  - name: home\n    path: workspaces/home\n");
+    mkdirSync(join(root, "workspaces", "home", "memory", "rules"), { recursive: true });
+    ruleFile("plain-words", "checked", 'check: { kind: text, files: ["*.md"], words: [heretofore], weak: { together: 2, words: [whilst, thereof] } }\nacts: refuse\ninstead: Use a plain word.\nsources: { weak: ["own correction, 2026-02-03"] }');
+  });
+
+  it("lets one through with nothing said", () => {
+    expect(guarded("Wait whilst it opens.")).toEqual({});
+    expect(said()).toEqual([]);
+  });
+
+  it("lets the step through and shows them, one line of the record", () => {
+    expect(guarded(`# Doors\n\n${TOGETHER}`)).toEqual({ hookEventName: "PreToolUse", additionalContext: `${WEAK_HEADER}\n- The line of plain-words. (plain-words) In notes.md, under "Doors": "whilst" once, "thereof" once.` });
+    expect(said()).toEqual(["said plain-words Write"]);
+  });
+
+  it("says the rules of the moment after them", () => {
+    ruleFile("read-notes", "moment", 'when: { changes: ["*.md"] }');
+    const { additionalContext = "" } = guarded(TOGETHER);
+    expect(additionalContext.indexOf(WEAK_HEADER)).toBe(0);
+    expect(additionalContext).toContain("- The line of read-notes.");
+    expect(said()).toEqual(["said plain-words Write", "said read-notes Write"]);
+  });
+
+  it("still refuses an exact sign of the same rule, and then shows none", () => {
+    const answer = guarded(`Heretofore: ${TOGETHER}`);
+    expect(answer.permissionDecision).toBe("deny");
+    expect(answer.additionalContext).toBeUndefined();
+    expect(said()).toEqual(["refused plain-words Write"]);
+  });
+
+  it("shows nothing for a rule that is off, nor to a probe", () => {
+    expect(guarded(TOGETHER, { [PROBE_FIELD]: true })).toEqual({});
+    writeFileSync(join(root, "rules-settings.yaml"), "off: [plain-words]\n");
+    expect(guarded(TOGETHER)).toEqual({});
+    expect(said()).toEqual([]);
+  });
+
+  it("cuts a long list at whole lines and counts the rest, within what a hook carries", () => {
+    const long = Array.from({ length: 200 }, (_, index) => `# Door ${index}\n\n${TOGETHER}`).join("\n\n");
+    const { additionalContext = "" } = guarded(long);
+    expect(additionalContext.length).toBeLessThanOrEqual(HOOK_TEXT_LIMIT / 2);
+    expect(additionalContext).toMatch(/\n- and \d+ more sections of the files written; read them whole\.$/);
   });
 });

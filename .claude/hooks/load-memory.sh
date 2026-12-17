@@ -23,9 +23,11 @@
 # When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
 #
 # First of all comes what rules-status says at a start: that the checked rules hold nothing here and
-# why, the rules that are off, the rule files that could not be read, and what changed in the sheet
+# why, the rules for the main session alone, which no subagent is given since the host runs this hook
+# for none, the rules that are off, the rule files that could not be read, and what changed in the sheet
 # since the host read it. With nothing to say it prints nothing and takes nothing. When the engine's
-# command cannot run at all, nothing holds the rules, and the hook says so in its own words.
+# command cannot run at all, nothing holds the rules, and the hook says so in its own words, with the
+# files of the rules for the main session alone.
 #
 # A run that continues a conversation (the input's source is resume, or fork for a copy of one)
 # already holds what the start printed, so the hook prints nothing and does nothing then. Any other
@@ -80,9 +82,20 @@ print_titles() {
   fi
 }
 
-# Say what is wrong with the rules here, when anything is.
+# The files of the rules for the main session alone, for a start whose engine cannot give them.
+main_session_files() {
+  local name path
+  {
+    grep -lE '^for:[[:space:]]*["'\'']?main-session' "$engine"/domains/it/rules/*.md "$root"/assistant/memory/rules/*.md || true
+    while IFS=$'\t' read -r name path; do
+      [[ -z "$path" ]] || grep -lE '^for:[[:space:]]*["'\'']?main-session' "$root/$path"/memory/rules/*.md || true
+    done <<< "$(workspace_rows || true)"
+  } 2>/dev/null | sed 's/$/, /' | tr -d '\n' | sed 's/, $//'
+}
+
+# Give the rules for the main session alone, and say what is wrong with the rules here, when anything is.
 print_rules_status() {
-  local lines="" why=""
+  local lines="" why="" not_given
   if ! command -v node >/dev/null 2>&1; then
     why="node cannot be found"
   elif [[ ! -f "$cli" ]]; then
@@ -92,6 +105,8 @@ print_rules_status() {
   fi
   if [[ -n "$why" ]]; then
     lines="Nothing holds the rules in this session: $why, so no rule is checked or said and the rules are words only. Tell the person before any work."
+    not_given="$(main_session_files)"
+    [[ -z "$not_given" ]] || lines+=$'\n'"The rules for the main session alone could not be given here: read the rule line of each of these files before any work: $not_given."
   fi
   [[ -n "$lines" ]] || return 0
   printf '%s\n\n' "$lines"
@@ -193,8 +208,12 @@ workspace_boundary() {
 # Whether the person allowed the host to load what the root's CLAUDE.md imports into the folder of this
 # session, as the host keeps it in its own file; the sheet then arrives with it. Not known is no.
 sheet_arrives() {
-  sheet_loaded || return 1
-  NODE_OPTIONS= node -e 'const [, file, folder] = process.argv; process.exit(JSON.parse(require("fs").readFileSync(file, "utf8")).projects[folder].hasClaudeMdExternalIncludesApproved === true ? 0 : 1)' "${CLAUDE_CONFIG_DIR:-${HOME:-}}/.claude.json" "$started_in" 2>/dev/null
+  local shared
+  sheet_loaded && [[ -n "$started_in" ]] || return 1
+  # The host keeps the yes under the top of the repository, for a worktree that of the one it belongs to.
+  shared="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$started_in" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [[ "$shared" == */.git ]] || return 1
+  NODE_OPTIONS= node -e 'const [, file, folder] = process.argv; process.exit(JSON.parse(require("fs").readFileSync(file, "utf8")).projects[folder].hasClaudeMdExternalIncludesApproved === true ? 0 : 1)' "${CLAUDE_CONFIG_DIR:-${HOME:-}}/.claude.json" "${shared%/.git}" 2>/dev/null
 }
 
 # Where a session belongs, then the sheet: whole, or the whole lines that fit and how many are left.

@@ -88,6 +88,18 @@ The old engine folder is left as it was. It may be removed once `./duncan engine
 
 `gen-init-files` and `sync-wrappers` stay available. Run them yourself when you change a skill or an init override by hand, when a host file was deleted, or when the answer says the host settings were left as they are because they hold entries of your own; the upgrade does not write them again for any other reason.
 
+### Going back to the version before
+
+The old engine folder is left as it was, so an install can go back to it while the folder is there.
+
+1. From 1.0.16 to an earlier version, take every moved group of rules back first, the last one kept first ([`rules.md`](rules.md), "Moving the rules you have"). An engine before 1.0.16 reads no rule file, so a rule you keep only there holds nothing under it.
+2. In `instance.yaml`, under `engine:`, set `version` to the old version. The launcher starts that one from then on.
+3. Write the root's files again with the old version: `./duncan gen-init-files '{}'`, then `./duncan sync-wrappers '{}'`. If its answer says that the settings file waits for an entry of your own, move that entry to `.claude/settings.local.json` and run it again.
+4. `./duncan engine-paths '{}'` shows the live files that name the newer folder, and `./duncan engine-paths '{"dryRun":false}'` corrects them.
+5. `./duncan engine-verify '{}'` says `"inUse": true` with the old version. Start a new agent session.
+
+Going back this way undoes no migration: look in the upgrade notes whether the newer version had one. The two files that 1.0.16 lays into each codebase stay, and their hooks are those of the newer folder, so keep that folder, or take Duncan's entries out of the two files.
+
 ### Two refusals, and the old command
 
 An upgrade of an install is refused, with nothing written and exit code 1, in two cases, because afterwards the launcher looks for `engine/{recorded version}/`:

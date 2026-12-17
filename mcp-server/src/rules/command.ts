@@ -34,6 +34,8 @@ export interface ProgramRun {
   folder: string | undefined;
   /** What the run sits inside, outermost first: a wrapper, a shell given a text, a substitution. */
   through: string[];
+  /** What it is given on standard input by a here document or a here string. */
+  inputs?: string[];
   git?: GitReading;
 }
 
@@ -59,6 +61,8 @@ export interface CommandReading {
   unreadable: UnreadablePart[];
   /** What a substitution gives, by the word that stands for it, where the line itself holds it: a here document handed to cat. */
   outputs: Record<string, string>;
+  /** What the line itself gives a name, by an assignment or the words of a loop. */
+  values: Record<string, string[]>;
 }
 
 interface Folder {
@@ -73,6 +77,10 @@ interface Segment {
   inputs: string[];
   /** Commands substituted into the words, read when the segment's turn comes so that an earlier change of folder holds for them. */
   substitutions: { text: string; kind: string }[];
+  /** The command whose output comes in by a pipe. */
+  pipedFrom?: Segment;
+  /** What the segment ran, once read. */
+  run?: ProgramRun;
 }
 
 const MAX_DEPTH = 8;
@@ -82,21 +90,91 @@ const PLACEHOLDER_PATTERN = /__duncan_substitution_[a-z0-9]+__/g;
 const HERE_DOCUMENT_TO_CAT = /^\s*cat\s*<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n([\s\S]*?)\n\t*\3\s*$/;
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "busybox"]);
 const KEYWORDS = new Set(["!", "if", "then", "else", "elif", "while", "until", "do", "{", "}"]);
-const SKIPPED_SEGMENTS = new Set(["for", "case", "select", "function", "fi", "done", "esac", "in"]);
+const SKIPPED_SEGMENTS = new Set(["for", "case", "select", "fi", "done", "esac", "in"]);
+/** Programs that give the names among their words a value. */
+export const NAMING_PROGRAMS = new Set(["export", "declare", "typeset", "local", "readonly"]);
 const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source", "--list-cmds"]);
 const REDIRECTION = /^(\d*|&)(>>|>\||>|<>|<)(&\d*-?|&-)?/;
 
 const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
+/** Whether the words so far only open a block, so that what comes next stands where a command starts. */
+const holdsNoProgram = (text: string): boolean => text.split(/\s+/).every((word) => word === "" || KEYWORDS.has(word));
 const isMadeAtRunTime = (word: string): boolean => word.includes("$") || word.includes(PLACEHOLDER) || /[*?[]/.test(word);
 
-/** The index just past the closing character that matches the opening one at `start`, quotes and nesting followed, or -1. */
+const ANSI_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\u0007", b: "\b", e: "\u001b", E: "\u001b", f: "\f", v: "\v" };
+
+/** The text of a `$'...'` whose dollar stands at `start`, its escapes replaced, and where it ends; null when it is not closed. */
+function ansiQuoted(text: string, start: number): { word: string; end: number } | null {
+  let word = "";
+  for (let index = start + 2; index < text.length; index++) {
+    if (text[index] === "'") return { word, end: index + 1 };
+    if (text[index] !== "\\") {
+      word += text[index];
+      continue;
+    }
+    index++;
+    word += ANSI_ESCAPES[text[index]] ?? text[index] ?? "";
+  }
+  return null;
+}
+
+interface PendingDocument {
+  delimiter: string;
+  stripTabs: boolean;
+}
+
+/** The lines of a here document from `start`, and the index past its end; inside brackets the closing one may stand right after the delimiter. */
+function hereDocumentAt(text: string, start: number, { delimiter, stripTabs }: PendingDocument, close?: string): { body: string; end: number } {
+  const lines: string[] = [];
+  let index = start;
+  while (index < text.length) {
+    const found = text.indexOf("\n", index);
+    const lineEnd = found === -1 ? text.length : found;
+    const line = text.slice(index, lineEnd);
+    const bare = stripTabs ? line.replace(/^\t+/, "") : line;
+    if (bare === delimiter) return { body: lines.join("\n"), end: lineEnd + 1 };
+    if (close !== undefined && bare.startsWith(`${delimiter}${close}`)) return { body: lines.join("\n"), end: lineEnd - bare.length + delimiter.length };
+    lines.push(line);
+    index = lineEnd + 1;
+  }
+  return { body: lines.join("\n"), end: text.length };
+}
+
+/** The index just past the closing character that matches the opening one at `start`, quotes, here documents and nesting followed, or -1. */
 function matchingClose(text: string, start: number, open: string, close: string): number {
   let depth = 0;
   let index = start;
+  const documents: PendingDocument[] = [];
   while (index < text.length) {
     const character = text[index];
     if (character === "\\") {
       index += 2;
+      continue;
+    }
+    if (character === "\n" && documents.length > 0) {
+      index++;
+      for (const document of documents.splice(0)) index = hereDocumentAt(text, index, document, close).end;
+      continue;
+    }
+    if (character === "#" && /\s/.test(text[index - 1] ?? "")) {
+      while (index < text.length && text[index] !== "\n") index++;
+      continue;
+    }
+    if (text.startsWith("<<", index)) {
+      if (text[index + 2] === "<") {
+        index += 3;
+        continue;
+      }
+      const stripTabs = text[index + 2] === "-";
+      const { word, end } = wordAt(text, index + (stripTabs ? 3 : 2));
+      documents.push({ delimiter: word, stripTabs });
+      index = end;
+      continue;
+    }
+    if (text.startsWith("$'", index)) {
+      const quoted = ansiQuoted(text, index);
+      if (quoted === null) return -1;
+      index = quoted.end;
       continue;
     }
     if (character === "'") {
@@ -172,6 +250,12 @@ function wordAt(text: string, start: number): { word: string; end: number } {
   let word = "";
   while (index < text.length && !/[\s;&|<>()]/.test(text[index])) {
     const character = text[index];
+    const quoted = text.startsWith("$'", index) ? ansiQuoted(text, index) : null;
+    if (quoted !== null) {
+      word += quoted.word;
+      index = quoted.end;
+      continue;
+    }
     if (character === "'") {
       const end = text.indexOf("'", index + 1);
       if (end === -1) return { word, end: text.length };
@@ -197,8 +281,16 @@ function wordAt(text: string, start: number): { word: string; end: number } {
   return { word, end: index };
 }
 
+/** What a command puts into a pipe where the line itself holds it: cat with a here document, echo and printf. */
+function pipedText(from: Segment | undefined): string[] {
+  if (from?.run === undefined) return [];
+  if (from.run.program === "cat") return from.inputs;
+  if (from.run.program !== "echo" && from.run.program !== "printf") return [];
+  return [from.run.arguments.filter((word) => !/^-[neE]+$/.test(word)).join(" ").replace(/\\n/g, "\n")];
+}
+
 class Reader {
-  readonly reading: CommandReading = { runs: [], redirections: [], unreadable: [], outputs: {} };
+  readonly reading: CommandReading = { runs: [], redirections: [], unreadable: [], outputs: {}, values: {} };
   private substitutions = 0;
 
   constructor(private readonly home: string) {}
@@ -219,6 +311,7 @@ class Reader {
         const before = this.reading.runs.length;
         this.readSegment(segment, folder, through, depth);
         run = this.reading.runs[before];
+        segment.run = run;
       }
       for (const redirection of segment.redirections) {
         const path = isMadeAtRunTime(redirection.target) || folder.path === undefined ? undefined : this.pathOf(folder.path, redirection.target);
@@ -238,9 +331,10 @@ class Reader {
     const segments: Segment[] = [];
     const empty = (): Segment => ({ text: "", redirections: [], inputs: [], substitutions: [] });
     let current: Segment = empty();
-    const pendingDocuments: { delimiter: string; stripTabs: boolean; segment: Segment }[] = [];
+    const pendingDocuments: (PendingDocument & { segment: Segment })[] = [];
     let index = 0;
     let atWordStart = true;
+    let isInTest = false;
 
     const finish = (): void => {
       if (current.text.trim() !== "" || current.redirections.length > 0 || current.inputs.length > 0 || current.substitutions.length > 0) segments.push(current);
@@ -257,6 +351,7 @@ class Reader {
       }
     };
     const unreadableRest = (reason: string): void => {
+      finish();
       this.reading.unreadable.push({ text: text.slice(index), reason });
       index = text.length;
     };
@@ -268,15 +363,9 @@ class Reader {
         finish();
         index++;
         for (const document of pendingDocuments.splice(0)) {
-          const lines: string[] = [];
-          while (index < text.length) {
-            const lineEnd = text.indexOf("\n", index) === -1 ? text.length : text.indexOf("\n", index);
-            const line = text.slice(index, lineEnd);
-            index = lineEnd + 1;
-            if ((document.stripTabs ? line.replace(/^\t+/, "") : line) === document.delimiter) break;
-            lines.push(line);
-          }
-          document.segment.inputs.push(lines.join("\n"));
+          const { body, end } = hereDocumentAt(text, index, document);
+          document.segment.inputs.push(body);
+          index = end;
         }
         continue;
       }
@@ -295,13 +384,23 @@ class Reader {
         continue;
       }
 
-      if (atWordStart && text.startsWith("<<<", index)) {
+      // Inside [[ ]] these are words of the test, and no operators.
+      if (atWordStart && /^\[\[\s/.test(text.slice(index, index + 3)) && holdsNoProgram(current.text)) isInTest = true;
+      else if (atWordStart && text.startsWith("]]", index)) isInTest = false;
+      if (isInTest && /[&|<>()]/.test(character)) {
+        current.text += `\\${character}`;
+        index++;
+        atWordStart = false;
+        continue;
+      }
+
+      if (text.startsWith("<<<", index)) {
         const { word, end } = wordAt(text, index + 3);
         current.inputs.push(word);
         index = end;
         continue;
       }
-      if (atWordStart && text.startsWith("<<", index)) {
+      if (text.startsWith("<<", index)) {
         const stripTabs = text[index + 2] === "-";
         const { word, end } = wordAt(text, index + (stripTabs ? 3 : 2));
         pendingDocuments.push({ delimiter: word, stripTabs, segment: current });
@@ -316,7 +415,7 @@ class Reader {
         atWordStart = false;
         continue;
       }
-      const redirection = atWordStart ? REDIRECTION.exec(text.slice(index, index + 8)) : null;
+      const redirection = atWordStart || character === "<" || character === ">" || text.startsWith("&>", index) ? REDIRECTION.exec(text.slice(index, index + 8)) : null;
       if (redirection !== null) {
         const operator = redirection[0];
         index += operator.length;
@@ -332,17 +431,28 @@ class Reader {
 
       const operator = ["&&", "||", "|&", ";;", "|", ";", "&"].find((candidate) => text.startsWith(candidate, index));
       if (operator !== undefined) {
+        const before = current;
         finish();
+        if (operator === "|" || operator === "|&") current.pipedFrom = before;
         index += operator.length;
+        continue;
+      }
+      // Outside brackets this ends the pattern of a case.
+      if (character === ")") {
+        finish();
+        index++;
         continue;
       }
 
       if (character === "(") {
         const end = matchingClose(text, index, "(", ")");
         if (end === -1) return unreadableRest("a parenthesis is not closed"), segments;
-        if (current.text.trim() === "") {
+        if (holdsNoProgram(current.text)) {
           finish();
           segments.push({ ...empty(), subshell: text.slice(index + 1, end - 1) });
+        } else if (text.slice(index + 1, end - 1).trim() === "") {
+          // The name of a function, whose body is read as if it were called.
+          current = empty();
         } else {
           this.reading.unreadable.push({ text: text.slice(index, end), reason: "a parenthesis stands where a word was expected" });
         }
@@ -371,6 +481,14 @@ class Reader {
         if (end === -1) return unreadableRest("a backquote is not closed"), segments;
         substitute(text.slice(index + 1, end - 1).replace(/\\([`$\\])/g, "$1"), "` `");
         index = end;
+        atWordStart = false;
+        continue;
+      }
+      if (text.startsWith("$'", index)) {
+        const quoted = ansiQuoted(text, index);
+        if (quoted === null) return unreadableRest("a quote is not closed"), segments;
+        current.text += `'${quoted.word.replace(/'/g, "'\\''")}'`;
+        index = quoted.end;
         atWordStart = false;
         continue;
       }
@@ -442,12 +560,14 @@ class Reader {
   private readWords(given: string[], segment: Segment, folder: Folder, through: string[], depth: number): void {
     let words = given;
     while (words.length > 0 && KEYWORDS.has(words[0])) words = words.slice(1);
+    if (words[0] === "function") words = words.slice(words[2] === "{" ? 3 : 2);
+    if (words[0] === "for" && words[2] === "in") this.giveValue(words[1], words.slice(3));
     if (words.length === 0 || SKIPPED_SEGMENTS.has(words[0])) return;
 
     let runFolder: Folder = folder;
     const wrappers: string[] = [];
     for (;;) {
-      while (words.length > 0 && isAssignment(words[0])) words = words.slice(1);
+      for (; words.length > 0 && isAssignment(words[0]); words = words.slice(1)) this.readAssignment(words[0]);
       if (words.length === 0) return;
       const name = basename(words[0]);
       const unwrapped = this.unwrap(name, words.slice(1), runFolder, [...through, ...wrappers], depth);
@@ -459,7 +579,7 @@ class Reader {
     }
     const context = [...through, ...wrappers];
     const [path, ...args] = words;
-    if (isMadeAtRunTime(path)) {
+    if (isMadeAtRunTime(path) && path !== "[" && path !== "[[") {
       this.reading.unreadable.push({ text: segment.text.trim(), reason: "the program's name is only known when the line runs" });
       return;
     }
@@ -468,13 +588,22 @@ class Reader {
     if (program === "cd" || program === "pushd") {
       folder.path = this.changedFolder(folder.path, args.find((arg) => !arg.startsWith("-") || arg === "-"));
     }
-    const run: ProgramRun = { program, path, arguments: args, folder: runFolder.path, through: context };
+    if (NAMING_PROGRAMS.has(program)) for (const arg of args) if (isAssignment(arg)) this.readAssignment(arg);
+    const run: ProgramRun = { program, path, arguments: args, folder: runFolder.path, through: context, ...(segment.inputs.length === 0 ? {} : { inputs: segment.inputs }) };
     if (program === "git") run.git = this.readGit(args, runFolder, context, depth);
     this.reading.runs.push(run);
 
     if (SHELLS.has(program)) this.readShellArguments(program, args, segment, runFolder, context, depth);
     else if (program === "eval") this.readText(args.join(" "), folder, [...context, "eval"], depth + 1);
     else if (program === "find") this.readFindActions(args, runFolder, context, segment, depth);
+  }
+
+  private giveValue(name: string, values: string[]): void {
+    this.reading.values[name] = [...(this.reading.values[name] ?? []), ...values];
+  }
+
+  private readAssignment(word: string): void {
+    this.giveValue(word.slice(0, word.indexOf("=")), [word.slice(word.indexOf("=") + 1)]);
   }
 
   /**
@@ -532,11 +661,27 @@ class Reader {
         return { rest: args.slice(index), folder: runFolder };
       case "nohup":
       case "time":
+      case "setsid":
         takeOptions(new Set());
         return { rest: args.slice(index), folder: runFolder };
       case "nice":
         takeOptions(new Set(["-n", "--adjustment"]));
         return { rest: args.slice(index), folder: runFolder };
+      case "stdbuf":
+        takeOptions(new Set(["-i", "-o", "-e", "--input", "--output", "--error"]));
+        return { rest: args.slice(index), folder: runFolder };
+      case "ionice":
+        takeOptions(new Set(["-c", "-n", "-p", "--class", "--classdata"]));
+        return { rest: args.slice(index), folder: runFolder };
+      case "flock": {
+        takeOptions(new Set(["-w", "--timeout", "-E", "--conflict-exit-code"]));
+        const rest = args.slice(index + 1);
+        return { rest: rest[0] === "-c" || rest[0] === "--command" ? ["sh", "-c", ...rest.slice(1)] : rest, folder: runFolder };
+      }
+      case "npx": {
+        const at = args.findIndex((arg) => arg === "-c" || arg === "--call");
+        return at === -1 ? undefined : { rest: ["sh", "-c", args[at + 1] ?? ""], folder: runFolder };
+      }
       case "timeout":
         takeOptions(new Set(["-s", "--signal", "-k", "--kill-after"]));
         return { rest: args.slice(index + 1), folder: runFolder };
@@ -564,7 +709,7 @@ class Reader {
     while (index < args.length && /^[-+]/.test(args[index]) && args[index] !== "--") {
       const option = args[index];
       if (/^-[A-Za-z]*c[A-Za-z]*$/.test(option)) takesText = true;
-      index += option === "-o" || option === "+o" || option === "-O" || option === "+O" ? 2 : 1;
+      index += /^[-+][A-Za-z]*[oO]$/.test(option) || option === "--rcfile" || option === "--init-file" ? 2 : 1;
     }
     if (args[index] === "--") index++;
     if (takesText) {
@@ -572,7 +717,7 @@ class Reader {
       return;
     }
     const readsInput = index >= args.length || args.slice(0, index).some((option) => /^-[A-Za-z]*s/.test(option));
-    if (readsInput) for (const input of segment.inputs) this.readText(input, { ...folder }, [...through, `${program} <<`], depth + 1);
+    if (readsInput) for (const input of [...segment.inputs, ...pipedText(segment.pipedFrom)]) this.readText(input, { ...folder }, [...through, `${program} <<`], depth + 1);
   }
 
   /** The programs find runs for what it finds. */

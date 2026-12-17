@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { checkCommandPaths, checkWritePath, type Act, type CheckAnswer } from "./checks.js";
+import { checkCommandPaths, checkWritePath, throughLinks, type Act, type CheckAnswer } from "./checks.js";
 import { readCommand } from "./command.js";
 
 /**
@@ -71,7 +71,7 @@ export const SETTINGS_REFUSAL =
 
 /** Whether an act writes the owner's settings. This is the code's own and no rule, so it cannot be turned off. */
 export function writesRulesSettings(act: Act, rootDir: string, home: string = homedir()): CheckAnswer {
-  const guarded = { patterns: [join(rootDir, RULES_SETTINGS_FILE)] };
+  const guarded = { patterns: throughLinks(rootDir, [join(rootDir, RULES_SETTINGS_FILE)]) };
   if (act.kind === "write") return checkWritePath(act, guarded);
   if (act.kind !== "command") return { answer: "clear" };
   const answer = checkCommandPaths(readCommand(act.command, act.cwd, home), act.cwd, guarded, home);

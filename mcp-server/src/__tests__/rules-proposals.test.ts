@@ -23,6 +23,16 @@ const FACT = {
 };
 const PATCH = { ...FACT, proposal: { ...FACT.proposal, type: "skill-patch", target: "skills/orders/SKILL.md", layer: "product", patch: { mode: "replace", allowShrink: true } }, replace: true };
 
+const GROUP = {
+  workspace: "home",
+  group: "answers",
+  plan: "/plans/move.yaml",
+  planMark: "0",
+  rules: [{ file: "memory/CORE.md", origin: "core", line: "Answer short.", records: ["---\nname: short\nrule: Answer short.\nlevel: always\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nAs before.\n"], marks: [] }],
+  files: [{ file: "memory/CORE.md", mark: "0" }],
+  uncommitted: ["memory"],
+};
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "rules-proposals-"));
   writeFileSync(join(root, "instance.yaml"), "version: 1\ndefault: home\nworkspaces:\n  - name: home\n    path: workspaces/home\n");
@@ -41,6 +51,7 @@ describe("each kind, saved and read", () => {
     ["established", { target: "workspaces/home/memory/orders.md", date: "2026-12-16" }, "established-orders", ["Mark workspaces/home/memory/orders.md as established, dated 2026-12-16. Its text is not changed."]],
     ["retired-skill", { target: "skills/orders/SKILL.md", date: "2026-12-16", reason: "nobody uses it", project: "billing" }, "retired-skill-orders", ["Retire the skill skills/orders/SKILL.md in the workspace of the project billing, dated 2026-12-16, because: nobody uses it. It is archived, not deleted."]],
     ["rules-settings", { action: "off", rule: "git-is-the-persons" }, "rules-settings-git-is-the-persons-off", ["Change the rules that are off on this install, in rules-settings.yaml:\nBefore: none\nAfter: git-is-the-persons"]],
+    ["rules-move", GROUP, "rules-move-home-answers", ["Move the group answers of the workspace home: 1 rule.", "1. Answer short.\n   Today: a core rule", "What is not committed yet in the memory is committed first"]],
   ])("%s", (kind, input, name, words) => {
     const content = contentOf(kind, input);
     const saved = save(content);
@@ -57,6 +68,8 @@ describe("each kind, saved and read", () => {
     expect(() => contentOf("learned", { ...FACT, proposal: { ...FACT.proposal, evidence: [] } })).toThrow("evidence: a proposal needs at least one evidence reference");
     expect(() => contentOf("retired-skill", { target: "a", date: "b", reason: 3 })).toThrow("needs reason as a text");
     expect(() => contentOf("rules-settings", { action: "away", rule: "a" })).toThrow("action must be one of off, on");
+    expect(() => contentOf("rules-move", { ...GROUP, hidden: "more" })).toThrow('has an unknown field "hidden"');
+    expect(() => contentOf("rules-move", { ...GROUP, rules: [{ ...GROUP.rules[0], records: ["no record"] }] })).toThrow("holds no group of a move that can be read");
     expect(() => contentOf("other", {})).toThrow("No kind of proposal is named other");
   });
 });

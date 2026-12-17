@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { ENGINE_PLACE, engineRulesFolder, loadRules, workspaceFolders, type RulesPlaces } from "./load.js";
+import { ENGINE_PLACE, engineRulesFolder, loadRules, workspaceFolders, type LoadedRule, type RulesPlaces } from "./load.js";
 import { readRulesSettings } from "./settings.js";
 
 /**
  * The sheet: every rule of the level always, of the engine and of each mounted workspace, one line a
  * rule, in one generated file at the root that each host loads with its own instructions. It holds the
  * lines a session acts on and nothing of their reasons, and it is made again from the records, never
- * edited. It holds rules of workspaces that never leave the machine, so it is machine data.
+ * edited. It holds rules of workspaces that never leave the machine, so it is machine data. A subagent
+ * loads it too, so a rule for the main session alone is not in it: the start of a session gives that one.
  */
 
 export const SHEET_FILE = ".ai/rules.md";
@@ -70,12 +71,21 @@ function headerOf(places: RulesPlaces): string {
   ].join("\n");
 }
 
-/** What the sheet holds now, from the records, the owner's settings and the files of core rules. */
-export function sheetOf(places: RulesPlaces): Sheet {
+/** The rules of the level always that are not off: those the sheet holds, and those for the main session alone. */
+function alwaysInForce(places: RulesPlaces): { forAll: LoadedRule[]; forMainSession: LoadedRule[] } {
   const loaded = loadRules(places);
   const { off } = readRulesSettings(places.rootDir, loaded.rules.map((rule) => rule.name));
   const always = loaded.rules.filter((rule) => rule.level === "always" && !off.includes(rule.name));
-  const rulesOfPlace = (place: string) => always.filter((rule) => rule.source.place === place);
+  return { forAll: always.filter((rule) => rule.for === undefined), forMainSession: always.filter((rule) => rule.for !== undefined) };
+}
+
+/** The rules the start of a main session gives, and no subagent is given. */
+export const mainSessionRules = (places: RulesPlaces): LoadedRule[] => alwaysInForce(places).forMainSession;
+
+/** What the sheet holds now, from the records, the owner's settings and the files of core rules. */
+export function sheetOf(places: RulesPlaces): Sheet {
+  const { forAll } = alwaysInForce(places);
+  const rulesOfPlace = (place: string) => forAll.filter((rule) => rule.source.place === place);
 
   const engineRules = rulesOfPlace(ENGINE_PLACE);
   const sheetPlaces: SheetPlace[] = [{ place: ENGINE_PLACE, heading: ENGINE_HEADING, lines: engineRules.map((rule) => `- ${rule.rule}`), sources: engineRules.map((rule) => rule.source.file) }];
@@ -127,6 +137,16 @@ export function writeSheet(places: RulesPlaces): Sheet & { path: string; notIgno
   }
   const notIgnored = sheetNotIgnored(places.rootDir);
   return { ...sheet, path, ...(notIgnored === undefined ? {} : { notIgnored }) };
+}
+
+/** The sheet made again after a change that is kept already, said in a sentence; a sheet that cannot be written undoes nothing. */
+export function sheetMadeAgain(places: RulesPlaces): string {
+  try {
+    const { path, notIgnored } = writeSheet(places);
+    return `${path} was made again.${notIgnored === undefined ? "" : ` ${notIgnored}`}`;
+  } catch (error) {
+    return `The change is kept, and the sheet of the rules always present could not be made again: ${(error as Error).message}. The start of the next session tries again.`;
+  }
 }
 
 export interface SheetChange {

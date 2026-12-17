@@ -21,6 +21,7 @@
  */
 
 import { contentHash } from "../utils/hash.js";
+import { TEXT_WORK_LEVELS, type TextWorkLevel } from "../validation/schemas.js";
 import { BASE_AXES, resolveAxes } from "./axes.js";
 import type { Axis, AxisOverride } from "./axes.js";
 import type { TokenSnapshot } from "./tokens.js";
@@ -187,6 +188,15 @@ function resolvePlanField(
  */
 export function resolveUiWork(planContent: string, taskId: string): string | null {
   return resolvePlanField(planContent, taskId, "uiWork", "UI work");
+}
+
+/**
+ * Whether a task writes text for people, the task's own declaration before the plan's. Null when
+ * neither declares it, or declares what is no level. The claim and the review of a plan both ask here.
+ */
+export function resolveTextWork(planContent: string, taskId: string): TextWorkLevel | null {
+  const declared = resolvePlanField(planContent, taskId, "textWork", "Text work");
+  return TEXT_WORK_LEVELS.find((level) => level === declared) ?? null;
 }
 
 /**

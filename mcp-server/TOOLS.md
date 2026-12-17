@@ -114,6 +114,7 @@ Create a YAML-task plan tied to a spec. Validates spec ref exists, task IDs are 
 | `dependencies` | string[] | no | Other plans that must complete first |
 | `posture` | string | no | Plan-level control posture: `autopilot`, `standard`, `review`, or `driver`. Rendered as a `**Posture**:` line; unknown values fail with a field-level error. Absent falls through the resolution chain (task > plan > `project.md` > `standard`) — see agent-rules.md § Control Posture. |
 | `uiWork` | string | no | Plan-level UI-work declaration: `none`, `mixed`, `ui` or `explore`. Rendered as a `**UI work**:` line, which `review-plan` reads; without it a plan that touches UI files draws the `ui-work-undeclared` advisory. Per-task `uiWork` refines it — see agent-rules.md § UI Work. |
+| `textWork` | string | no | Whether the plan's tasks write text for people: `none` or `text`. Rendered as a `**Text work**:` line. `claim-task` reads it, and gives the guide on writing with a task that is `text`. Without it, or the task's own value, a plan that changes a file of text for people draws the `text-work-undeclared` advisory of `review-plan`, which names each such task with the file and blocks nothing. Such a file is a page or a document in a folder like `docs/`, `guides/` or `reports/`, or one such as a README; notes, plans, specs and changelogs are none. |
 | `designSystem` | string | no | Plan-level design-system override, the name of a design system, found in a workspace's `design-systems/` folder (the old `domains/{domain}/design-systems/` is still read, and a workspace system of the same name wins). Rendered as a `**Design system override**:` line; resolved task > plan > `project.md`. |
 | `contracts` | object | no | Contracts-first declaration (control posture), rendered as a `## Contracts` section before the phases. `{ structures?, interfaces? }`, each a list of `{ name, description }`. Both keys optional and empties tolerated; a plan without it renders unchanged. In driver posture, data-shape and pattern cards are filed against these — a driver plan lacking them draws the `contracts-first` advisory at plan-review. |
 | `invariants` | string[] | no | Must-not-break runnable commands (control posture), rendered as a `## Invariants` section. Each is gated at create-plan by the same runnable-command predicate as `verify` — a prose entry is rejected, naming the entry. Surfaced by `claim-task` and `complete` (below); absent parses unchanged. |
@@ -128,6 +129,7 @@ Each task in `phases[].tasks`:
 | `files` | string[] | yes | Files to create / modify |
 | `owner` | string | yes | `backend`, `frontend`, `research`, `lead`, ... |
 | `posture` | string | no | Per-task posture override for a single risky task (same values as the plan-level field). Existing plans without it parse unchanged. |
+| `textWork` | string | no | `none` or `text` for this task; goes before the plan's. |
 | `parallel` | boolean | no | Default false |
 | `blockedBy` | string[] | no | Task IDs that must finish first |
 | `implements` | string[] | yes | FR-XXX IDs from the spec |
@@ -155,6 +157,8 @@ When the milestone's plan has a Done When section, the response carries `doneWhe
 When the milestone has a working-notes file (written by `checkpoint`), the response carries `notesPath`, the file's path from the repo root, so the executor resumes from it. The notes themselves are never echoed.
 
 When the milestone's plan declares `invariants`, the response carries `invariants: { commands, reminder }` — the must-not-break checklist plus the two-point-contract reminder. This is the **claim** point of the two-point check: run the commands now; a red baseline means the invariant was already broken or badly written. The CLI surfaces the commands and never executes them (the `verify`-field precedent). Plans without invariants produce today's output unchanged.
+
+When the task is text work, by its own `textWork` or the plan's, the response carries `writingGuide`: `path`, the file from the repo root, and `text`, the guide on writing (`domains/it/writing.md`) whole. A guide that cannot be read gives `fault` in place of `text`, and the claim stands. The claim of any other task holds no line of it.
 
 Errors: `VALIDATION_ERROR`, `NOT_FOUND`, `STATE_CONFLICT`, `BLOCKED`.
 
@@ -738,12 +742,14 @@ A rule is one markdown file: the product's in `domains/it/rules/`, a workspace's
 | `name` | yes | Lower-case words with dashes; one rule a name in one place |
 | `rule` | yes | The one line to act on |
 | `level` | yes | `checked` (held by code), `moment` (said when it applies) or `always` (given to every session) |
+| `for` | no | Only with the level `always`: `main-session`, for a rule the main session alone is given. Without it a rule reaches every session and every subagent |
 | `applies` | no | When it applies, in plain words |
 | `when` | moment only | The moments it is said at, below |
 | `check` | checked only | One of the checks below, with its values |
 | `acts` | checked only | `refuse`, or `ask` for the person's yes |
 | `instead` | when it refuses | What to do in place of the refused act |
 | `lets-through` | no | The cases it lets through |
+| `sources` | with weak signs | Where each part comes from, as lists under `refused`, `weak` and `judgement`: a published finding by its name and address, or a correction with its day |
 | `given-by`, `given-on` | yes | Who gave it, and when (YYYY-MM-DD) |
 
 The checks are a closed set the engine carries. Their values are plain words, phrases with a star for anything, and paths; a rule holds no regular expression and no program, so a rule from a shared workspace can neither run something nor make a check slow. A value over 200 characters, with a line break or more than four stars, or a list over 100 values, is refused by the reader.
@@ -753,13 +759,44 @@ The checks are a closed set the engine carries. Their values are plain words, ph
 | `command` | `program`, `subcommands`, `options`, `arguments`, `required` | `{ kind: command, program: git, subcommands: [push], options: [--force, -f] }` |
 | `path` | `paths` (from the root, `~/`, or absolute) | `{ kind: path, paths: [secrets/*] }` |
 | `step-before` | `program`, `subcommand`, `needs` | `{ kind: step-before, program: duncan, subcommand: claim-task, needs: "workspaces/*/projects/*/plans/*.review.md" }` |
-| `message` | `max-lines`, `max-length`, `no-trailer`, `words` | `{ kind: message, max-lines: 1, no-trailer: true }` |
-| `text` | `files`, `conversation`, `words`, `phrases`, `signs` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }` |
+| `message` | `max-lines`, `max-length`, `no-trailer`, `words`, `patterns` | `{ kind: message, max-lines: 1, no-trailer: true }` |
+| `text` | `files`, `except-files` (files among those that it leaves out), `conversation`, `words`, `phrases`, `signs`, `patterns`, `weak` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }`, `{ kind: text, files: ["*.md"], except-files: ["drafts/*"], words: [delve] }` |
 | `agent-order` | `must-hold`, `models` | `{ kind: agent-order, must-hold: [no commit] }` |
 
 A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal (`refused`), question (`asked`), saying of a rule (`said`), breach found after a step or in a message (`broken`), check that could not judge (`cannot-judge`) and fault (`failed`) is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step (a tool's name, `prompt`, `message` or `commit`), the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
 
-A rule of the level `checked` whose check is `text` is also looked at after a shell step, by the `PostToolUse` hook `rules-after.sh`: before the step the guard counts each of the rule's signs in every file the line names, and after it the look counts again. More than before tells the agent the rule, the sign and the file, and is a `broken` line; nothing is undone. A file over 2 MiB is recorded as `cannot-judge`. A file the line does not name is not looked for, and a step for which the host sends no event after it, such as one that failed, is not looked at.
+A rule of the level `checked` whose check is `text` is also looked at after a shell step, by the `PostToolUse` hook `rules-after.sh`: before the step the guard counts each of the rule's signs in every file the line names, and after it the look counts again. More than before tells the agent the rule, the sign and the file, and is a `broken` line; nothing is undone. A file over 2 MiB is recorded as `cannot-judge`. A text that is only made when the line runs is recorded so when the line does not name its file either; where it does, the look judges the file. A file the line does not name is not looked for, and a step for which the host sends no event after it, such as one that failed, is not looked at.
+
+### Weak signs
+
+A sign that proves nothing alone goes under `weak` in a check of the kind `text`. Weak signs refuse nothing: they are counted, and shown to the agent when enough of them stand together.
+
+| Field of `weak` | Required | Description |
+|---|---|---|
+| `words`, `phrases`, `signs`, `patterns` | one of them | The weak signs, as lists under the limits of a check. None may also be one the check refuses |
+| `together` | yes | From how many different signs on they count; at least 2, and no more than are named |
+| `times` | no | For a sign whose use is ordinary and whose overuse is not: how often it must stand in the section before it counts as one; at least 2 |
+
+`weak: { together: 3, words: [pivotal, seamless], signs: ["—"], patterns: [bold-list], times: { "—": 3 } }`
+
+They are counted by section, from one heading to the next; a text with no heading is one section. Only what the step adds counts, so a text that stood there, or moved, does not. Fenced blocks, inline code and quoted lines are not read. `sources.weak` is required: each source names an address, or the day of a correction.
+
+**A showing** is the rule, the file, the heading and each sign with how often it stands there. It comes beside the step that is let through, or after a shell step whose text the line did not hold. In a message to the person (`conversation: true`) it comes at the next prompt, under a heading of its own that says signs to weigh and no breach. Each showing is one `said` line of the record, and never a `broken` one. A step that waits for the person's yes shows no weak signs.
+
+### The named patterns
+
+Some signs are no fixed word. The engine finds these by their form, and a rule names them under `patterns`, refused or weak. The set is closed. Code and quoted lines are not read.
+
+| Pattern | Finds | Source |
+|---|---|---|
+| `chat-markup` | What a chat program leaves of its own markup for sources, such as `oaicite` or `turn0search0`. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
+| `unfilled-placeholder` | A place in capitals that was never filled in, such as `INSERT_SOURCE_URL` or `2025-XX-XX`; a template with fields of its own is passed over. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
+| `not-just-but` | A sentence built as not just this, but that, also with only, merely or simply. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
+| `not-this-it-is-that` | A thing named by what it is not and then by what it is: `it's not a tool, it's a partner`; also over two short sentences. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
+| `clause-on-the-end` | A clause hung on the end of a sentence that says what it shows, such as: `, highlighting the need for care`. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing; Reinhart and others, Do LLMs write like humans?, https://arxiv.org/abs/2410.16107 |
+| `closing-words` | A paragraph that opens with In conclusion, In summary, Overall or Despite these challenges. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
+| `bold-list` | A list in which most items open with a bold phrase, a colon and a new sentence. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
+| `emoji-opening` | An emoji before the words of a heading or a list's item; a mark that says how something stands is passed over. | Signs of AI writing, English Wikipedia, https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing |
 
 ### Moments
 
@@ -779,7 +816,9 @@ The rules guard says what a step calls beside a step it lets through, before a s
 
 ### The sheet: .ai/rules.md
 
-One generated file at the root holds the line of every rule of the level `always` that is not off, of the product and of every mounted workspace, under a heading for each place with the workspace's name and boundary, and the lines of a workspace's `memory/CORE.md` word for word, a line in both there once. It has no limit of characters and holds no reason or history. Claude Code's `CLAUDE.md` loads it whole by the line `@.ai/rules.md`; the other hosts' init files tell them to read it before anything else. It is made by `gen-init-files`, `rules-set`, `keep` of a rule or a setting, `memory-compact-apply`, `workspace-init`, `workspace-mount` and `workspace-unmount`, and by a session's start when it is behind the rule files, which then tells the session what changed. It is written whole or not at all. It holds rules of workspaces that never leave the machine, so it is the instance's: the ignore file leaves it out, no export holds it, and in a root that is a repository whose git does not ignore it, the command that makes it gives the line to add.
+One generated file at the root holds the line of every rule of the level `always` that is not off and not for the main session alone, of the product and of every mounted workspace, under a heading for each place with the workspace's name and boundary, and the lines of a workspace's `memory/CORE.md` word for word, a line in both there once. It has no limit of characters and holds no reason or history. Claude Code's `CLAUDE.md` loads it whole by the line `@.ai/rules.md`; the other hosts' init files tell them to read it before anything else. It is made by `gen-init-files`, `rules-set`, `keep` of a rule or a setting, `memory-compact-apply`, `workspace-init`, `workspace-mount` and `workspace-unmount`, and by a session's start when it is behind the rule files, which then tells the session what changed. It is written whole or not at all. It holds rules of workspaces that never leave the machine, so it is the instance's: the ignore file leaves it out, no export holds it, and in a root that is a repository whose git does not ignore it, the command that makes it gives the line to add.
+
+The host gives a subagent the same instructions as its session, the sheet with them, so a rule with `for: main-session` is not in it. The session-start hook, which Claude Code runs for a main session and for no subagent, gives these rules whole, each a line, at a start, after `/clear` and after the conversation was shortened, ahead of the titles of the memory. They have 4,000 characters; a rule that does not fit is named as missing. Where the engine's command cannot run, the hook names their files instead.
 
 ### The owner's file: rules-settings.yaml
 
@@ -808,6 +847,8 @@ What the person is asked to keep goes two steps. `proposal-save` writes down wha
 | `established` | what `promote` takes, without `approved` | Clears `provisional` |
 | `retired-skill` | what `retire` takes, without `approved` | Archives the skill |
 | `rule` | none here: `rules-propose` makes it, so that its trial cannot be made up | Writes, changes or removes the rule's file and makes the sheet again |
+| `rules-move` | none here: `rules-move-save` makes it from a checked plan | Moves one group of a workspace's rules of today into records |
+| `rules-move-back` | none here: `rules-move-back` makes it | Puts the files of a kept group back as they were and removes its records |
 | `rules-settings` | what `rules-set` takes: `action`, `rule` | Turns a rule off or on in the owner's file |
 | `repository-hook` | `repository`, a folder; `action`, `put` or `take-out` | Puts the hook for commit messages into that repository, or takes it out; see below |
 
@@ -826,8 +867,9 @@ A rule the person gave, or a change of one, made into its record and saved as a 
 | `name`, `rule`, `level`, `given-by`, `given-on` | yes | As in the rule's file |
 | `reason` | yes | Why, in the person's words |
 | `when` | for a moment | As in the rule's file |
+| `for` | no | With the level `always`, for the main session alone, as in the rule's file |
 | `check`, `acts`, `instead` | for a check | As in the rule's file |
-| `applies`, `lets-through` | no | As in the rule's file |
+| `applies`, `lets-through`, `sources` | no | As in the rule's file |
 | `workspace` or `project` | no | Where the rule goes: that workspace, the project's, else the default one. The product's own rules are not proposed here |
 | `why-not-stronger` | when asked for | Why the rule cannot have a stronger level. Asked for when its line reads as one that code could check or that has a moment |
 | `how-it-differs` | when asked for | What sets it apart from a rule that says much the same |
@@ -836,7 +878,9 @@ Every fault is named at once, each with its field. **Likeness:** the line is com
 
 A change takes `changes`, the rule's name; the fields that change, `null` for one that goes, or `taken-away:true`; and `reason`, `given-by` and `given-on` of the change. The person is shown each changed part as it was and as it will be, and is told when the change loosens the rule.
 
-**The trial.** The rule is put to the steps of the past four weeks' sessions on this machine, by the code that would judge them in a session, and the text says what it would have caught: how often, in how many sessions and weeks, the five most recent, what it could not judge, and for a change what is newly caught and no longer caught. A rule on messages is tried on past messages to the person. Of a session it keeps only what that text holds: for each example the day, the kind of step, the file or the head of the command, and what the rule broke on, never the step's other words. Where it was not tried the text says so and why: in a session Duncan started, whose sandbox does not show the records of other sessions, or on a machine that has none. A trial stops after its time and says how much it read.
+**The trial.** The rule is put to the steps of the past four weeks' sessions on this machine, by the code that would judge them in a session, and the text says what it would have caught: how often, in how many sessions and weeks, the five most recent, what it could not judge, and for a change what is newly caught and no longer caught. A rule on messages is tried on past messages to the person. Of a session it keeps only what that text holds: for each example the day, the kind of step, the file or the head of the command, and what the rule broke on, never the step's other words. Of a rule with weak signs it says how often their number would have been reached. Where it was not tried the text says so and why: in a session Duncan started, whose sandbox does not show the records of other sessions, or on a machine that has none. A trial stops after its time and says how much it read.
+
+**The person's own words.** The signs of a rule on texts are counted in the person's own messages too, as [`rules-signs`](#rules-signs) counts them, since a sign a person uses is no sign of a machine's text. The text says which weak signs stand in them, on how many days, and whether their number was reached. A sign the rule would refuse and the person writes comes first, with the advice to propose it as a weak one or to leave it out; which of the two, or neither, is the person's to decide.
 
 Returns what `proposal-save` returns; `keep` puts the rule in force.
 
@@ -852,6 +896,43 @@ Writes down what the person said of a rule, beside what code counted. It asks no
 | `session` | string | no | Else the session the host names |
 
 One line in `assistant/rules/notes.jsonl`: the day, the rule, its place, what was said and the session. Any other field is refused, so the person's words are never kept.
+
+### rules-signs
+
+Counts signs in the messages of the past weeks' sessions on this machine, before a rule names one. Read only.
+
+| Field | Required | Description |
+|---|---|---|
+| `words`, `phrases`, `signs`, `patterns` | one of them | The signs, as lists under the limits of a check |
+| `weeks` | no | How far to look back, 4 when not given |
+| `records` | no | The folder of the host's records, your own when not given |
+| `sample` | no | How many places of messages taken as the person's to give, up to 50 |
+
+It answers for each sign in how many messages and on how many days it stands, in the person's own words and in the agent's messages to them. A prompt counts as the person's when the host recorded that a person typed it, without what was pasted into it, its fenced blocks, its quoted lines and the lines an agent wrote earlier in the session; `leftOut` is how many prompts were not. No word of a message is given.
+
+### rules-move-check
+
+Checks the plan of a move of the rules a workspace keeps today into records. It takes `plan`, the path of the plan's file, and is read only.
+
+The plan is YAML or JSON with `workspace` and `rules`. Each rule has `from` (`file` from the workspace's folder and `line`, or no line for a memory file's reminder), `group`, and one of `records` (the whole text of each record it becomes), `stays` (why it stays) or `same-as` (the rule or line that says the same); `rewording` with `from` and `to` where its words change, and `marks` (`doubtful`, which is a group of its own, `one-place-only`, `no-way-to-recognise`).
+
+It refuses the whole plan and names each line at fault: a core line or a reminder left out or listed twice, a record that does not read or takes a name that is there, words that change without both versions, a file of another workspace. Else it answers with the count `before` and `after`, what was `parted`, each bullet that is `unlisted`, and the trial of each record a check holds.
+
+### rules-move-save
+
+Saves one group of a plan of a move for the person's yes. It takes `plan`, the path of the plan's file, and `group`, runs `rules-move-check` first, and writes nothing into the memory.
+
+It answers with `name`, `mark`, `text` and `keep`, as `proposal-save` does. The text holds each rule of the group with where it stands today and where it goes, both versions where its words change, and what the keeping commits. Refused beside what the check refuses: a group whose text is longer than one question holds (9,000 characters), which is never cut, and a rule that goes since another says the same, as long as that other waits in a group not kept yet.
+
+The keeping does all of it or nothing. It refuses, writing nothing, when the plan or a file it would change is not what was saved. It commits what is not committed yet in `memory/` and `conventions.md` by itself, writes the records, takes each moved line out of `CORE.md` or the conventions and the trigger out of a memory file, writes a report into the workspace's `reports/` with the count before and after and where each rule went, commits these files alone, and makes the sheet again. Every other line stays to the byte; a line of a memory file that is no reminder stays there as a note. A keeping that was stopped halfway has lost no rule: the next one puts its files back before it begins. The check counts the rules of a kept group as moved, so the same plan serves for the groups after it.
+
+### rules-move-back
+
+Saves the taking back of a kept group for the person's yes. It takes `group`, and `workspace` where two have a group of that name, and answers as `rules-move-save` does.
+
+Its keeping puts the files of the group back as they were before it, removes its records, writes a report and commits. It refuses, naming the file, when one of them changed since, also by a group kept later, which is then taken back first. For a move that stopped halfway it only puts the files back.
+
+An engine before 1.0.16 reads no record: take each group back before an install goes back to an older one.
 
 ### A rule on the conversation
 
@@ -886,7 +967,7 @@ Without input, read only:
 |---|---|
 | `rules` | Each rule with its `name`, `level`, `place`, `file` and whether it is `off` |
 | `byLevel`, `byPlace`, `byPlaceAndLevel` | How many rules of each level, from each place, and of each level from each place |
-| `account` | Every rule file counted once: `sheet` (always present), `held` (checked), `moment`, `off`, `unreadable`; the five sum to `files` |
+| `account` | Every rule file counted once: `sheet` (always present), `mainSession` (always present in the main session alone), `held` (checked), `moment`, `off`, `unreadable`; the six sum to `files` |
 | `off` | The rules off by the owner's file |
 | `unreadable`, `settingsFaults` | The rule files that could not be read, with each field and reason, and the faults of the owner's file |
 | `events` | Per rule how often it was `refused`, `asked`, `said`, `broken`, could not judge or `failed`, and the count of broken lines of the record |
@@ -895,7 +976,7 @@ Without input, read only:
 | `hosts` | Whether each host holds the rules. For Claude Code the hook the root's settings name is asked, as the host starts it, with an invented step a shipped rule refuses (a push, or a write into the memory when the git rule is off); only the refusal counts as proof, nothing is recorded and nothing is run. Otherwise `why` says what was seen: no settings, no entry, a missing script, no build, no node, code that cannot be loaded, the shipped rules off, or no refusal |
 | `reach` | Where the rules reach here, looked at when it is asked. `root`: every session starts at the root. `codebases`: each with whether it has its pointers, and `why` not: they cannot be written there, or they are gone or changed. `repositories`: each that was given the hook for commit messages, with whether the hook still `holds` and what stands there |
 
-With `{"short":true}` it prints the lines a session's start says, or nothing: that the checked rules hold nothing here and why, the rules that are off, the files that could not be read, what changed in the sheet since the session read it, which it then makes again, the codebases that came since, which it gives their pointers, and the ones that cannot have them. That form writes the sheet and the pointers.
+With `{"short":true}` it prints the lines a session's start says, or nothing: that the checked rules hold nothing here and why, the rules for the main session alone, the rules that are off, the files that could not be read, what changed in the sheet since the session read it, which it then makes again, the codebases that came since, which it gives their pointers, and the ones that cannot have them. That form writes the sheet and the pointers.
 
 How each figure is counted:
 
@@ -924,11 +1005,11 @@ Returns `listener`, `at`, `count` and `rules`, each with `name`, `line` and `fil
 
 | Host | Checked | At the moment | Always present | The person's yes | Said at the start | A commit's message, by git | Tested |
 |---|---|---|---|---|---|---|---|
-| Claude Code | Held: the `PreToolUse` hook `rules-guard.sh` before each shell step, read, write, edit and start of an agent, `rules-after.sh` after a shell step, in a session and its subagents, and `rules-turn.sh` at a turn's end | Held: said by `rules-guard.sh` beside a step it lets through, and by `memory-reminder.sh` at a prompt | Held: `CLAUDE.md` imports `.ai/rules.md`, whole | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook, which asks the guard whether it holds | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | tested with the installed command line against a stand-in for the model service: the sheet whole in a session, its subagent, a continued conversation and a session of the console's host; a rule said beside a step and a breach told after one; a hook that cannot load said at the start; a rule proposed, shown and kept; a slip in a message said at the next prompt; a session started in a codebase. The hook for commit messages tested with git. The desktop app and the phone not yet |
-| Gemini CLI | No: words in `GEMINI.md` | No | Words: `GEMINI.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
-| Cursor | No: words in `.cursorrules` | No | Words: `.cursorrules` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
-| Codex | No: words in `AGENTS.md` | No | Words: `AGENTS.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
-| GitHub Copilot | No: words in `.github/copilot-instructions.md` | No | Words: `.github/copilot-instructions.md` tells it to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| Claude Code | Held: the `PreToolUse` hook `rules-guard.sh` before each shell step, read, write, edit and start of an agent, `rules-after.sh` after a shell step, in a session and its subagents, and `rules-turn.sh` at a turn's end. Weak signs are shown by the first two, and those of a message at the next prompt; they refuse nothing | Held: said by `rules-guard.sh` beside a step it lets through, and by `memory-reminder.sh` at a prompt | Held: `CLAUDE.md` imports `.ai/rules.md`, whole; a rule for the main session alone by the session-start hook `load-memory.sh`, which runs for no subagent | Yes: the hook asks, the question in the shell step's description | Yes: the session-start hook, which asks the guard whether it holds | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | tested with the installed command line against a stand-in for the model service: the sheet whole in a session, its subagent, a continued conversation and a session of the console's host; a rule said beside a step and a breach told after one; an exact sign of the shipped rule on writing refused, one weak sign let through and several shown; a hook that cannot load said at the start; a rule proposed, shown and kept; a slip in a message said at the next prompt; a session started in a codebase. The hook for commit messages tested with git. The desktop app and the phone not yet |
+| Gemini CLI | No: words in `GEMINI.md`; weak signs are shown to nobody | No | Words: `GEMINI.md` tells the main conversation to run `rules-status` for the rules that are its alone, and every one to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| Cursor | No: words in `.cursorrules`; weak signs are shown to nobody | No | Words: `.cursorrules` tells the main conversation to run `rules-status` for the rules that are its alone, and every one to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| Codex | No: words in `AGENTS.md`; weak signs are shown to nobody | No | Words: `AGENTS.md` tells the main conversation to run `rules-status` for the rules that are its alone, and every one to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
+| GitHub Copilot | No: words in `.github/copilot-instructions.md`; weak signs are shown to nobody | No | Words: `.github/copilot-instructions.md` tells the main conversation to run `rules-status` for the rules that are its alone, and every one to read `.ai/rules.md` first | No | No: `rules-status` | Held where the person put the hook: [the hook for commit messages](#the-hook-for-commit-messages) | not tested |
 
 On a host with no hooks the rules are words the agent reads, and a rule of the level `moment` is not said at all; the commands that keep something in the memory still ask for `approved`. On every host a session starts at the root. One started in a codebase by mistake has the pointers on Claude Code, and nothing of the rules on the others. Tested means a real session on that host, or its installed command line against the stand-in, showed the rules reaching the model. A host's sayings ship only after a real session on that host has shown the injection reaching the model.
 

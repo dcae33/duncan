@@ -259,10 +259,10 @@
     <tr><td class="mono">workspaces/{ws}/projects/{p}/plans</td><td class="mono">md</td><td>Phases, tasks, verifies, invariants</td><td class="mono">create-plan</td></tr>
     <tr><td class="mono">workspaces/{ws}/projects/{p}/state</td><td class="mono">yaml</td><td>Task status, ledger, meta, cards</td><td class="mono">claim/update/complete</td></tr>
     <tr><td class="mono">workspaces/{ws}/projects/{p}/decisions</td><td class="mono">md</td><td>ADRs with alternatives kept</td><td>by hand</td></tr>
-    <tr><td class="mono">workspaces/{ws}/memory</td><td class="mono">md + frontmatter</td><td>100 accreted facts, 91 wikilinks</td><td class="mono">apply-proposal</td></tr>
+    <tr><td class="mono">workspaces/{ws}/memory</td><td class="mono">md + frontmatter</td><td>100 accreted facts, 91 wikilinks</td><td class="mono">proposal-save, keep</td></tr>
     <tr><td class="mono">assistant/activity/events.jsonl</td><td class="mono">jsonl</td><td>1,024 anchored events, append-only</td><td class="mono">log-activity</td></tr>
     <tr><td class="mono">assistant/self-improving</td><td class="mono">sqlite</td><td>Proposal funnel, violations</td><td class="mono">record-funnel</td></tr>
-    <tr><td class="mono">domains/it/conventions.md</td><td class="mono">md</td><td>Shared coding conventions</td><td class="mono">apply-proposal</td></tr>
+    <tr><td class="mono">domains/it/conventions.md</td><td class="mono">md</td><td>Shared coding conventions</td><td class="mono">proposal-save, keep</td></tr>
   </table></div>
   <div class="note good"><strong>Why this matters for a graph.</strong> Every entity above is already typed and every edge already written in a fixed syntax. Deriving a graph from this is parsing, not inference — no model in the write path, no run-to-run variance.</div>
 </section>

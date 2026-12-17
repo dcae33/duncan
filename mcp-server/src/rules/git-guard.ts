@@ -62,7 +62,8 @@ const REFUSED_SUBCOMMANDS: Record<string, [GitActKind, string]> = {
 
 /** Subcommands refused for some of their actions, the action being their first word that is no option. */
 const REFUSED_ACTIONS: Record<string, Record<string, [GitActKind, string]>> = {
-  stash: { drop: ["delete", "deletes a stash"], clear: ["delete", "deletes every stash"] },
+  subtree: { push: ["send", "sends to a remote"], add: ["history", "makes a commit"], merge: ["history", "makes a commit"], pull: ["history", "makes a commit"] },
+  lfs: { push: ["send", "sends to a remote"] },
   worktree: { remove: ["delete", "deletes a worktree"], prune: ["delete", "deletes the records of worktrees"] },
   reflog: { expire: ["discard", "throws away what could bring work back"], delete: ["discard", "throws away what could bring work back"] },
   remote: Object.fromEntries(["add", "remove", "rm", "rename", "set-url", "set-head", "set-branches"].map((action) => [action, ["remotes", "changes the remotes"]])),
@@ -77,10 +78,16 @@ const GIT_COMMANDS = new Set([
   ...["citool", "clean", "clone", "commit-graph", "config", "count-objects", "credential", "describe", "diff", "diff-files", "diff-index", "diff-tree", "difftool", "fast-export"],
   ...["fetch", "fetch-pack", "for-each-ref", "format-patch", "fsck", "gc", "grep", "gui", "hash-object", "help", "init", "instaweb", "interpret-trailers", "log", "ls-files"],
   ...["ls-remote", "ls-tree", "maintenance", "merge-base", "merge-file", "merge-tree", "mergetool", "mktag", "mktree", "mv", "name-rev", "pack-objects", "range-diff", "read-tree"],
-  ...["repack", "replace", "request-pull", "rerere", "rev-list", "rev-parse", "send-email", "shortlog", "show", "show-branch", "show-ref", "sparse-checkout", "status", "submodule"],
+  ...["repack", "replace", "request-pull", "rerere", "rev-list", "rev-parse", "send-email", "shortlog", "show", "show-branch", "show-ref", "sparse-checkout", "stash", "status", "submodule"],
   ...["switch", "symbolic-ref", "tag", "update-index", "var", "verify-commit", "verify-tag", "version", "whatchanged", "write-tree", "lfs"],
 ]);
 
+/** What git only says, and does not do, when it is the first word after the subcommand. */
+const SAYS_ONLY: Record<string, Set<string>> = { commit: new Set(["--dry-run"]), push: new Set(["--dry-run", "-n"]), rm: new Set(["--dry-run", "-n"]), prune: new Set(["--dry-run", "-n"]) };
+
+const NOTES_VALUE_OPTIONS = new Set(["--ref"]);
+const GH_VALUE_OPTIONS = new Set(["-R", "--repo", "--hostname"]);
+const PACKAGE_VALUE_OPTIONS = new Set(["--prefix", "-C", "--dir", "-w", "--workspace", "--filter"]);
 const TAG_VALUE_OPTIONS = new Set(["-m", "-F", "-u", "--message", "--file", "--local-user", "--sort", "--format", "--cleanup", "--trailer"]);
 const TAG_OPTIONAL_VALUE_OPTIONS = new Set(["--contains", "--no-contains", "--points-at", "--merged", "--no-merged"]);
 const CHECKOUT_VALUE_OPTIONS = new Set(["-b", "-B", "--orphan"]);
@@ -179,7 +186,11 @@ function gitAliasFromSettings(name: string, folder: string | undefined, gitDirOp
 function isBranch(name: string, folder: string): boolean {
   const repository = gitFolders(folder, undefined);
   if (repository === undefined) return false;
-  if (existsSync(join(repository.commonDir, "refs", "heads", name))) return true;
+  try {
+    if (statSync(join(repository.commonDir, "refs", "heads", name)).isFile()) return true;
+  } catch {
+    // Not a loose reference; it may be a packed one.
+  }
   try {
     return readFileSync(join(repository.commonDir, "packed-refs"), "utf-8").split("\n").some((line) => line.endsWith(` refs/heads/${name}`));
   } catch {
@@ -197,6 +208,7 @@ class GitJudge {
     for (const run of reading.runs) {
       if (run.program === "git") this.judgeGit(run, depth);
       else if (run.program === "gh") this.judgeGitHub(run, depth);
+      else if (run.program === "npm" || run.program === "pnpm") this.judgePackageVersion(run);
       else this.judgeHeavyRun(run, reading, depth);
     }
     return this.judged;
@@ -234,15 +246,35 @@ class GitJudge {
       return;
     }
     const words = git.arguments;
+    if (words[0] === "--help" || SAYS_ONLY[subcommand]?.has(words[0])) return;
     const whole = REFUSED_SUBCOMMANDS[subcommand];
     if (whole !== undefined) return this.refuse(run, whole[0], whole[1]);
-    const action = REFUSED_ACTIONS[subcommand]?.[firstAction(words) ?? ""];
+    const action = REFUSED_ACTIONS[subcommand]?.[(subcommand === "notes" ? positional(words, NOTES_VALUE_OPTIONS)[0] : firstAction(words)) ?? ""];
     if (action !== undefined) return this.refuse(run, action[0], action[1]);
 
     switch (subcommand) {
       case "branch":
         if (["-d", "-D", "--delete"].some((option) => hasOption(words, option))) return this.refuse(run, "delete", "deletes a branch");
         if (["-f", "--force", "-M", "-C"].some((option) => hasOption(words, option))) return this.refuse(run, "history", "moves or overwrites a branch");
+        return;
+      case "stash":
+        // The action stands first or not at all; after an option a word is that option's value.
+        if (words[0] === "drop") return this.refuse(run, "delete", "deletes a stash");
+        if (words[0] === "clear") return this.refuse(run, "delete", "deletes every stash");
+        return;
+      case "worktree":
+        if (firstAction(words) === "add" && hasOption(words, "-B")) return this.refuse(run, "history", "moves a branch that exists");
+        return;
+      case "fetch": {
+        const isForced = ["-f", "--force"].some((option) => hasOption(words, option));
+        if (positional(words, new Set()).some((word) => /^\+?[^:]*:(?!refs\/(remotes|tags)\/)./.test(word) && !word.includes("://") && !/^[^/:]+@/.test(word) && (isForced || word.startsWith("+")))) this.refuse(run, "history", "moves a branch that exists");
+        return;
+      }
+      case "checkout-index":
+        if (["-f", "--force"].some((option) => hasOption(words, option))) this.refuse(run, "discard", "throws away changes to files");
+        return;
+      case "read-tree":
+        if (["-u", "--reset"].some((option) => hasOption(words, option))) this.refuse(run, "discard", "throws away changes to files");
         return;
       case "tag":
         return this.judgeTag(run, words);
@@ -277,7 +309,7 @@ class GitJudge {
 
   private judgeTag(run: ProgramRun, words: string[]): void {
     if (["-d", "--delete"].some((option) => hasOption(words, option))) return this.refuse(run, "delete", "deletes a tag");
-    if (["-l", "--list", "-v", "--verify"].some((option) => hasOption(words, option))) return;
+    if (["-l", "--list", "-v", "--verify", "-n*"].some((option) => hasOption(words, option))) return;
     const making = ["-a", "--annotate", "-s", "--sign", "-m", "--message", "-F", "--file", "-f", "--force", "-u", "--local-user"].some((option) => hasOption(words, option));
     if (making || positional(words, TAG_VALUE_OPTIONS, TAG_OPTIONAL_VALUE_OPTIONS).length > 0) this.refuse(run, "history", "makes or moves a tag");
   }
@@ -292,7 +324,7 @@ class GitJudge {
     if (names.length > 1) return this.refuse(run, "discard", "puts files back as they were in a commit");
     const [name] = names;
     if (name === undefined) return;
-    if (name === "." || /[*?[]/.test(name)) return this.refuse(run, "discard", "throws away changes to files");
+    if (name.startsWith(":") || /[*?[]/.test(name)) return this.refuse(run, "discard", "throws away changes to files");
     if (folder === undefined || madeAtRunTime(name)) {
       this.judged.unsure.push(`${shown(run)} (whether ${name} is a branch or a file is only known when the line runs)`);
       return;
@@ -322,10 +354,16 @@ class GitJudge {
     }
   }
 
+  /** A new version of a package is committed and tagged unless the line says otherwise. */
+  private judgePackageVersion(run: ProgramRun): void {
+    const [action, version] = positional(run.arguments, PACKAGE_VALUE_OPTIONS);
+    if (action === "version" && version !== undefined && !["--no-git-tag-version", "--git-tag-version=false"].some((option) => hasOption(run.arguments, option))) this.refuse(run, "history", "makes a commit and a tag");
+  }
+
   private judgeGitHub(run: ProgramRun, depth: number): void {
     const words = run.arguments;
-    const [group, action] = words.filter((word) => !word.startsWith("-"));
-    if (group === undefined) return;
+    const [group, action] = positional(words, GH_VALUE_OPTIONS);
+    if (group === undefined || words[words.length - 1] === "--help") return;
     const has = (...options: string[]): boolean => options.some((option) => hasOption(words, option));
     switch (group) {
       case "pr":
@@ -340,6 +378,7 @@ class GitJudge {
       case "repo":
         if (action === "delete") return this.refuse(run, "delete", "deletes a repository");
         if (action === "sync") return this.refuse(run, "send", "writes a branch on GitHub");
+        if (action === "create" && has("--push")) return this.refuse(run, "send", "sends to a remote");
         return;
       case "api":
         return this.judgeGitHubApi(run, words.slice(words.indexOf("api") + 1));

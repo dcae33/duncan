@@ -266,6 +266,31 @@ describe("the rules that are off or cannot be read, at the start", () => {
     expect(out).toContain("Short answers");
   });
 
+  withBuild("gives a rule for the main session alone whole, at a start and after the conversation was shortened, and the titles what is left", async () => {
+    await withRules();
+    await holdingSettings();
+    await delegatingCli();
+    await writeFile(join(root, "CLAUDE.md"), "@AGENTS.md\n@.ai/rules.md\n", "utf-8");
+    await writeFile(join(root, "workspaces", "work", "memory", "rules", "plain-letters.md"), ruleText("plain-letters", "level: always\nfor: main-session\n"), "utf-8");
+    runHook({ DUNCAN_ROOT: root });
+    for (const source of ["startup", "compact", "clear"]) {
+      const out = runHook({ DUNCAN_ROOT: root }, startInput(source));
+      expect(out.startsWith("Rules for the main session alone, 1 in all. Act on each line as it stands; no agent you start is given them, and .ai/rules.md does not hold them:\n- The line of plain-letters.\n\n")).toBe(true);
+      expect(out).toContain("Short answers");
+    }
+    expect(readFileSync(join(root, ".ai", "rules.md"), "utf-8")).not.toContain("plain-letters");
+    for (let index = 0; index < 40; index++) await writeFile(join(root, "workspaces", "work", "memory", "rules", `long-${index}.md`), ruleText(`long-${index}`, "level: always\nfor: main-session\n").replace(`The line of long-${index}.`, "x".repeat(190)), "utf-8");
+    const full = runHook({ DUNCAN_ROOT: root });
+    expect(full).toContain("did not fit here, so this session lacks them: ");
+    expect(full.length).toBeLessThan(10_000);
+  });
+
+  it("names the files of the rules for the main session alone where the engine cannot give them", async () => {
+    await withRules();
+    await writeFile(join(root, "workspaces", "work", "memory", "rules", "plain-letters.md"), ruleText("plain-letters", "level: always\nfor: main-session\n"), "utf-8");
+    expect(runHook()).toContain(`Tell the person before any work.\nThe rules for the main session alone could not be given here: read the rule line of each of these files before any work: ${join(root, "workspaces", "work", "memory", "rules", "plain-letters.md")}.\n\n`);
+  });
+
   it("says that nothing holds without node, and without a build", async () => {
     await withRules();
     const bin = await mkdtemp(join(tmpdir(), "load-memory-no-node-"));

@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import type { Act, CheckAnswer, CheckContext } from "./checks.js";
 import { matchesStar, namedPaths, onlyReads } from "./checks.js";
 import { readCommand, wordAsWritten, type CommandReading, type ProgramRun } from "./command.js";
+import { findPattern, type PatternName } from "./patterns.js";
 import type { Check } from "./record.js";
 
 /**
@@ -75,8 +76,8 @@ export function judgeCommitMessage(check: MessageValues, message: string): Check
   const long = maxLength === undefined ? undefined : lines.find((line) => line.length > maxLength);
   if (long !== undefined && maxLength !== undefined) return { answer: "breaks", on: `a line of the message has ${long.length} characters, more than ${maxLength}` };
   if (check["no-trailer"] === true && hasTrailer(message)) return { answer: "breaks", on: "the message ends with a trailer" };
-  const word = check.words?.find((candidate) => countWord(message, candidate) > 0);
-  return word === undefined ? CLEAR : { answer: "breaks", on: `the message holds "${word}"` };
+  const found = forbiddenBy({ words: check.words, patterns: check.patterns }).find((forbidden) => countForbidden(message, forbidden) > 0);
+  return found === undefined ? CLEAR : { answer: "breaks", on: `the message holds ${forbiddenShown(found)}` };
 }
 
 function checkMessage(check: MessageValues, act: Act, context: CheckContext): CheckAnswer {
@@ -109,18 +110,25 @@ export function fileMatches(patterns: string[], path: string, rootDir: string): 
 
 export type TextValues = Extract<Check, { kind: "text" }>;
 
-/** One thing a text may not hold: a word or a phrase, found as itself, or a sign, found as it stands. */
-export interface Forbidden {
-  text: string;
-  kind: "word" | "sign";
+/** Whether a check on texts looks at a file: one it names and does not leave out. */
+export function looksAt(check: TextValues, path: string, rootDir: string): boolean {
+  return check.files !== undefined && fileMatches(check.files, path, rootDir) && !fileMatches(check["except-files"] ?? [], path, rootDir);
 }
 
-export const forbiddenBy = (check: TextValues): Forbidden[] => [
-  ...[...(check.words ?? []), ...(check.phrases ?? [])].map((text) => ({ text, kind: "word" as const })),
-  ...(check.signs ?? []).map((text) => ({ text, kind: "sign" as const })),
+/** One thing a text may not hold: a word or a phrase, found as itself, a sign, found as it stands, or a named pattern. */
+export type Forbidden = { text: string; kind: "word" | "sign" } | { text: PatternName; kind: "pattern" };
+
+/** The signs a check names, those it refuses or those that count only together. */
+export const forbiddenBy = (named: Pick<TextValues, "words" | "phrases" | "signs" | "patterns">): Forbidden[] => [
+  ...[...(named.words ?? []), ...(named.phrases ?? [])].map((text) => ({ text, kind: "word" as const })),
+  ...(named.signs ?? []).map((text) => ({ text, kind: "sign" as const })),
+  ...(named.patterns ?? []).map((text) => ({ text, kind: "pattern" as const })),
 ];
-export const countForbidden = (inText: string, { text, kind }: Forbidden): number => (kind === "word" ? countWord(inText, text) : countSign(inText, text));
-export const forbiddenShown = ({ text, kind }: Forbidden): string => (kind === "word" ? `"${text}"` : `the sign ${text}`);
+export function countForbidden(inText: string, { text, kind }: Forbidden): number {
+  if (kind === "pattern") return findPattern(text, inText).length;
+  return kind === "word" ? countWord(inText, text) : countSign(inText, text);
+}
+export const forbiddenShown = ({ text, kind }: Forbidden): string => (kind === "word" ? `"${text}"` : `the ${kind} ${text}`);
 
 /** What a message to the person holds that a rule on the conversation forbids, and how often; none for a rule on files alone. */
 export function slipsIn(check: TextValues, message: string): { shown: string; times: number }[] {
@@ -145,22 +153,44 @@ function readOrEmpty(path: string): string {
   }
 }
 
+/** A text a step writes into a file of the rule's kind. */
+interface Written {
+  path: string;
+  /** What the step adds and what stood in its place. */
+  added: string;
+  before: string;
+  /** The file whole, as the step leaves it and as it was. */
+  whole: () => { now: string; before: string };
+}
+
+interface WrittenTexts {
+  texts: Written[];
+  /** Why a text is not known. */
+  unknown?: string;
+  /** Every text not known goes to a file the line names, which the look after the step reads. */
+  lookedAtAfter?: true;
+}
+
 /**
- * A shell line that writes a file of the rule's kind: judged as a write where the line holds the text
- * (a here document, or echo or printf, redirected into the file), and not judged where the text is made
- * when the line runs, such as a script that writes the file itself.
+ * The texts a shell line writes into files of the rule's kind where the line holds them: a here
+ * document, or echo or printf, redirected into the file. A text that is made when the line runs, such
+ * as by a script that writes the file itself, is not known.
  */
-function checkShellText(check: TextValues & { files: string[] }, act: Extract<Act, { kind: "command" }>, context: CheckContext): CheckAnswer {
-  const reading = readCommand(act.command, act.cwd, context.home ?? homedir());
+function textsOfLine(check: TextValues, act: Extract<Act, { kind: "command" }>, context: CheckContext): WrittenTexts {
   const home = context.home ?? homedir();
+  const reading = readCommand(act.command, act.cwd, home);
+  const texts: Written[] = [];
   let unknown: string | undefined;
+  let isTargetUnknown = false;
   for (const redirection of reading.redirections) {
     if (!TEXT_REDIRECTIONS.has(redirection.operator)) continue;
     if (redirection.path === undefined) {
+      isTargetUnknown = true;
       unknown ??= `a redirection's target (${redirection.target}) is only known when the line runs`;
       continue;
     }
-    if (!fileMatches(check.files, redirection.path, context.rootDir)) continue;
+    const { path } = redirection;
+    if (!looksAt(check, path, context.rootDir)) continue;
     let written: string | undefined;
     if (redirection.inputs.length > 0 && (redirection.run === undefined || ["cat", "tee"].includes(redirection.run.program))) written = redirection.inputs.join("\n");
     else if (redirection.run !== undefined && SAYING_PROGRAMS.has(redirection.run.program)) {
@@ -168,36 +198,62 @@ function checkShellText(check: TextValues & { files: string[] }, act: Extract<Ac
       written = words.some((word) => word === undefined) ? undefined : words.join(" ");
     }
     if (written === undefined) {
-      unknown ??= `the text written to ${redirection.path} is only made when the line runs`;
+      unknown ??= `the text written to ${path} is only made when the line runs`;
       continue;
     }
-    const found = judgeAdded(check, { added: written, before: redirection.operator.endsWith(">>") ? "" : (context.textBefore ?? readOrEmpty)(redirection.path) }, redirection.path);
-    if (found.answer === "breaks") return found;
+    const added = written;
+    const textBefore = (): string => (context.textBefore ?? readOrEmpty)(path);
+    const isAppended = redirection.operator.endsWith(">>");
+    texts.push({ path, added, before: isAppended ? "" : textBefore(), whole: () => ({ now: isAppended ? `${textBefore()}${added}` : added, before: textBefore() }) });
   }
   for (const run of reading.runs) {
     if (onlyReads(run) || SAYING_PROGRAMS.has(run.program) || NO_NEW_WORDS.has(run.program)) continue;
     const folder = run.git?.folder ?? run.folder;
-    const named = run.arguments.flatMap((argument) => namedPaths(argument, folder, home)).find((path) => fileMatches(check.files, path, context.rootDir));
+    const named = run.arguments.flatMap((argument) => namedPaths(argument, folder, home)).find((path) => looksAt(check, path, context.rootDir));
     if (named !== undefined) unknown ??= `${run.program} may write ${named}, with a text made when it runs`;
   }
-  return unknown === undefined ? CLEAR : { answer: "cannot-judge", why: unknown };
+  return { texts, ...(unknown === undefined ? {} : { unknown, ...(isTargetUnknown ? {} : { lookedAtAfter: true }) }) };
 }
 
-function judgeAdded(check: TextValues, text: { added: string; before: string }, path: string): CheckAnswer {
-  const added = forbiddenBy(check).find((forbidden) => countForbidden(text.added, forbidden) > countForbidden(text.before, forbidden));
-  return added === undefined ? CLEAR : { answer: "breaks", on: `${forbiddenShown(added)} in ${path}` };
+/** What a step writes into files of the rule's kind, and why a text is not known where one is not. */
+export function writtenTexts(check: TextValues, act: Act, context: CheckContext): WrittenTexts {
+  if (check.files === undefined || act.kind === "agent") return { texts: [] };
+  if (act.kind === "command") return textsOfLine(check, act, context);
+  const path = resolve(act.cwd, act.path);
+  if (!looksAt(check, path, context.rootDir)) return { texts: [] };
+  const textBefore = context.textBefore ?? readOrEmpty;
+  const text = textOfWrite(act, textBefore);
+  if (text === undefined) return { texts: [], unknown: `the text written to ${path} was not given` };
+  const whole = (): { now: string; before: string } => {
+    if (act.newText === undefined) return { now: text.added, before: text.before };
+    const file = textBefore(path);
+    // Past steps, and several edits at once, are known by their own words alone.
+    return text.before !== "" && file.includes(text.before) ? { now: file.replace(text.before, () => text.added), before: file } : { now: text.added, before: text.before };
+  };
+  return { texts: [{ path, ...text, whole }] };
+}
+
+/** A sign counts where the whole file has more of it after the change, since what stands around the changed lines may make code of them. */
+function judgeAdded(check: TextValues, text: Written, path: string): CheckAnswer {
+  const isMore = (forbidden: Forbidden, now: string, before: string): boolean => countForbidden(now, forbidden) > countForbidden(before, forbidden);
+  const added = forbiddenBy(check).find((forbidden) => {
+    if (!isMore(forbidden, text.added, text.before)) return false;
+    const { now, before } = text.whole();
+    return isMore(forbidden, now, before);
+  });
+  if (added === undefined) return CLEAR;
+  const named = `${forbiddenShown(added)} in ${path}`;
+  if (added.kind !== "pattern") return { answer: "breaks", on: named };
+  return { answer: "breaks", on: `${forbiddenShown(added)} (${findPattern(added.text, text.added)[0]}) in ${path}`, named };
 }
 
 function checkText(check: TextValues, act: Act, context: CheckContext): CheckAnswer {
-  const { files } = check;
-  if (files === undefined) return CLEAR;
-  if (act.kind === "command") return checkShellText({ ...check, files }, act, context);
-  if (act.kind !== "write") return CLEAR;
-  const path = resolve(act.cwd, act.path);
-  if (!fileMatches(files, path, context.rootDir)) return CLEAR;
-  const text = textOfWrite(act, context.textBefore ?? readOrEmpty);
-  if (text === undefined) return { answer: "cannot-judge", why: `the text written to ${path} was not given` };
-  return judgeAdded(check, text, path);
+  const { texts, unknown, lookedAtAfter } = writtenTexts(check, act, context);
+  for (const written of texts) {
+    const found = judgeAdded(check, written, written.path);
+    if (found.answer === "breaks") return found;
+  }
+  return unknown === undefined ? CLEAR : { answer: "cannot-judge", why: unknown, ...(lookedAtAfter === undefined ? {} : { lookedAtAfter }) };
 }
 
 type AgentValues = Extract<Check, { kind: "agent-order" }>;

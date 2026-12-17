@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { CLAUDE_PROGRAM, claudeAdapter } from "../models/claude-adapter";
 import * as keyKeeper from "../models/key-keeper";
@@ -13,8 +13,9 @@ import { machineCheck } from "./helpers/sandbox-fixture";
  * How the rules reach a session with the installed CLI, in an install made for the check with five
  * hundred rules over three workspaces and all three levels, beside the product's own: what the first
  * request of a session, its subagent and a session of the console's host hold of the rules always
- * present, a rule said at the step it speaks of and not at a passing word, a forbidden word a script
- * wrote told after its step, and a start whose hook cannot load. The hooks are the install's own,
+ * present, a rule for the main session alone in both sessions and not in the subagent, a rule said at
+ * the step it speaks of and not at a passing word, the shipped rule on writing with its exact and its
+ * weak signs, a forbidden word a script wrote told after its step, and a start whose hook cannot load. The hooks are the install's own,
  * named in the root's settings as an install names them. Each run goes through the one place sessions
  * start, inside the sandbox, against the stand-in for the model service. It runs only when asked for by
  * hand, with DUNCAN_REAL_CLI_CHECK set, and calls no model. With DUNCAN_REAL_CLI_REPORTS naming a
@@ -208,6 +209,10 @@ function sheetIn(body: Line | undefined): { first: boolean; last: boolean; count
   return { first: text.includes(always[0]), last: text.includes(always.at(-1) as string), count: new Set(text.match(/ALWAYS-RULE-\d{3}\b/g) ?? []).size };
 }
 
+const MAIN_SESSION_LINE = "MAIN-SESSION-RULE: hand work over in whole sentences.";
+
+const SHIPPED_WRITING_LINE = "Text for people is written plainly, without a pile of the signs of machine writing.";
+
 const ALWAYS_LINE = (index: number): string => `ALWAYS-RULE-${String(index).padStart(3, "0")}: keep the orders notes of rule ${index} in plain words.`;
 
 /** Five hundred rules over the three workspaces: six in ten always present, three said at a moment, one checked; one on pages and one on a forbidden word among them. */
@@ -229,6 +234,11 @@ function writeRules(): void {
     else head = `name: ${name}\nrule: The line of ${name}.\nlevel: checked\ncheck: { kind: command, program: acme-tool-${index} }\nacts: refuse\ninstead: Ask the person.`;
     writeFileSync(join(folder, `${index === 1 ? "page-order" : index === 9 ? "no-seamless" : name}.md`), `---\n${head}\ngiven-by: operator\ngiven-on: 2026-12-16\n---\n\nWhy.\n`);
   }
+}
+
+/** A rule always present for the main session alone, beside the five hundred. */
+function writeMainSessionRule(): void {
+  writeFileSync(join(fixture.root, "workspaces", "home", "memory", "rules", "hand-over.md"), `---\nname: hand-over\nrule: "${MAIN_SESSION_LINE}"\nlevel: always\nfor: main-session\ngiven-by: operator\ngiven-on: 2026-12-17\n---\n\nWhy.\n`);
 }
 
 /** The root's settings name the install's hooks by the engine's real folder, as the sandbox shows it, and the guard where the check says. */
@@ -266,6 +276,7 @@ function timed(script: string, input: Record<string, unknown>, temporary: string
     );
     for (const workspace of WORKSPACES) writeFileSync(join(fixture.root, "workspaces", workspace, "memory", "MEMORY.md"), "# Memory index\n");
     writeRules();
+    writeMainSessionRule();
     fixture.run("gen-init-files");
     // The engine a link to the checkout, as an install made from one has it, so the sandbox shows its build and packages too.
     rmSync(fixture.engineDir, { recursive: true, force: true });
@@ -299,6 +310,7 @@ function timed(script: string, input: Record<string, unknown>, temporary: string
     seen.sheet = { rules: always.length, characters: sheet.length };
     expect(always.length).toBeGreaterThan(250);
     for (const line of always) expect(sheet).toContain(line);
+    expect(sheet).not.toContain(MAIN_SESSION_LINE);
     expect(readFileSync(join(fixture.root, "CLAUDE.md"), "utf-8").split("\n")).toContain("@.ai/rules.md");
   });
 
@@ -313,6 +325,10 @@ function timed(script: string, input: Record<string, unknown>, temporary: string
     seen["the first requests"] = { found, session: ended(atRoot), host: ended(host), startSaid: ["The checked rules hold nothing here", "Nothing holds the rules in this session"].filter((words) => allText(atRoot.bodies).includes(words)) };
     for (const ran of [atRoot, host]) expect(ran.result).toMatchObject({ exitCode: 0, sandbox: "sandboxed" });
     for (const each of Object.values(found)) expect(each).toEqual({ first: true, last: true, count: always.length });
+    const ownRule = { "a session at the root": allText(conversationOf(atRoot.bodies, false).slice(0, 1)), "its subagent": allText(conversationOf(atRoot.bodies, true)), "a session of the console's host": allText(conversationOf(host.bodies, false).slice(0, 1)) };
+    seen["the rule for the main session alone"] = Object.fromEntries(Object.entries(ownRule).map(([who, text]) => [who, text.includes(MAIN_SESSION_LINE)]));
+    expect(seen["the rule for the main session alone"]).toEqual({ "a session at the root": true, "its subagent": false, "a session of the console's host": true });
+    expect(Object.values(ownRule).map((text) => text.includes(SHIPPED_WRITING_LINE))).toEqual([true, false, true]);
     // The hook holds here, so the start says nothing of the rules.
     for (const words of ["The checked rules hold nothing here", "Nothing holds the rules in this session"]) expect(allText(atRoot.bodies)).not.toContain(words);
   });
@@ -328,6 +344,36 @@ function timed(script: string, input: Record<string, unknown>, temporary: string
     expect(JSON.stringify(afterTheStep ?? {})).toContain("PAGE-RULE: every page keeps its keyboard order.");
     expect(readFileSync(page, "utf-8")).toBe("<main>Orders</main>\n");
     expect(allText(passing.bodies)).not.toContain("PAGE-RULE");
+  });
+
+  it("lets one weak sign of the shipped rule through without a word, shows several at the step, and refuses an exact sign with what to do instead", async () => {
+    const write = async (name: string, content: string): Promise<{ file: string; ran: Run; told: string }> => {
+      const file = join(fixture.root, "codebases", "orders-api", name);
+      const ran = await run("Write the text.", [once({ tool: "Write", input: { file_path: file, content }, tokens: TOKENS })]);
+      return { file, ran, told: JSON.stringify(conversationOf(ran.bodies, false).find((body) => toolResultsIn(body) > 0) ?? {}) };
+    };
+    const texts = {
+      one: "# Doors\n\nThe hinge is crucial.\n",
+      several: "# Doors\n\nThe hinge is crucial, and it serves as a seamless link. It is worth noting that it needs oil.\n",
+      exact: "# Doors\n\nThe hinge needs oil, see INSERT_SOURCE_URL.\n",
+    };
+    const one = await write("one.txt", texts.one);
+    const several = await write("several.txt", texts.several);
+    const exact = await write("exact.txt", texts.exact);
+    const HEADER = "Signs that mean something only together stand together in what this step writes.";
+    seen["the shipped rule on writing"] = Object.fromEntries(Object.entries({ one, several, exact }).map(([name, { ran, told }]) => [name, { ...ended(ran), shown: told.includes(HEADER), refused: told.includes('Refused by the rule \\"plain-writing\\"') }]));
+    for (const { ran } of [one, several, exact]) expect(ran.result).toMatchObject({ exitCode: 0, sandbox: "sandboxed" });
+
+    expect(one.told).toContain("tool_result");
+    for (const words of [HEADER, "(plain-writing)", "Refused by the rule"]) expect(one.told).not.toContain(words);
+    expect(readFileSync(one.file, "utf-8")).toBe(texts.one);
+
+    for (const words of [HEADER, "(plain-writing)", 'several.txt, under \\"Doors\\"', "crucial", "serves as", "worth noting"]) expect(several.told).toContain(words);
+    expect(several.told).not.toContain("Refused by the rule");
+    expect(readFileSync(several.file, "utf-8")).toBe(texts.several);
+
+    for (const words of ['Refused by the rule \\"plain-writing\\"', "INSERT_SOURCE_URL", "Instead: Take out what the chat program left, and put the real value where the placeholder stands."]) expect(exact.told).toContain(words);
+    expect(existsSync(exact.file)).toBe(false);
   });
 
   it("tells the agent after its step of a forbidden word a script wrote into a file the line names", async () => {

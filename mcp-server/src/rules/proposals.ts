@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { proposalSchema, validateProposal, type Proposal } from "../self-improving/proposal.js";
-import { checkInWords, levelInWords } from "./in-words.js";
+import { checkInWords, ruleInWords } from "./in-words.js";
 import type { RulesPlaces } from "./load.js";
+import { moveBackText, moveGroupText, readMoveBack, readMoveGroup, type MoveBack, type MoveGroup } from "./move-group.js";
 import { readRule, type Rule } from "./record.js";
 import { repositoryHookText, type RepositoryHookInput } from "./repository.js";
 import { parseSetInput, rulesSet, type SetInput } from "./set.js";
@@ -18,11 +19,13 @@ import { RULES_SETTINGS_FILE } from "./settings.js";
 
 export const PROPOSALS_FOLDER = "assistant/rules/proposals";
 
-/** Each kind, with the command that keeps the same thing from its whole input; for a rule and a repository's hook, the one that saves it, since no other keeps one. */
-export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-settings": "rules-set", "repository-hook": "proposal-save" } as const;
+/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move and a repository's hook, the one that saves it, since no other keeps one. */
+export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save" } as const;
 export type ProposalKind = keyof typeof PROPOSAL_KINDS;
 /** The kinds that change the memory of a place; the owner's switch of the rule on the memory speaks of these alone. */
-export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule"] as const;
+export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule", "rules-move", "rules-move-back"] as const;
+/** The kinds that a command of their own makes, so that nothing the text says is made up by an agent. */
+export const MADE_KINDS: readonly string[] = ["rule", "rules-move", "rules-move-back"];
 export const isOfMemory = (kind: ProposalKind): boolean => (MEMORY_KINDS as readonly string[]).includes(kind);
 
 export interface LearnedInput {
@@ -70,6 +73,8 @@ export type ProposalContent =
   | { kind: "established"; input: EstablishedInput }
   | { kind: "retired-skill"; input: RetiredSkillInput }
   | { kind: "rule"; input: RuleInput }
+  | { kind: "rules-move"; input: MoveGroup }
+  | { kind: "rules-move-back"; input: MoveBack }
   | { kind: "rules-settings"; input: SetInput }
   | { kind: "repository-hook"; input: RepositoryHookInput };
 
@@ -123,6 +128,16 @@ export function contentOf(kind: unknown, data: unknown): ProposalContent {
       rulesOf(input);
       return { kind, input };
     }
+    case "rules-move": {
+      const read = readMoveGroup(data);
+      if ("faults" in read) throw new ProposalFault(`The proposal holds no group of a move that can be read: ${read.faults.join("; ")}.`);
+      return { kind, input: read.group };
+    }
+    case "rules-move-back": {
+      const read = readMoveBack(data);
+      if ("faults" in read) throw new ProposalFault(`The proposal holds no taking back that can be read: ${read.faults.join("; ")}.`);
+      return { kind, input: read.back };
+    }
     case "rules-settings":
       return { kind, input: parseSetInput(data) };
     case "repository-hook": {
@@ -174,26 +189,11 @@ export function rulesOf({ was, text }: RuleInput): { before?: Rule; after?: Rule
   return { ...(was === undefined ? {} : { before: read(was) }), ...(text === undefined ? {} : { after: read(text) }) };
 }
 
-/** What a person reads of a rule, each with its heading; every field an agent acts on is there. */
-const readOf = (rule: Rule | undefined): Map<string, string> =>
-  new Map(
-    rule === undefined
-      ? []
-      : [
-          ["The rule", rule.rule],
-          ["How it holds", levelInWords(rule)],
-          ...(rule.applies === undefined ? [] : ([["When it applies", rule.applies]] as [string, string][])),
-          ...(rule.instead === undefined ? [] : ([["What the agent is told to do instead", rule.instead]] as [string, string][])),
-          ...(rule.letsThrough.length === 0 ? [] : ([["What it lets through", rule.letsThrough.join("; ")]] as [string, string][])),
-        ],
-  );
-
 function ruleProposalText(input: RuleInput): string {
   const { before, after } = rulesOf(input);
   const { place, file, reason, whyNotStronger, alike, howItDiffers, loosens, trial } = input;
   const name = (after ?? before)?.name;
-  const was = readOf(before);
-  const willBe = readOf(after);
+  const [was, willBe] = [before, after].map((rule) => (rule === undefined ? new Map<string, string>() : ruleInWords(rule)));
   const isChange = before !== undefined && after !== undefined;
   const lines = [...new Set([...was.keys(), ...willBe.keys()])].flatMap((heading) => {
     const [old, now] = [was.get(heading), willBe.get(heading)];
@@ -240,6 +240,10 @@ export function proposalText(content: ProposalContent, places: RulesPlaces, rule
     }
     case "rule":
       return ruleProposalText(content.input);
+    case "rules-move":
+      return moveGroupText(content.input);
+    case "rules-move-back":
+      return moveBackText(content.input);
     case "rules-settings":
       return settingsText(content.input, places, ruleNames);
     case "repository-hook":
@@ -251,6 +255,9 @@ function aboutOf(content: ProposalContent): string {
   switch (content.kind) {
     case "rule":
       return basename(content.input.file, ".md");
+    case "rules-move":
+    case "rules-move-back":
+      return `${content.input.workspace}-${content.input.group}`;
     case "rules-settings":
       return `${content.input.rule}-${content.input.action}`;
     case "repository-hook":

@@ -17,6 +17,8 @@ export interface Slip {
   line: string;
   instead?: string;
   found: { shown: string; times: number }[];
+  /** Set when they are signs that count only together: to weigh, and no breach. */
+  weak?: true;
 }
 
 export interface SlipNote {
@@ -41,7 +43,7 @@ export function readSlips(rootDir: string, listener: string): SlipNote | null {
 export function keepSlips(rootDir: string, listener: string, upTo: string, slips: Slip[]): void {
   const waiting = readSlips(rootDir, listener)?.slips ?? [];
   for (const slip of slips) {
-    const same = waiting.find(({ rule, place }) => rule === slip.rule && place === slip.place);
+    const same = waiting.find(({ rule, place, weak }) => rule === slip.rule && place === slip.place && weak === slip.weak);
     if (same === undefined) {
       waiting.push(slip);
       continue;

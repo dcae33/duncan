@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { readEvents } from "../rules/events";
 import { anyRuleOnConversation } from "../rules/read-filter";
 import { readSlips, SLIPS_FOLDER } from "../rules/slips";
+import { momentSaying, SLIP_HEADER, WEAK_SLIP_HEADER } from "../rules/moments";
 import { runTurnLook } from "../rules/turn";
 import { appendLines, at, bash, message, prompt, result, text, usage, writeLines, type Line } from "./helpers/claude-transcript";
 
@@ -104,5 +105,48 @@ describe("the look for such a rule before anything is loaded", () => {
     expect(anyRuleOnConversation(root, join(root, "engine"))).toBe(true);
     writeFileSync(join(rules(), "plain-messages.md"), `${ruleFile("plain-messages", '{ kind: text, files: ["*.md"], signs: ["—"] }')}Said in a conversation.\n`);
     expect(anyRuleOnConversation(root, join(root, "engine"))).toBe(false);
+  });
+});
+
+describe("weak signs that stand together in a message", () => {
+  const prompted = (): string => momentSaying({ prompt: "go on" }, { rootDir: root, engineDir: join(root, "engine"), session: "sess-1", now: NOW, stateDir: root }).text;
+
+  beforeEach(() =>
+    writeFileSync(
+      join(rules(), "plain-messages.md"),
+      ruleFile("plain-messages", "{ kind: text, conversation: true, words: [heretofore], weak: { together: 2, words: [whilst, thereof] } }").replace("acts:", 'sources: { weak: ["own correction, 2026-02-03"] }\nacts:'),
+    ),
+  );
+
+  it("are said before the next message as signs to weigh, once, and recorded as said and as no breach", async () => {
+    await writeLines(transcript, [prompt(S, at(0)), ...says(1, "Wait whilst it opens, and the door thereof.")]);
+    await look();
+    expect(events()).toEqual([]);
+    expect(readSlips(root, "sess-1")?.slips).toMatchObject([{ rule: "plain-messages", weak: true, found: [{ shown: '"whilst"', times: 1 }, { shown: '"thereof"', times: 1 }] }]);
+    const text = prompted();
+    expect(text).toContain(WEAK_SLIP_HEADER);
+    expect(text).not.toContain(SLIP_HEADER);
+    expect(text).toContain('It held "whilst" once, "thereof" once.');
+    expect(events()).toEqual([["said", "plain-messages", "prompt", "sess-1"]]);
+    expect(prompted()).toBe("");
+  });
+
+  it("are nothing below the number, or with the rule off", async () => {
+    await writeLines(transcript, [prompt(S, at(0)), ...says(1, "Wait whilst it opens."), ...says(2, "The door thereof.")]);
+    await look();
+    expect(readSlips(root, "sess-1")).toBeNull();
+    writeFileSync(join(root, "rules-settings.yaml"), "off: [plain-messages]\n");
+    await appendLines(transcript, says(3, "Wait whilst it opens, and the door thereof."));
+    await look();
+    expect(readSlips(root, "sess-1")).toBeNull();
+  });
+
+  it("stand apart from a breach of the same rule in the same message", async () => {
+    await writeLines(transcript, [prompt(S, at(0)), ...says(1, "Heretofore we wait whilst it opens, and the door thereof.")]);
+    await look();
+    expect(events()).toEqual([["broken", "plain-messages", "message", "sess-1"]]);
+    const text = prompted();
+    expect(text.indexOf(SLIP_HEADER)).toBe(0);
+    expect(text.indexOf(WEAK_SLIP_HEADER)).toBeGreaterThan(text.indexOf('It held "heretofore" once.'));
   });
 });

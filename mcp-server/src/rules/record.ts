@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { PATTERN_NAMES } from "./patterns.js";
 
 /**
  * The one form of a rule: a markdown file whose frontmatter holds what an agent acts on and what checks
@@ -13,6 +14,9 @@ import { z } from "zod";
 
 export const RULE_LEVELS = ["checked", "moment", "always"] as const;
 export type RuleLevel = (typeof RULE_LEVELS)[number];
+
+/** For whom a rule of the level always is, where it is not for every session and subagent. */
+export const RULE_AUDIENCES = ["main-session"] as const;
 
 /** How long a plain value may be, and how many a list may hold: a check stays fast whatever a rule says. */
 export const MAX_VALUE_LENGTH = 200;
@@ -28,6 +32,37 @@ const plainValue = z
   .refine((value) => value.split("*").length - 1 <= MAX_STARS, `holds more than ${MAX_STARS} stars`);
 const plainValues = z.array(plainValue).max(MAX_VALUES, `holds more than ${MAX_VALUES} values`);
 const count = z.number().int().positive();
+
+/** The signs of a text a rule can name: words and phrases found as themselves, signs found as they stand, and patterns of the closed set. */
+const SIGN_LISTS = {
+  words: plainValues.optional(),
+  phrases: plainValues.optional(),
+  signs: plainValues.optional(),
+  patterns: z.array(z.enum(PATTERN_NAMES)).max(MAX_VALUES).optional(),
+};
+type SignLists = z.infer<z.ZodObject<typeof SIGN_LISTS>>;
+const namedIn = ({ words = [], phrases = [], signs = [], patterns = [] }: SignLists): string[] => [...words, ...phrases, ...signs, ...patterns];
+
+const atLeastTwo = z.number().int().min(2, "is less than 2");
+
+/** Signs that mean something only when several stand together in one section of a text. */
+const weakSigns = z
+  .strictObject({
+    ...SIGN_LISTS,
+    /** From how many of them on they count. */
+    together: atLeastTwo,
+    /** For a sign whose use is ordinary and whose overuse is not: how often it stands in a section before it counts as one. */
+    times: z.record(plainValue, atLeastTwo).optional(),
+  })
+  .superRefine((weak, context) => {
+    const named = namedIn(weak);
+    const fault = (path: string[], message: string): void => context.addIssue({ code: "custom", path, message });
+    if (named.length === 0) fault([], "names no weak sign");
+    else if (named.length < weak.together) fault(["together"], `is ${weak.together}, and only ${named.length} weak ${named.length === 1 ? "sign is" : "signs are"} named`);
+    const twice = named.find((sign, index) => named.indexOf(sign) !== index);
+    if (twice !== undefined) fault([], `names "${twice}" twice`);
+    for (const sign of Object.keys(weak.times ?? {})) if (!named.includes(sign)) fault(["times"], `names "${sign}", which is none of the weak signs`);
+  });
 
 /** The closed set of checks the engine carries, each with the values a rule gives it. */
 export const CHECK_VALUES = {
@@ -51,17 +86,24 @@ export const CHECK_VALUES = {
     "max-length": count.optional(),
     "no-trailer": z.boolean().optional(),
     words: plainValues.optional(),
+    patterns: SIGN_LISTS.patterns,
   }),
   text: z
     .strictObject({
       files: plainValues.min(1, "names no kind of file").optional(),
+      /** Files among those that it leaves out, refused and weak signs alike. */
+      "except-files": plainValues.min(1, "names no kind of file").optional(),
       /** Whether it also holds for what the agent writes to the person. */
       conversation: z.boolean().optional(),
-      words: plainValues.optional(),
-      phrases: plainValues.optional(),
-      signs: plainValues.optional(),
+      ...SIGN_LISTS,
+      weak: weakSigns.optional(),
     })
-    .refine((values) => values.files !== undefined || values.conversation === true, { path: ["files"], error: "names no kind of file, and the check does not name the conversation either (conversation: true)" }),
+    .refine((values) => values.files !== undefined || values.conversation === true, { path: ["files"], error: "names no kind of file, and the check does not name the conversation either (conversation: true)" })
+    .refine((values) => values["except-files"] === undefined || values.files !== undefined, { path: ["except-files"], error: 'leaves files out of none: name the files the check looks at too, for example files: ["*.md"], except-files: ["drafts/*"]' })
+    .superRefine((values, context) => {
+      const both = values.weak === undefined ? undefined : namedIn(values.weak).find((sign) => namedIn(values).includes(sign));
+      if (both !== undefined) context.addIssue({ code: "custom", path: ["weak"], message: `names "${both}", which the check refuses already` });
+    }),
   "agent-order": z.strictObject({
     "must-hold": plainValues.optional(),
     models: plainValues.optional(),
@@ -123,18 +165,34 @@ export const CHECK_KINDS = Object.keys(CHECK_VALUES) as CheckKind[];
 
 export type Check = { [Kind in CheckKind]: { kind: Kind } & z.infer<(typeof CHECK_VALUES)[Kind]> }[CheckKind];
 
+const sourceList = z
+  .array(plainValue.refine((value) => /https?:\/\/\S|\b\d{4}-\d{2}-\d{2}\b/.test(value), "says neither where it is found, as an address, nor the day of a correction (YYYY-MM-DD)"))
+  .min(1, "names no source")
+  .max(MAX_VALUES, `holds more than ${MAX_VALUES} values`);
+
+/** Where each part of a rule comes from: a published finding by its name and address, or the giver's own correction with its day. */
+const sourcesSchema = z.strictObject({
+  refused: sourceList.optional(),
+  weak: sourceList.optional(),
+  /** Of what is left to the agent's judgement, in the rule's line or its reason. */
+  judgement: sourceList.optional(),
+});
+export type RuleSources = z.infer<typeof sourcesSchema>;
+
 const frontmatterSchema = z.strictObject({
   name: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]*$/, "is not a name of lower-case words joined by dashes"),
   rule: plainValue,
   level: z.enum(RULE_LEVELS),
+  for: z.enum(RULE_AUDIENCES).optional(),
   applies: plainValue.optional(),
   when: z.unknown().optional(),
   check: z.record(z.string(), z.unknown()).optional(),
   acts: z.enum(["refuse", "ask"]).optional(),
   instead: plainValue.optional(),
   "lets-through": plainValues.optional(),
+  sources: sourcesSchema.optional(),
   "given-by": plainValue,
   "given-on": z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "is not a date written YYYY-MM-DD"), z.date()]),
 });
@@ -143,6 +201,8 @@ export interface Rule {
   name: string;
   rule: string;
   level: RuleLevel;
+  /** Only for the level always, and only where no subagent is given the rule. */
+  for?: (typeof RULE_AUDIENCES)[number];
   applies?: string;
   /** Only for the level moment. */
   when?: Moment;
@@ -150,6 +210,7 @@ export interface Rule {
   acts?: "refuse" | "ask";
   instead?: string;
   letsThrough: string[];
+  sources?: RuleSources;
   givenBy: string;
   givenOn: string;
   /** The reason in the giver's words and the history; never given to a session. */
@@ -167,7 +228,7 @@ function valueAt(data: unknown, path: PropertyKey[]): unknown {
   return path.reduce<unknown>((value, key) => (typeof value === "object" && value !== null ? (value as Record<PropertyKey, unknown>)[key] : undefined), data);
 }
 
-function zodFaults(error: z.ZodError, data: unknown, prefix = ""): RuleFault[] {
+export function zodFaults(error: z.ZodError, data: unknown, prefix = ""): RuleFault[] {
   return error.issues.map((issue) => {
     const field = [prefix, ...issue.path.map(String)].filter((part) => part !== "").join(".") || "frontmatter";
     if (issue.code === "unrecognized_keys") return { field, reason: `has an unknown field ${issue.keys.map((key) => `"${key}"`).join(", ")}` };
@@ -231,6 +292,8 @@ export function readRule(text: string): RuleReading {
   } else if (data.check !== undefined || data.acts !== undefined) {
     faults.push({ field: data.check !== undefined ? "check" : "acts", reason: `belongs to a checked rule, and this one is of the level ${data.level}` });
   }
+  if (data.for !== undefined && data.level !== "always") faults.push({ field: "for", reason: `belongs to a rule of the level always, and this one is of the level ${data.level}: take the field away, or write level: always with for: ${data.for}` });
+  if (check?.kind === "text" && check.weak !== undefined && data.sources?.weak === undefined) faults.push({ field: "sources.weak", reason: "is missing: a rule that names weak signs says where they come from" });
   if (faults.length > 0) return { faults };
 
   const givenOn = data["given-on"] instanceof Date ? data["given-on"].toISOString().slice(0, 10) : data["given-on"];
@@ -239,12 +302,14 @@ export function readRule(text: string): RuleReading {
       name: data.name,
       rule: data.rule,
       level: data.level,
+      ...(data.for === undefined ? {} : { for: data.for }),
       ...(data.applies === undefined ? {} : { applies: data.applies }),
       ...(when === undefined ? {} : { when }),
       ...(check === undefined ? {} : { check }),
       ...(data.acts === undefined ? {} : { acts: data.acts }),
       ...(data.instead === undefined ? {} : { instead: data.instead }),
       letsThrough: data["lets-through"] ?? [],
+      ...(data.sources === undefined ? {} : { sources: data.sources }),
       givenBy: data["given-by"],
       givenOn,
       reason,

@@ -109,6 +109,18 @@ const uiWorkSchema = z.enum(UI_WORK_LEVELS, {
   error: `uiWork must be one of: ${UI_WORK_LEVELS.join(", ")}`,
 });
 
+/**
+ * Whether a task writes text for people to read: a page, a guide, a report, a mail, the copy of a
+ * screen. Its claim then hands over the guide on writing. Notes, plans, comments and commit messages
+ * are no such text. There is no level between the two: a plan of both kinds says it on its tasks.
+ */
+export const TEXT_WORK_LEVELS = ["none", "text"] as const;
+export type TextWorkLevel = (typeof TEXT_WORK_LEVELS)[number];
+
+const textWorkSchema = z.enum(TEXT_WORK_LEVELS, {
+  error: `textWork must be one of: ${TEXT_WORK_LEVELS.join(", ")}`,
+});
+
 const taskSchema = z.object({
   task: z.string().regex(taskIdPattern, "Task ID must match P{n}.{n} pattern (e.g. P1.1)"),
   name: z.string().min(1),
@@ -117,6 +129,8 @@ const taskSchema = z.object({
   // Per-task UI-work override. Mixed plans are the common case, so the task field is what makes a
   // plan-level declaration usable rather than a blunt instrument.
   uiWork: uiWorkSchema.optional(),
+  // Per-task text-work declaration, before the plan's.
+  textWork: textWorkSchema.optional(),
   // Per-task design-system override, for the task built against a partner's system. Same granularity
   // as uiWork above and for the same reason: a plan is a mixed unit of work.
   designSystem: z.string().min(1).optional(),
@@ -166,6 +180,8 @@ const planSchema = z.object({
   posture: postureSchema.optional(),
   // Optional plan-level UI-work declaration; absent parses exactly as before.
   uiWork: uiWorkSchema.optional(),
+  // Optional plan-level text-work declaration; absent parses exactly as before.
+  textWork: textWorkSchema.optional(),
   // Optional plan-level design-system override, sitting on top of the project's own declaration. A
   // plan naming nothing resolves to the project's design system exactly as today.
   designSystem: z.string().min(1).optional(),

@@ -62,6 +62,8 @@ export interface MomentContext extends RulesPlaces {
   /** The rules and the names that are off, when the caller has read them already. */
   loaded?: LoadedRule[];
   off?: string[];
+  /** What stands first in the text, within the same room. */
+  opening?: string;
 }
 
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -250,6 +252,8 @@ export function sayingOf(rules: CalledRule[], listener = "no-session", limit = H
 export const SLIP_HEADER = "Your last message to the person broke a rule on how you write to them. Do not write that message again; the rule holds from this message on:";
 const SIGNS_SHOWN = 5;
 
+export const WEAK_SLIP_HEADER = "Your last message to the person held several signs that mean something only together. They are signs to weigh and no breach, and no message is written again; from this one on, write plainly what they stood in for:";
+
 /** The text of the slips that wait, within half of what a hook carries, so that the rules a prompt calls have their room. */
 function slipText(slips: Slip[]): string {
   const lineOf = ({ rule, line, instead, found }: Slip): string => {
@@ -257,10 +261,11 @@ function slipText(slips: Slip[]): string {
     const more = found.length - signs.length;
     return `- ${line} (${rule}) It held ${signs.join(", ")}${more > 0 ? `, and ${more} more` : ""}.${instead === undefined ? "" : ` Instead: ${instead}`}`;
   };
-  const lines = [SLIP_HEADER];
+  const lines: string[] = [];
   for (const [index, slip] of slips.entries()) {
+    if (slip.weak !== slips[index - 1]?.weak || index === 0) lines.push(slip.weak === true ? WEAK_SLIP_HEADER : SLIP_HEADER);
     if ([...lines, lineOf(slip)].join("\n").length > HOOK_TEXT_LIMIT / 2) {
-      lines.push(`- and ${slips.length - index} more rules; ./duncan rules-status '{}' shows each rule that was broken.`);
+      lines.push(`- and ${slips.length - index} more rules; ./duncan rules-status '{}' shows how often each was broken and said.`);
       break;
     }
     lines.push(lineOf(slip));
@@ -274,7 +279,7 @@ function slipSaying(context: MomentContext, listener: string): string {
     clearOldSlips(context.rootDir, context.now);
     const slips = readSlips(context.rootDir, listener)?.slips ?? [];
     if (slips.length === 0) return "";
-    const text = slipText(slips);
+    const text = slipText([...slips.filter(({ weak }) => weak !== true), ...slips.filter(({ weak }) => weak === true)]);
     dropSlips(context.rootDir, listener);
     const session = context.session === "" ? null : context.session;
     recordEvents(context.rootDir, slips.map(({ rule, place }): RuleEvent => ({ at: new Date(context.now).toISOString(), kind: "said", rule, place, step: "prompt", session })));
@@ -320,7 +325,7 @@ export function readCalled(rootDir: string, listener: string): { at: string; rul
  */
 export function momentSaying(event: MomentEvent, context: MomentContext): MomentAnswer {
   const listener = listenerOf(context.session, context.agent);
-  const opening = "prompt" in event ? slipSaying(context, listener) : "";
+  const opening = context.opening ?? ("prompt" in event ? slipSaying(context, listener) : "");
   const called = calledRules(event, context);
   if (called.length === 0) return { said: [], named: [], unnamed: [], text: opening };
   const statePath = join(context.stateDir ?? tmpdir(), `duncan-reminders-${listener}.json`);

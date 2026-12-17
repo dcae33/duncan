@@ -2,6 +2,46 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.16 (2026-12-17)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.16 and has nothing else to apply. The rules your workspaces have keep working as they are.
+- **The upgrade rewrites the generated settings file.** It gains three hooks: the rules guard before a step, the look after a shell step and the look at a turn's end. A settings file that holds an entry of your own is left as it is, as since 1.0.12, and then **nothing holds the rules**: they are words a session reads. The upgrade's report names the entry, and `rules-status` says that the checked rules hold nothing. In an install the start of a session does not say it, since the old settings start the old version's hook.
+- **An agent is refused more.** It makes no commit, push, merge or release and discards no work, however the command is written, and it writes nothing into a workspace's memory, profile or conventions without your yes.
+- **What you keep is asked in two steps.** An agent saves it with `proposal-save`, and `keep` stops for your yes with the whole text. `apply-proposal`, `promote` and `retire` are refused to an agent and still work for you.
+- **Every codebase gets two local files,** `CLAUDE.local.md` and `.claude/settings.local.json`, which lead a session started there by mistake to the root. The upgrade lays them, and its dry run names the codebases. A codebase that comes later gets them at the next start of a session at the root, which says so. Git is told to leave them out, in a list it never sends, and what you have in them stays.
+- **A rule on writing is on.** In a file of text, what a chat program leaves of its markup and a placeholder never filled in are refused; other signs are shown to the agent when several stand together. The plans, notes and memory of a workspace are not looked at.
+- **The core rules are no longer cut.** They come to every session whole, through the file `.ai/rules.md`.
+
+### What you need to do
+
+1. **Read in the upgrade's report whether the settings file waits.** If it does, move the entry it names to `.claude/settings.local.json` and run `gen-init-files` again. Until then no rule is held.
+2. **If the root of your install is a repository,** add these lines to its `.gitignore`, since both hold machine data, the first with rules of workspaces that never leave the machine:
+
+   ```
+   /.ai/rules.md
+   /assistant/rules/
+   ```
+
+3. **Start a new agent session,** so that it reads the new hooks and the rules. `rules-status '{}'` then shows every rule and, under `hosts`, whether this host holds them.
+4. **Turn off what does not fit you,** one name a command. The rule on writing is three:
+
+   ```
+   ./duncan rules-set '{"action":"off","rule":"plain-writing"}'
+   ./duncan rules-set '{"action":"off","rule":"plain-writing-commits"}'
+   ./duncan rules-set '{"action":"off","rule":"plain-writing-guide"}'
+   ```
+
+5. **Move your rules when you choose,** or never. Do it after the new session has started: say that you want the rules of a workspace moved, and you are asked a group at a time. The guide is [`docs/guides/rules.md`](docs/guides/rules.md), under "Moving the rules you have".
+
+### Good to know
+
+- **Going back to an engine before 1.0.16:** take every moved group back first, the last one kept first. An older engine does not read the new rule files, so a moved rule would hold nothing there. The steps are in [`docs/guides/upgrading.md`](docs/guides/upgrading.md), under "Going back to the version before".
+- **The hook for commit messages** goes into a repository only when you ask for it and say yes.
+- **A rule always present that you keep in a session of the console** reaches the other sessions at the next start of a session outside the console.
+- **If you publish releases of the product:** the line that `release-build` prints makes the release with notes that GitHub writes. An agent is refused that command, so you run it yourself.
+
 ## 1.0.15 (2026-12-15)
 
 ### What changed

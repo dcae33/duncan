@@ -7,6 +7,7 @@ import { collectSources } from "../graph/refresh";
 import { loadReminders } from "../memory/reminder";
 import { memoryFileNames, scanMemory } from "../memory/scan";
 import { loadMemoryMoments, loadRules } from "../rules/load";
+import { levelInWords } from "../rules/in-words";
 import { EMPTY_MOMENT, readRule } from "../rules/record";
 import { loadInstance } from "../workspaces/instance";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
@@ -84,6 +85,14 @@ describe("one rule file", () => {
     expect(readRule(ruleText({ ...CHECKED, check }))).toMatchObject({ rule: { check: { kind: "text", words: ["delve"], ...where } } });
   });
 
+  it("reads for whom a rule always present is, says it to a person, and refuses it on another level and for another audience", () => {
+    const read = readRule(ruleText({ ...ALWAYS, for: "main-session" }));
+    expect(read).toMatchObject({ rule: { level: "always", for: "main-session" } });
+    expect(levelInWords((read as { rule: Parameters<typeof levelInWords>[0] }).rule)).toBe("Always present in a main session alone: it is given the rule at its start, and no subagent is given it.");
+    expect(readRule(ruleText({ ...CHECKED, for: "main-session" }))).toEqual({ faults: [{ field: "for", reason: expect.stringContaining("write level: always with for: main-session") }] });
+    expect(readRule(ruleText({ ...ALWAYS, for: "subagents" }))).toEqual({ faults: [{ field: "for", reason: "is not one of main-session" }] });
+  });
+
   it("refuses a rule with no reason below it", () => {
     expect(readRule(ruleText(ALWAYS, ""))).toEqual({ faults: [{ field: "reason", reason: expect.stringContaining("is missing") }] });
   });
@@ -91,6 +100,79 @@ describe("one rule file", () => {
   it("refuses a file with no frontmatter, and one that is not YAML", () => {
     expect(readRule("Just words.")).toEqual({ faults: [{ field: "frontmatter", reason: expect.stringContaining("is missing") }] });
     expect(readRule("---\nname: [unclosed\n---\n\nWhy.\n")).toEqual({ faults: [{ field: "frontmatter", reason: expect.stringContaining("not valid YAML") }] });
+  });
+});
+
+describe("a check on texts with weak signs and the source of each part", () => {
+  const FINDING = "How notices are written, https://example.org/notices";
+  const weak = (fields: string, sources = `{ weak: ["${FINDING}"] }`): string => ruleText({ ...CHECKED, check: `{ kind: text, files: ["*.md"], words: [heretofore], weak: ${fields} }`, ...(sources === "" ? {} : { sources }) });
+  const faultsOf = (text: string): unknown => ("faults" in readRule(text) ? (readRule(text) as { faults: unknown }).faults : []);
+
+  it("reads refused and weak signs, patterns among both, how often one must stand, and the sources", () => {
+    const text = ruleText({
+      ...CHECKED,
+      check: '{ kind: text, files: ["*.md"], patterns: [chat-markup], weak: { together: 3, words: [whilst], phrases: ["kindly note"], signs: ["!"], patterns: [closing-words], times: { "!": 4, whilst: 2 } } }',
+      sources: `{ refused: ["${FINDING}"], weak: ["${FINDING}", "own correction, 2026-02-03"], judgement: ["own correction, 2026-02-03"] }`,
+    });
+    expect(readRule(text)).toMatchObject({
+      rule: {
+        check: { kind: "text", patterns: ["chat-markup"], weak: { together: 3, words: ["whilst"], phrases: ["kindly note"], signs: ["!"], patterns: ["closing-words"], times: { "!": 4, whilst: 2 } } },
+        sources: { refused: [FINDING], weak: [FINDING, "own correction, 2026-02-03"], judgement: ["own correction, 2026-02-03"] },
+      },
+    });
+  });
+
+  it("reads one that names weak signs alone, and sources on a rule of another level", () => {
+    const alone = readRule(ruleText({ ...CHECKED, check: "{ kind: text, conversation: true, weak: { together: 2, words: [whilst, thereof] } }", sources: `{ weak: ["${FINDING}"] }` }));
+    expect(alone).toMatchObject({ rule: { check: { conversation: true, weak: { together: 2 } } } });
+    expect(readRule(ruleText({ ...ALWAYS, sources: `{ judgement: ["${FINDING}"] }` }))).toMatchObject({ rule: { level: "always", sources: { judgement: [FINDING] } } });
+  });
+
+  it.each([
+    ["no number", "{ words: [whilst, thereof] }", undefined, "check.weak.together", "is missing"],
+    ["a number of one", "{ together: 1, words: [whilst, thereof] }", undefined, "check.weak.together", "is less than 2"],
+    ["a number that is not whole", "{ together: 2.5, words: [whilst, thereof] }", undefined, "check.weak.together", "wrong kind"],
+    ["a number with no weak sign", "{ together: 2 }", undefined, "check.weak", "names no weak sign"],
+    ["a number never reached", "{ together: 3, words: [whilst, thereof] }", undefined, "check.weak.together", "only 2 weak signs are named"],
+    ["a pattern that is none", "{ together: 2, words: [whilst], patterns: [long-sentences] }", undefined, "check.weak.patterns.0", "is not one of chat-markup, unfilled-placeholder"],
+    ["how often for a sign it does not name", '{ together: 2, words: [whilst, thereof], times: { "!": 4 } }', undefined, "check.weak.times", 'names "!", which is none of the weak signs'],
+    ["how often as once", "{ together: 2, words: [whilst, thereof], times: { whilst: 1 } }", undefined, "check.weak.times.whilst", "is less than 2"],
+    ["a sign twice", "{ together: 2, words: [whilst], phrases: [whilst] }", undefined, "check.weak", 'names "whilst" twice'],
+    ["a sign the check refuses", "{ together: 2, words: [whilst, heretofore] }", undefined, "check.weak", "which the check refuses already"],
+    ["an expression", "{ together: 2, words: [whilst, thereof], expression: w.* }", undefined, "check.weak", 'has an unknown field "expression"'],
+    ["a value too long", `{ together: 2, words: [whilst, ${"x".repeat(201)}] }`, undefined, "check.weak.words.1", "is longer than 200 characters"],
+    ["no sources", "{ together: 2, words: [whilst, thereof] }", "", "sources.weak", "is missing"],
+    ["a source for another part alone", "{ together: 2, words: [whilst, thereof] }", `{ refused: ["${FINDING}"] }`, "sources.weak", "is missing"],
+    ["a source with no address and no day", "{ together: 2, words: [whilst, thereof] }", "{ weak: [everybody knows] }", "sources.weak.0", "says neither where it is found"],
+    ["a part that is none", "{ together: 2, words: [whilst, thereof] }", `{ weak: ["${FINDING}"], rumours: ["${FINDING}"] }`, "sources", 'has an unknown field "rumours"'],
+  ])("refuses weak signs with %s, naming the field", (_case, fields, sources, field, reason) => {
+    expect(faultsOf(weak(fields, sources))).toContainEqual({ field, reason: expect.stringContaining(reason) });
+  });
+
+  it("refuses a pattern that is none among the refused signs", () => {
+    expect(faultsOf(ruleText({ ...CHECKED, check: '{ kind: text, files: ["*.md"], patterns: [long-sentences] }' }))).toEqual([{ field: "check.patterns.0", reason: expect.stringContaining("is not one of chat-markup") }]);
+  });
+
+  it("reads the files a check leaves out, says them to a person, and refuses them where it names none to look at", () => {
+    const read = readRule(ruleText({ ...CHECKED, check: '{ kind: text, files: ["*.md"], except-files: ["drafts/*", "*.note.md"], words: [heretofore] }' }));
+    expect(read).toMatchObject({ rule: { check: { files: ["*.md"], "except-files": ["drafts/*", "*.note.md"] } } });
+    expect(levelInWords((read as { rule: Parameters<typeof levelInWords>[0] }).rule)).toBe('Checked by code: it refuses a text written to *.md (but not to drafts/* or *.note.md) that adds "heretofore".');
+    expect(faultsOf(ruleText({ ...CHECKED, check: '{ kind: text, conversation: true, except-files: ["drafts/*"], words: [heretofore] }' }))).toEqual([{ field: "check.except-files", reason: expect.stringContaining('for example files: ["*.md"], except-files: ["drafts/*"]') }]);
+    expect(faultsOf(ruleText({ ...CHECKED, check: '{ kind: text, files: ["*.md"], except-files: [], words: [heretofore] }' }))).toEqual([{ field: "check.except-files", reason: "names no kind of file" }]);
+  });
+
+  it("is said to a person with the number, the patterns and a line for each source", () => {
+    const inWords = (fields: Record<string, string>): string[] => levelInWords((readRule(ruleText({ ...CHECKED, ...fields })) as { rule: Parameters<typeof levelInWords>[0] }).rule).split("\n");
+    const sources = `{ refused: ["own correction, 2026-02-03"], weak: ["${FINDING}"] }`;
+    expect(inWords({ check: '{ kind: text, files: ["*.md"], words: [heretofore], patterns: [chat-markup], weak: { together: 2, words: [whilst], signs: ["!"], times: { "!": 4 } } }', sources })).toEqual([
+      'Checked by code: it refuses a text written to *.md that adds "heretofore" or the pattern chat-markup. From 2 of these together in one section of a text written to *.md, the agent is shown them and asked to read it again, and nothing is stopped: "whilst" and "!" (from 4 times on).',
+      expect.stringMatching(/^The pattern chat-markup: What a chat program leaves/),
+      "Source of what is refused: own correction, 2026-02-03",
+      `Source of the signs that count only together: ${FINDING}`,
+    ]);
+    expect(inWords({ check: "{ kind: text, conversation: true, weak: { together: 2, words: [whilst, thereof] } }", sources: `{ weak: ["${FINDING}"] }` })[0]).toBe(
+      'Checked by code: from 2 of these together in one section of a message to you, the agent is shown them and asked to read it again, and nothing is stopped: "whilst" and "thereof".',
+    );
   });
 });
 

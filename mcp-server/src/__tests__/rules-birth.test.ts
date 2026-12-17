@@ -167,6 +167,17 @@ describe("a change of a rule that is there", () => {
     expect(changed.fields.map(({ field }) => field).sort()).toEqual(Object.keys(fields).sort());
   });
 
+  it("to the main session alone, which loosens it, and leaves that behind with the level", () => {
+    keep(ALWAYS);
+    const narrowed = change({ changes: ALWAYS.name, for: "main-session" });
+    expect(narrowed.loosens).toEqual(["it no longer reaches a subagent"]);
+    expect(narrowed.fields).toEqual([{ field: "for", after: "main-session" }]);
+    writeFileSync(join(root, narrowed.file), narrowed.text as string);
+    const moved = change({ changes: ALWAYS.name, level: "moment", when: { prompts: ["unsure"] } });
+    expect(moved.after).not.toHaveProperty("for");
+    expect(moved.loosens).toEqual([]);
+  });
+
   it("takes a rule away, which loosens it", () => {
     const file = keep(CHECKED);
     const changed = change({ changes: CHECKED.name, "taken-away": true });

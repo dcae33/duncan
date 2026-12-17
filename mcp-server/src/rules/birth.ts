@@ -18,9 +18,9 @@ import { CORE_FILE, likeness, sheetOf } from "./sheet.js";
 /** The fields of a proposal beside those of a record. */
 export const OWN_FIELDS = ["reason", "workspace", "project", "why-not-stronger", "how-it-differs"] as const;
 /** The fields of a record, in the order a file holds them. */
-export const RECORD_FIELDS = ["name", "rule", "level", "applies", "when", "check", "acts", "instead", "lets-through", "given-by", "given-on"] as const;
+export const RECORD_FIELDS = ["name", "rule", "level", "for", "applies", "when", "check", "acts", "instead", "lets-through", "sources", "given-by", "given-on"] as const;
 /** The fields that belong to one level alone, which a change of the level leaves behind. */
-const LEVEL_FIELDS = ["when", "check", "acts"] as const;
+const LEVEL_FIELDS = ["for", "when", "check", "acts"] as const;
 /** From here on two lines are much alike, as the sheet takes one line for another changed. */
 const ALIKE_FROM = 0.5;
 const STRENGTH: Record<RuleLevel, number> = { always: 0, moment: 1, checked: 2 };
@@ -187,6 +187,7 @@ function loosenedBy(before: Rule, after: Rule): string[] {
   return [
     ...(STRENGTH[after.level] < STRENGTH[before.level] ? [`the level goes down from ${before.level} to ${after.level}`] : []),
     ...(before.acts === "refuse" && after.acts === "ask" ? ["what was refused is asked"] : []),
+    ...(after.for !== undefined && before.for === undefined ? ["it no longer reaches a subagent"] : []),
     ...(more.length > 0 ? [`it lets more through: ${more.join(", ")}`] : []),
   ];
 }

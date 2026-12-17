@@ -139,6 +139,7 @@ describe("what its keeping would refuse is said at the saving, and nothing is sa
     ["a skill that is not there", "retired-skill", { target: "skills/none/SKILL.md", date: DATE }, 'no skill "none" in this instance'],
     ["a rule name that fits none", "rules-settings", { action: "off", rule: "no-such-rule" }, "No rule is named no-such-rule"],
     ["the word approved, which is the person's", "learned", { ...FACT, approved: true }, "does not take approved"],
+    ["a group of a move, which a checked plan makes", "rules-move", {}, "is saved with rules-move-save"],
   ])("%s", (_name, kind, input, words) => {
     const refused = command("proposal-save", { kind, input });
     expect(refused.status).toBe(1);
@@ -188,6 +189,14 @@ describe("a rule, proposed and kept", () => {
     expect(sheet()).not.toContain("three sentences");
   });
 
+  it("takes a rule out of the sheet when it becomes one for the main session alone, and puts it back", () => {
+    keepIt(ALWAYS);
+    expect(keepIt({ changes: ALWAYS.name, for: "main-session", ...GIVEN })).toMatchObject({ status: 0, answer: { result: { holds: expect.stringContaining("A main session is given it at its start") } } });
+    expect(sheet()).not.toContain("three sentences");
+    keepIt({ changes: ALWAYS.name, for: null, ...GIVEN });
+    expect(sheet()).toContain("- Answer in three sentences or fewer.");
+  });
+
   it("keeps the rule and says so when the sheet cannot be written", () => {
     mkdirSync(join(install.root, SHEET_FILE), { recursive: true });
     expect(keepIt(ALWAYS)).toMatchObject({ status: 0, answer: { result: { sheet: expect.stringContaining("could not be made again") } } });
@@ -206,5 +215,41 @@ describe("a rule, proposed and kept", () => {
     writeFileSync(ruleFile(CHECKED.name), "Another hand was here.");
     expect(command("keep", { name, mark, approved: true }).answer.error).toContain("is there already since the proposal was made");
     expect(readFileSync(ruleFile(CHECKED.name), "utf-8")).toBe("Another hand was here.");
+  });
+});
+
+describe("a group of a move, saved, kept and taken back through the commands", () => {
+  it("is asked about with its text whole, moves on the yes, and is undone by one command", () => {
+    const main = join(install.root, "workspaces", "main");
+    const gate = "Shut the gate before you leave.";
+    writeFileSync(join(main, "memory", "CORE.md"), `- ${gate}\n- Wash the brush.\n`);
+    const git = (...args: string[]): string => spawnSync("git", args, { cwd: main, encoding: "utf-8", env: { ...install.environment(), GIT_CONFIG_NOSYSTEM: "1" } }).stdout;
+    for (const args of [["init", "-q"], ["config", "user.name", "Sample"], ["config", "user.email", "sample@example.com"], ["add", "-A"], ["commit", "-q", "-m", "As it is"]]) git(...args);
+    const plan = join(install.root, "plan.json");
+    const text = `---\nname: shut-the-gate\nrule: ${gate}\nlevel: always\ngiven-by: operator\ngiven-on: ${DATE}\n---\n\nThe dog runs off.\n`;
+    writeFileSync(plan, JSON.stringify({ workspace: "main", rules: [{ from: { file: "memory/CORE.md", line: gate }, group: "gates", records: [text] }, { from: { file: "memory/CORE.md", line: "Wash the brush." }, group: "rest", stays: "Asked later." }] }));
+    const before = filesOf(install);
+
+    const saved = command("rules-move-save", { plan, group: "gates" });
+    expect(saved).toMatchObject({ status: 0, answer: { name: "rules-move-main-gates", text: expect.stringContaining(`1. ${gate}\n   Today: a core rule`) } });
+    expect(filesOf(install)).toEqual(before);
+    const asked = spawnSync("bash", [join(install.engineDir, ".claude", "hooks", "rules-guard.sh")], {
+      input: JSON.stringify({ session_id: "s", cwd: install.root, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: saved.answer.keep } }),
+      encoding: "utf-8",
+      env: { ...install.environment(), CLAUDE_PROJECT_DIR: install.root },
+    }).stdout;
+    expect(JSON.parse(asked)).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask", permissionDecisionReason: expect.stringContaining(saved.answer.text) } });
+
+    const { name, mark } = saved.answer;
+    expect(command("keep", { name, mark, approved: true })).toMatchObject({ status: 0, answer: { kind: "rules-move", result: { before: { all: 2 }, after: { all: 2 }, takeBack: expect.any(String) } } });
+    expect(readFileSync(join(main, "memory", "CORE.md"), "utf-8")).toBe("- Wash the brush.\n");
+    expect(command("rules-move-check", { plan })).toMatchObject({ status: 0, answer: { groups: [{ group: "gates", kept: expect.any(String) }, { group: "rest" }] } });
+
+    const back = command("rules-move-back", { group: "gates" }).answer;
+    expect(command("keep", { name: back.name, mark: back.mark, approved: true })).toMatchObject({ status: 0, answer: { kind: "rules-move-back", result: { after: { core: 2, all: 2 } } } });
+    for (const [file, was] of Object.entries(before)) if (file.startsWith("workspaces")) expect(readFileSync(join(install.root, file), "utf-8")).toBe(was);
+    expect(git("log", "--format=%s").trim().split("\n")).toEqual(["Take back the rules of the group gates", "Move the rules of the group gates to records", "As it is"]);
+    expect(command("rules-move-back", { group: "gates" }).answer.error).toContain("No group gates is kept");
+    expect(command("rules-move-save", { plan }).answer.error).toContain("takes plan and group");
   });
 });

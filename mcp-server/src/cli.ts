@@ -208,11 +208,15 @@ Commands:
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
   proposal-save   Save what the person will be asked to keep, writing nothing else (requires: kind, input): kind learned takes what apply-proposal takes, established what promote takes, retired-skill what retire takes, rules-settings what rules-set takes, each without approved, and repository-hook takes repository and action put|take-out, for git's own check of each commit message there; refuses what its keeping would refuse, and answers the proposal's name, its mark, the text to show the person and the command that keeps it
   rules-propose   Propose a rule the person gave, or a change of one, and save it for their yes, writing nothing into the memory. A new rule takes the fields of its record (requires: name, rule, level always|moment|checked, given-by, given-on, reason in the person's words; when for a moment; check, acts and instead for a check; optional: applies, lets-through, workspace or project, why-not-stronger, how-it-differs). A change takes changes with the rule's name, the fields that change or taken-away:true, reason, given-by and given-on. Names each fault with its field, names a rule that says the same, tries the rule on the past four weeks' sessions on this machine, and answers as proposal-save does
+  rules-signs     Count signs in the messages of the past weeks' sessions on this machine, before a rule names one, read only (requires: at least one of words, phrases, signs, patterns, each a list under the limits of a rule's check; optional: weeks (4), records, the folder of the host's records when not your own, sample, a number): for each sign in how many of the person's own messages and of the agent's to them it stands, and on how many days; says what was left out, could not be read or was not reached in time; sample gives the session, day and line of that many messages taken as the person's, to be looked at, and never a word of one
+  rules-move-check Check the plan of a move of the rules a workspace keeps today into records (requires: plan, its path), read only: refuses, naming the line, a rule left out or listed twice, a record that does not read or takes a name that is there, a line whose words change without both versions, and a file of another workspace; answers with the count before and after, each bullet the plan lists nowhere, and for each record held by a check what it would have done in the past weeks
+  rules-move-save Save one group of such a plan for the person's yes (requires: plan, its path; group): runs the check first and answers with name, mark, the text to show the person whole and the keep command; refuses a group too long for one question, and one whose rule goes before the rule that says the same is kept; writes nothing into the memory
+  rules-move-back Save the taking back of a kept group for the person's yes (requires: group; optional workspace): answers as rules-move-save does; its keeping puts the group's files back as they were and removes its records, and is refused when one of them changed since; the same command puts back a move that stopped halfway
   rules-note      Write down what the person said of a rule, beside what code counted (requires: rule, what in-the-way|broken|looked-at; optional place, session): the rule, the day and the session, never the words; changes no rule and asks nobody, refuses a name that fits no rule
   keep            Keep a saved proposal on the person's yes to its text (requires: name, mark, approved:true): does what the command of its kind does and closes it; refuses one that changed after it was shown, was kept already or is not there
   rules-set       Change the owner's settings for rules in rules-settings.yaml, one change a call (requires: action off|on, rule): says the setting before and after and writes it, keeping a person's other lines; refuses the guard of that file, the sandbox and the protection of secrets, a name that fits no rule, a folder that is no repository and a file that cannot be read, writing nothing
   rules-called    The whole list of the rules the last step of a session or subagent called, when more applied than a hook's text could name (requires: listener, as the hook's text gives it): each rule's name, line and file; read only
-  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, for each rule how often it applied, was said, stopped a step, was broken and was in the way, for the past four weeks and in all, what that proposes, what code cannot see, whether this host holds them, asked of its hook, and where they reach: the codebases with their pointers and the repositories with the hook for commit messages, each looked at now; short prints only the lines a session's start says, or nothing: that the rules hold nothing here and why, what is off or unreadable, what changed in the sheet since the session read it, which it then makes again, and the codebases that came since, which it gives the way to the rules
+  rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, for each rule how often it applied, was said, stopped a step, was broken and was in the way, for the past four weeks and in all, what that proposes, what code cannot see, whether this host holds them, asked of its hook, and where they reach: the codebases with their pointers and the repositories with the hook for commit messages, each looked at now; short prints only the lines a session's start says, or nothing: that the rules hold nothing here and why, the rules for the main session alone, what is off or unreadable, what changed in the sheet since the session read it, which it then makes again, and the codebases that came since, which it gives the way to the rules
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
   review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name) — spends model tokens only with confirm
   models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
@@ -813,7 +817,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
   const { traceDoneWhen } = await import("./validation/done-criteria.js");
   const { dirname } = await import("node:path");
 
-  const { project, name, specRef, overview, dependencies, phases, posture, contracts, invariants, uiWork, designSystem, doneWhen } =
+  const { project, name, specRef, overview, dependencies, phases, posture, contracts, invariants, uiWork, textWork, designSystem, doneWhen } =
     data;
   if (!project || !name || !specRef || !overview || !phases) {
     fail("Missing required: project, name, specRef, overview, phases");
@@ -849,7 +853,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
   }));
 
   const validation = validatePlan(
-    { phases: phasesNorm, posture, contracts, invariants, uiWork, designSystem, doneWhen },
+    { phases: phasesNorm, posture, contracts, invariants, uiWork, textWork, designSystem, doneWhen },
     { requireDoneCriteria: true },
   );
   if (!validation.valid) fail("Plan validation failed", validation.errors);
@@ -910,9 +914,10 @@ async function cmdCreatePlan(data: any): Promise<void> {
     invariants,
     phases: planPhases,
     posture,
-    // The UI-work declaration and a design-system override are plan-level fields like posture:
+    // The declarations of UI and text work and a design-system override are plan-level fields like posture:
     // the reviewer reads them back from the rendered lines, so they have to be written here.
     uiWork,
+    textWork,
     designSystem,
   });
 
@@ -1907,6 +1912,49 @@ async function cmdRulesPropose(data: unknown): Promise<void> {
     succeed(await proposeRule(data, config));
   } catch (error: any) {
     fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdRulesSigns(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { countAskedSigns } = await import("./rules/trial.js");
+  try {
+    succeed(await countAskedSigns(data, { rootDir: config.rootDir, engineDir: config.engineDir }));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdRulesMoveCheck(data: unknown): Promise<void> {
+  const input = onlyFields(data, "rules-move-check", ["plan"]);
+  if (typeof input.plan !== "string" || input.plan.trim() === "") fail("Invalid rules-move-check input: plan must be the path of the plan's file");
+  const { config } = await import("./config.js");
+  const { moveCheck, MoveRefusal } = await import("./rules/move.js");
+  try {
+    succeed(await moveCheck(input.plan as string, config.instance, { rootDir: config.rootDir, engineDir: config.engineDir }));
+  } catch (error) {
+    fail((error as Error).message, error instanceof MoveRefusal ? { refusals: error.refusals } : undefined);
+  }
+}
+
+async function cmdRulesMoveSave(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { saveMoveGroup } = await import("./rules/move-save.js");
+  const { MoveRefusal } = await import("./rules/move.js");
+  try {
+    succeed(await saveMoveGroup(data, config));
+  } catch (error) {
+    fail((error as Error).message, error instanceof MoveRefusal ? { refusals: error.refusals } : undefined);
+  }
+}
+
+async function cmdRulesMoveBack(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { saveMoveBack } = await import("./rules/move-save.js");
+  try {
+    succeed(await saveMoveBack(data, config));
+  } catch (error) {
+    fail((error as Error).message);
   }
 }
 
@@ -3634,6 +3682,10 @@ async function main(): Promise<void> {
     "memory-fold": cmdMemoryFold,
     "proposal-save": cmdProposalSave,
     "rules-propose": cmdRulesPropose,
+    "rules-signs": cmdRulesSigns,
+    "rules-move-check": cmdRulesMoveCheck,
+    "rules-move-save": cmdRulesMoveSave,
+    "rules-move-back": cmdRulesMoveBack,
     "rules-note": cmdRulesNote,
     "keep": cmdKeep,
     "rules-set": cmdRulesSet,

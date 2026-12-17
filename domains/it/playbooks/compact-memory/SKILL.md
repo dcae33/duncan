@@ -33,7 +33,7 @@ It reports near-duplicate clusters, stale items, broken or doubled frontmatter, 
 
 A core rule you think should go is also the operator's call: keep it, and add a flag.
 
-**Core rules** are the lines every session gets: imperative, one line each, grouped by topic, written to be acted on as they stand, naming no source or history. They earn their place by being needed without warning, or by having been repeated. There is no limit of characters and nothing cuts them: the aim is fewer rules that every session must carry, not fewer characters. For each of the scan's `candidates`, and any other line that applies only at a command, a kind of file or a step, propose a move of its level in a flag: to a check where a check can tell it, else to a moment with its trigger. Never shorten a line's wording for the sake of length.
+**Core rules** are the lines every session gets: imperative, one line each, grouped by topic, written to be acted on as they stand, naming no source or history. They earn their place by being needed without warning, or by having been repeated. There is no limit of characters and nothing cuts them: the aim is fewer rules that every session must carry, not fewer characters. For each of the scan's `candidates`, and any other line that applies only at a command, a kind of file or a step, propose a move of its level in a flag: to a check where a check can tell it, else to a moment with its trigger. The flag only proposes: this plan makes no such move and drops no core line. The move is made when the operator asks for it, with a plan of its own and the commands `rules-move-check`, `rules-move-save` and `keep`, a group at a time, and `rules-move-back` takes a group back. Say so in the flag in plain words, such as "say that you want this rule moved". Never shorten a line's wording for the sake of length.
 
 **Reminders** are for rules that matter at one moment. In the topic's `metadata`, `rule` is the one line to say and `triggers` says when: `commands` are patterns matched against a shell command, `prompts` are whole words matched against a prompt. Choose words that mean that moment and little else, because a reminder that fires all the time stops being read.
 
@@ -109,5 +109,5 @@ In a few lines: what merged into what, how many files before and after, and the 
 
 - One workspace per run. Nothing is copied between workspaces, even a rule that would help in both. A plan for a workspace that may leave this machine is refused if it names anything that may not.
 - Originals are archived, never deleted. Nothing here deletes a memory.
-- `apply-proposal`, `retire` and `promote` keep their own approval checks; this path does not change them.
+- `apply-proposal`, `retire` and `promote` keep their own approval checks for a person who runs them, and are refused to an agent, which saves with `proposal-save` and keeps with `keep`. This path changes none of that.
 - Never start the recall eval from here: it spends usage and only the operator starts it.

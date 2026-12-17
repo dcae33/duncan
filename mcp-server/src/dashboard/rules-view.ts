@@ -47,7 +47,7 @@ const STYLE = `
 const LEVELS: { level: RuleLevel; heading: string; meaning: string }[] = [
   { level: "checked", heading: "Checked by code", meaning: "Looked at before each step, which is refused or put to you." },
   { level: "moment", heading: "Said when they apply", meaning: "Told to the agent at the step, the file or the words they are about." },
-  { level: "always", heading: "Always present", meaning: "Given to every session at its start." },
+  { level: "always", heading: "Always present", meaning: "Given to every session at its start, and to its subagents unless the rule says it is for the main session alone." },
 ];
 
 const ADVICE_HEADING: Record<Advice["kind"], string> = { stronger: "Could be held more strongly", "not-held-by-code": "Broken, and code cannot hold it", "in-the-way": "In the way", silent: "Has not spoken for long" };
@@ -72,13 +72,13 @@ function figuresOf(level: RuleLevel, figures: Figures): string {
       </dl>`;
 }
 
-function ruleRow(rule: FollowedRule, line: string): string {
+function ruleRow(rule: FollowedRule, line: string, isForMainSession: boolean): string {
   const { span, level, lastAt, off } = rule;
   const unjudged = [...(span.cannotJudge > 0 ? [`could not judge ${span.cannotJudge} ${span.cannotJudge === 1 ? "step" : "steps"}`] : []), ...(span.failed > 0 ? [`failed ${often(span.failed)}`] : [])];
   return `<div class="rule" data-rule="${esc(keyOf(rule))}">
       <div>
         <p>${esc(line)}${off ? ' <span class="pill pend">off</span>' : ""}</p>
-        <p class="muted">${esc(rule.name)}${level === "always" ? "" : lastAt === undefined ? " · has not spoken yet" : ` · last spoke ${esc(day(lastAt))}`}${unjudged.length === 0 ? "" : ` · ${unjudged.join(", ")}`}</p>
+        <p class="muted">${esc(rule.name)}${isForMainSession ? " · for the main session alone" : ""}${level === "always" ? "" : lastAt === undefined ? " · has not spoken yet" : ` · last spoke ${esc(day(lastAt))}`}${unjudged.length === 0 ? "" : ` · ${unjudged.join(", ")}`}</p>
       </div>
       ${figuresOf(level, span)}
     </div>`;
@@ -87,7 +87,8 @@ function ruleRow(rule: FollowedRule, line: string): string {
 function levelSection({ level, heading, meaning }: (typeof LEVELS)[number], view: RulesView): string {
   const rules = view.status.follow.rules.filter((rule) => rule.level === level);
   const places = [...new Set(rules.map((rule) => rule.place))];
-  const cards = places.map((place) => `<div class="card"><h3>${esc(placeName(place))}</h3>${rules.filter((rule) => rule.place === place).map((rule) => ruleRow(rule, view.lines.get(keyOf(rule)) ?? "")).join("")}</div>`);
+  const forMainSession = new Set(view.status.rules.filter((rule) => rule.for === "main-session").map(keyOf));
+  const cards = places.map((place) => `<div class="card"><h3>${esc(placeName(place))}</h3>${rules.filter((rule) => rule.place === place).map((rule) => ruleRow(rule, view.lines.get(keyOf(rule)) ?? "", forMainSession.has(keyOf(rule)))).join("")}</div>`);
   return `<h2>${heading}</h2>
     <p class="muted meaning">${meaning}</p>
     ${cards.length === 0 ? '<p class="muted">No rule of this level.</p>' : cards.join("")}`;

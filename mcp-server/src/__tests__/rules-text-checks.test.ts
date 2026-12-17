@@ -5,6 +5,7 @@ import { runCheck, type Act, type CheckContext } from "../rules/checks";
 import { countWord, hasTrailer, slipsIn, type TextValues } from "../rules/text-checks";
 import { levelInWords } from "../rules/in-words";
 import type { Check, Rule } from "../rules/record";
+import { countWeak, weakAdded, weakBetween, weakInAct, weakInMessage, type WeakSigns } from "../rules/weak";
 
 const ROOT = "/install";
 const context: CheckContext = { rootDir: ROOT, home: "/home/acme" };
@@ -115,12 +116,26 @@ describe("words and signs in a text written to files of a kind", () => {
   });
 
   it.each([
-    ["a script in another language that writes the file", `python3 -c "open('notes.md', 'w').write('x')"`],
-    ["a text made when the line runs", `echo "$SUMMARY" > notes.md`],
-    ["a program whose output goes to the file", `git log -1 > notes.md`],
-    ["a target made when the line runs", `echo "We delve." > "$OUT"`],
-  ])("cannot judge %s", (_name, command) => {
-    expect(runCheck(noTells, shell(command), inFolder())).toEqual({ answer: "cannot-judge", why: expect.any(String) });
+    ["a script in another language that writes the file", `python3 -c "open('notes.md', 'w').write('x')"`, true],
+    ["a text made when the line runs", `echo "$SUMMARY" > notes.md`, true],
+    ["a program whose output goes to the file", `git log -1 > notes.md`, true],
+    ["a target made when the line runs", `echo "We delve." > "$OUT"`, undefined],
+    ["a file the line names and a target made when it runs", `git log -1 > notes.md; echo "We delve." > "$OUT"`, undefined],
+  ])("cannot judge %s, and says whether the look after the step does", (_name, command, lookedAtAfter) => {
+    expect(runCheck(noTells, shell(command), inFolder())).toEqual({ answer: "cannot-judge", why: expect.any(String), lookedAtAfter });
+  });
+
+  it("leaves out the files a check names beside those it looks at, and no neighbour of theirs", () => {
+    const leavesOut: Check = { ...noTells, "except-files": ["records/*", "*.note.md"] } as Check;
+    const answers = (act: Act): string => runCheck(leavesOut, act, inFolder()).answer;
+    expect(answers(writeAct("records/day.md", "We delve into it."))).toBe("clear");
+    expect(answers(writeAct("day.note.md", "We delve into it."))).toBe("clear");
+    expect(answers(editAct("records/day.md", "It works.", "It works — mostly."))).toBe("clear");
+    expect(answers(shell('echo "We delve." > records/day.md'))).toBe("clear");
+    expect(answers(shell("node write.mjs records/day.md"))).toBe("clear");
+    expect(answers(writeAct("day.md", "We delve into it."))).toBe("breaks");
+    expect(answers(writeAct("docs/records/day.md", "We delve into it."))).toBe("breaks");
+    expect(answers(shell('echo "We delve." > records/day.md; echo "We delve." > day.md'))).toBe("breaks");
   });
 
   it("cannot judge a write whose text it was not given", () => {
@@ -161,6 +176,78 @@ describe("words and signs in a message to the person", () => {
     const messages = 'message to you that holds "leverage", "worth noting" or "—" is recorded, and the agent is reminded before its next one.';
     expect(inWords(onMessages)).toBe(`Checked by code: a ${messages}`);
     expect(inWords({ ...onMessages, files: ["*.md"] })).toBe(`Checked by code: it refuses a text written to *.md that adds "leverage", "worth noting" or "—". A ${messages}`);
+  });
+});
+
+describe("signs that count only together", () => {
+  const weak: WeakSigns = { together: 3, words: ["whilst", "thereof"], phrases: ["kindly note"], signs: ["!"], patterns: ["closing-words"], times: { "!": 3 } };
+  /** Both ways to count what was added, the one from the counts kept before a step and the one between two texts, give the same. */
+  const added = (now: string, before = ""): ReturnType<typeof weakAdded> => {
+    const found = weakAdded(weak, now, countWeak(weak, before));
+    expect(weakBetween(weak, before, now)).toEqual(found);
+    return found;
+  };
+  const ALL = "Kindly note it. Wait whilst it opens, and the door thereof.";
+
+  it("says nothing for one sign, however often it stands", () => {
+    expect(added("It opens whilst it rains, whilst it snows, whilst it thaws.")).toEqual([]);
+  });
+
+  it("shows those that stand together from the number on, under their heading", () => {
+    expect(added(`# Doors\n\n${ALL}\n\n## Windows\n\nThey open.`)).toEqual([{ heading: "Doors", found: [{ shown: '"whilst"', times: 1 }, { shown: '"thereof"', times: 1 }, { shown: '"kindly note"', times: 1 }] }]);
+    expect(added(ALL)).toEqual([{ found: expect.any(Array) }]);
+    expect(added("Kindly note it, whilst it opens.\n\nIn summary, it opens.")).toMatchObject([{ found: [{}, {}, { shown: "the pattern closing-words (In summary)", times: 1 }] }]);
+  });
+
+  it("counts a sign that must stand several times from its number on", () => {
+    expect(added("Kindly note it! Wait whilst it opens!")).toEqual([]);
+    expect(added("Kindly note it! Wait whilst it opens! It opened!")).toMatchObject([{ found: [{}, {}, { shown: "the sign !", times: 3 }] }]);
+  });
+
+  it("does not reach the number by signs spread over several sections", () => {
+    expect(added("# One\n\nWhilst it rains.\n\n# Two\n\nThe door thereof.\n\n# Three\n\nKindly note it.")).toEqual([]);
+  });
+
+  it("does not count what stands in code or in a quoted line, nor takes a line of code for a heading", () => {
+    expect(added("Whilst it rains.\n\n```\nthereof, kindly note\n```\n\nNot `thereof`.\n\n> Kindly note it.")).toEqual([]);
+    expect(added("Whilst it rains.\n\n```\n# a comment\n```\n\nThe door thereof. Kindly note it.")).toHaveLength(1);
+  });
+
+  it("counts only what was added: not what stood there, what moved or what stands under a new heading", () => {
+    const before = "# Doors\n\nWait whilst it opens, and the door thereof.\n";
+    expect(added(`${before}\nKindly note it.`, before)).toEqual([]);
+    expect(added(`# Gates\n\n${ALL}`, `# Doors\n\n${ALL}`)).toEqual([]);
+    expect(added(`${before}\n# Windows\n\n${ALL}`, before)).toMatchObject([{ heading: "Windows" }]);
+  });
+
+  it("is judged over the whole file that an edit leaves, so its heading is known", () => {
+    const check: TextValues = { kind: "text", files: ["*.md"], weak };
+    const act: Act = { kind: "write", tool: "Edit", path: "/work/billing/doors.md", cwd: ROOT, oldText: "It opens.", newText: ALL };
+    const found = weakInAct(check, act, { ...context, textBefore: () => "# Doors\n\nIt opens.\n" });
+    expect(found).toMatchObject([{ file: "/work/billing/doors.md", sections: [{ heading: "Doors" }] }]);
+    expect(weakInAct(check, act, { ...context, textBefore: () => "# Doors\n\n```\nIt opens.\n```\n" })).toEqual([]);
+    expect(weakInAct(check, { ...act, path: "/work/billing/doors.ts" }, context)).toEqual([]);
+    expect(weakInAct(check, command(`echo "${ALL}" > /work/billing/doors.md`), context)).toHaveLength(1);
+    const leavesOut: TextValues = { ...check, "except-files": ["/work/billing/doors.md"] };
+    expect(weakInAct(leavesOut, act, { ...context, textBefore: () => "It opens." })).toEqual([]);
+    expect(weakInAct(leavesOut, { ...act, path: "/work/billing/gates.md" }, { ...context, textBefore: () => "It opens." })).toHaveLength(1);
+  });
+
+  it("refuses nothing, and leaves a refused sign and a refused pattern refused", () => {
+    const write = (content: string): Act => ({ kind: "write", tool: "Write", path: "notes.md", cwd: "/work/billing", content });
+    expect(runCheck({ kind: "text", files: ["*.md"], weak }, write(ALL), context)).toEqual({ answer: "clear" });
+    expect(runCheck({ kind: "text", files: ["*.md"], words: ["heretofore"], weak }, write(`Heretofore. ${ALL}`), context)).toEqual({ answer: "breaks", on: '"heretofore" in /work/billing/notes.md' });
+    expect(runCheck({ kind: "text", files: ["*.md"], patterns: ["chat-markup"] }, write("It opened turn0search1."), context)).toEqual({ answer: "breaks", on: "the pattern chat-markup (turn0search1) in /work/billing/notes.md", named: "the pattern chat-markup in /work/billing/notes.md" });
+  });
+
+  it("is found in a message only by a rule that names the conversation, with no word of the message", () => {
+    expect(weakInMessage({ kind: "text", files: ["*.md"], weak }, ALL)).toEqual([]);
+    expect(weakInMessage({ kind: "text", conversation: true, weak }, "Kindly note it, whilst it opens.\n\nIn summary, it opens.")).toEqual([
+      { shown: '"whilst"', times: 1 },
+      { shown: '"kindly note"', times: 1 },
+      { shown: "the pattern closing-words", times: 1 },
+    ]);
+    expect(weakInMessage({ kind: "text", conversation: true, weak }, "Kindly note it, whilst it opens.")).toEqual([]);
   });
 });
 

@@ -24,6 +24,7 @@ import {
 import { assessVerify } from "./verify-quality.js";
 import { assessTaskSize, suggestSubtasks } from "./decomposition.js";
 import { parseStackRules, suggestVerify } from "./stack-rules.js";
+import { resolveTextWork } from "../design/resolve.js";
 import { parseDoneWhen } from "../templates/plan.js";
 
 export interface ReviewFinding {
@@ -61,6 +62,22 @@ export function looksLikeUiWork(tasks: readonly PlanTask[]): { looksUi: boolean;
   if (allFiles.length === 0) return { looksUi: false, uiFiles };
   const majority = uiFiles.length * 2 > allFiles.length;
   return { looksUi: majority && uiFiles.length > 1, uiFiles };
+}
+
+/** Files that can hold a text for people. */
+const TEXT_FILE = /\.(mdx?|rst|adoc|txt|html?|docx|odt|pptx|pdf)$/i;
+/** Where such a text stands: a folder of documents, or a file a project gives its readers by name. */
+const PEOPLES_FOLDER = /(^|\/)(docs?|guides?|reports?|site|website|blog|mails?|emails?|newsletters?|slides|presentations?)\//i;
+const PEOPLES_FILE = /(^|\/)(readme|upgrade|upgrading|security|contributing|faq)\.[^/]*$/i;
+/** Plans, notes, records, memory, code and what is written for agents, also where such a folder lies among documents. */
+const NOT_PEOPLES_FOLDER = /(^|\/)(plans|specs|notes|state|decisions|adr|research|memory|knowledge|archive|src|tests?|__tests__|fixtures|prompts|playbooks|skills|\.[^/]+)\//i;
+
+/**
+ * The files of a task that hold text for people. A reference that follows its code, a changelog and the
+ * instructions of agents are not among them, so that the remark made of this stays worth reading.
+ */
+export function textFilesForPeople(files: readonly string[]): string[] {
+  return files.filter((file) => TEXT_FILE.test(file) && !NOT_PEOPLES_FOLDER.test(file) && (PEOPLES_FOLDER.test(file) || PEOPLES_FILE.test(file)));
 }
 
 /** The plan's UI-work declaration, if it has one. */
@@ -214,6 +231,21 @@ export function reviewPlanContent(planFileName: string, content: string, project
           `held to the design system's fundamentals alone.`,
       });
     }
+  }
+
+  // A task that writes text and does not say so is claimed without the guide on writing.
+  const undeclaredText = tasks.flatMap((task) => {
+    const [first] = resolveTextWork(content, task.task) === null ? textFilesForPeople(task.files ?? []) : [];
+    return first === undefined ? [] : [`${task.task} ${task.name} (${first})`];
+  });
+  if (undeclaredText.length > 0) {
+    advisories.push({
+      rule: "text-work-undeclared",
+      message:
+        `files of text for people are changed and no text work is declared, so whoever claims the task is not given ` +
+        `the guide on writing: ${undeclaredText.join("; ")}. Add "textWork: text" to a task that writes such text, or ` +
+        `"textWork: none" to one that does not.`,
+    });
   }
 
   // Done When advisories. A plan without the section predates it and draws neither.

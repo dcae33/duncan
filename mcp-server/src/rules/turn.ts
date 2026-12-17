@@ -5,10 +5,12 @@ import { listenerOf } from "./moments.js";
 import { readRulesSettings } from "./settings.js";
 import { keepSlips, readSlips, type Slip } from "./slips.js";
 import { slipsIn } from "./text-checks.js";
+import { weakInMessage } from "./weak.js";
 
 /**
  * The look at what the agent wrote to the person in the turn that just ended, against the rules that
- * name the conversation. A slip is recorded and noted for the agent's next message; the turn is never
+ * name the conversation. A slip is recorded and noted for the agent's next message, and so are weak
+ * signs that stand together, which are no breach and recorded once they are said; the turn is never
  * stopped and no message is written twice. A subagent's report goes to an agent and is not looked at.
  */
 
@@ -54,10 +56,15 @@ export async function runTurnLook(input: string, places: RulesPlaces, now = Date
     const slips: Slip[] = [];
     for (const { text } of messages) {
       for (const rule of onConversation) {
-        const found = rule.check?.kind === "text" ? slipsIn(rule.check, text) : [];
-        if (found.length === 0) continue;
-        events.push(event(rule, "broken"));
-        slips.push({ rule: rule.name, place: rule.source.place, line: rule.rule, ...(rule.instead === undefined ? {} : { instead: rule.instead }), found });
+        if (rule.check?.kind !== "text") continue;
+        const slip = { rule: rule.name, place: rule.source.place, line: rule.rule, ...(rule.instead === undefined ? {} : { instead: rule.instead }) };
+        const found = slipsIn(rule.check, text);
+        if (found.length > 0) {
+          events.push(event(rule, "broken"));
+          slips.push({ ...slip, found });
+        }
+        const together = weakInMessage(rule.check, text);
+        if (together.length > 0) slips.push({ ...slip, found: together, weak: true });
       }
     }
     recordEvents(places.rootDir, events);

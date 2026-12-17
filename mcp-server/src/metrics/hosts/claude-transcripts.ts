@@ -449,6 +449,10 @@ export interface PastStep extends PastBase {
 export interface PastWords extends PastBase {
   kind: "prompt" | "message";
   text: string;
+  /** Where it stands in its session's record, the first line being 1. */
+  line: number;
+  /** Set for a prompt that a person typed and no program wrote. */
+  isTyped?: true;
 }
 
 export type PastAct = PastStep | PastWords;
@@ -484,6 +488,23 @@ export interface PastUnseen {
 
 /** What the host writes as a prompt of the person's and no person wrote: the report of a subagent, the output of a command, an interruption. */
 const HOST_PROMPT = /^\s*(?:<(?:task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder)>|\[Request interrupted by user)/;
+
+/** What the host puts around a text pasted into a prompt, and around the state of a page it adds to one. */
+const HOST_BLOCK = /<(pasted_content|artifact-view-context)\b[^>]*>[\s\S]*?(?:<\/\1\b[^>]*>|$)/g;
+
+/** A prompt without the blocks in which the host marks words as not typed there; each leaves an empty line. */
+export const withoutHostBlocks = (prompt: string): string => prompt.replace(HOST_BLOCK, "\n\n");
+
+/**
+ * Whether a person typed a prompt, by what the host wrote beside it. A record of an older host says only
+ * which program the session ran in, and a name that begins with sdk is one a program started; a record
+ * that says nothing is not taken for a person's.
+ */
+function isTypedByPerson(record: Json): boolean {
+  const origin = asObject(record.origin)?.kind ?? record.turnOrigin;
+  if (origin !== undefined) return origin === "human";
+  return typeof record.entrypoint === "string" && !record.entrypoint.startsWith("sdk");
+}
 
 /** The words of a prompt a person wrote, or undefined; a command of the host is given as it was typed. */
 function personsPrompt(record: Json): string | undefined {
@@ -551,7 +572,7 @@ export async function readTurnMessages(path: string): Promise<{ ts: string; text
 /** What one file holds, each with the key that names it in every copy a resumed session makes of its record. */
 async function actsOf(file: TranscriptFile): Promise<{ acts: { key: string; act: PastAct }[]; skipped: number; folder?: string }> {
   const found: { acts: { key: string; act: PastAct }[]; skipped: number; folder?: string } = { acts: [], skipped: 0 };
-  for (const line of (await readFile(file.path, "utf-8")).split("\n")) {
+  for (const [index, line] of (await readFile(file.path, "utf-8")).split("\n").entries()) {
     if (line.trim() === "") continue;
     let record: Json | null;
     try {
@@ -570,7 +591,7 @@ async function actsOf(file: TranscriptFile): Promise<{ acts: { key: string; act:
     const base = { ts, sessionId: file.parentSessionId ?? file.sessionId, ...(isSubagent ? { agent: file.sessionId } : {}), cwd: typeof record.cwd === "string" ? record.cwd : "" };
     if (record.type === "user" && !isSubagent) {
       const text = personsPrompt(record);
-      if (text !== undefined) found.acts.push({ key: `prompt ${ts} ${text}`, act: { kind: "prompt", ...base, text } });
+      if (text !== undefined) found.acts.push({ key: `prompt ${ts} ${text}`, act: { kind: "prompt", ...base, text, line: index + 1, ...(isTypedByPerson(record) ? { isTyped: true } : {}) } });
     }
     if (record.type !== "assistant") continue;
     const content = asObject(record.message)?.content;
@@ -578,7 +599,7 @@ async function actsOf(file: TranscriptFile): Promise<{ acts: { key: string; act:
       const use = asObject(block);
       const text = textOf(block);
       // What a subagent writes goes to its session and not to the person.
-      if (text !== undefined && text.trim() !== "" && !isSubagent) found.acts.push({ key: `message ${ts} ${text}`, act: { kind: "message", ...base, text } });
+      if (text !== undefined && text.trim() !== "" && !isSubagent) found.acts.push({ key: `message ${ts} ${text}`, act: { kind: "message", ...base, text, line: index + 1 } });
       if (use?.type !== "tool_use" || typeof use.name !== "string") continue;
       found.acts.push({ key: `step ${String(use.id)}`, act: { kind: "step", ...base, tool: use.name, input: asObject(use.input) ?? {} } });
     }

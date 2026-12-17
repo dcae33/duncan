@@ -358,6 +358,14 @@ describe("the guides' route for an install", () => {
     expect(route).not.toMatch(/```bash\n\.\/duncan gen-init-files/);
   });
 
+  it("gives the way back to the version before, the moved rules first", () => {
+    const back = route.slice(route.indexOf("### Going back to the version before"), route.indexOf("### Two refusals"));
+    const steps = ["1. From 1.0.16 to an earlier version, take every moved group of rules back first", "2. In `instance.yaml`", "gen-init-files '{}'", "sync-wrappers '{}'", "engine-paths '{}'", "engine-verify '{}'", "Start a new agent session", "undoes no migration"];
+    const positions = steps.map((step) => back.indexOf(step));
+    expect(positions).not.toContain(-1);
+    expect([...positions].sort((left, right) => left - right)).toEqual(positions);
+  });
+
   it("names engine-paths and what it leaves alone, and tells no one to correct the pointers by hand", () => {
     for (const phrase of ["`correctWith`", "`engine-paths`", "./duncan engine-paths '{}'", "./duncan engine-paths '{\"dryRun\":false}'", "on your word", "no record", "Records keep what they said"]) expect(route).toContain(phrase);
     expect(route).not.toContain("open each one and change the old path");
@@ -997,6 +1005,82 @@ describe("version 1.0.12 and its notes", () => {
     expect(section).not.toContain("—");
     expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});
+
+describe("version 1.0.16 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const entry = (text: string): string => {
+    const start = text.indexOf("## 1.0.16 (");
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.15 with a date, a summary line and the new and changed parts", () => {
+    const section = entry(changelog);
+    expect(section).toMatch(/^## 1\.0\.16 \(\d{4}-\d{2}-\d{2}\)\n\nYour rules are held by code where code can hold them, said at the step they speak of, and given whole to every session\.\n/);
+    for (const heading of ["### New", "### Changes", "### Guides and reference"]) expect(section).toContain(heading);
+    expect(changelog.indexOf("## 1.0.16 (")).toBeLessThan(changelog.indexOf("## 1.0.15 ("));
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("names what the four parts of the rules bring", () => {
+    for (const phrase of [
+      "one file at one of three levels",
+      "`git-is-the-persons`",
+      "`memory-needs-a-yes`",
+      "It has no limit of characters",
+      "`for: main-session`",
+      "said at their step",
+      "in your own words",
+      "at `/rules`",
+      "A slip in the conversation",
+      "Git can check a commit message",
+      "Every codebase has the way to the rules",
+      "Signs that count only together",
+      "`plain-writing`",
+      "`textWork: text`",
+      "Move the rules you have",
+      "`SECURITY.md`",
+    ])
+      expect(entry(changelog)).toContain(phrase);
+  });
+
+  it("names only commands that exist, and the shipped rules by their names", () => {
+    const both = `${entry(changelog)}\n${entry(upgrade)}`;
+    const named = new Set([...both.matchAll(/`(rules-[a-z-]+|proposal-save|keep|release-build|gen-init-files)(?: '[^`]*)?`/g)].map((match) => match[1]));
+    expect(named.size).toBeGreaterThanOrEqual(10);
+    for (const command of named) expect({ command, inTable: cli.includes(`"${command}": `) }).toEqual({ command, inTable: true });
+    for (const [, rule] of both.matchAll(/"rule":"([a-z-]+)"/g)) expect(read("domains", "it", "rules", `${rule}.md`)).toContain(`name: ${rule}`);
+  });
+
+  it("has an upgrade section that says what changes for a person", () => {
+    const section = entry(upgrade);
+    for (const phrase of [
+      "**Nothing to migrate.**",
+      "keep working as they are",
+      "holds an entry of your own is left as it is",
+      "**nothing holds the rules**",
+      "the old settings start the old version's hook",
+      "are refused to an agent",
+      "`CLAUDE.local.md` and `.claude/settings.local.json`",
+      "Git is told to leave them out",
+      "the look at a turn's end",
+      "reaches the other sessions at the next start of a session outside the console",
+      "only when you ask for it and say yes",
+      "An agent is refused that command, so you run it yourself",
+    ])
+      expect(section).toContain(phrase);
+    expect(section).not.toContain("\u2014");
+  });
+
+  it("gives the steps in the order to act in, the settings first and the move last", () => {
+    const section = entry(upgrade);
+    const steps = ["1. **Read in the upgrade's report whether the settings file waits.**", "2. **If the root of your install is a repository,**", "/.ai/rules.md", "/assistant/rules/", "3. **Start a new agent session,**", "4. **Turn off what does not fit you,**", '"rule":"plain-writing"', '"rule":"plain-writing-commits"', '"rule":"plain-writing-guide"', "5. **Move your rules when you choose,**", "take every moved group back first"];
+    const positions = steps.map((step) => section.indexOf(step));
+    expect(steps.filter((_, index) => positions[index] === -1)).toEqual([]);
+    expect([...positions].sort((left, right) => left - right)).toEqual(positions);
   });
 });
 

@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RULES_SETTINGS_FILE } from "../rules/settings";
-import { SHEET_FILE, sheetOf, writeSheet } from "../rules/sheet";
+import { mainSessionRules, SHEET_FILE, sheetOf, writeSheet } from "../rules/sheet";
 
 let root: string;
 let engineDir: string;
@@ -102,6 +102,26 @@ describe("the sheet of the rules that are always present", () => {
     const sheet = sheetOf(places());
     expect(sheet.text).toContain("## workspace home (boundary: never-leaves)\n\n### Git\n- Stage only.\n### Data\n- Ask before a database is made.\n");
     expect(sheet.count).toBe(2);
+  });
+
+  it("holds a rule's line and nothing of the sources it names", () => {
+    instance([["home", "never-leaves"]]);
+    workspaceRule("home", "short-answers", rule("short-answers", "always", "Keep answers short."));
+    const without = sheetOf(places()).text;
+    workspaceRule("home", "short-answers", rule("short-answers", "always", "Keep answers short.", 'sources: { judgement: ["own correction, 2026-02-03"] }\n'));
+    expect(sheetOf(places()).text).toBe(without);
+  });
+
+  it("leaves out a rule for the main session alone, and holds the others as before", () => {
+    instance([["home", "never-leaves"]]);
+    workspaceRule("home", "plain-words", rule("plain-words", "always", "Write plain words."));
+    const without = sheetOf(places()).text;
+    workspaceRule("home", "short-answers", rule("short-answers", "always", "Keep answers short.", "for: main-session\n"));
+    engineRule("say-what-was-done", rule("say-what-was-done", "always", "Say what was done.", "for: main-session\n"));
+    expect(sheetOf(places()).text).toBe(without);
+    expect(mainSessionRules(places()).map(({ name }) => name)).toEqual(["say-what-was-done", "short-answers"]);
+    writeFileSync(join(root, RULES_SETTINGS_FILE), "off: [short-answers]\n");
+    expect(mainSessionRules(places()).map(({ name }) => name)).toEqual(["say-what-was-done"]);
   });
 
   it("leaves out a rule that is off", () => {

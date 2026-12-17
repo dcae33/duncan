@@ -54,6 +54,8 @@ describe("the page of the rules", () => {
     const page = html();
     expect(row(page, "plain-page")).toBe("The line of plain-page. plain-page · last spoke 2026-12-12 Applied 3 Said 3 Broken 2 0 by code 2 by you In the way 0");
     expect(row(page, "be-short")).toBe("The line of be-short. be-short Applied n/a Said n/a Broken 0 In the way 1 1 by you");
+    keepRule("say-it-plainly", "always", "for: main-session\n");
+    expect(row(html(), "say-it-plainly")).toMatch(/^The line of say-it-plainly\. say-it-plainly · for the main session alone Applied n\/a /);
     for (const heading of ["Checked by code", "Said when they apply", "Always present", "The product"]) expect(page).toContain(heading);
     expect(page).toContain("Holding</span> The checked rules hold on this install");
   });

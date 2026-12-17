@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RULES_EVENTS_FILE } from "../rules/events";
 import { HOOK_TEXT_LIMIT } from "../rules/moments";
+import { contentOf, saveProposal } from "../rules/proposals";
 import { anyRuleOnReads } from "../rules/read-filter";
 import { hasBuild, installEngineFolder, installHooks } from "./helpers/hook-fixture";
 
@@ -67,6 +68,18 @@ const putMoment = (name: string, when: string): void => writeFileSync(join(root,
     const decision = decisionOf(ran.stdout);
     expect(decision).toMatchObject({ permissionDecision: "ask", updatedInput: { command: "npm publish", description: expect.stringContaining('The rule "publish-asks" asks for your yes') } });
     expect(decision.permissionDecisionReason).toContain("waits for the person's yes");
+  });
+
+  it("still stops a keeping through the launcher for the person and refuses a commit through it, where their local settings let the launcher through", () => {
+    cpSync(join(mcpRoot, "..", "domains", "it", "rules"), join(root, "engine", "1.0.0", "domains", "it", "rules"), { recursive: true });
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    writeFileSync(join(root, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: ["Bash(./duncan:*)"] } }));
+    const input = { workspace: "home", group: "gates", stopped: true, rules: [], files: [], uncommitted: [] };
+    const { name, mark } = saveProposal(root, contentOf("rules-move-back", input));
+    const kept = decisionOf(runHook(step("Bash", { command: `./duncan keep '${JSON.stringify({ name, mark, approved: true })}'` })).stdout);
+    expect(kept).toMatchObject({ permissionDecision: "ask", permissionDecisionReason: expect.stringContaining("Put the group gates of the workspace home back as it was") });
+    const commit = decisionOf(runHook(step("Bash", { command: `./duncan heavy-run '{"command":["git","commit","-m","Orders"]}'` })).stdout);
+    expect(commit).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining('"git-is-the-persons"') });
   });
 
   it("refuses a write tool on a protected path, and the start of an agent whose order lacks what it must hold", () => {

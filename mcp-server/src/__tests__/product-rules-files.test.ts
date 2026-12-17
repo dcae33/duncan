@@ -47,6 +47,13 @@ describe("the files of the rules", () => {
     expect(classifyPath(manifest, SHEET_FILE).class).toBe("instance");
   });
 
+  it("ships every file beside the agents' rules, the guide on writing that a claim hands over among them", async () => {
+    const manifest = await loadManifest(repoRoot);
+    const files = (await readdir(join(repoRoot, "domains", "it"), { withFileTypes: true })).filter((entry) => entry.isFile()).map(({ name }) => `domains/it/${name}`);
+    expect(files).toContain("domains/it/writing.md");
+    for (const file of files) expect({ file, ships: ["engine", "neutralized"].includes(classifyPath(manifest, file).class ?? "") }).toEqual({ file, ships: true });
+  });
+
   it("leaves the machine data out of git, in the checkout and in a new install", () => {
     for (const file of [".gitignore", join(TEMPLATE_DIR, "gitignore")]) {
       expect(readFileSync(join(repoRoot, file), "utf-8").split("\n")).toEqual(expect.arrayContaining(["/assistant/rules/", IGNORE_LINE]));
