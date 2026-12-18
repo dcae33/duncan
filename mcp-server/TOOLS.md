@@ -637,7 +637,7 @@ The repo's derived, regenerable index. `refresh-graph` re-derives it from the re
 
 ## Knowledge base: knowledge-scaffold / knowledge-search / knowledge-drift / knowledge-gaps
 
-A project's optional `knowledge/` directory holds a one-screen `INDEX.md` and one page per topic (`{topic}.md`) with fixed frontmatter (`topic`, `title`, `aliases`, `sources` per repository key, `verified` per repository key with `date` and `commit`) and five sections (Current truth, Where in code, Why, Common confusions, Changes). The format is in `docs/guides/knowledge-base.md`; the steward playbook (`domains/it/playbooks/steward/SKILL.md`) asks and maintains on top of these commands. None runs a model. Files starting with an underscore are not pages, and a project without `knowledge/` gives empty results, never an error.
+A project's optional `knowledge/` directory holds a one-screen `INDEX.md` and one page per topic (`{topic}.md`) with fixed frontmatter (`topic`, `title`, `aliases`, `sources` per repository key, `verified` per repository key with `date` and `commit`) and five sections (Current truth, Where in code, Why, Common confusions, Changes). The format is in `docs/guides/knowledge-base.md`; the steward's playbook (`domains/it/playbooks/knowledge/SKILL.md`) asks and maintains on top of these commands. None runs a model. Files starting with an underscore are not pages, and a project without `knowledge/` gives empty results, never an error.
 
 ### knowledge-scaffold
 
@@ -2137,7 +2137,7 @@ Errors: `NOT_FOUND` (project or codebase missing).
 | Claim / mark a task done | CLI `claim-task` / `update-status` |
 | Close a milestone | CLI `complete` |
 | Scaffold a project's knowledge base | CLI `knowledge-scaffold` |
-| Search knowledge pages for a question | CLI `knowledge-search` (or ask through `/steward`) |
+| Search knowledge pages for a question | CLI `knowledge-search` (or ask through `/knowledge`) |
 | Find knowledge pages gone stale against the code | CLI `knowledge-drift` |
 | List the questions the knowledge base could not answer | CLI `knowledge-gaps` |
 | Capture / pause session/project state for resume | **`/wrap-up`** |

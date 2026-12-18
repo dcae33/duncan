@@ -1,5 +1,5 @@
 ---
-name: steward
+name: knowledge
 description: Ask a project a technical question and get a short, sourced, dated answer from its knowledge base, or maintain that knowledge base (work the stale pages and the open gaps, or build a first one)
 argument-hint: "<project> ask <question> | <project> maintain"
 classification: judgement
@@ -19,8 +19,8 @@ The format of the pages, the index and the commands is in `docs/guides/knowledge
 - **Mode**: `ask <question>` (the default when a question is given) or `maintain`.
 
 Examples:
-- `/steward acme ask does an organisation administrator also approve records?`
-- `/steward acme maintain`
+- `/knowledge acme ask does an organisation administrator also approve records?`
+- `/knowledge acme maintain`
 
 ## Write boundary
 

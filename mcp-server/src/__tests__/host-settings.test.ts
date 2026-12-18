@@ -248,8 +248,8 @@ describe("the denials of the spending limit", () => {
     }
   });
 
-  it("deny the command wherever it appears in a command line, and edits and writes to the file", () => {
-    expect(LIMIT_DENIALS).toEqual(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Write(**/spending-limit.yaml)", "Edit(**/assistant/models/**)", "Write(**/assistant/models/**)"]);
+  it("deny the command wherever it appears in a command line, and edits of the file in the one form the host reads", () => {
+    expect(LIMIT_DENIALS).toEqual(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Edit(**/assistant/models/**)"]);
   });
 
   describe("reach an install", () => {
@@ -342,7 +342,7 @@ describe("the lines that guarded the old file that ran sessions open", () => {
 describe("the denials of the edit of a review's record", () => {
   const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
   const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
-  const REVIEW_DENIALS = ["Edit(**/assistant/reviews/**)", "Write(**/assistant/reviews/**)"];
+  const REVIEW_DENIALS = ["Edit(**/assistant/reviews/**)"];
   const read = async (path: string): Promise<{ permissions: { deny: string[]; allow: string[] } }> => JSON.parse(await readFile(path, "utf-8"));
 
   /** The shipped settings as the version before this one generated them: without the two denials. */
@@ -362,7 +362,7 @@ describe("the denials of the edit of a review's record", () => {
     for (const path of [shippedPath, checkoutPath]) {
       const { permissions } = await read(path);
       const at = permissions.deny.indexOf("Edit(**/assistant/tests/**/known-failures.json)");
-      expect(permissions.deny.slice(at + 1, at + 3)).toEqual(REVIEW_DENIALS);
+      expect(permissions.deny.slice(at + 1, at + 2)).toEqual(REVIEW_DENIALS);
       expect(permissions.allow.filter((rule) => rule.includes("assistant/reviews"))).toEqual([]);
     }
   });
@@ -395,7 +395,7 @@ describe("the denials of the edit of a review's record", () => {
 describe("the denials of the edit of the host's records", () => {
   const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
   const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
-  const HOST_DENIALS = ["Edit(**/assistant/host/**)", "Write(**/assistant/host/**)"];
+  const HOST_DENIALS = ["Edit(**/assistant/host/**)"];
   const read = async (path: string): Promise<{ permissions: { deny: string[]; allow: string[] } }> => JSON.parse(await readFile(path, "utf-8"));
 
   /** The settings file as the release before this one generated it, without the two denials. */
@@ -414,8 +414,8 @@ describe("the denials of the edit of the host's records", () => {
   it("are in the shipped settings and in the tree's own, after the reviews' denials, and nothing allows the folder", async () => {
     for (const path of [shippedPath, checkoutPath]) {
       const { permissions } = await read(path);
-      const at = permissions.deny.indexOf("Write(**/assistant/reviews/**)");
-      expect(permissions.deny.slice(at + 1, at + 3)).toEqual(HOST_DENIALS);
+      const at = permissions.deny.indexOf("Edit(**/assistant/reviews/**)");
+      expect(permissions.deny.slice(at + 1, at + 2)).toEqual(HOST_DENIALS);
       expect(permissions.allow.filter((rule) => rule.includes("assistant/host"))).toEqual([]);
     }
   });
@@ -441,6 +441,55 @@ describe("the denials of the edit of the host's records", () => {
     await writeFile(settingsFile(), text(held), "utf-8");
     expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
     expect((await read(settingsFile())).permissions.deny).toEqual(expect.arrayContaining(HOST_DENIALS));
+  });
+});
+
+describe("the file rules in the form the host never read", () => {
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
+  const WRITE_DENIALS = ["Write(**/spending-limit.yaml)", "Write(**/assistant/models/**)", "Write(**/assistant/reviews/**)", "Write(**/assistant/host/**)"];
+  const read = async (path: string): Promise<{ permissions: { deny: string[]; allow: string[] } }> => JSON.parse(await readFile(path, "utf-8"));
+  /** The template of the release before, which shipped each of the four after its Edit form. */
+  const previousTemplate = async (): Promise<string> => {
+    const shipped = await read(shippedPath);
+    const withWriteForm = (rule: string): string[] => (WRITE_DENIALS.includes(rule.replace(/^Edit\(/, "Write(")) ? [rule, rule.replace(/^Edit\(/, "Write(")] : [rule]);
+    return text({ ...shipped, permissions: { ...shipped.permissions, deny: shipped.permissions.deny.flatMap(withWriteForm) } });
+  };
+  const generatedBy = async (template: string, engine: string): Promise<void> => {
+    await mkdir(join(engine, "mcp-server", "templates", "product"), { recursive: true });
+    await writeFile(join(engine, HOST_SETTINGS_TEMPLATE), template, "utf-8");
+  };
+  const installOfTheReleaseBefore = async (): Promise<void> => {
+    const oldEngine = join(root, "engine", "1.0.18");
+    await generatedBy(await previousTemplate(), oldEngine);
+    await generateHostSettings(root, oldEngine);
+    expect((await read(settingsFile())).permissions.deny).toEqual(expect.arrayContaining(WRITE_DENIALS));
+    await generatedBy(await readFile(shippedPath, "utf-8"), engineDir);
+  };
+
+  it("are gone from the shipped settings and the tree's own, where each file keeps its Edit form", async () => {
+    for (const path of [shippedPath, checkoutPath]) {
+      const { deny } = (await read(path)).permissions;
+      expect(deny.filter((rule) => rule.startsWith("Write("))).toEqual([]);
+      expect(deny).toEqual(expect.arrayContaining(WRITE_DENIALS.map((rule) => rule.replace(/^Write\(/, "Edit("))));
+    }
+  });
+
+  it("leave a file of the release before when it is generated again, in a dry run and for real", async () => {
+    await installOfTheReleaseBefore();
+    expect(await generateHostSettings(root, engineDir, { dryRun: true })).toEqual({ file: settingsFile(), written: false, wouldWrite: true });
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    const { deny } = (await read(settingsFile())).permissions;
+    expect(deny.filter((rule) => rule.startsWith("Write("))).toEqual([]);
+    expect(deny).toEqual(expect.arrayContaining(WRITE_DENIALS.map((rule) => rule.replace(/^Write\(/, "Edit("))));
+  });
+
+  it("are not taken for the person's own: a file with an entry of the person's names only that entry", async () => {
+    await installOfTheReleaseBefore();
+    const generated = await read(settingsFile());
+    generated.permissions.allow.push("Read(/mine/**)");
+    await writeFile(settingsFile(), text(generated), "utf-8");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: false, waitingForMigration: ['permissions.allow: "Read(/mine/**)"'] });
   });
 });
 

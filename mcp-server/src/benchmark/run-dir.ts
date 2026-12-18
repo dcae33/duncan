@@ -298,7 +298,7 @@ export const absolutePathRule = (directory: string): string => `/${resolve(direc
 export function moneyDenials(installRoot?: string): string[] {
   const settingsFiles = installRoot === undefined ? [] : [join(installRoot, SETTINGS_FILE), join(installRoot, "mcp-server", SETTINGS_FILE)];
   const resolved = settingsFiles.flatMap((file) => (existsSync(file) ? [file, realpathSync(file)] : [file]));
-  return [...LIMIT_DENIALS, ...[...new Set(resolved)].flatMap((file) => [`Edit(/${resolve(file)})`, `Write(/${resolve(file)})`])];
+  return [...LIMIT_DENIALS, ...[...new Set(resolved)].map((file) => `Edit(/${resolve(file)})`)];
 }
 
 export function buildRunSettings(

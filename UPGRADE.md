@@ -2,6 +2,23 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.19 (2026-12-18)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.19 and has nothing else to apply.
+- **`/steward` became `/knowledge`.** The upgrade writes the hosts' commands again: `/knowledge` is new, and the command Duncan generated as `/steward` is taken away. On Claude Code `/steward` is then the host's own command, which is another thing.
+- **The upgrade rewrites the generated settings file once more.** It loses four lines, `Write(**/spending-limit.yaml)`, `Write(**/assistant/models/**)`, `Write(**/assistant/reviews/**)` and `Write(**/assistant/host/**)`. Each keeps its `Edit(...)` line, which is the one the host reads. A settings file with entries of your own is left as it is, as before, and names only those.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **Say `/knowledge` where you said `/steward`,** also in notes or scripts of your own that name the command or the path `domains/it/playbooks/steward/`.
+
+### Good to know
+
+- **Going back to 1.0.18:** nothing is kept that 1.0.18 cannot read. Its upgrade writes `/steward` and the four lines again.
+
 ## 1.0.18 (2026-12-18)
 
 ### What changed

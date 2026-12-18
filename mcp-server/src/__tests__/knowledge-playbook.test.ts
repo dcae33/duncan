@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
 const repoRoot = join(__dirname, "..", "..", "..");
-const playbookPath = join(repoRoot, "domains", "it", "playbooks", "steward", "SKILL.md");
+const playbookPath = join(repoRoot, "domains", "it", "playbooks", "knowledge", "SKILL.md");
 const playbook = readFileSync(playbookPath, "utf-8");
 const frontmatter = parseYaml(playbook.slice(4, playbook.indexOf("\n---", 4))) as Record<string, unknown>;
 
 describe("the steward playbook", () => {
   it("carries the playbook frontmatter", () => {
-    expect(frontmatter.name).toBe("steward");
+    expect(frontmatter.name).toBe("knowledge");
     for (const field of ["description", "argument-hint", "classification-reason"]) {
       expect(typeof frontmatter[field]).toBe("string");
       expect((frontmatter[field] as string).length).toBeGreaterThan(10);
@@ -85,12 +85,12 @@ describe("the steward playbook", () => {
 });
 
 describe("the steward's generated wrappers", () => {
-  const canonical = "domains/it/playbooks/steward/SKILL.md";
+  const canonical = "domains/it/playbooks/knowledge/SKILL.md";
 
   it("give Claude Code a skill pointing at the canonical playbook with its description", () => {
-    const wrapper = readFileSync(join(repoRoot, ".claude", "skills", "steward", "SKILL.md"), "utf-8");
+    const wrapper = readFileSync(join(repoRoot, ".claude", "skills", "knowledge", "SKILL.md"), "utf-8");
     const fields = parseYaml(wrapper.slice(4, wrapper.indexOf("\n---", 4))) as Record<string, unknown>;
-    expect(fields.name).toBe("steward");
+    expect(fields.name).toBe("knowledge");
     expect(fields.description).toBe(frontmatter.description);
     expect(fields.source).toBe(canonical);
     expect(wrapper).toContain("GENERATED");
@@ -98,7 +98,7 @@ describe("the steward's generated wrappers", () => {
   });
 
   it("give Gemini CLI a command pointing at the canonical playbook with its description", () => {
-    const wrapper = readFileSync(join(repoRoot, ".gemini", "commands", "steward.toml"), "utf-8");
+    const wrapper = readFileSync(join(repoRoot, ".gemini", "commands", "knowledge.toml"), "utf-8");
     expect(wrapper).toContain(`description = ${JSON.stringify(frontmatter.description)}`);
     expect(wrapper).toContain(`Read ${canonical} and follow it`);
     expect(wrapper).toContain("GENERATED");
@@ -107,14 +107,14 @@ describe("the steward's generated wrappers", () => {
 
 describe("the steward on Cursor and in the skills map", () => {
   it("gives Cursor a generated command pointing at the canonical playbook", () => {
-    const wrapper = readFileSync(join(repoRoot, ".cursor", "commands", "steward.md"), "utf-8");
+    const wrapper = readFileSync(join(repoRoot, ".cursor", "commands", "knowledge.md"), "utf-8");
     expect(wrapper).toContain("GENERATED");
     expect(wrapper).toContain(String(frontmatter.description));
-    expect(wrapper).toContain("Read `domains/it/playbooks/steward/SKILL.md` and follow it");
+    expect(wrapper).toContain("Read `domains/it/playbooks/knowledge/SKILL.md` and follow it");
   });
 
   it("is listed in the skills map with its classification and description", () => {
     const map = readFileSync(join(repoRoot, "domains", "it", "playbooks", "SKILLS.md"), "utf-8");
-    expect(map).toContain(`- **steward** (\`skill:steward\`) [judgement · frontier by default] — ${String(frontmatter.description)}`);
+    expect(map).toContain(`- **knowledge** (\`skill:knowledge\`) [judgement · frontier by default] — ${String(frontmatter.description)}`);
   });
 });

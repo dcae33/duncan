@@ -113,5 +113,5 @@ export const firstLimitLineFor = (rootDir: string): string => withBlanks(rootDir
 /** The line that raises one amount. */
 export const raiseLineFor = (rootDir: string, field: "month" | "day" | "session"): string => withBlanks(rootDir, [field]);
 
-/** The permission rules that keep an agent from changing the limit: the command anywhere in a command line, and edits to the amounts and to what is counted against them. */
-export const LIMIT_DENIALS: readonly string[] = ["Bash(*models-limit*)", ...[LIMIT_FILE, "assistant/models/**"].flatMap((file) => [`Edit(**/${file})`, `Write(**/${file})`])];
+/** The permission rules that keep an agent from changing the limit: the command anywhere in a command line, and edits to the amounts and to what is counted against them. The host reads a file rule in its Edit form only, which holds for every tool that writes a file. */
+export const LIMIT_DENIALS: readonly string[] = ["Bash(*models-limit*)", ...[LIMIT_FILE, "assistant/models/**"].map((file) => `Edit(**/${file})`)];

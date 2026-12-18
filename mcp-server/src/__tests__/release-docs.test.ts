@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const repoRoot = join(__dirname, "..", "..", "..");
@@ -1258,6 +1258,43 @@ describe("version 1.0.14 and its notes", () => {
     expect(section).not.toContain("—");
     expect(section).not.toMatch(/\bP\d\.\d\b|\bFR-\d|\bSC-\d|\/home\//);
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
+  });
+});
+
+describe("version 1.0.19 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string): string => {
+    const start = text.indexOf("## 1.0.19 (");
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+  const WRITE_LINES = ["`Write(**/spending-limit.yaml)`", "`Write(**/assistant/models/**)`", "`Write(**/assistant/reviews/**)`", "`Write(**/assistant/host/**)`"];
+
+  it("has a changelog entry above 1.0.18 that names the command's new name and the four lines that went", () => {
+    const section = entry(changelog);
+    expect(section).toMatch(/^## 1\.0\.19 \(\d{4}-\d{2}-\d{2}\)\n\nA start of Claude Code without Duncan's two warnings\.\n/);
+    for (const phrase of ["**`/steward` is now `/knowledge`.**", "`/knowledge {project} ask ...`", "`domains/it/playbooks/knowledge/SKILL.md`", "The steward keeps its name", "**The generated settings lose four denials that did nothing.**", "The `Edit` lines stay", ...WRITE_LINES]) {
+      expect(section).toContain(phrase);
+    }
+    expect(changelog.indexOf("## 1.0.19 (")).toBeLessThan(changelog.indexOf("## 1.0.18 ("));
+  });
+
+  it("has an upgrade section: nothing to migrate, the command to say now, the settings written again, and the way back", () => {
+    const section = entry(upgrade);
+    for (const phrase of ["**Nothing to migrate.**", "**`/steward` became `/knowledge`.**", "is taken away", "**The upgrade rewrites the generated settings file once more.**", "**Start a new agent session,**", "**Say `/knowledge` where you said `/steward`,**", "**Going back to 1.0.18:**", ...WRITE_LINES]) {
+      expect(section).toContain(phrase);
+    }
+    expect(upgrade.indexOf("## 1.0.19 (")).toBeLessThan(upgrade.indexOf("## 1.0.18 ("));
+    expect(entry(changelog) + section).not.toContain("\u2014");
+  });
+
+  it("ships the command under its new name on every host and no longer under the old one", () => {
+    for (const path of [[".claude", "skills", "knowledge", "SKILL.md"], [".gemini", "commands", "knowledge.toml"], [".cursor", "commands", "knowledge.md"], ["domains", "it", "playbooks", "knowledge", "SKILL.md"]]) {
+      expect(existsSync(join(repoRoot, ...path))).toBe(true);
+    }
+    for (const path of [[".claude", "skills", "steward"], [".gemini", "commands", "steward.toml"], [".cursor", "commands", "steward.md"], ["domains", "it", "playbooks", "steward"]]) {
+      expect(existsSync(join(repoRoot, ...path))).toBe(false);
+    }
   });
 });
 

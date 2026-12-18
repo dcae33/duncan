@@ -211,7 +211,7 @@ describe("the run's settings", () => {
   it("denies the limit's command and file, and the install's settings file by its path", async () => {
     const run = await build([], undefined, "/the/install");
     const { deny } = JSON.parse(readFileSync(run.settingsPath, "utf-8")).permissions as { deny: string[] };
-    expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, "Edit(//the/install/config.json)", "Write(//the/install/config.json)", "Edit(//the/install/mcp-server/config.json)"]));
+    expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, "Edit(//the/install/config.json)", "Edit(//the/install/mcp-server/config.json)"]));
   });
 
   it("carries the harness's command rules and drops its path rules, relative ones included", async () => {

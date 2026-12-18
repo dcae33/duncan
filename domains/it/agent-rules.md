@@ -125,7 +125,7 @@ A project may hold a `knowledge/` directory: a one-screen `INDEX.md` and one pag
 
 - **One fact, one home.** `knowledge/` holds how it works now; `decisions/` holds why; specs, plans and state hold intended change; `summary.md` holds what changed when, in short entries naming the pages they changed; `todos.md` holds open work only; `roadmap.md` holds what is next; `project.md` holds the charter (vision, contract, stakeholders, binding rules); `docs/` holds deliverables; load files are generated from the index plus active work (a later milestone). Write a fact in its home and link to it from elsewhere.
 - **Slimming existing files to this rule is operator-gated per project, never automatic.** No agent rewrites a project's summary, todos or project.md to fit it unasked.
-- **A technical question about a project goes to the steward** (`/steward {project} ask ...`, or `domains/it/playbooks/steward/SKILL.md`), the one contact point, rather than a dig through summary.md, todos.md or other history files.
+- **A technical question about a project goes to the steward** (`/knowledge {project} ask ...`, or `domains/it/playbooks/knowledge/SKILL.md`), the one contact point, rather than a dig through summary.md, todos.md or other history files.
 - **In the console**, `serve` renders a project's index at `/knowledge/{slug}`, each page at `/knowledge/{slug}/{topic}` with stale pages marked, and search at `/knowledge/{slug}?q=`.
 - **Act on the knowledge line.** When `complete` or a phase-closing `update-status` returns a `knowledge` field, update the pages it names before stopping, while the context of the change is still held.
 

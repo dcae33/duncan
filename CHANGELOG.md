@@ -2,6 +2,14 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.19 (2026-12-18)
+
+A start of Claude Code without Duncan's two warnings.
+
+### Changes
+- **`/steward` is now `/knowledge`.** Claude Code has a built-in `/steward` of its own, which watches a pull request, and the built-in wins: Duncan's command was no longer loaded there, and each start said so. The command that asks a project's knowledge base a question, or maintains it, is `/knowledge {project} ask ...` and `/knowledge {project} maintain` on every host. Its playbook is `domains/it/playbooks/knowledge/SKILL.md`. The steward keeps its name as the one who keeps a knowledge base, in the guide, the console and the records of questions.
+- **The generated settings lose four denials that did nothing.** `Write(**/spending-limit.yaml)`, `Write(**/assistant/models/**)`, `Write(**/assistant/reviews/**)` and `Write(**/assistant/host/**)` stood beside the same four as `Edit(...)`. Claude Code reads a rule on a file in its `Edit` form only, which holds for every tool that writes a file, and warned of each `Write` line at every start. The `Edit` lines stay, so the files are denied as before. The settings Duncan writes for a session with nobody watching lose the same form for the install's settings file.
+
 ## 1.0.18 (2026-12-18)
 
 Work is judged by its proof and not by its size.

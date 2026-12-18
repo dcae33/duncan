@@ -79,13 +79,13 @@ describe("the night model-job settings", () => {
 describe("what no session with nobody watching may change", () => {
   const install = mkdtempSync(join(tmpdir(), "night-settings-install-"));
   afterAll(() => rmSync(install, { recursive: true, force: true }));
-  const settingsRules = [`Edit(/${install}/config.json)`, `Write(/${install}/config.json)`, `Edit(/${install}/mcp-server/config.json)`, `Write(/${install}/mcp-server/config.json)`];
+  const settingsRules = [`Edit(/${install}/config.json)`, `Edit(/${install}/mcp-server/config.json)`];
   const compaction = { workDir: "/cache/work", memoryDir: "/repo/memory", cliPath: "/repo/cli.js" };
 
   it("is denied to the night's jobs: the limit's command and file, and the install's settings file by its path", () => {
     const { deny } = buildNightSettings({ ...request, installRoot: install }).permissions as Permissions;
     expect(deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS, ...settingsRules]));
-    expect(deny).toEqual(expect.arrayContaining(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Write(**/spending-limit.yaml)", "Edit(**/assistant/models/**)", "Write(**/assistant/models/**)"]));
+    expect(deny).toEqual(expect.arrayContaining(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Edit(**/assistant/models/**)"]));
   });
 
   it("is denied to a compaction job", () => {
@@ -107,6 +107,6 @@ describe("what no session with nobody watching may change", () => {
   });
 
   it("holds one list of the limit's denials for all three and the shipped file", () => {
-    expect(LIMIT_DENIALS).toEqual(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Write(**/spending-limit.yaml)", "Edit(**/assistant/models/**)", "Write(**/assistant/models/**)"]);
+    expect(LIMIT_DENIALS).toEqual(["Bash(*models-limit*)", "Edit(**/spending-limit.yaml)", "Edit(**/assistant/models/**)"]);
   });
 });

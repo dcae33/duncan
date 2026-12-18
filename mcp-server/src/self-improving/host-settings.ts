@@ -53,7 +53,13 @@ function pointIntoEngine(settings: Json, rootDir: string, engineDir: string): Js
 const isGeneratedHook = (entry: string): boolean => entry.includes(HOOKS_FOLDER);
 
 // Entries an earlier release shipped and this one does not: the file of an install still holds them, and they are the engine's, not the person's.
-const RETIRED_ENTRIES = new Set(['permissions.allow: "Bash(curl:*)"', 'permissions.allow: "Bash(wget:*)"', ...SANDBOX_SETTING_DENIALS.map((rule) => `permissions.deny: ${JSON.stringify(rule)}`)]);
+// The host never matched a file rule in its Write form and warned of each at every start; the Edit form beside it stays.
+const RETIRED_WRITE_DENIALS = ["spending-limit.yaml", "assistant/models/**", "assistant/reviews/**", "assistant/host/**"].map((file) => `Write(**/${file})`);
+const RETIRED_ENTRIES = new Set([
+  'permissions.allow: "Bash(curl:*)"',
+  'permissions.allow: "Bash(wget:*)"',
+  ...[...SANDBOX_SETTING_DENIALS, ...RETIRED_WRITE_DENIALS].map((rule) => `permissions.deny: ${JSON.stringify(rule)}`),
+]);
 
 export interface SettingsEntry {
   /** One line: the dotted path and the JSON of the value, as the reports print it and a placement names it. */

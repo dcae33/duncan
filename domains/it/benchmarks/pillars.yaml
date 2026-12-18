@@ -6,13 +6,13 @@
 # listed here is always on.
 pillars:
   knowledge:
-    title: Project knowledge bases and the steward skill
+    title: Project knowledge bases and the skill that keeps them
     paths:
       - domains/it/projects/*/knowledge/
-      - domains/it/playbooks/steward/
-      - .claude/skills/steward/
-      - .gemini/commands/steward.toml
-      - .cursor/commands/steward.md
+      - domains/it/playbooks/knowledge/
+      - .claude/skills/knowledge/
+      - .gemini/commands/knowledge.toml
+      - .cursor/commands/knowledge.md
   memory:
     title: Repo-owned accreted memory and its session-start injection
     hooks:
