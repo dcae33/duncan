@@ -1,9 +1,9 @@
 ---
 name: plan-review
-description: Pre-finalize review of a draft plan — runnable verifies, oversized-task decomposition, describe-not-prescribe (no code in actions), structural integrity (delegated to validate), and consistency with past plans in the project. Read-only; produces findings or a "ready" verdict.
+description: Pre-finalize review of a draft plan — proofs that can fail, each part of done with the way it is seen, which work keeps behaviour, describe-not-prescribe (no code in actions), structural integrity (delegated to validate), and consistency with past plans in the project. Read-only; produces findings or a "ready" verdict.
 argument-hint: "[project] [plan-file]"
 classification: judgement
-classification-reason: Judges whether a draft plan's tasks are right-sized, its verifies runnable and its actions free of prescribed code.
+classification-reason: Judges whether a draft plan's proofs can fail and show what done means, and whether its actions are free of prescribed code.
 ---
 
 # Plan Review
@@ -40,13 +40,21 @@ Invoke the engine — don't eyeball these:
 ```
 node mcp-server/dist/cli.js review-plan '{"project":"<project>","plan":"<plan-file>"}'
 ```
-It returns `{ plan, findings: [{ rule, taskId?, message }], ready }` covering:
-- **`verify-runnable`** — a task `verify` reads as prose, not a runnable command.
+It returns `{ plan, findings: [{ rule, taskId?, message }], advisories, ready }`; only findings hold the plan back. They cover:
+- **`verify-runnable`**: a task `verify`, or an invariant, cannot fail: it is prose, only prints, or swallows its failure (a pipe into a program that always ends well, an alternative that is always true). The finding gives the reason and how to write it so that it can fail.
+- **`verify-unread`** and **`verify-looks-only`** (remarks): a part of the verify the reader could not read, so it was let through; and a task that changes program code whose verify only looks for a word or a file.
 - **`describe-not-prescribe`** — a task `action` contains a fenced **code block** or language-specific syntax. Plans describe *intent* in prose; the implementing agent chooses the code. Flag and quote the offending task.
-- **`oversized-task`** — a task touches too many files / spans too many concerns / has a 3+-command verify. Offer the suggested decomposition into single-focus subtasks (descriptions only, one verify each — never code).
+- **`done-when-unseen`**: in a plan whose Done When says how its entries are seen, an entry with neither a `command` nor a `look` (`open` and `see`), a command that cannot fail, or a look whose `see` is vague. A plan from before, with outcomes alone, is never held back by it.
 - **`done-when-vague`** and **`ui-done-unrendered`** (advisories) — a Done When entry names nothing observable, or a `ui`/`explore` plan's Done When names nothing rendered.
+- **`one-proof-two-tasks`** (a remark): two tasks in a row have the same verify and nothing else waits for the first, so they may be one task. It holds nothing back. The size of a task is no finding: a task is cut where a part is proven by itself and something builds on it, or where the operator decides in between, never by its count of files.
 
 **Success criteria and Done When.** A new plan carries a Done When section whose entries meet the spec's success criteria (create-plan enforces presence and tracing). Check that the entries are what the operator will actually judge by; if the operator never said, propose a criterion and ask rather than accept the draft's guess.
+
+**The proofs (judgment).** The CLI reads the shape of a proof; whether it proves the right thing is yours to read. For each task and each entry of Done When:
+- Does this command show this outcome? A test file that exists before the work, or a word the work does not add, passes without it.
+- What could be broken while it still passes? Name it as a finding when it is likely.
+- Which work keeps behaviour? A refactor, a clean-up or the update of a package says `behaviour: keeps` (or `both` with new work), with its `aim` and `aimSeen`: a command that tells old from new, or `second reader`. A task that changes code and says nothing is new behaviour, and its verify has to fail without the work; where it plainly keeps behaviour, say so as a finding.
+- Is each look something only the person can judge, with what to open and what to see there? A look that a command could prove is a finding.
 
 ### 2. Structural integrity (delegated to validate)
 Don't re-derive graph integrity here — delegate it:
@@ -81,4 +89,4 @@ If the verdict listed findings, the plan isn't ready: the operator edits it (or 
 - **Read-only.** This skill never edits the plan, never stages or commits.
 - Always drive the CLI for the deterministic checks; reserve your own judgment for consistency-with-past-plans.
 - Plans **describe, never prescribe code** — enforce `describe-not-prescribe` strictly; a task action with a fenced code block or code syntax is a finding, even if everything else is clean.
-- Oversized-task findings are suggestions to split, not hard failures — present the proposed subtasks and let the operator decide.
+- A remark (`one-proof-two-tasks`, `verify-unread`, `verify-looks-only`) is shown and holds nothing back; the operator decides whether the plan changes.

@@ -110,14 +110,14 @@ Create a YAML-task plan tied to a spec. Validates spec ref exists, task IDs are 
 | `name` | string | yes | Plan name (no date prefix, no `.md`) |
 | `specRef` | string | yes | Spec filename, e.g. `user-auth.md` |
 | `overview` | string | yes | 2–3 sentences |
-| `doneWhen` | object[] | yes (new plans) | What done means for this milestone. Each: `{ outcome, meets? }`, `meets` naming the spec's SC ids, e.g. `[{ "outcome": "npm test passes and /login signs a new user in", "meets": ["SC-001"] }]`. Rejected when a `meets` id is not in the spec, or when the spec declares criteria and no entry meets one; a spec without criteria imposes nothing. Rendered as `## Done When` after the Overview, surfaced by `claim-task` and `complete`. At plan-review, `done-when-vague` flags an entry that names nothing observable, and `ui-done-unrendered` a `ui`/`explore` plan whose entries name nothing rendered (both advisories). |
+| `doneWhen` | object[] | yes (new plans) | What done means for this milestone. Each: `{ outcome, meets?, command?, look? }`, `meets` naming the spec's SC ids, and beside the outcome how it is seen: `command`, whose exit code shows it and which is judged as a task's verify, or `look: { open, see }`, what the person opens and what is there when it is right, for what no command can judge. E.g. `[{ "outcome": "/login signs a new user in", "meets": ["SC-001"], "command": "npm test -- login" }]`. Rejected when an entry names neither, when its command cannot fail, when its look names nothing that can be seen, when a `meets` id is not in the spec, or when the spec declares criteria and no entry meets one; a spec without criteria imposes nothing. Rendered as `## Done When` after the Overview, the command or the look on indented lines below its entry, surfaced by `claim-task` and `complete`. At plan-review, `done-when-unseen` holds back a plan whose entries say how they are seen when one of them does not; a plan from before, with outcomes alone, draws only `done-when-vague` on an entry that names nothing observable. `ui-done-unrendered` flags a `ui`/`explore` plan whose entries name nothing rendered (an advisory). |
 | `dependencies` | string[] | no | Other plans that must complete first |
-| `posture` | string | no | Plan-level control posture: `autopilot`, `standard`, `review`, or `driver`. Rendered as a `**Posture**:` line; unknown values fail with a field-level error. Absent falls through the resolution chain (task > plan > `project.md` > `standard`) — see agent-rules.md § Control Posture. |
+| `posture` | string | no | Plan-level control posture: `autopilot`, `standard`, `review`, or `driver`. Rendered as a `**Posture**:` line; unknown values fail with a field-level error. Absent falls through the resolution chain (task > plan > `project.md` > `standard`) — see domains/it/control-posture.md. |
 | `uiWork` | string | no | Plan-level UI-work declaration: `none`, `mixed`, `ui` or `explore`. Rendered as a `**UI work**:` line, which `review-plan` reads; without it a plan that touches UI files draws the `ui-work-undeclared` advisory. Per-task `uiWork` refines it — see agent-rules.md § UI Work. |
 | `textWork` | string | no | Whether the plan's tasks write text for people: `none` or `text`. Rendered as a `**Text work**:` line. `claim-task` reads it, and gives the guide on writing with a task that is `text`. Without it, or the task's own value, a plan that changes a file of text for people draws the `text-work-undeclared` advisory of `review-plan`, which names each such task with the file and blocks nothing. Such a file is a page or a document in a folder like `docs/`, `guides/` or `reports/`, or one such as a README; notes, plans, specs and changelogs are none. |
 | `designSystem` | string | no | Plan-level design-system override, the name of a design system, found in a workspace's `design-systems/` folder (the old `domains/{domain}/design-systems/` is still read, and a workspace system of the same name wins). Rendered as a `**Design system override**:` line; resolved task > plan > `project.md`. |
 | `contracts` | object | no | Contracts-first declaration (control posture), rendered as a `## Contracts` section before the phases. `{ structures?, interfaces? }`, each a list of `{ name, description }`. Both keys optional and empties tolerated; a plan without it renders unchanged. In driver posture, data-shape and pattern cards are filed against these — a driver plan lacking them draws the `contracts-first` advisory at plan-review. |
-| `invariants` | string[] | no | Must-not-break runnable commands (control posture), rendered as a `## Invariants` section. Each is gated at create-plan by the same runnable-command predicate as `verify` — a prose entry is rejected, naming the entry. Surfaced by `claim-task` and `complete` (below); absent parses unchanged. |
+| `invariants` | string[] | no | Must-not-break runnable commands, rendered as a `## Invariants` section. Each is gated at create-plan as a `verify` is: one that cannot fail is refused, naming the entry. Listed by `claim-task`, and run by `complete` for a plan whose Done When says how its entries are seen (below); absent parses unchanged. |
 | `phases` | object[] | yes | Each phase: `{ name, tasks[] }` |
 
 Each task in `phases[].tasks`:
@@ -134,8 +134,11 @@ Each task in `phases[].tasks`:
 | `blockedBy` | string[] | no | Task IDs that must finish first |
 | `implements` | string[] | yes | FR-XXX IDs from the spec |
 | `action` | string | yes | Implementation instructions (multiline OK) |
-| `verify` | string | yes | Machine-checkable command |
+| `verify` | string | yes | A command that can fail. Refused, with the reason and how to write it: prose or no command, a command that only prints (`echo`, `printf`, `true`, `:`, `pwd`), and one whose failure is swallowed: a pipe into a program that always ends well (`tail`, `head`, `wc`, `tee`, `cat` and the like, unless `set -o pipefail` comes first), an alternative `\|\| X` where X always ends well, or a list whose last part always ends well. A part the reader cannot read is let through, and plan-review names it (`verify-unread`). |
 | `done` | string | yes | Expected outcome |
+| `behaviour` | string | no | What the task does to behaviour: `new`, `keeps` or `both`. Unsaid means new behaviour or the mending of a fault, whose verify has to fail without the work. `keeps` is work that keeps behaviour as it was (a refactor, a clean-up, the update of a package), proven by the tests from before passing on both sides; `both` does each. Rendered on the task only when given. |
+| `aim` | string | with `keeps` or `both` | What the work that keeps behaviour is for, in one line. |
+| `aimSeen` | string | with `keeps` or `both` | How the aim is seen: a command that tells old from new, judged as a verify, or the words `second reader`. |
 
 Errors: `NOT_FOUND`, `VALIDATION_ERROR`, `ALREADY_EXISTS`, `LEGACY_FORMAT`.
 
@@ -156,7 +159,9 @@ When the milestone's plan has a Done When section, the response carries `doneWhe
 
 When the milestone has a working-notes file (written by `checkpoint`), the response carries `notesPath`, the file's path from the repo root, so the executor resumes from it. The notes themselves are never echoed.
 
-When the milestone's plan declares `invariants`, the response carries `invariants: { commands, reminder }` — the must-not-break checklist plus the two-point-contract reminder. This is the **claim** point of the two-point check: run the commands now; a red baseline means the invariant was already broken or badly written. The CLI surfaces the commands and never executes them (the `verify`-field precedent). Plans without invariants produce today's output unchanged.
+When the milestone's plan declares `invariants`, the response carries `invariants: { commands, reminder }` — the must-not-break checklist plus the two-point-contract reminder. This is the **claim** point of the two-point check: run the commands now; a red baseline means the invariant was already broken or badly written. The claim lists the commands and runs none; `complete` runs them for a plan whose Done When says how its entries are seen. Plans without invariants produce today's output unchanged.
+
+**The state at the claim.** For each repository of `codebases/{project}`, the claim keeps the files as they are, committed or not, staged or not, of any task, and leaving out what git ignores: the repository's index is copied to a temporary file, `git add --all` and `git write-tree` run against the copy, and the tree's id is kept on the task's entry as `claimed` with the commit it stood on. No commit, ref, branch or stash is made, and the repository's own index is only read. A second claim of the task keeps the first state; the close drops it. Where the files cannot be kept (a codebase with no repository, files that cannot be read), the answer carries `proof`: "the proof of this task will be tried once only: {why}". A project with no codebase says nothing of it.
 
 When the task is text work, by its own `textWork` or the plan's, the response carries `writingGuide`: `path`, the file from the repo root, and `text`, the guide on writing (`domains/it/writing.md`) whole. A guide that cannot be read gives `fault` in place of `text`, and the claim stands. The claim of any other task holds no line of it.
 
@@ -175,14 +180,21 @@ Update a single task's status. Creates the milestone state row if missing (recor
 | `blocker` | string | no | Reason (only when `status` is `blocked`) |
 | `reason` | string | with `superseded` | Why the task was closed without being run. Required, and the command refuses without it. |
 | `plan` | string | no | Plan filename this milestone belongs to. Auto-resolved from the milestone name if omitted; fails if unresolvable and not passed. |
+| `kind` | string | no | With `done`, only where the plan says no `behaviour` for the task: `new`, `keeps` or `both`, said at the close. Refused where the plan says a kind. |
+| `kindReason` | string | with `kind` | Why the task is of that kind. It stands in the list the second reader and the person read at the end of the plan. |
+| `aim`, `aimSeen` | string | with `kind` `keeps` or `both` | As the task fields of `create-plan`: the aim, and how it is seen (a command that tells old from new, judged as a verify, or the words `second reader`). Refused, writing nothing, when either is missing or the command cannot fail. |
 
 `superseded` is terminal the way `done` is: it records a task deliberately closed without being run, because the question it answered changed. The `reason` is demanded at the moment the status is set — a superseded task with no reason is indistinguishable from an abandoned one, which is the ambiguity the status exists to remove — and it is stored on the task in the milestone state file. A superseded task is not offered by `get_next_tasks` and cannot be claimed; set it back to `pending` if its question is live again.
 
 **The checks of a close.** Setting a task to `done` runs its checks first, from the root: the task's `verify` command from the plan, then the tests of the change through `tests-for` with `run` (a plan with no codebase folder under `codebases/` runs its verify alone, and a task with no verify and no change runs nothing). Both must pass. A failure leaves the task as it was, answers with exit 1 and the field `checks` in `details`, and writes no state. A runner that cannot start for lack of memory (heavy-run's exit 75) leaves the task open and says so in `checks.notStarted`: a task is never marked done unchecked. A failing test that Duncan judges not to be the work's does not hold the close: the test runs once more, and a pass is `flaky`; it then runs on the code the work started from, which is the last commit taken out of git into a folder under `.ai/scratch/` and removed again, and a failure there too is `broken-before`. Either way the task closes, the test is named under `checks.outside` with its evidence, and it is recorded as a known failure (below). A test that fails only with the change, a doubt about any of this (no starting commit, a test file the starting commit lacks, a build that fails there) and a verify that fails keep the task open. The judgement gives a verdict only on the files the first run tested: after the second run and after the run on the starting code it reads the repository's files again, and when one was added, changed or removed it judges no test, records nothing and leaves the close open with `notStarted` "these files changed while the tests ran, so no failing test was judged: {files}; run the close again when the change is at rest" (the first ten files, then "(the first 10 of {n})"), the files listed in `checks.changedWhileRunning`; a state that cannot be read counts as changed. A check holds an entry of the kind `check` in the registry of heavy jobs from its first run to the end of its judgement, which takes no memory and makes no job wait; a second check of the same codebase does not start and answers with `notStarted` "the tests were not run because a check is already running in codebases/{project}: {that check, such as the tests of task P1.1}, started at {time}". The jobs of a check and of `tests-for` run without `CLAUDE_PROJECT_DIR`, `DUNCAN_ROOT` and `DUNCAN_STARTED_SESSION`, whichever door started them. The answer of a close that went through carries the same field. The runners' own output goes to stderr, so stdout stays the one answer.
 
-`checks` holds `ran`, `passed` and `failed` (each entry `{ check: "verify" | "tests", command }`, a failed one with `exitCode`, `failing` and the command that runs it again), `outside` (`{ package, test, verdict: "flaky" | "broken-before", evidence }`), `notStarted` when nothing could be checked, `changedWhileRunning` when files moved during the check, `cleared` (`"{package}: {test}"`) when a whole run that passed took entries off the known failures, and on a close `message`.
+`checks` holds `ran`, `passed` and `failed` (each entry `{ check: "verify" | "tests", command }`, at the close of a plan also `suite`, `done-when` and `invariant`, and a passed one there with `provenBy` when it was not run again, a failed one with `exitCode`, `failing` and the command that runs it again), `outside` (`{ package, test, verdict: "flaky" | "broken-before", evidence }`), `notStarted` when nothing could be checked, `changedWhileRunning` when files moved during the check, `cleared` (`"{package}: {test}"`) when a whole run that passed took entries off the known failures, and on a close `message`.
 
 **Known failures.** `assistant/tests/{project}/known-failures.json`, machine data that is never tracked: for each test file judged outside a task, the judgement, the task, the `door` that judged it (`task` for the close of a task, `plan` for the close of a plan, `hook` for the send-back hook's check; an entry written before has none and reads as before), the commit it was judged against and when. Only the judgement adds to it, and the generated settings deny a session an edit of it. A whole run of a package that passes, on files that did not change while it ran, takes every entry of that package off (the file is kept, with an empty list when none is left); the run says so on a line of its own, "tests-for: {package}: a whole run passed, so these are no longer known failures: {tests}", its package's `outcome.cleared` names them, and a close adds the line "A whole run passed, so these are no longer known failures: {package}: {test}, ...". A failing whole run, a run of picks and a run during which a file changed take nothing off. A test recorded as broken before on the commit that is still the starting commit is not run again at the next close; the night report reads the file.
+
+**The proof without the work.** After the verify and the tests passed, the close runs the proof a second time on the code from the claim, as one more heavy job under the same entry of the registry. It compares the tree kept at the claim with a tree of the files now. For new behaviour (and the new part of `both`) the kept tree is taken out of git into a folder under `.ai/scratch/`, the test files of now laid over it, the installed packages linked, the code built where the project's test map says, and the verify run there: it has to fail. A pass keeps the task open with exit 1, "the proof does not notice the work: its verify passes on the code from the claim too". A build of the old code that fails counts, and is recorded as the weaker sign `fails-without-build`. For work that keeps behaviour, the change is given to `tests-for`; the tests it picks that existed at the claim run on the kept tree, and on the work too when test files changed. A failure on either side keeps the task open; no such test gives `kept-unreached`, which closes and says that a pass says nothing of the changed code. An `aimSeen` command runs from the root and has to pass; `second reader` waits for that reader. Where this cannot be tried (no state kept at the claim, no change in the repositories, no verify, a verify that is not one `heavy-run`, or one that runs in a repository the work did not touch), the task is proven once only, with the reason. The record is kept on the done task as `proof`: `kind`, `parts` (each `{ part: "new" | "keeps", shown: "fails-without" | "fails-without-build" | "once-only" | "kept" | "kept-unreached", evidence }`), `aim`, `saidAtClose` and `ranOn`. The close's message ends with "How it was proven: ...".
+
+**Tests made weaker.** The close also reads `git diff` of the test files against the tree kept at the claim and names what got weaker: a test file taken out (`file-removed`), fewer test titles (`test-removed`), more skipped tests (`test-skipped`), an expectation that was there and is gone (`expectation-changed`), and a limit of a `toBeLessThan` family made wider (`limit-wider`). A file git sees as renamed, a test moved to another file and an expectation added are not named. Nothing is refused: the message names each, asks for the reason in the task's notes, and the done task keeps them as `weakened` (each `{ file, what, detail }`) for the end of the plan.
 
 **The phase-boundary handoff.** When a `done` or `superseded` status closes the last open task of a plan phase (tasks `P{n}.*`) and a later phase exists, the response carries `handoff`: one line telling the agent to save its notes with `checkpoint` and carry on with the next phase. A reset, at the soft cap or on the operator's call, uses `checkpoint` with `handoff: true` and continues from its `resumePrompt`. The last phase, any other status, a task that was already closed, and a phase with a task still open add nothing. It rides the CLI output, so it works on every host.
 
@@ -190,7 +202,7 @@ Update a single task's status. Creates the milestone state row if missing (recor
 
 ## complete
 
-Close out a milestone. Validates every task is terminal — `done` or `superseded` — optionally appends `summaryNotes` to `summary.md`, records the milestone in the history ledger, and appends a non-fatal `detect` summary (validate run) to the response since state just changed.
+Close out a milestone. Validates every task is terminal — `done` or `superseded` — counting each task of the plan, so that one never claimed is not done and the refusal names it; optionally appends `summaryNotes` to `summary.md`, records the milestone in the history ledger, and appends a non-fatal `detect` summary (validate run) to the response since state just changed.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -199,8 +211,9 @@ Close out a milestone. Validates every task is terminal — `done` or `supersede
 | `summaryNotes` | string | no | Appended to `summary.md` |
 | `outcome` | string | no | `completed` (the default) or `superseded` |
 | `reason` | string | with `outcome: superseded` | Why the milestone closed with work left unrun. Required, and the command refuses without it. |
+| `reader` | object | no | `{ by, found }`: who read the proofs against what done means and did not build the plan, and what the reading found (`nothing` when it found nothing). Refused, writing nothing, when either is missing or empty. Leave it out when nobody else read them. |
 
-`outcome: "superseded"` with a `reason` is the one-move close: every still-open task (`pending`, `in_progress`, `blocked`) becomes `superseded` carrying that reason, and the milestone closes — so a spike overtaken by events ends in one honest command instead of a per-task ritual. Anything else a task records is left exactly as written, including an earlier supersession and the legacy `completed`, and if that leaves the milestone non-terminal the call refuses **before writing anything**: a refused close leaves the state file byte-identical.
+`outcome: "superseded"` with a `reason` is the one-move close: every still-open task (`pending`, `in_progress`, `blocked`, or in the plan and never claimed) becomes `superseded` carrying that reason, and the milestone closes — so a spike overtaken by events ends in one honest command instead of a per-task ritual. Anything else a task records is left exactly as written, including an earlier supersession and the legacy `completed`, and if that leaves the milestone non-terminal the call refuses **before writing anything**: a refused close leaves the state file byte-identical.
 
 The ledger entry records the outcome — `superseded` when any task was, `completed` otherwise — and carries each superseded task's reason. Naming `completed` cannot override a superseded task; the entry would then disagree with its own task list. An entry written before this field existed has no `outcome` and reads as `completed`.
 
@@ -208,7 +221,15 @@ When the plan has a Done When section, the response carries `doneWhen: { checkli
 
 When any knowledge page's `sources` meet the plan's task files (all of them), the response carries the same `knowledge: { pages, reminder }` field `update-status` adds at a phase close; otherwise nothing is added.
 
-When the plan declares `invariants`, the response carries `invariants: { commands, reminder }` — the **complete** point of the two-point check: run them and confirm still-green. A red exit names exactly which guarantee bent; never complete over a red invariant without an explicit operator override (a protocol rule, not a CLI gate — the CLI does not execute the commands). Plans without invariants produce today's output unchanged.
+When the plan declares `invariants`, the response carries `invariants: { commands, reminder }`, the **complete** point of the two-point check. For a plan whose Done When says how its entries are seen, `complete` has run them already (below). For a plan from before, run them and confirm they still pass: never complete over a red invariant without an explicit operator override. Plans without invariants produce today's output unchanged.
+
+**What done means, run.** For a plan whose Done When says how its entries are seen (a `command` or a `look` on an entry), `complete` runs each command of the Done When and each invariant once from the root, after the whole suite and only when it passed; a command that an entry and an invariant share runs once. A command that runs again what the suite just ran whole and passed, on the same work, is not run: `npx jest` or the package's own `npm test` in the package's folder (by one `cd`, `--prefix`, or a `heavy-run` with that `cwd`), when the test script is `jest` with nothing that changes which tests run or how they end, and no `pretest` or `posttest`. It stands in `checks.passed` with `provenBy`, and the message says it was not run again; anything more on the line, a variable set or a script that may differ, and it runs. One that fails keeps the plan open with exit 1, named in `checks` like a failed test. A plan from before, with outcomes alone, runs no command, as before.
+
+**The proofs of the plan.** The answer carries `proofs` for such a plan, or for any plan whose tasks kept a proof record: `entries` (each part of done with `provenBy`: the command that passed, the look that waits for the person or was seen on a day, or for a plan from before "judged by the person"), `onceOnly` (the tasks proven once only, with why), `saidAtClose` (the kinds said at a close, with their reason), `weakened` (the tests made weaker, with their task) and `aimsToRead` (the aims left to the second reader).
+
+**A plan with looks is built first.** When every task is done and every check passed, and the Done When has looks, the plan is not done yet: the milestone's state records `built` (the moment, the looks, the summary notes and the reader) and the answer is `outcome: "built"` with `proofs`, `reader` and `looks: { text, keep }`. Nothing of `meta.yaml`, the summary or the ledger is written, so the milestone stays active and work that builds on it goes on. Show the person `text` whole; their yes is the `keep` line, which the guard puts to the person: it closes the plan as done that day, and the summary gets "**Looks**: seen by the person on {day}". A second `complete` on a built plan shows the same looks and runs nothing again; a `reader` given then is kept with the build. Any claim or status change of a task takes the build back, so a wish is a task added to the plan, proven at its close, and `complete` shows the looks again; a yes to the older build is refused. A wish written into the plan and not yet claimed holds the yes too: it is refused, writing nothing, naming the task. A plan closed as superseded is not held for its looks.
+
+**The second reader.** A plan whose Done When says how its entries are seen, whose tasks kept a proof record, or that is given a `reader`, names its reader in the answer (`reader`: the one given, or `{ nobody: "nobody else has read the proofs: the session that built the plan closes it" }`) and in the summary ("**Proofs read by**: {by}. Found: {found}", or "nobody but the session that built the plan"). A plan from before with no reader closes as before.
 
 **The whole suite at the close.** Closing a milestone whose plan names files under `codebases/{project}/` runs the whole suite of that codebase once, through `tests-for` with `all` and `run`, after the check that every task is terminal and before anything is written. The suite is not run again when the files have not changed since it last passed. A failure refuses the close with exit 1 and `checks` in `details`, naming the failing tests and, under `missed`, those no pick had chosen; a failure judged outside the plan (as for a task) does not hold it and is named under `outside`. A runner that cannot start leaves the milestone open. A milestone with no file in a codebase closes as before, and so does one closed with `outcome: "superseded"`.
 
@@ -452,6 +473,48 @@ Detect is cheap and read-only, so it runs at several points; **none of them ever
 
 Scan caching is intentionally **not** implemented: scanning happens inside the CLI (outside the LLM context), so a fresh scan and a cached result return identical JSON — caching would save CPU, not tokens, and detect is already sub-second. Revisit only if a per-project scan becomes noticeably slow (e.g. invariants begin reading source files).
 
+## review-plan
+
+**Read-only.** The deterministic checks of a draft plan, which `/plan-review` runs first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `plan` | string | yes | The plan's file name in `plans/` |
+
+Returns `{ plan, findings: [{ rule, taskId?, message }], advisories, ready }`. Only `findings` hold a plan back; `ready` is true when there are none, and an entry of `advisories` never changes it.
+
+- Findings: `verify-runnable` (a task's verify or an invariant cannot fail, with the reason), `describe-not-prescribe` (code in an action), `done-when-unseen` (in a plan whose Done When says how its entries are seen, an entry with neither a command nor a look, a command that cannot fail, or a look whose `see` is vague).
+- Advisories: `verify-unread` (a part of a verify the reader could not read), `verify-looks-only` (a task with a file of program code whose verify only looks for a word or a file), `one-proof-two-tasks` (two tasks in a row with the same verify where nothing else waits for the first), `done-when-vague`, `ui-done-unrendered`, `ui-work-undeclared`, `text-work-undeclared` and `contracts-first`.
+
+No finding or advisory counts the files or folders of a task.
+
+## looks
+
+**Read-only.** The plans built and not yet answered by the person: their looks wait.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | no | One project; default every project of the install |
+| `startLines` | boolean | no | With `true`, the lines the start of a session prints instead of JSON: a heading and one line per plan, kept within `limit`, the plans past it counted in a last line that names this command |
+| `limit` | number | no | With `startLines`, the most characters; default 1,500 |
+
+Returns `{ waiting: [{ project, milestone, builtAt, looks }] }`. The session-start hook prints the lines, and the console's page of a project shows each plan's looks under "Waiting for your look".
+
+## found-later
+
+Record a fault found in a task that closed as proven, so the figures of a plan say how many of its proven tasks were wrong.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name |
+| `milestone` | string | yes | The plan's milestone |
+| `taskId` | string | yes | The task whose proof missed it |
+| `by` | string | yes | Who found it: `later-task`, `second-reader`, `release-checks` or `person` |
+| `missed` | string | yes | What the proof had missed, in one line of at most 300 characters, in the finder's own words |
+
+The record, with the day, goes to the project's `state/found-later.yaml`; the same record twice is kept once. Refused for a task not in the plan's state or ledger entry, still open, or superseded. Returns `recorded` (or `recorded: false` with the reason) and `figures`: the plan's tasks closed as proven, and how many of them were found wrong, a task counted once. The usage report's quality section gives the same two figures per plan.
+
 ## activity
 
 **Read-only.** Labeled effort figures derived live from the append-only activity event log. `claim-task`, `update-status`, and `complete` each append one anchored event (`task-claimed` / `task-status` with the new status in `meta` / `milestone-completed`) as a best-effort, non-fatal side effect — a store failure never changes a command's exit code or output. The store is JSONL at `assistant/activity/events.jsonl` (personal, gitignored; the mechanism ships, the data never does). Time is **derived at read, never stored**: sessionization clusters events into activity windows, and the clocks report over them.
@@ -530,7 +593,7 @@ A malformed correction is rejected naming the bad field. `applyCorrections` hono
 
 ## log-activity
 
-Append one activity event from a control-posture protocol moment (agent-rules.md § Control Posture, emission map). The terminal head's explicit emitter — where the workflow commands emit ambiently, this is called at card/slice/lesson moments.
+Append one activity event from a control-posture protocol moment (domains/it/control-posture.md, emission map). The terminal head's explicit emitter — where the workflow commands emit ambiently, this is called at card/slice/lesson moments.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -549,7 +612,7 @@ Append one activity event from a control-posture protocol moment (agent-rules.md
 
 **`card-opened` origin convention** (unsurfaced-decisions-audit): a retro card raised by the adversarial audit pass records `origin: audit` in the `card-opened` `meta`; a normally filed card needs no origin (absence means `filed`). The blind-spot rate in the posture section derives from this. The card schema carries the same optional `origin` field (`filed | audit`).
 
-**Card premises + staleness** (card-staleness-guard): the card schema carries an optional `premises` list — `{ path, hash }` entries fingerprinting the files a decision depends on at filing time (`utils/hash` `contentHash`, the spec-evolution precedent). `checkCardStaleness(card, root)` (posture/staleness.ts) re-fingerprints each premise and returns `{ stale, checkable, premises: [{ path, state }], changed }` where state is `fresh | changed | missing`; a card with no premises is `checkable: false`, never assumed fresh. Pure, no writes, tolerant of missing files. A stale card triggers the warn-and-supersede flow (agent-rules.md § Control Posture): answer knowingly, or supersede and refile with fresh premises and a back-reference. No new commands or event kinds.
+**Card premises + staleness** (card-staleness-guard): the card schema carries an optional `premises` list — `{ path, hash }` entries fingerprinting the files a decision depends on at filing time (`utils/hash` `contentHash`, the spec-evolution precedent). `checkCardStaleness(card, root)` (posture/staleness.ts) re-fingerprints each premise and returns `{ stale, checkable, premises: [{ path, state }], changed }` where state is `fresh | changed | missing`; a card with no premises is `checkable: false`, never assumed fresh. Pure, no writes, tolerant of missing files. A stale card triggers the warn-and-supersede flow (domains/it/control-posture.md): answer knowingly, or supersede and refile with fresh premises and a back-reference. No new commands or event kinds.
 
 The timestamp is **stamped by the command, never accepted from the caller**. The store append is best-effort and non-fatal: a store failure still exits 0, reporting `appended: false` with a note — a broken store never breaks the session.
 
@@ -854,6 +917,7 @@ What the person is asked to keep goes two steps. `proposal-save` writes down wha
 | `rules-move-back` | none here: `rules-move-back` makes it | Puts the files of a kept group back as they were and removes its records |
 | `rules-settings` | what `rules-set` takes: `action`, `rule` | Turns a rule off or on in the owner's file |
 | `repository-hook` | `repository`, a folder; `action`, `put` or `take-out` | Puts the hook for commit messages into that repository, or takes it out; see below |
+| `plan-looks` | none here: `complete` makes it when a plan is built | Makes the plan done that day, on the person's yes to every look of its Done When; see `complete` |
 
 Returns `name`, a short name for the proposal; `mark`, made from its exact content; `text`, to show the person as it stands; and `keep`, the command line to run after the yes. What the keeping would refuse is refused here, and nothing is saved. A proposal stays 14 days in `assistant/rules/proposals/`.
 
@@ -1806,6 +1870,8 @@ The steps run in order and each is a gate that stops the build, naming itself, a
 
 It reads git and never writes it: no tag, no commit, no push, no upload. It needs the package registry; nothing it produces does. Returns `version`, `commit`, `review`, `archive`, `checksum`, `size`, `files`, `suite`, `scanFindings`, `smoke` (`network` `off` or `on`, and the commands that ran) and `publish`, the commands a person runs to publish the two files (empty for a trial). A dry run returns `version`, `commit`, `review`, the steps and `publish`.
 
+`waiting` is in a dry run and in a build when plans of the project whose codebase holds the tree are built and wait for the person's looks: `plans` (each `{ milestone, builtAt, looks }`, the looks by their outcome) and `says`, a sentence that the build holds work the person has not seen. The build never stops for it; a reading that fails counts as nothing waiting.
+
 `review` is in a dry run and in a build, and says one of three things, in `says` and in fields: that no review is on record (`onRecord` false), also when the tree is not a project's codebase; or the last review of the project whose codebase holds the tree, with `at`, `model`, `outcome`, `findings` (how many it had), `proven` and `shown` (how many of them carry each of those certainties), and either `sameFiles` true, when the files of the tree are the ones it read, or `sameFiles` false with `differing` holding `count` and the `first` five names, when they are not. A review whose outcome is `unread` or `ended-early` is reported as such, as a review that found nothing readable. The build never stops, warns in a step or changes its exit for the review, and the `release.yaml` inside the archive is the same with and without one. **Refuses**: a target inside the tree, a tree with an uncommitted change or without the tag (a trial skips both), a deny list that is missing, an archive that already exists in the target, a failing gate (exit 1, with `step` and `details` on stderr).
 
 ```
@@ -1952,7 +2018,7 @@ Derived live from the activity event log (`assistant/activity/events.jsonl`), no
 - **`steersPerSlice`** — `{ steers, slices, ratio }` (slices = distinct refs that saw a steering verb).
 - **`takeOverRate`** — `{ takeOvers, steeringEvents, rate }` over the steering-verb events (`slice-accepted` + `steer` + `take-over`).
 - **`rubberStamp`** — `{ raised, rate, threshold, basis, minBasis, signal }`. Raised when the matched-recommendation rate is at or above the field's instant-accept threshold (0.9) **and** the basis clears a minimum (3), so a single all-matched card can't cry wolf. Phrased as a signal, never a judgment.
-- **`blindSpot`** — `{ audit, total, rate, byMilestone[], signal }` (unsurfaced-decisions-audit). Audit-origin `card-opened` events over all opened cards — how many decisions the adversarial audit pass caught that filing missed. Origin-less events count as `filed`. Two honest readings, never a verdict: a rising rate flags the class taxonomy or filing discipline; a zero rate with real slices present is either good coverage or a lazy audit. Audit cards carry `origin: audit` in the `card-opened` meta (a filed card needs no origin — absence means `filed`); the retro-card protocol lives in agent-rules.md § Control Posture.
+- **`blindSpot`** — `{ audit, total, rate, byMilestone[], signal }` (unsurfaced-decisions-audit). Audit-origin `card-opened` events over all opened cards — how many decisions the adversarial audit pass caught that filing missed. Origin-less events count as `filed`. Two honest readings, never a verdict: a rising rate flags the class taxonomy or filing discipline; a zero rate with real slices present is either good coverage or a lazy audit. Audit cards carry `origin: audit` in the `card-opened` meta (a filed card needs no origin — absence means `filed`); the retro-card protocol lives in domains/it/control-posture.md.
 
 ---
 

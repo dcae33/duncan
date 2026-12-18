@@ -734,7 +734,7 @@ describe("the whole shipped corpus in an install with workspaces", () => {
       name: "milestone-outcomes",
       specRef: "milestone-outcomes",
       overview: "State the outcomes.",
-      doneWhen: [{ outcome: "npm test passes", meets: ["SC-001"] }],
+      doneWhen: [{ outcome: "npm test passes", meets: ["SC-001"], command: "npm test" }],
       phases: [
         {
           name: "State",

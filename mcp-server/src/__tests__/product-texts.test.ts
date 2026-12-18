@@ -12,7 +12,7 @@ const AREAS: Record<string, string[]> = {
   "the changelog and the upgrade notes": ["CHANGELOG.md", "UPGRADE.md"],
   "the documents": ["docs"],
   "the reference": ["mcp-server/TOOLS.md"],
-  "the agents' rules, the conventions and the guide on writing": ["domains/it/agent-rules.md", "domains/it/conventions.md", "domains/it/writing.md"],
+  "the agents' rules, the conventions and the guides on writing and on control posture": ["domains/it/agent-rules.md", "domains/it/conventions.md", "domains/it/writing.md", "domains/it/control-posture.md"],
   "the playbooks": ["domains/it/playbooks"],
   "the personas": ["domains/it/personas"],
   "the source of the init files": ["domains/it/init-source.md", "domains/it/init-overrides"],

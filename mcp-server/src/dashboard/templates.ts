@@ -1,4 +1,5 @@
 import type { DashboardModel, ProjectView, MilestoneView, TaskTally } from "./model.js";
+import type { WaitingPlan } from "../tasks/waiting.js";
 
 /**
  * Dashboard template layer — render model in, self-contained HTML out.
@@ -132,6 +133,21 @@ function milestoneCard(milestone: MilestoneView): string {
   </div>`;
 }
 
+/** The plans whose looks wait for the person, each look with what to open and what to see there; nothing when none waits. */
+function waitingLooksSection(plans: readonly WaitingPlan[]): string {
+  if (plans.length === 0) return "";
+  return `
+    <h2>Waiting for your look</h2>${plans
+      .map(
+        (plan) => `<div class="card">
+      <h3>${esc(plan.milestone)} <span class="muted">built ${esc(plan.builtAt.slice(0, 10))}</span></h3>
+      <p class="muted">Every proof of this plan passed. Each part below is for your own eye; your yes makes the plan done.</p>
+      <ul class="plain">${plan.looks.map((look) => `<li>${esc(look.outcome)}<br><span class="muted">Open</span> <code>${esc(look.open)}</code> <span class="muted">and see</span> ${esc(look.see)}</li>`).join("")}</ul>
+    </div>`,
+      )
+      .join("")}`;
+}
+
 /** The per-project page. Pure. */
 export function renderProjectPage(project: ProjectView): string {
   const milestones = [...project.active, ...project.readyToComplete];
@@ -143,7 +159,7 @@ export function renderProjectPage(project: ProjectView): string {
     <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}${(project.whatChanged ?? []).length > 0 ? `
     <h2>What changed</h2><table><tbody>${(project.whatChanged ?? [])
       .map((entry) => `<tr><td class="muted">${esc(entry.date)}</td><td><a href="/what-changed/${esc(project.slug)}/${esc(entry.name)}">${esc(entry.title)}</a></td><td class="muted">${entry.files} ${entry.files === 1 ? "file" : "files"}</td></tr>`)
-      .join("")}</tbody></table>` : ""}
+      .join("")}</tbody></table>` : ""}${waitingLooksSection(project.waitingLooks ?? [])}
 
     <h2>Milestones${project.completedCount > 0 ? ` <span class="muted">(${project.completedCount} completed)</span>` : ""}</h2>
     ${milestones.length > 0 ? milestones.map(milestoneCard).join("") : '<p class="muted">No active milestones.</p>'}

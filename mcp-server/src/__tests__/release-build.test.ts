@@ -10,6 +10,7 @@ import { unpackArchive, runProgram, type Runner } from "../release/archive";
 import { ReleaseBuildError, lowestNode, releaseBuild, type ReleaseBuildDeps, type ReleaseBuildOptions, type ReviewOnRecord } from "../release/build";
 import { RELEASE_FILE, readRecord } from "../release/record";
 import { parseDenyList } from "../product/scan";
+import type { WaitingPlan } from "../tasks/waiting";
 import { readState } from "../tests-for/change";
 import { fingerprint } from "./helpers/install-fixture";
 import { watchReleaseFolders } from "./helpers/temporary-folders";
@@ -414,6 +415,32 @@ describe("release-build, the review field", () => {
     await unpackArchive(without.archive as string, again);
     expect(readRecord(again)).toEqual(readRecord(first));
     expect(JSON.stringify(readRecord(first))).not.toContain("review");
+  });
+});
+
+describe("release-build, what waits for the person's look", () => {
+  const plan = (milestone: string, outcomes: string[]): WaitingPlan => ({ project: "shop", milestone, builtAt: "2026-12-10T09:00:00.000Z", looks: outcomes.map((outcome) => ({ outcome, open: "docs/prices.md", see: "one line per price" })) });
+
+  it("names each plan whose looks wait, in a dry run and in a build, and the build goes on", async () => {
+    const waitingLooks = async () => [plan("prices", ["the price list reads well"]), plan("checkout", ["the page fits a phone", "the button reads well"])];
+    const dry = await releaseBuild({ tree, target, denyList: DENY, waitingLooks }, { run: stubbedRunner() });
+    expect(dry.waiting).toEqual({
+      plans: [
+        { milestone: "prices", builtAt: "2026-12-10T09:00:00.000Z", looks: ["the price list reads well"] },
+        { milestone: "checkout", builtAt: "2026-12-10T09:00:00.000Z", looks: ["the page fits a phone", "the button reads well"] },
+      ],
+      says: "Nobody has looked yet at what only the person can judge in 2 plans of this tree: prices (1 look), checkout (2 looks). This build holds work the person has not seen.",
+    });
+    const built = await build({ waitingLooks });
+    expect(built.waiting).toEqual(dry.waiting);
+    expect(existsSync(built.archive as string)).toBe(true);
+  });
+
+  it("has no such field when nothing waits, or the plans cannot be read", async () => {
+    for (const waitingLooks of [undefined, async () => [], async () => Promise.reject(new Error("two workspaces hold the project"))]) {
+      const dry = await releaseBuild({ tree, target, denyList: DENY, ...(waitingLooks === undefined ? {} : { waitingLooks }) }, { run: stubbedRunner() });
+      expect(dry.waiting).toBeUndefined();
+    }
   });
 });
 

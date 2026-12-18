@@ -10,8 +10,8 @@ Optional and lighter than Acts 0–4 — setup is already complete. Run it only 
 
 1. **`init` a `learn-log` project** in the default workspace (add `"workspace":"{ws}"` to choose another). (This works now — setup completed at the intermission.) A TIL tracker: the human mirror of the repo's own memory.
 2. **`create-spec`** for a tiny first feature — say, "record an entry with a date and a tag." One or two functional requirements; keep it small.
-3. **`create-plan`**, and deliberately let it carry **one oversized task** — bundle too much into a single step.
-4. **`/plan-review`** — and watch it flag the oversized task. This is the teachable stumble: the gate earns its keep in front of the user, not in the abstract. Split the task as it suggests, re-review to `ready`.
+3. **`create-plan`**, and deliberately give **one task a proof that cannot fail**: a verify written as words, such as "check that it works", in place of a command. Watch `create-plan` refuse it and say why. This is the teachable stumble: the gate earns its keep in front of the user, not in the abstract. Write the verify as a command that fails when the work is missing, and make the plan.
+4. **`/plan-review`**, until it says `ready`.
 5. **Execute and `complete`** the first task or two — enough to feel the `claim-task` → `update-status` → `complete` rhythm.
 
 ## The now-page pointer (honest about its data dependency)

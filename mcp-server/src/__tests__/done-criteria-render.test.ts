@@ -1,5 +1,6 @@
 import { renderSpec, extractScIds, type SpecData } from "../templates/spec";
 import { renderPlan, parseDoneWhen, type PlanData } from "../templates/plan";
+import { reviewPlanContent } from "../validation/plan-review";
 import { extractFrIds } from "../validation/invariants";
 import { contentHash } from "../utils/hash";
 
@@ -180,5 +181,57 @@ describe("Done When in plans", () => {
   it("parses the rendered section back to the entries, and legacy plans to none", () => {
     expect(parseDoneWhen(renderPlan({ ...legacyPlan, doneWhen }))).toEqual(doneWhen);
     expect(parseDoneWhen(LEGACY_PLAN_MD)).toEqual([]);
+  });
+
+  it("renders how each entry is seen, a command or a look, on lines a person reads, and parses them back", () => {
+    const seen = [
+      { outcome: "a plan of a hundred files is ready", meets: ["SC-001"], command: "npm test -- size" },
+      { outcome: "the page shows what waits", look: { open: "the project page at /p/shop on a phone", see: "one row per waiting look with its link" } },
+    ];
+    const rendered = renderPlan({ ...legacyPlan, doneWhen: seen });
+    const lines = rendered.split("\n");
+    const start = lines.indexOf("## Done When");
+    expect(lines.slice(start + 1, start + 6)).toEqual([
+      "- a plan of a hundred files is ready (meets: SC-001)",
+      "  - command: npm test -- size",
+      "- the page shows what waits",
+      "  - open: the project page at /p/shop on a phone",
+      "  - see: one row per waiting look with its link",
+    ]);
+    expect(parseDoneWhen(rendered)).toEqual(seen);
+  });
+});
+
+describe("the review of how each Done When entry is seen", () => {
+  const review = (doneWhen: PlanData["doneWhen"]) => reviewPlanContent("p.md", renderPlan({ ...legacyPlan, doneWhen }), null);
+  const unseen = (doneWhen: PlanData["doneWhen"]) => review(doneWhen).findings.filter(({ rule }) => rule === "done-when-unseen").map(({ message }) => message);
+
+  it("lets through an entry of each kind", () => {
+    const result = review([
+      { outcome: "the size check is gone", command: "npm test -- size" },
+      { outcome: "the guide reads plainly", look: { open: "docs/guide.md", see: "each step in one sentence of plain words" } },
+    ]);
+    expect(result.ready).toBe(true);
+  });
+
+  it("holds a new plan back on an entry with neither, a command that cannot fail, or a look that names nothing to see", () => {
+    expect(
+      unseen([
+        { outcome: "the size check is gone", command: "npm test -- size" },
+        { outcome: "the page loads" },
+        { outcome: "tests pass", command: "npm test | tail -3" },
+        { outcome: "the page looks right", look: { open: "/desk", see: "it looks good" } },
+      ]),
+    ).toEqual([
+      'Done When entry "the page loads" names neither a command nor a look by the person.',
+      expect.stringContaining('Done When entry "tests pass" its command is refused: the failure of npm is swallowed by the pipe into tail'),
+      expect.stringContaining('Done When entry "the page looks right" its look says nothing that can be seen ("it looks good")'),
+    ]);
+  });
+
+  it("reads a plan from before, with outcomes alone, as before: a remark on a vague one and nothing held back", () => {
+    const result = review([{ outcome: "Everything works" }, { outcome: "npm test passes" }]);
+    expect(result.ready).toBe(true);
+    expect(result.advisories.map(({ rule }) => rule)).toEqual(["done-when-vague"]);
   });
 });

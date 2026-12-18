@@ -17,6 +17,7 @@ The full operating rules for any agent working in this repo, in one LLM-neutral 
   - A start that says nothing holds ("The checked rules hold nothing here: ..." or "Nothing holds the rules in this session: ..."): tell the person before any work, with the reason it gives, and keep every rule as written words until the person has mended it.
 - **Never push to `origin`. Never commit to `main`/`master`.** Branch and let the operator merge.
 - **Never create / drop / migrate databases** without explicit operator approval. DB writes need per-action approval in any environment; production is never session-overridable.
+- **Production is changed only by a script that shows first what it would do** (operator, 2026-12-18). The script runs first as a dry run that shows what it would change and where; the real run waits for the operator's yes to that dry run, a second pair of eyes; the script reads its secrets by name and prints neither them nor the data it touches. This is the way the approval above is given for production, never a way round it.
 - Parallel work goes in `codebases/{name}/.worktrees/teammate-N`. Port convention: `base + (worktree_index * 10)`.
 - **Test data is recorded as it is created.** Any walk-through, seed or manual test that creates records (in a local database, a test store or a mail catcher) writes them into the agent part of the milestone's working notes, `state/notes/{milestone}.md`, under a heading `Test data`, at the moment it creates them and not afterwards. One line per batch: `store: <database name or URL, no credentials>; records: <the ids, or the name prefix used>; by: <what created them>; at: <when>`. Give records a recognisable name prefix when the ids are not known in advance. `housekeeping` lists these lines for the active milestones and `/wrap-up` puts them in the cleanup list; removing the records is the operator's call. Why: Playwright walk-throughs left 8 drafts and a submitted entry in a project's local CouchDB that nobody could trace (2026-10-26).
 - **Setup gate (soft):** if `.ai/setup-state.yaml` is present and not completed, this is a fresh clone that hasn't finished setup — route the user into `/start-here` before any project work, rather than starting cold. The CLI enforces this too (the project-workflow commands refuse while gated); an absent state file is a grandfathered install and is never gated.
@@ -38,105 +39,11 @@ The leading agent decides which mode a team operates in. The hard rules above ho
 
 ## Control Posture
 
-How much decision-making the operator delegates, declared per context. Posture is a collaboration contract, orthogonal to Permission Modes above (write authority): an agent in driver posture may hold full edit permissions and still surface every design decision before writing it.
+A plan or task may declare how much decision-making the operator delegates: `autopilot`, `standard` (the default), `review` or `driver`. When the plan or task in hand declares a posture other than `standard`, read the guide `domains/it/control-posture.md` before its first task and keep to it while that posture is live: it holds the levels, where they are declared, the decision cards, slices and steering, contracts and drift entries, the audit pass and the events each moment emits (moved there whole on the operator's word, 2026-12-18).
 
-### Levels
-
-| Level | Contract |
-|---|---|
-| autopilot | Batch mechanical work; report at the end. No cards, no slices. |
-| standard | The default — today's behavior: confirm-before-persist at milestone and decision boundaries. |
-| review | Slice discipline + session ledger (see Slices & Steering below), no cards. |
-| driver | Cards + slices + ledger — every surfaced decision point is the operator's before the code is written. |
-
-Honest cost framing: driver is slower and more token-hungry per unit of code, by design — it trades throughput for operator authorship of the decisions. Pick it where the decisions matter (learning a codebase, risky changes), not for bulk mechanical work.
-
-### Declaration and precedence
-
-- **Declaration homes are file-canonical**: a labeled `Posture:` line in the project's `project.md`; the optional `posture` field at plan level or on a single task (plan schema, values `autopilot|standard|review|driver`); and a one-sentence mid-flight instruction ("switch to driver for this file").
-- **Precedence**: explicit mid-flight instruction > task field > plan field > `project.md` line > `standard` default. Absent fields fall through; nothing needs declaring to keep today's behavior.
-- **State the active posture when starting work on a task** — one line ("Posture: driver (from plan)"), so the operator always knows which contract is live.
-
-### Decision cards (driver posture)
-
-- Before writing a slice, decompose it into its decision points and file one card per point into `workspaces/{ws}/projects/{project}/state/cards/{milestone}.yaml` — the card inbox, one file per milestone, schema-validated (v1) by the card module in mcp-server.
-- Card anatomy: `id` (C{n}, milestone-scoped), `taskRef`, `class` (see taxonomy below), `context` (one line), `options` (each a label plus a real trade-off, never a hollow pro/con), `recommendation` (option + why), `default` (applied if the operator shrugs), `status` (open | answered | superseded), `answer` (option label or free text, set by whichever head answers), `ts`.
-- The terminal head renders open cards as interactive prompts and writes the answer back to the file. The file is the bus: any head — terminal today, web companion later — reads and writes the same inbox, so cards can be answered from anywhere.
-
-### Card staleness (premises + warn-and-supersede)
-
-A card answered after the working tree moved on is answered against premises that may no longer hold — the answer looks informed but isn't. The guard:
-
-- **File cards with premises.** A card records the files its decision depends on — the slice's target files and the contracts the decision reads — each with a content fingerprint (`utils/hash` `contentHash`) taken at filing time, in the optional `premises` list. Premises are absent-tolerant: a card without them is simply exempt from the check.
-- **Check before answering.** Before rendering an open card for answering, run `checkCardStaleness` (posture/staleness.ts) against the current tree. A card with no premises is *not-checkable*, never assumed fresh.
-- **Warn, don't auto-invalidate.** A stale card is presented with a warning naming its changed or missing premises, and the operator chooses: answer anyway (the answer records over the warning knowingly), or supersede — the card's `status` becomes `superseded` and the agent refiles the decision as a new card with fresh premises and a `context` line pointing back at the superseded id. The refiled card's `card-opened` event records the superseded ref in `meta`, so the timeline links the chain. No new event kinds; the check never writes.
-
-### Decision classes and the granularity dial
-
-- **Class taxonomy (v1)**: `data-shape`, `pattern`, `dependency`, `file-placement`, `error-handling`, `edge-case`, `naming`.
-- **The dial** selects which classes surface as cards: `structural` (data-shape, pattern, dependency, file-placement) or `full` (all seven). Driver defaults to `full`. The dial is declared beside the posture — same homes, same precedence.
-- **Convention-quieting**: a decision point already answered by an accepted convention (the engine's `domains/it/conventions.md` or the `conventions.md` of the project's workspace) never fires a card — the slice ledger annotates the choice as *(per convention X)* instead. If cards feel like ceremony, the class taxonomy is wrong — say so rather than filing noise.
-
-### Slices and steering (review and driver postures)
-
-- **A slice is one coherent concern** — a function, a component, one config concern — written to the working tree. Work lands slice by slice, never as one opaque pile.
-- **The session ledger lives in the milestone working-notes file** (`state/notes/{milestone}.md`), one entry per slice: slice id (`S{n}`), the decisions it implements (card ids or *(per convention X)* annotations), and the files/regions touched with stable region labels ("the error handling", "the load path") so a slice's parts stay addressable after the fact.
-- **Three steering verbs**:
-  - **accept** — the slice stands.
-  - **steer** — reference by slice id + region label ("redo just the error handling in S3"): a surgical re-edit of that region, everything else byte-identical.
-  - **take over** — the operator hand-writes it. A first-class move, not a failure state; it triggers the co-op review below.
-- **Git is the only review surface.** The operator ratifies with `git diff` / `git add -p`; no shadow staging area, no parallel approval bookkeeping. The review posture is exactly this protocol without cards — slices, ledger, verbs, git.
-
-### Contracts-first and the pre-implementation drift registry (v2)
-
-- **Contracts before todos.** A driver-posture plan declares its contracts — the `structures` it will build (data shapes) and the `interfaces` between them (boundaries and signatures) — as a plan-level section before the phases. In driver posture, data-shape and pattern cards are filed *against* these declared contracts; a plan that skips them draws a contracts-first advisory at `/plan-review` (advisory, never a block). Contracts are optional and additive: a plan without them validates and renders exactly as before.
-- **State the deviation before you write it.** Before writing a slice or starting a task's implementation, state every place the work must deviate from the declared contracts, interfaces, or task actions — one drift entry per deviation in the working-notes file, in the stable form declared / instead / why, plus one `plan-drift` event via `log-activity` with `ref` at the task or slice. Drift is a *reviewed artifact filed before code exists*, not a discovery made at review time. The operator ratifies drift the same way they ratify a slice.
-
-### Plan invariants and the two-point check (v2)
-
-- **Invariants are the must-not-break list.** A plan may declare invariants: runnable commands (gated at `create-plan` exactly like `verify` — prose is rejected, naming the entry) asserting truths that must hold both before and after the work. The distinction is load-bearing: `verify` proves the new behavior exists; an invariant proves the old truths still hold.
-- **Run them at both protocol points.** `claim-task` and `complete` surface the plan's invariants as a checklist. Run them at claim — a red baseline means the invariant was already broken or badly written; resolve that before implementing — and at complete — a red exit names exactly which guarantee bent. Never complete over a red invariant without an explicit operator override. The CLI surfaces and stores the commands; the agent runs them (the `verify`-field precedent — the CLI never executes them).
-
-### Mid-task posture escalation (v2)
-
-- When the risk discovered mid-execution exceeds what the declared posture anticipated — a task turns out to touch a contract, a data shape, or a risky boundary the plan never flagged — recommend escalating the posture for the affected slice or task in one sentence, and continue only on the operator's call. Posture stays operator-declared: the agent's job is to surface the mismatch between predicted and discovered risk, never to self-escalate.
-
-### The unsurfaced-decisions audit pass (v2)
-
-Cards only surface the decisions the agent *recognizes* as decisions, so coverage is bounded by the same model's blind spots. The audit pass is the guard against that.
-
-- **After writing a slice and before offering it for acceptance**, re-read the slice diff with an adversarial question: *which decisions in the dialed-in classes were made here without a card?* Compare the choices embedded in the code against the cards already filed for the slice and the accepted conventions.
-- **Every unsurfaced decision becomes a retro card** — normal card anatomy, `origin: audit`, its `context` naming where in the slice the silent choice lives — filed into the same inbox and ruled on before the slice is accepted. Convention-quieting still applies: a choice already covered by an accepted convention is not a finding.
-- **State the limit honestly.** This is the same model auditing itself with a different lens — a *mitigation, not a proof of coverage*. Its measure is the blind-spot rate in the posture metrics (audit-origin cards over total): a rising rate flags the class taxonomy or filing discipline; a zero rate with real slices is either good coverage or a lazy audit, and the figure cannot tell them apart.
-- **Emission**: a retro card's `card-opened` event records `origin: audit` in `meta`, so the blind-spot rate derives from the log alone. A filed card needs no origin (absence means `filed`).
-
-### Co-op review and micro-lessons (take-over)
-
-No precedence either way: the agent reviews the operator's slice as honestly as it wants its own reviewed. Every finding lands as exactly one of:
-
-- **adopt** — the human approach is better: adopt it *and name what was learned*, flagged as convention/memory candidate evidence for the self-improving loop.
-- **push back** — the agent knows a better technique or sees a problem: a micro-lesson card naming the concept properly (so the operator can dig deeper), why it applies here, what would change, rewrite on offer. The operator still decides.
-- **conform** — a neutral style difference: conform, and log it as a taste signal in the ledger.
-
-Symmetric teaching: a "why did you do it this way?" steer gets a teaching answer, not a defense. When the two authors' patterns genuinely conflict, the conflict is arbitrated by a card like any other decision. An accepted lesson emits `lesson-accepted`, and the agent offers a growth-log append — operator-approved, never automatic.
-
-### Event emission and archive
-
-Every protocol moment lands in the activity event log via the `log-activity` CLI command (best-effort, non-fatal — a broken store never breaks the session):
-
-| Moment | Kind |
-|---|---|
-| A card is filed into the inbox | `card-opened` (one per card) |
-| A card's answer is written back | `card-answered` |
-| The operator accepts a slice | `slice-accepted` |
-| The operator steers a slice | `steer` |
-| The operator takes over | `take-over` |
-| A micro-lesson is accepted | `lesson-accepted` |
-| A deviation from a declared contract/interface/action is filed | `plan-drift` (one per deviation, `ref` at the task or slice) |
-
-When a card is answered, record in the `card-answered` event's `meta` whether the answer matched the recommendation and whether it matched the default (two booleans), plus the decision class — so acceptance rates and per-class rubber-stamp signals are computable from the log alone. Older events without these flags are counted as unknown, never guessed.
-
-Anchor every event with the project (+ milestone/task where known) and point `ref` at the card or slice id. At milestone `complete`, the card file is archived non-destructively to `state/cards/_archive/` — the same treatment as the working-notes file; the event log keeps the durable timeline.
+- **State the active posture when starting work on a task**, in one line ("Posture: driver (from plan)"), so the operator always knows which contract is live.
+- **Say when the risk outgrows the posture.** When the risk found during a task exceeds what the declared posture anticipated (a contract, a data shape or a risky boundary the plan never flagged), recommend a higher posture for that task in one sentence and continue only on the operator's call. Never change the posture yourself.
+- **While drafting a plan**, suggest `driver` where contracts or data shapes are at stake (a guideline, 2026-10-05).
 
 ## UI Work
 
@@ -279,46 +186,42 @@ The guide on writing is `domains/it/writing.md`. A main session knows of it; a s
 
 ## Agent Economy
 
-Sub-agent spawns cost 15–30k tokens of overhead before any work, and delegation is a token multiplier, never a saver (roughly 4–7× single-threaded work: spawns re-pay prompts and re-read files as fresh tokens while a main session rides its cache) — it buys isolation and parallelism only. Default to direct tool calls (read/edit/search) and batch independent calls in one message. Spawn only to execute a plan (below), or when the task needs isolation or genuinely parallel disjoint-file work (worktree convention above). Brief minimally (paths + intent, not context dumps); have agents write results to files, not return them through values.
+Sub-agent spawns cost 15–30k tokens of overhead before any work, and delegation is a token multiplier, never a saver (roughly 4–7× single-threaded work: spawns re-pay prompts and re-read files as fresh tokens while a main session rides its cache) — it buys isolation and parallelism only. Default to direct tool calls (read/edit/search) and batch independent calls in one message. Spawn only to execute a plan (below), or when the task needs isolation or genuinely parallel disjoint-file work (worktree convention above). Brief minimally (paths + intent, not context dumps); have agents write results to files, not return them through values. An agent that was given a plan or a task starts no agent of its own: whether several agents work at once, and on what, is the plan's to say, and whoever runs the plan starts them (operator, 2026-12-17).
 
 ### Clean-context plan execution (operator-directed 2026-07-13; supersedes the 2026-07-07 "reuse, don't respawn" note)
 
 - **Small work and quick conversational fixes stay in the main session**, with no agent and no plan. Everything below is about executing a full plan.
-- **Full plan execution starts from file-derived context only** — init files, `project.md` + conventions, the plan, project-scoped memory (`recall {project}`), and the plan's working-notes file — never an orchestrating conversation. The default vehicle is one fresh subagent per plan, briefed from those files: not per phase, not per task, never reused across plans. A host without subagents uses a fresh session.
+- **Full plan execution starts from file-derived context only** — init files, `project.md` + conventions, the plan, project-scoped memory (`recall {project}`), and the plan's working-notes file — never an orchestrating conversation. The default vehicle is one fresh subagent per plan, briefed from those files: not per phase, not per task, never reused across plans. A plan that says several agents work at once, and on what, is run that way. A host without subagents uses a fresh session.
 - **Before a clean start, flush and curate**: write conversation-only knowledge into the plan/decisions, and update `project.md`/conventions for *currency* (fix stale facts — never dump task-scratch). Starts are lazy: on first implementation need, not at session start.
 - **Working-notes file — the persistence layer**: `workspaces/{ws}/projects/{project}/state/notes/{milestone}.md`, written by `checkpoint` (`{project, milestone}`). Its generated part (progress, blockers, next actions, the plan's Done When) is rebuilt from state on every checkpoint — never edit it; the agent adds codebase notes (where things live, gotchas, mid-task decisions) to its own part after it, which checkpoint keeps verbatim. Every subsequent clean start — later session, next day, reset — runs `resume` (`{project, milestone, handoff?}`) first and resumes warm in one read of the file it names. It is scratch, not a parallel source of truth: at `complete`, fold durable bits into summary/decisions, then archive or remove it.
+- **An approved plan is carried to its end (operator, 2026-12-17).** The operator's yes to a plan covers the whole of it, with no question at each phase or task; the next plan waits for the operator's word. A builder keeps at the goal until its proofs pass, and stops only for a decision that is the operator's, a limit the operator set, or the handover at the context cap. Tasks are where a proof is taken and from where another agent could go on; they are no stops. Each stop goes into the plan's working notes with its reason. Commits, releases, reviews and each run beyond the plan keep their own yes.
 - **A plan's phases run in one context.** When a phase closes, update-status adds a `handoff` line telling the agent to save its notes with `checkpoint` and carry on. Reset only at the soft cap or on operator call: add pending notes to your part of the notes file, run `checkpoint` with `handoff: true`, and continue in a fresh session from the `resumePrompt` it returns; that session's first call is the `resume` the prompt names. The notes file is what makes resets cheap.
 - **The context-budget line**: past the soft cap the host may inject one line saying so (Claude Code's PostToolUse hook, once per 100k step, only where `contextBudgetWarning` switches it on: off by default, `subagents` or `on`); follow it as a reset: the same notes, `checkpoint` with `handoff: true`, and the `resumePrompt` to the operator.
 - **Implementer context budget (operator-directed 2026-09-28; moved to the soft cap 2026-10-16; no run-on 2026-10-28)**: an implementer sub-agent works within the soft cap of context (`contextSoftCap`, default 300k; an install sets its own in `config.json` at its root, and only a root that holds the engine uses `mcp-server/config.json`). The cap is its handover point: before it reaches the cap it adds its progress to its part of the working-notes file, runs `checkpoint` with `handoff: true` and stops. The orchestrator then retires it and spawns a fresh implementer briefed with the resume prompt. The notes file is the handoff; nothing carries over through the conversation.
-- **Briefs stay minimal**: intent + file pointers + hard constraints, enough for the executor to figure the issue out itself — never diagnosis dumps or step-by-step recipes.
+- **The order to a builder** is the goal, what done means, the proofs, the limits and what must not be touched, with pointers to the files, enough for the builder to find its own way: how to get there is the builder's. Never diagnosis dumps or step-by-step recipes.
 - **Model**: prefer a strong coding model for implementation; a prompted override is honored. No concrete model is named here on purpose — model quality shifts faster than rules should.
 
 ## Plan & Task Conventions
 
 - **Spec-first:** every plan ties to a spec; every task implements an FR-XXX.
 - **Claim before working (operator-directed 2026-10-14):** run `claim-task` before starting a task and `update-status` done when it finishes, not in a batch afterwards; at a task boundary chain them (`update-status … done && claim-task …`). Usage metrics attribute cost to whichever task is claimed when the work happens.
-- **Done-criteria (operator-directed 2026-09-28):** a new spec carries `successCriteria` (SC-NNN, an observable outcome and how it is observed) and a new plan a Done When list that meets at least one of them; when the operator has not said how they will judge the work, propose a criterion and ask. While drafting a plan, also infer the posture its scope calls for and suggest `driver` where contracts or data shapes are at stake (a guideline, 2026-10-05).
+- **Done-criteria (operator-directed 2026-09-28):** a new spec carries `successCriteria` (SC-NNN, an observable outcome and how it is observed) and a new plan a Done When list that meets at least one of them; when the operator has not said how they will judge the work, propose a criterion and ask. Each entry of a new plan's Done When names how it is seen: a `command`, or a `look` (what to `open` and what to `see` there) for what only the person can judge, such as how a page looks or whether a text reads well. An agent never reports a look as done: the looks are gathered to the end, the plan closes as built when everything else is proven, and it is done on the person's yes to them (operator, 2026-12-17).
 - **Lists > prose; load incrementally; reference, don't repeat.**
 - One project = one `workspaces/{ws}/projects/{name}/` + one `codebases/{name}/`. Project names are unique across workspaces.
 - YAML tasks carry `task`, `name`, `files`, `owner`, `parallel`, `blockedBy`, `implements`, `action`, `verify`, `done`.
 - **Task IDs are `P{n}.{n}`, plan-scoped.** To insert a task, append the next free number in the phase (after P3.9 comes P3.10) — sub-indexes/letter suffixes (`P3.2b`, `P3.2.1`) are invalid and rejected by the schema. A number always sorts after its lower-numbered neighbors, so an appended ID can't wedge mid-sequence; if true mid-sequence order matters, renumber the phase.
 - **Plans describe, they do not prescribe code.** A task `action` is prose describing *intent and acceptance* — never code blocks or language-specific syntax. The implementing agent chooses how. `/plan-review` enforces this (`describe-not-prescribe`).
-- **Task actions are as detailed as possible (operator-directed 2026-10-05): more detail gives better results, above all in UI/UX work.** Spell out, in prose, everything the implementer would otherwise guess: which views, states and widths are affected; the layout, order and grouping of elements; exact copy where it is known (labels, headings, confirmations, empty states); interaction and keyboard behaviour; what each state looks like (default, hover, focus, active, disabled, empty, error, loading); themes, reduced motion and reduced transparency; what must not change; and the operator's own words when the task comes from their feedback. Detail is not code: describing behaviour exhaustively stays within describe-not-prescribe. A one-line action on a UI task is a plan-review finding.
-- **`verify` fields are runnable commands**, not prose. Enforced at `create-plan` and by `/plan-review`.
+- **A task's text says what the code and the records cannot (operator, 2026-12-18).** The operator's words, a choice that was made, what has to stay, and how done is seen; the builder finds the rest in the code. Work on screens is the exception, where more detail gives better results (operator-directed 2026-10-05): spell out, in prose, everything the implementer would otherwise guess: which views, states and widths are affected; the layout, order and grouping of elements; exact copy where it is known (labels, headings, confirmations, empty states); interaction and keyboard behaviour; what each state looks like (default, hover, focus, active, disabled, empty, error, loading); themes, reduced motion and reduced transparency; what must not change; and the operator's own words when the task comes from their feedback. Detail is not code: describing behaviour exhaustively stays within describe-not-prescribe. A one-line action on a UI task is a plan-review finding.
+- **Where work is cut (operator, 2026-12-17).** Never by the number of files or folders: a hundred files with one line each are a small task, and one file can be a large one. A task ends where a part can be proven by itself and something else builds on it, or where the operator decides in between. A plan ends where a release, a decision of the operator or another repository lies between. `/plan-review` remarks, and holds nothing back, when two tasks in a row have the same proof and nothing else waits for the first, since they were one task.
+- **`verify` fields are runnable commands that can fail.** Prose, a command that only prints, and one whose failure is swallowed (a pipe into a program that always ends well, an alternative that is always true) are refused at `create-plan` and by `/plan-review`, with the reason and how to write it. A task that changes program code and is proven only by looking for a word or a file draws a remark.
+- **A task says which work keeps behaviour.** Unsaid means new behaviour or the mending of a fault. Work that keeps behaviour as it was, such as a refactor, a clean-up or the update of a package, is `behaviour: keeps`, and `both` where a task does each; either names its `aim` and `aimSeen`, a command that tells old from new or the words `second reader`.
+- **The close runs the proof a second time, without the work.** `claim-task` keeps the state of the files at the claim, without a commit. At `update-status` done, after the verify and the tests of the change, the verify runs again in a copy on the code from the claim: for new behaviour it has to fail there, or the task stays open because its proof does not notice the work. For work that keeps behaviour, the tests from before have to pass on both sides. A kind the plan did not say may be said at the close with `kind` and `kindReason`, and for `keeps` or `both` with `aim` and `aimSeen`; it stands in the list read at the end. Where this cannot be tried, the close says why and records the task as proven once only. Tests made weaker since the claim (taken out, skipped, an expectation changed, a limit made wider) are named in the answer: give the reason for each in the task's notes.
+- **Invariants are the must-not-break list.** A plan may declare invariants: runnable commands (gated at `create-plan` like `verify`) asserting truths that must hold both before and after the work. `verify` proves the new behaviour exists; an invariant proves the old truths still hold. `claim-task` lists them: run them at the claim, where a red result means the invariant was already broken or badly written, to be resolved before implementing. `complete` runs them itself, once each after the whole suite and with the commands of the Done When, for a plan whose Done When says how each entry is seen; for a plan from before, run them yourself before `complete`. Never complete over a red invariant without an explicit operator override.
+- **Someone who did not build it reads the proofs.** Before a plan closes, the session that ordered the work reads each part of done against its proof with two questions: does this command show this outcome, and what could be broken while it still passes. It starts no other session for it. What was read and found goes into the plan's notes, and `complete` takes the reader (`reader`: who, and what was found); where the session that built the plan is the only one, the close says that nobody else has read the proofs. A fresh review of the change stays the operator's to start.
 - **`/plan-review` is a mandatory gate (operator-directed 2026-07-14): no implementation work on a plan before it has passed review.** Run it after `create-plan`, resolve the findings, and only then claim tasks. Applies to every plan, including ones authored in the same session that will execute them.
 - **Working tools live in this workspace, never in a codebase (operator-directed 2026-09-22).** A script that captures, back-fills, checks, generates or otherwise operates on a project without being part of what the product ships or its gate runs goes under `workspaces/{ws}/projects/{project}/tools/` (project-scoped) or `workspaces/{ws}/tools/` (shared), reaches the codebase and its env files by path, declares the packages it needs in the workspace's package file, `workspaces/{ws}/package.json`, and loads them by name; a tool never names the engine folder or a version. The one supported browser driver is `playwright-core`. Packages are installed with `tools-install` and the driver's browser with `browser-install`, each only on the operator's word (both are dry runs by default), and `browser-check` says whether a browser will start. A codebase gains no npm script, dependency or `scripts/` file for such a tool. A plan that needs one declares the tool's workspace path in its `files`.
 
 Spec-first cycle: `create-spec` → `create-plan` → `/plan-review` (gate) → `next-tasks` → `claim-task` → execute → `update-status` → `complete`.
-
-### Sizing plans for LLM-hard work (operator directive, 2026-08-31)
-
-Large, complex arcs — especially UI-heavy work needing per-turn care, and any work in the
-categories LLMs are weak at (visual judgement, long multi-surface refactors, design-sensitive
-iteration) — are split into multiple plans rather than one, grouped to avoid back-and-forth
-(foundations/primitives first, consumers after). Each plan gets a fresh implementation agent:
-the agent is respawned per plan (or per big chunk), giving it more turns per plan with a clean
-context. This controls usage while improving results. Apply this every time planning or
-implementation work is big and complex; it is the default, not an option to argue for.
 
 ## Self-Improving Loop
 

@@ -2,6 +2,25 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.18 (2026-12-18)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.18 and has nothing else to apply. Plans made before need nothing: they are read, worked on and closed as they were, and a plan whose Done When names no command and no look runs no command at its close. One change reaches them: a task in the plan that nobody claimed now counts as not done, and `complete` names it; claim and close it, or close the plan as superseded with a reason.
+- **A new plan has to say how each part of done is seen,** with a command or a look, and its proofs have to be able to fail. A verify such as `npm test | tail -5` is refused when the plan is made; write `npm test`, or begin the line with `set -o pipefail`.
+- **A close takes longer:** the proof of a task runs a second time without the work, 8 to 9 seconds a task on this product's own tests.
+- **The agents' rules changed** by the list of the workflow's rules: see the changelog. Control posture is now in `domains/it/control-posture.md`.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **Otherwise nothing has to be done.**
+
+### Good to know
+
+- **A plan with looks is built, not done,** until you say yes to them at the question Duncan puts to you. Until then it is named at the start of each session.
+- **Going back to 1.0.17:** it reads the milestones' state as before and passes over what 1.0.18 kept there (the state at a claim, the proof of a close, the tests made weaker). A plan that is built and waits for your looks is closed by `complete` of 1.0.17 as done, without asking you; answer its looks first.
+
 ## 1.0.17 (2026-12-17)
 
 ### What changed

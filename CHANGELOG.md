@@ -2,6 +2,34 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.18 (2026-12-18)
+
+Work is judged by its proof and not by its size.
+
+### New
+- **A plan is no longer held back for its size.** The review of a plan counted the files and folders of a task and asked to cut a large one in two. That count is gone, and no number takes its place. The review remarks, and holds nothing back, when two tasks in a row have the same proof and nothing else waits for the first (`one-proof-two-tasks`).
+- **A proof that cannot fail is refused.** A verify, an invariant or a command of the Done When is refused when it is no command, when it only prints, or when its failure is swallowed, such as `npm test | tail -5`. The answer says why and how to write it. A task that changes program code and is proven only by looking for a word or a file draws a remark.
+- **Each part of done says how it is seen.** An entry of a new plan's Done When names a command, or a look: what you open and what you see there, for what no command can judge. A new plan whose entries say neither is refused.
+- **A task says which work keeps behaviour.** `behaviour: keeps` marks a refactor, a clean-up or the update of a package, with its aim and how the aim is seen; `both` does each. Unsaid means new behaviour. Where the plan said nothing, the kind may be said at the close with a reason, and for work that keeps behaviour with its aim and how the aim is seen.
+- **The close runs the proof a second time, without the work.** The claim keeps the state of the files without a commit. At the close the verify runs again on the code from the claim, in a copy: for new behaviour it has to fail there, or the task stays open because its proof does not notice the work. For work that keeps behaviour, the tests from before have to pass on both sides. Where this cannot be tried, the close says why and records the task as proven once only.
+- **Tests made weaker are named.** A test taken out or skipped, an expectation that was there and changed and a limit made wider are named at the close. Nothing is refused; the reason goes into the plan's notes.
+- **The close of a plan runs what done means.** After the whole suite, each command of the Done When and each invariant runs once on the finished work, and one that fails keeps the plan open. A command that only runs a package's tests again after the suite ran them whole is not run a second time. The answer lists each part of done with what proved it, the tasks proven once only, the kinds said at a close, the tests made weaker and the aims left to a second reader.
+- **What only you can judge waits for you at the end.** A plan with looks is built when everything else is proven, and done on your yes. The start of each session, the project's page in the console, `looks` and a release built meanwhile name what waits. A wish is a task of the same plan, proven at its close before the looks are shown again.
+- **Someone who did not build it reads the proofs.** `complete` takes `reader`, who read the proofs and what they found, and says in its answer and the summary when nobody else did.
+- **A fault found after a close is written down.** `found-later` records the task, who found it and what the proof missed, and the usage report gives each plan's tasks closed as proven and how many of them were found wrong.
+- **Two commands at once lose nothing of a plan's state.** Claims, closes and the end of a plan write the milestone's state under a lock.
+
+### Changes
+- **A task of the plan that nobody claimed is not done.** `complete` counted only the tasks claimed, so a plan could close past a task never started. It now counts every task of the plan and names the one never claimed; a close as superseded records it as superseded with the reason.
+- **A close takes longer.** The second run of a proof costs about as much as the verify again, plus taking the old code out of git and building it: 8 to 9 seconds a task on this product's own tests.
+- **The rules of the workflow were each asked what they protect,** and the agents' rules follow the answers. The rule that cut hard work into several plans is gone. The rule that asked for as much detail as possible in a task now holds for work on screens; elsewhere a task's text says what the code and the records cannot. An approved plan is carried to its end, and the builder stops only for your decision, a limit you set or a handover. An agent given a plan or a task starts no agent of its own. Control posture moved whole into a guide of its own, `domains/it/control-posture.md`, read when a plan declares a posture other than standard. Production data is changed only by a script that shows first, in a dry run, what it would change and where, and waits for your yes. The agents' rules went from 9,785 to 8,936 words.
+- **The review of a plan** reads the proofs: does each command show its outcome, and what could break while it still passes. `/wrap-up` has the reading of the proofs before `complete`.
+- **The usage report reads calls made through the launcher,** `./duncan claim-task ...`, as workflow calls.
+
+### Guides and reference
+- A new guide, `docs/guides/working-by-proof.md`: what done means, the kinds of work, what a close shows, the round at the end and what is not caught. The first example of `docs/getting-started.md` had a proof whose failure a pipe swallowed; it is mended, and a test holds every proof the documents show to the same check.
+- `mcp-server/TOOLS.md` names the new fields, answers and commands, with new sections for `review-plan`, `looks` and `found-later`.
+
 ## 1.0.17 (2026-12-17)
 
 A rule you do not need any more can go, and a rule can hold what an agent deletes by where it leads.

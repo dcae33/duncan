@@ -79,6 +79,7 @@ engine:
   - "domains/it/rules/**"
   - "domains/it/agent-rules.md"
   - "domains/it/writing.md"
+  - "domains/it/control-posture.md"
   - "domains/it/init-source.md"
   - "domains/it/init-overrides/**"
   - "domains/it/reading-project-state.md"

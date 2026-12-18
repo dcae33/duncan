@@ -129,6 +129,8 @@ function keepContent(content: ProposalContent, places: KeepPlaces): unknown {
       return rulesSet(content.input, places);
     case "repository-hook":
       return changeRepositoryHook(content.input, places.rootDir);
+    case "plan-looks":
+      return import("../commands/core.js").then(({ settleLooksCore }) => settleLooksCore(content.input));
   }
 }
 
@@ -142,7 +144,7 @@ function skillFile(places: KeepPlaces, target: string, refusal: string): string 
 
 /** Refuse at the saving what the keeping would refuse, so that the person is not asked for nothing. */
 async function checkContent(content: ProposalContent, places: KeepPlaces): Promise<void> {
-  if (content.kind === "rules-settings" || content.kind === "repository-hook" || content.kind === "rule" || content.kind === "rules-move" || content.kind === "rules-move-back") return;
+  if (content.kind === "rules-settings" || content.kind === "repository-hook" || content.kind === "rule" || content.kind === "rules-move" || content.kind === "rules-move-back" || content.kind === "plan-looks") return;
   if (content.kind === "established") {
     if (!existsSync(resolve(places.rootDir, content.input.target))) throw new Error(`promote target "${content.input.target}" not found`);
     return;
@@ -187,6 +189,7 @@ export async function proposalSave(data: unknown, places: KeepPlaces): Promise<S
   if (!isFields(data) || Object.keys(data).some((field) => !["kind", "input"].includes(field))) throw new ProposalFault("proposal-save takes kind and input, and nothing else.");
   if (data.kind === "rule") throw new ProposalFault("A rule is proposed with rules-propose, which makes its record, tries it on past sessions and saves it.");
   if (MADE_KINDS.includes(String(data.kind))) throw new ProposalFault("A group of a move is saved with rules-move-save, which checks its plan first, and its taking back with rules-move-back.");
+  if (data.kind === "plan-looks") throw new ProposalFault("The looks of a plan are saved by complete, from the plan as it was built, so that no agent writes what the person says yes to.");
   const content = contentOf(data.kind, data.input);
   await checkContent(content, places);
   return savedAnswer(content, places);

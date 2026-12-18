@@ -19,6 +19,12 @@ export interface TaskData {
   uiWork?: string;
   /** Optional text-work declaration for this task (none|text) */
   textWork?: string;
+  /** What the task does to behaviour (new|keeps|both); unsaid it is new */
+  behaviour?: string;
+  /** What work that keeps behaviour is for */
+  aim?: string;
+  /** How the aim is seen: a command that tells old from new, or "second reader" */
+  aimSeen?: string;
   /** Optional design-system override for this task, when it is built against another system */
   designSystem?: string;
   /** Worktree-safe? */
@@ -63,11 +69,21 @@ export interface ContractsData {
   interfaces?: ContractEntry[];
 }
 
-/** One observable outcome that means this milestone is done, and the spec criteria it meets. */
+/** What a person opens, and what they see there, to judge an outcome no command can. */
+export interface DoneWhenLook {
+  open: string;
+  see: string;
+}
+
+/** One observable outcome that means this milestone is done, the spec criteria it meets, and how it is seen. */
 export interface DoneWhenEntry {
   outcome: string;
   /** SC-XXX ids from the referenced spec */
   meets?: string[];
+  /** The command whose exit code shows the outcome. */
+  command?: string;
+  /** A look by the person, for what only a person can judge. */
+  look?: DoneWhenLook;
 }
 
 export interface PlanData {
@@ -105,9 +121,14 @@ export interface PlanData {
 
 const MEETS_SUFFIX = /\s+\(meets: ([^)]*)\)$/;
 
+const HOW_SEEN_LINE = /^\s+- (command|open|see): (.*)$/;
+
 function renderDoneWhenEntry(entry: DoneWhenEntry): string {
   const meets = entry.meets ?? [];
-  return meets.length > 0 ? `- ${entry.outcome} (meets: ${meets.join(", ")})` : `- ${entry.outcome}`;
+  const head = meets.length > 0 ? `- ${entry.outcome} (meets: ${meets.join(", ")})` : `- ${entry.outcome}`;
+  const command = entry.command === undefined ? [] : [`  - command: ${entry.command}`];
+  const look = entry.look === undefined ? [] : [`  - open: ${entry.look.open}`, `  - see: ${entry.look.see}`];
+  return [head, ...command, ...look].join("\n");
 }
 
 /** Done When as complete prints it: boxes left unticked, since the operator judges each outcome, not the tool. */
@@ -126,6 +147,14 @@ export function parseDoneWhen(planContent: string): DoneWhenEntry[] {
   const entries: DoneWhenEntry[] = [];
   for (const line of lines.slice(start + 1)) {
     if (/^#{1,6}\s/.test(line) || line.trim() === "---") break;
+    const howSeen = HOW_SEEN_LINE.exec(line);
+    const last = entries[entries.length - 1];
+    if (howSeen !== null && last !== undefined) {
+      const [, field, value] = howSeen;
+      if (field === "command") last.command = value.trim();
+      else last.look = { open: "", see: "", ...last.look, [field]: value.trim() };
+      continue;
+    }
     if (!line.startsWith("- ")) continue;
     const text = line.slice(2).trim();
     const match = MEETS_SUFFIX.exec(text);
@@ -163,6 +192,9 @@ function renderTask(task: TaskData): string {
   if (task.posture) lines.push(`  posture: ${task.posture}`);
   if (task.uiWork) lines.push(`  uiWork: ${task.uiWork}`);
   if (task.textWork) lines.push(`  textWork: ${task.textWork}`);
+  if (task.behaviour) lines.push(`  behaviour: ${task.behaviour}`);
+  if (task.aim) lines.push(`  aim: ${task.aim}`);
+  if (task.aimSeen) lines.push(`  aimSeen: ${task.aimSeen}`);
   if (task.designSystem) lines.push(`  designSystem: ${task.designSystem}`);
   lines.push(`  parallel: ${task.parallel}`);
   lines.push(`  blockedBy: ${formatArray(task.blockedBy)}`);

@@ -140,8 +140,37 @@ describe("complete treats superseded as terminal", () => {
   });
 
   test("a blocked task is not terminal, so it still refuses", async () => {
-    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "blocked" } });
+    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "blocked" }, "P1.3": { status: "done" } });
     await expect(completeCore({ project: PROJECT, milestone: "m1" })).rejects.toThrow(/1 task\(s\) not done/);
+  });
+});
+
+describe("a task of the plan never claimed", () => {
+  test("is not done, so a plain close refuses and names it", async () => {
+    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "done" } });
+    const before = await readFile(milestoneFile(), "utf-8");
+    const attempt = completeCore({ project: PROJECT, milestone: "m1" });
+    await expect(attempt).rejects.toThrow("Cannot complete: 1 task(s) not done; the plan holds P1.3, never claimed");
+    await expect(attempt).rejects.toMatchObject({ details: ["P1.3"] });
+    expect(await readFile(milestoneFile(), "utf-8")).toBe(before);
+    expect((await readYaml<{ activeMilestones: string[] }>(join(projDir(), "state", "meta.yaml"))).activeMilestones).toEqual(["m1"]);
+  });
+
+  test("is recorded as superseded with the reason by the one-move close, like an open one", async () => {
+    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "pending" } });
+    const result = await completeCore({ project: PROJECT, milestone: "m1", outcome: "superseded", reason: "The plan moved on." });
+    expect(result.outcome).toBe("superseded");
+    const state = await readYaml<{ tasks: Record<string, { status: string; reason?: string }> }>(milestoneFile());
+    expect(state.tasks["P1.3"]).toEqual({ status: "superseded", reason: "The plan moved on." });
+    expect((await readLedger()).milestones[0].tasks["P1.3"].reason).toBe("The plan moved on.");
+    expect(await readFile(join(projDir(), "summary.md"), "utf-8")).toContain("- P1.3 (superseded: The plan moved on.)");
+  });
+
+  test("a plan whose every task is in the state closes as before", async () => {
+    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "done" }, "P1.3": { status: "done" } });
+    const result = await completeCore({ project: PROJECT, milestone: "m1" });
+    expect(result.outcome).toBe("completed");
+    expect(result.tasksCompleted).toBe(3);
   });
 });
 
@@ -230,6 +259,7 @@ describe("the one-move close", () => {
     await writeMilestone({
       "P1.1": { status: "done" },
       "P1.2": { status: "superseded", reason: "Overtaken by events." },
+      "P1.3": { status: "done" },
     });
 
     await completeCore({ project: PROJECT, milestone: "m1", outcome: "completed" });
@@ -258,7 +288,7 @@ describe("what a superseded close leaves behind", () => {
   });
 
   test("a task superseded through update-status carries its reason all the way to the ledger", async () => {
-    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "pending" } });
+    await writeMilestone({ "P1.1": { status: "done" }, "P1.2": { status: "pending" }, "P1.3": { status: "done" } });
 
     await updateStatusCore({
       project: PROJECT,

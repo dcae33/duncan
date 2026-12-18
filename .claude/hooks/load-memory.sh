@@ -22,6 +22,9 @@
 #
 # When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
 #
+# Each plan built whose looks wait for the person is named in one line, within its own limit; the
+# plans past it are counted in a last line, never dropped without a word.
+#
 # First of all comes what rules-status says at a start: that the checked rules hold nothing here and
 # why, the rules for the main session alone, which no subagent is given since the host runs this hook
 # for none, the rules that are off, the rule files that could not be read, and what changed in the sheet
@@ -54,6 +57,7 @@ cli="$engine/mcp-server/dist/cli.js"
 instance="$root/instance.yaml"
 budget=9000
 core_limit=3000
+waiting_limit=1500
 # What a hook's text may hold, less the words before and after the sheet.
 sheet_limit=9000
 
@@ -65,6 +69,16 @@ print_due_line() {
   [[ -n "$line" ]] || return 0
   printf '%s\n\n' "$line"
   due_length=$((${#line} + 2))
+}
+
+# Name the plans whose looks wait for the person, and leave the rest of the budget to what follows.
+print_waiting_lines() {
+  local lines
+  [[ -f "$cli" ]] || return 0
+  lines="$(node "$cli" looks "{\"startLines\":true,\"limit\":$waiting_limit}" 2>/dev/null || true)"
+  [[ -n "$lines" ]] || return 0
+  printf '%s\n\n' "$lines"
+  budget=$((budget - ${#lines} - 2))
 }
 
 # The titles of an index's `- [Title](file.md)` lines.
@@ -238,6 +252,7 @@ if [[ "${1:-}" == below ]]; then
 fi
 
 print_rules_status
+print_waiting_lines
 
 # Workspace mode: instance.yaml lists the workspaces.
 if [[ -f "$instance" ]]; then

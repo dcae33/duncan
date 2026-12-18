@@ -132,7 +132,7 @@ describe("the command that creates a plan", () => {
   afterAll(() => install.cleanup());
 
   it("takes the field and writes it into the file, on the plan and on the task, and refuses a value that is none", () => {
-    const input = { project: "deliveries", ...plan({ specRef: "deliveries", textWork: "none", doneWhen: [{ outcome: "`npm test` passes" }] }) };
+    const input = { project: "deliveries", ...plan({ specRef: "deliveries", textWork: "none", doneWhen: [{ outcome: "`npm test` passes", command: "npm test" }] }) };
     input.phases = [{ name: "Words", tasks: [task({ textWork: "text" })] }];
     expect(install.runRaw("create-plan", { ...input, textWork: "perhaps" })).toMatchObject({ status: 1, stderr: expect.stringContaining("textWork must be one of: none, text") });
     const { path } = install.run("create-plan", input) as { path: string };
@@ -168,10 +168,14 @@ describe("claiming a task", () => {
   });
 
   it("that declares none, or nothing, answers as before without a line of it", async () => {
-    const bare = await claim("bare");
+    const answer = async (...given: Parameters<typeof claim>) => {
+      const { proof: _codebaseLine, ...rest } = await claim(...given);
+      return rest;
+    };
+    const bare = await answer("bare");
     expect(bare).toEqual({ project: "bare", milestone: "deliveries", taskId: "P1.1", status: "in_progress" });
-    expect(await claim("none", "none")).toEqual({ ...bare, project: "none" });
-    expect(await claim("opts-out", "text", "none")).toEqual({ ...bare, project: "opts-out" });
+    expect(await answer("none", "none")).toEqual({ ...bare, project: "none" });
+    expect(await answer("opts-out", "text", "none")).toEqual({ ...bare, project: "opts-out" });
   });
 
   it("goes on when the guide cannot be read, and says so", async () => {

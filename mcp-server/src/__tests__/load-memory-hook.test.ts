@@ -433,6 +433,45 @@ describe("workspace mode with the built CLI", () => {
   });
 });
 
+describe("plans whose looks wait for the person", () => {
+  /** A milestone of the work workspace's project, built at the day given; settled when a day of the yes is given. */
+  async function builtPlan(name: string, day: string, settledOn?: string): Promise<void> {
+    const folder = join(root, "workspaces", "work", "projects", "acme-portal", "state", "milestones");
+    await mkdir(folder, { recursive: true });
+    const looks = "    - outcome: the form reads well\n      open: docs/form.md\n      see: one field per line\n";
+    await writeFile(join(folder, `${name}.yaml`), `milestone: ${name}\ntasks: {}\nbuilt:\n  at: ${day}T10:00:00.000Z\n  looks:\n${looks}${settledOn === undefined ? "" : `  settledOn: ${settledOn}\n`}`, "utf-8");
+  }
+  const waitingPart = (out: string): string => out.split("\n\n").find((part) => part.startsWith("Plans built whose looks wait")) ?? "";
+
+  withBuild("names each in one line at the start, and not one the person said yes to", async () => {
+    await workspaceRoot({ work: WORK_INDEX, life: LIFE_INDEX });
+    await builtPlan("signup-form", "2026-12-01");
+    await builtPlan("price-list", "2026-12-02");
+    await builtPlan("old-page", "2026-11-01", "2026-11-03");
+    await delegatingCli();
+    expect(waitingPart(runHook({ DUNCAN_ROOT: root }))).toBe(
+      [
+        "Plans built whose looks wait for the person: tell the person. complete on one shows its looks and the yes to give.",
+        "- price-list (project acme-portal): 1 look, built 2026-12-02",
+        "- signup-form (project acme-portal): 1 look, built 2026-12-01",
+      ].join("\n"),
+    );
+  });
+
+  withBuild("keeps its limit and the start's, and counts the plans that do not fit", async () => {
+    await workspaceRoot({ work: BIG_INDEX, life: LIFE_INDEX });
+    for (let number = 0; number < 80; number += 1) await builtPlan(`plan-${String(number).padStart(2, "0")}`, "2026-12-01");
+    await delegatingCli();
+    const out = runHook({ DUNCAN_ROOT: root });
+    const part = waitingPart(out);
+    expect(out.length).toBeLessThan(10000);
+    expect(part.length).toBeLessThanOrEqual(1500);
+    const named = part.split("\n").filter((line) => line.startsWith("- plan-")).length;
+    expect(part.split("\n").pop()).toBe(`- and ${80 - named} more plans: ./duncan looks '{}' lists them all.`);
+    expect(named).toBeGreaterThan(0);
+  });
+});
+
 describe("an install with the engine in its own folder", () => {
   const engine = (): string => join(root, "engine", "1.0.0");
 

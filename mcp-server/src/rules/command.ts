@@ -55,8 +55,24 @@ export interface UnreadablePart {
   reason: string;
 }
 
+/** A command of the line itself, outside any subshell or substitution, with the operator that ends it. */
+export interface ListedCommand {
+  /** What it runs; none for a subshell or a part that names no program. */
+  run?: ProgramRun;
+  /** The operator after it, a line's end read as `;`; null for the last. */
+  operator: string | null;
+  /** Whether it is written after `!`, which turns its outcome round. */
+  negated: boolean;
+  /** The text inside the parentheses, when the part is a subshell. */
+  subshell?: string;
+  /** The reserved words it begins with, such as `{`, `if` or `done`, which group it with the parts around it. */
+  keywords?: string[];
+}
+
 export interface CommandReading {
   runs: ProgramRun[];
+  /** The line's own commands in order, as the shell joins them by pipes and lists. */
+  list: ListedCommand[];
   redirections: Redirection[];
   unreadable: UnreadablePart[];
   /** What a substitution gives, by the word that stands for it, where the line itself holds it: a here document handed to cat. */
@@ -79,6 +95,8 @@ interface Segment {
   substitutions: { text: string; kind: string }[];
   /** The command whose output comes in by a pipe. */
   pipedFrom?: Segment;
+  /** The operator that ends it. */
+  endedBy?: string;
   /** What the segment ran, once read. */
   run?: ProgramRun;
 }
@@ -92,6 +110,7 @@ const HERE_DOCUMENT_TO_CAT = /^\s*cat\s*<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "busybox"]);
 const KEYWORDS = new Set(["!", "if", "then", "else", "elif", "while", "until", "do", "{", "}"]);
 const SKIPPED_SEGMENTS = new Set(["for", "case", "select", "fi", "done", "esac", "in"]);
+const RESERVED_WORDS = new Set([...KEYWORDS, ...SKIPPED_SEGMENTS].filter((word) => word !== "!" && word !== "in"));
 /** Programs that give the names among their words a value. */
 export const NAMING_PROGRAMS = new Set(["export", "declare", "typeset", "local", "readonly"]);
 const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source", "--list-cmds"]);
@@ -290,8 +309,30 @@ function pipedText(from: Segment | undefined): string[] {
   return [from.run.arguments.filter((word) => !/^-[neE]+$/.test(word)).join(" ").replace(/\\n/g, "\n")];
 }
 
+/** The reserved words a part's text begins with, a leading `!` passed over. */
+function leadingKeywords(text: string): string[] {
+  const words = text.trim().split(/\s+/);
+  const keywords: string[] = [];
+  for (const word of words[0] === "!" ? words.slice(1) : words) {
+    if (!RESERVED_WORDS.has(word)) break;
+    keywords.push(word);
+  }
+  return keywords;
+}
+
+function listed(segment: Segment, run: ProgramRun | undefined): ListedCommand {
+  const keywords = segment.subshell === undefined ? leadingKeywords(segment.text) : [];
+  return {
+    ...(run === undefined ? {} : { run }),
+    operator: segment.endedBy ?? null,
+    negated: /^\s*!\s/.test(segment.text),
+    ...(segment.subshell === undefined ? {} : { subshell: segment.subshell }),
+    ...(keywords.length === 0 ? {} : { keywords }),
+  };
+}
+
 class Reader {
-  readonly reading: CommandReading = { runs: [], redirections: [], unreadable: [], outputs: {}, values: {} };
+  readonly reading: CommandReading = { runs: [], list: [], redirections: [], unreadable: [], outputs: {}, values: {} };
   private substitutions = 0;
 
   constructor(private readonly home: string) {}
@@ -314,6 +355,7 @@ class Reader {
         run = this.reading.runs[before];
         segment.run = run;
       }
+      if (depth === 0) this.reading.list.push(listed(segment, run));
       for (const redirection of segment.redirections) {
         const path = isMadeAtRunTime(redirection.target) || folder.path === undefined ? undefined : this.pathOf(folder.path, redirection.target);
         this.reading.redirections.push({ ...redirection, path, ...(run === undefined ? {} : { run }), inputs: segment.inputs });
@@ -351,6 +393,11 @@ class Reader {
         this.reading.outputs[placeholder] = (document[1] === "-" ? document[4].replace(/^\t+/gm, "") : document[4]).replace(/\n+$/, "");
       }
     };
+    // An operator right after a subshell's parenthesis ends the subshell, not the empty part after it.
+    const ended = (): Segment => {
+      const last = segments[segments.length - 1];
+      return current.text.trim() === "" && current.redirections.length === 0 && last?.subshell !== undefined && last.endedBy === undefined ? last : current;
+    };
     const unreadableRest = (reason: string): void => {
       finish();
       this.reading.unreadable.push({ text: text.slice(index), reason });
@@ -361,6 +408,7 @@ class Reader {
       const character = text[index];
 
       if (character === "\n") {
+        ended().endedBy = ";";
         finish();
         index++;
         for (const document of pendingDocuments.splice(0)) {
@@ -432,7 +480,8 @@ class Reader {
 
       const operator = ["&&", "||", "|&", ";;", "|", ";", "&"].find((candidate) => text.startsWith(candidate, index));
       if (operator !== undefined) {
-        const before = current;
+        const before = ended();
+        before.endedBy = operator;
         finish();
         if (operator === "|" || operator === "|&") current.pipedFrom = before;
         index += operator.length;

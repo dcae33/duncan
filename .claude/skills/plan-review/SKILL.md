@@ -1,9 +1,10 @@
 ---
 name: plan-review
-description: Pre-finalize review of a draft plan — runnable verifies,
-  oversized-task decomposition, describe-not-prescribe (no code in actions),
-  structural integrity (delegated to validate), and consistency with past plans
-  in the project. Read-only; produces findings or a "ready" verdict.
+description: Pre-finalize review of a draft plan — proofs that can fail, each
+  part of done with the way it is seen, which work keeps behaviour,
+  describe-not-prescribe (no code in actions), structural integrity (delegated
+  to validate), and consistency with past plans in the project. Read-only;
+  produces findings or a "ready" verdict.
 argument-hint: "[project] [plan-file]"
 source: domains/it/playbooks/plan-review/SKILL.md
 ---

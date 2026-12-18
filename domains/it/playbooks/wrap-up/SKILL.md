@@ -70,6 +70,24 @@ Task IDs:
 
 The milestone records which plan it belongs to on first touch; pass `plan` if it can't be auto-resolved from the milestone name. (File-based state has no per-task timestamps — there is no `updated_at`.)
 
+### 3a. Before a Plan Closes: Someone Else Reads the Proofs
+
+When every task of a plan is done and `complete` comes next, the proofs are read by someone who did not build the plan. That is the session that ordered the work, which reads them itself and starts no other; a fresh review session is started only on the operator's word (`/review-change`).
+
+- Read the plan's Done When and each task's verify, with what each close answered (the kind of work, the tasks proven once only, the tests made weaker and their reasons in the notes). For each part of done ask two questions: does this command show this outcome, and what could be broken while it still passes?
+- Mend what the reading finds in the same plan (a task added to it, proven at its close), and write what was read and found into the plan's working notes.
+- Name the reader to `complete`:
+
+```bash
+node mcp-server/dist/cli.js complete '{
+  "project": "{project}",
+  "milestone": "{milestone}",
+  "reader": { "by": "{who read the proofs}", "found": "{what the reading found, or nothing}" }
+}'
+```
+
+- Where the session that built the plan is the only one, leave `reader` out: the close then says that nobody else has read the proofs, in its answer and in the summary. Never name as reader the session that built the plan.
+
 ### 4. Update Context Files
 
 **summary.md** — if a milestone was completed or had meaningful progress, append or update the milestone entry with:
@@ -311,7 +329,7 @@ Display what was captured:
 - For sessions spanning multiple projects, iterate per project
 - Only log decisions that would be useful to future sessions — skip obvious choices
 - If the session accomplished nothing trackable (exploration, research, reading), still note it — even "spent 2h exploring X" is useful data
-- If a milestone is clearly done after this wrap-up, suggest running `complete` via the CLI — don't do it automatically
+- If a milestone is clearly done after this wrap-up, suggest running `complete` via the CLI, after the reading of step 3a; don't do it automatically
 - When in doubt, err on the side of capturing more detail rather than less — this is the external memory the operator asked for
 - **Flags are persisted, never chat-only**: every flag in the Output Summary must already live in a durable home written during this wrap-up — the owning project's `todos.md`, `commitments.md`, the relevant context file — or be fixed on the spot when trivial. The Flags section renders pointers to what was persisted; chat output is never the only copy, because the operator clears the session after wrap-up and does not re-read it. Persisting into `todos.md` also closes the carry-over loop for free: `/catchup` and `/digest` already read it.
 - **The page of what changed is made, not offered**: step 4a runs when code changed, without asking, and says so plainly when it did not

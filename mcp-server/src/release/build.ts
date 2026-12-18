@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { ExportError, exportProduct } from "../product/export.js";
+import type { WaitingPlan } from "../tasks/waiting.js";
 import type { DenyList } from "../product/scan.js";
 import { diffStates, readState } from "../tests-for/change.js";
 import { withoutHookVariables } from "../tests-for/run.js";
@@ -45,6 +46,8 @@ export interface ReleaseBuildOptions {
   cliPath?: string;
   /** Reads the last review of the project whose codebase holds the tree; none when there is no such project or no review. The build knows nothing of projects. */
   lastReview?: () => Promise<ReviewOnRecord | null>;
+  /** Reads the plans of that project whose looks wait for the person; none when there is no such project. */
+  waitingLooks?: () => Promise<WaitingPlan[]>;
 }
 
 /** What the build needs of a review's record. */
@@ -112,6 +115,8 @@ export interface ReleaseBuildReport {
   workDir?: string;
   /** The commands a person runs to publish the two files; empty for a trial. */
   publish: string[];
+  /** What nobody has looked at yet: the plans built whose looks wait for the person. It never stops a build. */
+  waiting?: { plans: { milestone: string; builtAt: string; looks: string[] }[]; says: string };
 }
 
 const STEPS: BuildStep[] = [
@@ -191,6 +196,19 @@ export function lowestNode(lockText: string): string {
   return highest.join(".");
 }
 
+/** The waiting field of the report, or nothing when no plan waits; a state that cannot be read counts as none, as a review's record does. */
+async function waitingField(waitingLooks: ReleaseBuildOptions["waitingLooks"]): Promise<Pick<ReleaseBuildReport, "waiting">> {
+  const plans = await (waitingLooks?.() ?? Promise.resolve([])).catch(() => []);
+  if (plans.length === 0) return {};
+  const names = plans.map((plan) => `${plan.milestone} (${plan.looks.length} ${plan.looks.length === 1 ? "look" : "looks"})`).join(", ");
+  return {
+    waiting: {
+      plans: plans.map((plan) => ({ milestone: plan.milestone, builtAt: plan.builtAt, looks: plan.looks.map((look) => look.outcome) })),
+      says: `Nobody has looked yet at what only the person can judge in ${plans.length === 1 ? "a plan" : `${plans.length} plans`} of this tree: ${names}. This build holds work the person has not seen.`,
+    },
+  };
+}
+
 /** Run the suite of the exported tree through heavy-run and read the figures from its summary. */
 async function suiteThroughHeavyRun(run: Runner, cliPath: string | undefined, exportDir: string): Promise<SuiteFigures> {
   if (cliPath === undefined) throw new Error("no command line entry was given to run the suite through the heavy job runner.");
@@ -219,6 +237,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
 
   const { version, commit, problem } = readTree(run, tree);
   const review = await reviewField(tree, options.lastReview);
+  const waiting = await waitingField(options.waitingLooks);
   const blocked = problem !== undefined && !trial;
   if (dryRun) {
     return {
@@ -229,6 +248,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
       review,
       steps: STEPS.map((step) => (step.step === "tree" ? { ...step, status: blocked ? "would-refuse" : "would-run", ...(blocked ? { reason: problem } : {}) } : { ...step, status: "would-run" })),
       publish: [],
+      ...waiting,
     };
   }
   if (blocked) throw new ReleaseBuildError("tree", problem);
@@ -301,6 +321,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
       scanFindings,
       smoke,
       publish: trial ? [] : publishCommands(version, archivePath, `${archivePath}.sha256`),
+      ...waiting,
     };
   } finally {
     // The folder is removed however the run ends, so a failed run leaves nothing in the temporary folder; a folder the caller gave is theirs.

@@ -34,6 +34,7 @@ import {
 import { loadProjectModel, type ProjectModel } from "../validation/invariants.js";
 import { classifyMilestones } from "../tools/list-milestones.js";
 import { listProjects } from "../workspaces/resolve.js";
+import { type Built, type WaitingPlan, isWaiting } from "../tasks/waiting.js";
 
 /**
  * Dashboard data-shaping layer.
@@ -96,6 +97,8 @@ export interface ProjectView {
   whatChanged?: WhatChangedEntry[];
   /** The workspace that holds the project. Present only in workspace mode; legacy output has no such field. */
   workspace?: string;
+  /** The plans built whose looks wait for the person; present only when one does. */
+  waitingLooks?: WaitingPlan[];
 }
 
 export interface WhatChangedEntry {
@@ -181,6 +184,7 @@ export function shapeDecision(file: string): DecisionRef {
 export interface MilestoneExtras {
   /** Recorded task statuses keyed by task id, from the milestone state YAML. */
   statuses: Record<string, string | undefined>;
+  built?: Built;
 }
 
 export interface ProjectExtras {
@@ -213,6 +217,11 @@ export function shapeProject(model: ProjectModel, extras: ProjectExtras): Projec
     };
   };
 
+  const waitingLooks = model.milestones.flatMap((milestone) => {
+    const built = extras.milestoneExtras[milestone.name]?.built;
+    return isWaiting(built) ? [{ project: model.project, milestone: milestone.name, builtAt: built.at, looks: built.looks }] : [];
+  });
+
   return {
     slug: model.project,
     title: model.project,
@@ -226,6 +235,7 @@ export function shapeProject(model: ProjectModel, extras: ProjectExtras): Projec
     summary: extras.summary,
     hasKnowledge: extras.hasKnowledge === true,
     whatChanged: extras.whatChanged ?? [],
+    ...(waitingLooks.length === 0 ? {} : { waitingLooks }),
   };
 }
 
@@ -305,12 +315,12 @@ async function loadExtras(model: ProjectModel): Promise<ProjectExtras> {
   const milestoneExtras: Record<string, MilestoneExtras> = {};
   for (const milestone of model.milestones) {
     try {
-      const state = await readYaml<{ tasks?: Record<string, { status?: string }> }>(
+      const state = await readYaml<{ tasks?: Record<string, { status?: string }>; built?: Built }>(
         projectPath(project, "state", "milestones", milestone.file),
       );
       const statuses: Record<string, string | undefined> = {};
       for (const [id, task] of Object.entries(state?.tasks ?? {})) statuses[id] = task?.status;
-      milestoneExtras[milestone.name] = { statuses };
+      milestoneExtras[milestone.name] = { statuses, ...(state?.built === undefined ? {} : { built: state.built }) };
     } catch {
       milestoneExtras[milestone.name] = { statuses: {} };
     }

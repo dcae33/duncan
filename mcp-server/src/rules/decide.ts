@@ -164,9 +164,12 @@ const SETTINGS_RULE: LoadedRule = {
 /** The person's word on each repository, held the same way. */
 const REPOSITORY_RULE: LoadedRule = { ...SETTINGS_RULE, name: "repository-hook", rule: "A hook goes into a repository, or out of it, only on the person's yes for that one." };
 
+/** The person's own eye on what no command can judge, held the same way. */
+const LOOKS_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plan-looks", rule: "A plan whose looks wait for the person is done only on the person's yes to them." };
+
 /**
  * What is the owner's alone stops for the owner's yes in the code, so that no switch of a rule opens
- * it: a saved change of the settings or of a repository's hook, and, while the rule on the memory is off, a keep that cannot be
+ * it: a saved change of the settings or of a repository's hook, the looks of a plan, and, while the rule on the memory is off, a keep that cannot be
  * read for what it keeps.
  */
 function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
@@ -183,7 +186,7 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   if ("on" in asked) return isMemoryRuleOff ? refuse(asked.on, asked.instead) : undefined;
   const { content } = asked.saved;
   if (isOfMemory(content.kind)) return undefined;
-  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : SETTINGS_RULE;
+  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : SETTINGS_RULE;
   if (keep.isWrapped) return refuse("keep through heavy-run", WITHOUT_HEAVY_RUN);
   try {
     const text = proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }, rules.map((rule) => rule.name));

@@ -523,7 +523,7 @@ const DATA = {
     { cmd:"/design-spec", surface:"skill", label:"design-spec", desc:"The conceptual 'why & how' before any FRs — problem, vision, workflows. Optional but valuable for larger features." },
     { cmd:"create-spec", surface:"cli", label:"create-spec", desc:"An FR-XXX spec: objective, actors, sequential requirements with acceptance, constraints, interfaces." },
     { cmd:"create-plan", surface:"cli", label:"create-plan", desc:"YAML tasks tied to the spec. Validates task IDs, blockedBy refs, parallel-safety, runnable verifies. Stamps a spec snapshot." },
-    { cmd:"/plan-review", surface:"skill", label:"plan-review", desc:"Pre-finalize review: runnable verifies, oversized-task decomposition, describe-not-prescribe (no code in actions), structural integrity. Read-only." },
+    { cmd:"/plan-review", surface:"skill", label:"plan-review", desc:"Pre-finalize review: proofs that can fail, each part of done with how it is seen, describe-not-prescribe (no code in actions), structural integrity. Read-only." },
     { cmd:"get_next_tasks", surface:"mcp", label:"get_next_tasks", desc:"The structured turning point: available tasks + parallel-group hints an agent reasons over to decide whether to fan out teammates." },
     { cmd:"claim-task", surface:"cli", label:"claim-task", desc:"Claim an unblocked task (→ in_progress); records the milestone's plan on first touch." },
     { cmd:"update-status", surface:"cli", label:"update-status", desc:"Move a task pending→in_progress→done (or blocked). Appends a non-fatal validate detect summary since state just changed." },
@@ -535,7 +535,7 @@ const DATA = {
   skillStages: [
     { stage:"Plan", skills:[
       { name:"/design-spec", trig:"before implementation, conceptual", does:"Create a design spec — the 'why & how' before FRs." },
-      { name:"/plan-review", trig:"draft plan ready to finalize", does:"Runnable verifies, oversized-task split, describe-not-prescribe, structural integrity. Read-only." },
+      { name:"/plan-review", trig:"draft plan ready to finalize", does:"Proofs that can fail, how done is seen, describe-not-prescribe, structural integrity. Read-only." },
     ]},
     { stage:"Execute", skills:[
       { name:"(no skill — by design)", trig:"get_next_tasks → claim-task → update-status", does:"The execution middle is the conversational default. A skill here would over-trigger and add ceremony." },
@@ -566,7 +566,7 @@ const DATA = {
   prompts: [
     { say:"catch me up on the my-app project", invokes:"/catchup", why:"Auto-loads that project's context (project.md + state) and synthesizes what changed since your last touch — no need to name the skill or the files." },
     { say:"what should I work on next", invokes:"get_next_tasks (MCP)", why:"Returns unblocked tasks + parallel-group hints for the active milestone; the agent reasons over them to suggest an order." },
-    { say:"review this plan before I commit it", invokes:"/plan-review", why:"Runs the pre-finalize checks (runnable verifies, oversized tasks, describe-not-prescribe) and returns findings or a 'ready' verdict." },
+    { say:"review this plan before I commit it", invokes:"/plan-review", why:"Runs the pre-finalize checks (proofs that can fail, how done is seen, describe-not-prescribe) and returns findings or a 'ready' verdict." },
     { say:"act as the security reviewer here", invokes:"security-auditor persona", why:"Loads the specialist system-prompt on demand — read-only, focused on vulnerabilities and attack vectors." },
     { say:"wrap up this session", invokes:"/wrap-up", why:"Captures context/state/decisions AND runs the self-improving producer — surfacing improvement proposals for your approval." },
     { say:"is this project drifting?", invokes:"/validate or /audit-project", why:"Detects cross-artifact drift (spec→plan→state) or broader hygiene issues; read-only unless you ask for fixes." },

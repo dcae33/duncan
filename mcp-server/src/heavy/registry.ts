@@ -269,32 +269,38 @@ function lockIsStale(lock: string): boolean {
   }
 }
 
+/** When a lock is taken over however alive its holder: a holder that keeps it longer has hung. */
+export const lockDeadline = (): number => Date.now() + LOCK_WAIT_MS;
+
 /**
- * Run a check-and-register under the registry's lock, so two runners reading the same capacity at
- * the same moment cannot both decide a job fits. The lock is a directory, made atomically; one left
- * by a dead process, or older than any check takes, is taken over.
+ * Try once to take a lock, a directory made atomically: false while a live holder has it. One left by
+ * a dead process, older than any holder takes, or held past the deadline, is taken over.
  */
-export function withRegistryLock<T>(dir: string, action: () => T): T {
-  mkdirSync(dir, { recursive: true });
-  const lock = join(dir, LOCK_DIR);
-  const deadline = Date.now() + LOCK_WAIT_MS;
+export function tryLock(lock: string, deadline: number): boolean {
   for (;;) {
     try {
       mkdirSync(lock);
       writeFileSync(join(lock, LOCK_OWNER), `${process.pid} ${currentPidSpace() ?? ""}\n`);
-      break;
+      return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (lockIsStale(lock) || Date.now() > deadline) {
-        rmSync(lock, { recursive: true, force: true });
-        continue;
-      }
-      pause(50);
+      if (!lockIsStale(lock) && Date.now() <= deadline) return false;
+      releaseLock(lock);
     }
   }
+}
+
+export const releaseLock = (lock: string): void => rmSync(lock, { recursive: true, force: true });
+
+/** Run a check-and-register under the registry's lock, so two runners reading the same capacity at the same moment cannot both decide a job fits. */
+export function withRegistryLock<T>(dir: string, action: () => T): T {
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, LOCK_DIR);
+  const deadline = lockDeadline();
+  while (!tryLock(lock, deadline)) pause(50);
   try {
     return action();
   } finally {
-    rmSync(lock, { recursive: true, force: true });
+    releaseLock(lock);
   }
 }

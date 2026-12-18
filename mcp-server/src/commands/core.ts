@@ -1,7 +1,8 @@
 import { toKebabCase } from "../utils/naming.js";
 import { parseDoneWhen, renderDoneWhenChecklist, type DoneWhenEntry } from "../templates/plan.js";
 import type { PlanTask } from "../tools/get-next-tasks.js";
-import type { CloseChecks } from "../tasks/close-checks.js";
+import type { CloseChecks, PlanProofs } from "../tasks/close-checks.js";
+import type { Built, LooksInput } from "../tasks/waiting.js";
 
 /**
  * Callable command core — the write-command logic (claim-task, update-status,
@@ -42,18 +43,21 @@ export async function upsertMeta(
   },
 ): Promise<void> {
   const metaPath = utils.projectPath(project, "state", "meta.yaml");
-  let meta: any;
-  if (await utils.fileExists(metaPath)) {
-    meta = await utils.readYaml(metaPath);
-  } else {
-    meta = { version: 2, lastUpdated: "", activeMilestones: [] };
-  }
-  if (!meta.activeMilestones) meta.activeMilestones = [];
-  if (!meta.activeMilestones.includes(milestone)) {
-    meta.activeMilestones.push(milestone);
-  }
-  meta.lastUpdated = new Date().toISOString();
-  await utils.writeYaml(metaPath, meta);
+  const { withFileLock } = await import("../utils/files.js");
+  await withFileLock(metaPath, async () => {
+    let meta: any;
+    if (await utils.fileExists(metaPath)) {
+      meta = await utils.readYaml(metaPath);
+    } else {
+      meta = { version: 2, lastUpdated: "", activeMilestones: [] };
+    }
+    if (!meta.activeMilestones) meta.activeMilestones = [];
+    if (!meta.activeMilestones.includes(milestone)) {
+      meta.activeMilestones.push(milestone);
+    }
+    meta.lastUpdated = new Date().toISOString();
+    await utils.writeYaml(metaPath, meta);
+  });
 }
 
 /** Best-effort activity emission; a broken store never breaks a command. */
@@ -211,6 +215,46 @@ export async function initCore(data: any): Promise<any> {
   return { project: name, path: projectRoot, ...(isWorkspaceMode() ? { workspace: target.workspace } : {}) };
 }
 
+/** A milestone's state as it is on disk, or a new one. */
+async function readMilestoneState(msPath: string, milestone: string): Promise<any> {
+  const { fileExists, readYaml } = await import("../utils/files.js");
+  const msState: any = (await fileExists(msPath)) ? await readYaml(msPath) : { milestone, tasks: {} };
+  if (!msState.tasks) msState.tasks = {};
+  return msState;
+}
+
+/**
+ * Read a milestone's state, change it and write it under its lock, so that a command closing at the
+ * same moment loses nothing: the change is made to the state as it is then, not as it was read before
+ * the checks. A change that throws writes nothing.
+ */
+async function changeMilestoneState<T>(msPath: string, milestone: string, change: (msState: any) => T | Promise<T>): Promise<T> {
+  const { withFileLock, writeYaml } = await import("../utils/files.js");
+  return withFileLock(msPath, async () => {
+    const msState = await readMilestoneState(msPath, milestone);
+    const result = await change(msState);
+    await writeYaml(msPath, msState);
+    return result;
+  });
+}
+
+/** Why a task cannot be claimed in the state given: done, superseded, blocked, or waiting on a task of the plan. */
+function refuseClaim(msState: any, taskId: string, task: PlanTask | undefined): void {
+  const existing = msState.tasks[taskId];
+  if (existing?.status === "done") throw new CommandError(`Task "${taskId}" is already done`);
+  // Superseded is terminal in the same way done is: the task was closed because the
+  // question it answered changed, so claiming it would reopen work nobody decided to redo.
+  if (existing?.status === "superseded") {
+    throw new CommandError(
+      `Task "${taskId}" was superseded: ${existing.reason ?? "no reason recorded"}. ` +
+        `Set it back to pending with update-status if the question is live again.`,
+    );
+  }
+  if (existing?.status === "blocked") throw new CommandError(`Task "${taskId}" is blocked: ${existing.blocker ?? "no reason given"}`);
+  const blocking = (task?.blockedBy ?? []).filter((dep) => msState.tasks[dep]?.status !== "done");
+  if (blocking.length > 0) throw new CommandError(`Task "${taskId}" blocked by: ${blocking.join(", ")}`);
+}
+
 /** Claim an unblocked task (→ in_progress). Returns the result or throws CommandError. */
 export async function claimTaskCore(data: any): Promise<any> {
   const { project, taskId } = data;
@@ -227,74 +271,55 @@ export async function claimTaskCore(data: any): Promise<any> {
   const msPath = join(msDir, `${milestone}.yaml`);
   await ensureDir(msDir);
 
-  let msState: any;
-  if (await fileExists(msPath)) {
-    msState = await readYaml(msPath);
-  } else {
-    msState = { milestone, tasks: {} };
-  }
-  if (!msState.tasks) msState.tasks = {};
-
-  if (!msState.plan) {
-    const planRef = await resolvePlanRef(project, milestone, data.plan);
-    if (!planRef) {
-      throw new CommandError(
-        `Could not resolve a plan for milestone "${milestone}". Create the plan first (named to match the milestone) or pass "plan".`,
-      );
-    }
-    msState.plan = planRef;
-  }
-
-  const existing = msState.tasks[taskId];
-  if (existing?.status === "done") throw new CommandError(`Task "${taskId}" is already done`);
-  // Superseded is terminal in the same way done is: the task was closed because the
-  // question it answered changed, so claiming it would reopen work nobody decided to redo.
-  if (existing?.status === "superseded") {
+  const read = await readMilestoneState(msPath, milestone);
+  const planRef = read.plan ?? (await resolvePlanRef(project, milestone, data.plan));
+  if (!planRef) {
     throw new CommandError(
-      `Task "${taskId}" was superseded: ${existing.reason ?? "no reason recorded"}. ` +
-        `Set it back to pending with update-status if the question is live again.`,
+      `Could not resolve a plan for milestone "${milestone}". Create the plan first (named to match the milestone) or pass "plan".`,
     );
   }
-  if (existing?.status === "blocked") throw new CommandError(`Task "${taskId}" is blocked: ${existing.blocker ?? "no reason given"}`);
 
-  const doneTasks = new Set<string>(
-    Object.entries(msState.tasks as Record<string, any>)
-      .filter(([, ts]) => (ts as any).status === "done")
-      .map(([id]) => id),
-  );
-
-  const planFile = await resolvePlanFile(project, milestone, msState.plan);
+  const planFile = await resolvePlanFile(project, milestone, planRef);
 
   let planInvariants: string[] = [];
   let doneWhen: DoneWhenEntry[] = [];
   let uiWork: string | null = null;
   let isTextWork = false;
   let designSystemOverride: string | null = null;
+  let task: PlanTask | undefined;
   if (planFile) {
     const planContent = await readMarkdown(planFile);
-    const allTasks = parsePlanTasks(planContent);
     planInvariants = parsePlanInvariants(planContent);
     doneWhen = parseDoneWhen(planContent);
     const { resolveUiWork, resolveTextWork, resolveDesignSystemOverride } = await import("../design/resolve.js");
     uiWork = resolveUiWork(planContent, taskId);
     isTextWork = resolveTextWork(planContent, taskId) === "text";
     designSystemOverride = resolveDesignSystemOverride(planContent, taskId);
-    const task = allTasks.find((t) => t.task === taskId);
-    if (task) {
-      const blocking = task.blockedBy.filter((dep) => !doneTasks.has(dep));
-      if (blocking.length > 0) throw new CommandError(`Task "${taskId}" blocked by: ${blocking.join(", ")}`);
-    }
+    task = parsePlanTasks(planContent).find((t) => t.task === taskId);
   }
+  refuseClaim(read, taskId, task);
 
-  msState.tasks[taskId] = { status: "in_progress" };
+  // A task claimed again keeps the state of its first claim, which its close compares against.
+  const { keepClaimedState, triedOnceOnly } = await import("../tasks/claimed-state.js");
+  const kept = read.tasks[taskId]?.claimed ?? (await keepClaimedState((await import("../config.js")).config.codebasesDir, project));
+  const { takeBackBuild } = await import("../tasks/waiting.js");
   const { stampStartDate, todayDate } = await import("../utils/history.js");
-  stampStartDate(msState, todayDate());
-  await writeYaml(msPath, msState);
+  const claimed = await changeMilestoneState(msPath, milestone, (msState) => {
+    refuseClaim(msState, taskId, task);
+    msState.plan ??= planRef;
+    const first = msState.tasks[taskId]?.claimed ?? kept;
+    msState.tasks[taskId] = { status: "in_progress", claimed: first };
+    takeBackBuild(msState);
+    stampStartDate(msState, todayDate());
+    return first;
+  });
 
   await upsertMeta(project, milestone, { projectPath, fileExists, readYaml, writeYaml });
   await emitActivity("task-claimed", { project, milestone, task: taskId });
 
   const result: any = { project, milestone, taskId, status: "in_progress" };
+  const once = triedOnceOnly(claimed);
+  if (once !== null) result.proof = once;
   if (planInvariants.length > 0) result.invariants = { commands: planInvariants, reminder: INVARIANTS_REMINDER };
   // The outcome the work serves travels with every claim, so an executor in a fresh context sees it too.
   if (doneWhen.length > 0) result.doneWhen = doneWhen;
@@ -430,6 +455,47 @@ async function planTasksOf(project: string, milestone: string, planRef: string |
   return parsePlanTasks(await readMarkdown(planFile));
 }
 
+/** The tasks of the plan that the state does not hold: never claimed, so never built nor proven. */
+async function unclaimedTasks(project: string, milestone: string, planRef: string | undefined, tasks: Record<string, unknown>): Promise<string[]> {
+  return (await planTasksOf(project, milestone, planRef)).map((task) => task.task).filter((id) => tasks[id] === undefined);
+}
+
+const neverClaimed = (ids: readonly string[]): string => (ids.length === 0 ? "" : `; the plan holds ${ids.join(", ")}, never claimed: claim and close it, or close the plan as superseded with a reason`);
+
+/** The text of a milestone's plan, or null when it has none. */
+async function planContentOf(project: string, milestone: string, planRef: string | undefined): Promise<string | null> {
+  const planFile = await resolvePlanFile(project, milestone, planRef);
+  return planFile ? (await import("../utils/files.js")).readMarkdown(planFile) : null;
+}
+
+/** What the task does to behaviour: the plan's word, or the builder's at the close with a reason where the plan said nothing. */
+async function behaviourAtClose(project: string, milestone: string, planRef: string | undefined, taskId: string, data: any): Promise<{ behaviour: import("../design/resolve.js").TaskBehaviour; saidAtClose?: string }> {
+  const planFile = await resolvePlanFile(project, milestone, planRef);
+  const { resolveBehaviour } = await import("../design/resolve.js");
+  const { BEHAVIOUR_KINDS, SECOND_READER } = await import("../validation/schemas.js");
+  const planned = planFile ? resolveBehaviour(await (await import("../utils/files.js")).readMarkdown(planFile), taskId) : { kind: "new" as const, declared: false };
+  if (data.kind === undefined) return { behaviour: planned };
+  if (!BEHAVIOUR_KINDS.includes(data.kind)) throw new CommandError(`Invalid kind: "${data.kind}". Must be one of: ${BEHAVIOUR_KINDS.join(", ")}.`);
+  if (planned.declared) throw new CommandError(`Task "${taskId}" says its kind in the plan (${planned.kind}); a kind is said at the close only where the plan says none.`);
+  if (typeof data.kindReason !== "string" || data.kindReason.trim() === "") {
+    throw new CommandError(`Missing required: kindReason. A kind said at the close stands in the list the second reader and the person read at the end of the plan, with its reason.`);
+  }
+  const given = (field: "aim" | "aimSeen"): boolean => typeof data[field] === "string" && data[field].trim() !== "";
+  // Held as a plan saying the kind is held: work that keeps behaviour names its aim and how it is seen.
+  const missing = data.kind === "new" ? [] : (["aim", "aimSeen"] as const).filter((field) => !given(field));
+  if (missing.length > 0) {
+    throw new CommandError(`Missing required: ${missing.join(", ")}. A task said at the close to keep behaviour names its aim and how it is seen (aimSeen: a command that tells old from new, or "${SECOND_READER}").`);
+  }
+  if (given("aimSeen") && data.aimSeen.trim() !== SECOND_READER) {
+    const { assessProof } = await import("../validation/verify-quality.js");
+    const proof = assessProof(data.aimSeen);
+    if (!proof.runnable) throw new CommandError(`Task "${taskId}" aimSeen is refused: ${proof.reason}`);
+  }
+  const aim = given("aim") ? { aim: data.aim } : {};
+  const aimSeen = given("aimSeen") ? { aimSeen: data.aimSeen.trim() === SECOND_READER ? SECOND_READER : data.aimSeen } : {};
+  return { behaviour: { kind: data.kind, declared: true, ...aim, ...aimSeen }, saidAtClose: data.kindReason.trim() };
+}
+
 /** Update a task's status. A task is set to done only when its checks pass. Returns the result or throws CommandError. */
 export async function updateStatusCore(data: any, deps: CoreDeps = {}): Promise<any> {
   const { project, taskId, status, blocker, reason } = data;
@@ -462,41 +528,53 @@ export async function updateStatusCore(data: any, deps: CoreDeps = {}): Promise<
   const msPath = join(msDir, `${milestone}.yaml`);
   await ensureDir(msDir);
 
-  let msState: any;
-  if (await fileExists(msPath)) {
-    msState = await readYaml(msPath);
-  } else {
-    msState = { milestone, tasks: {} };
-  }
-  if (!msState.tasks) msState.tasks = {};
-
-  if (!msState.plan) {
-    const planRef = await resolvePlanRef(project, milestone, data.plan);
-    if (!planRef) {
-      throw new CommandError(
-        `Could not resolve a plan for milestone "${milestone}". Create the plan first (named to match the milestone) or pass "plan".`,
-      );
-    }
-    msState.plan = planRef;
+  const read = await readMilestoneState(msPath, milestone);
+  const planRef = read.plan ?? (await resolvePlanRef(project, milestone, data.plan));
+  if (!planRef) {
+    throw new CommandError(
+      `Could not resolve a plan for milestone "${milestone}". Create the plan first (named to match the milestone) or pass "plan".`,
+    );
   }
 
   const { isTerminalTaskStatus, stampStartDate, todayDate } = await import("../utils/history.js");
-  const wasOpen = !isTerminalTaskStatus(msState.tasks[taskId]?.status);
 
+  // The checks run on no lock: the state is read again under it when the result is written.
   let checks: Record<string, unknown> | undefined;
-  if (status === "done" && msState.tasks[taskId]?.status !== "done" && deps.checks !== undefined) {
-    const checked = await deps.checks.task({ project, milestone, taskId, verify: (await planTasksOf(project, milestone, msState.plan)).find((task) => task.task === taskId)?.verify ?? "" });
+  let proof: unknown;
+  let weakened: unknown;
+  if (status === "done" && read.tasks[taskId]?.status !== "done" && deps.checks !== undefined) {
+    const behaviour = await behaviourAtClose(project, milestone, planRef, taskId, data);
+    const checked = await deps.checks.task({
+      project,
+      milestone,
+      taskId,
+      verify: (await planTasksOf(project, milestone, planRef)).find((task) => task.task === taskId)?.verify ?? "",
+      claimed: read.tasks[taskId]?.claimed,
+      projectDir: projectPath(project),
+      ...behaviour,
+    });
     if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
     checks = { ...checked.checks, message: checked.message };
+    proof = checked.proof;
+    weakened = checked.weakened;
   }
 
-  const taskEntry: any = { status };
-  if (status === "blocked" && blocker) taskEntry.blocker = blocker;
-  if (status === "superseded") taskEntry.reason = reason;
-  msState.tasks[taskId] = taskEntry;
-
-  stampStartDate(msState, todayDate());
-  await writeYaml(msPath, msState);
+  const { takeBackBuild } = await import("../tasks/waiting.js");
+  const { wasOpen, msState } = await changeMilestoneState(msPath, milestone, (msState) => {
+    msState.plan ??= planRef;
+    const before = msState.tasks[taskId];
+    const taskEntry: any = { status };
+    if (proof !== undefined) taskEntry.proof = proof;
+    if (weakened !== undefined) taskEntry.weakened = weakened;
+    if (status === "blocked" && blocker) taskEntry.blocker = blocker;
+    if (status === "superseded") taskEntry.reason = reason;
+    // The state kept at the claim lasts until the task closes, which no longer needs it.
+    if (!isTerminalTaskStatus(status) && before?.claimed !== undefined) taskEntry.claimed = before.claimed;
+    msState.tasks[taskId] = taskEntry;
+    takeBackBuild(msState);
+    stampStartDate(msState, todayDate());
+    return { wasOpen: !isTerminalTaskStatus(before?.status), msState };
+  });
 
   await upsertMeta(project, milestone, { projectPath, fileExists, readYaml, writeYaml });
   await emitActivity("task-status", { project, milestone, task: taskId, meta: { status } });
@@ -568,6 +646,34 @@ async function knowledgeLineFor(project: string, taskFiles: string[]): Promise<u
   }
 }
 
+/** Who read the proofs of a plan against what done means and did not build it, with what the reading found. */
+export interface ProofReader {
+  by: string;
+  found: string;
+}
+
+/** What the close of a plan says of its second reader: who read the proofs and what they found, or that nobody but the builder did. */
+export type ReaderAnswer = ProofReader | { nobody: string };
+
+export const NOBODY_READ = "nobody else has read the proofs: the session that built the plan closes it";
+
+/** The reader given to complete, refused when it does not say both who read and what was found. */
+function readerOf(value: unknown): ProofReader | undefined {
+  if (value === undefined) return undefined;
+  const { by, found } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  if (typeof by !== "string" || by.trim() === "" || typeof found !== "string" || found.trim() === "") {
+    throw new CommandError(
+      'Invalid reader: give "by", who read the proofs against what done means and did not build the plan, ' +
+        'and "found", what the reading found ("nothing" when it found nothing). Leave reader out when nobody else read them.',
+    );
+  }
+  return { by: by.trim(), found: found.trim() };
+}
+
+/** The line of the summary that names the second reader. */
+const readerSummaryLine = (reader: ProofReader | undefined): string =>
+  reader === undefined ? "**Proofs read by**: nobody but the session that built the plan" : `**Proofs read by**: ${reader.by}. Found: ${reader.found}`;
+
 /**
  * Complete a milestone (every task terminal — done or superseded). Returns the
  * result or throws CommandError.
@@ -597,7 +703,8 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     );
   }
 
-  const { projectPath, fileExists, readYaml, writeYaml, readMarkdown, writeMarkdown } = await import("../utils/files.js");
+  const given = readerOf(data.reader);
+  const { projectPath, fileExists, readYaml, writeYaml, readMarkdown, writeMarkdown, withFileLock } = await import("../utils/files.js");
   const { join } = await import("node:path");
 
   const msPath = join(projectPath(project, "state", "milestones"), `${milestone}.yaml`);
@@ -610,17 +717,21 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     plan?: string;
     started?: string;
     tasks: Record<string, { status: string; reason?: string }>;
+    built?: Built;
   }>(msPath);
 
   const { TERMINAL_TASK_STATUSES, OPEN_TASK_STATUSES } = await import("../utils/history.js");
-  const tasks = msState.tasks ?? {};
+  msState.tasks ??= {};
+  const tasks = msState.tasks;
+  // A task of the plan enters the state only when claimed, so one never claimed is open work all the same.
+  const unclaimed = await unclaimedTasks(project, milestone, msState.plan, tasks);
 
   // What the one-move close would rewrite: whatever is still open. Only open work
   // qualifies — a task recording anything else keeps what it says, whether that is a
   // finished task, an already-recorded supersession, or the legacy `completed`.
   const superseding = new Set(
     outcome === "superseded"
-      ? Object.entries(tasks).filter(([, ts]) => OPEN_TASK_STATUSES.has(ts.status)).map(([id]) => id)
+      ? [...Object.entries(tasks).filter(([, ts]) => OPEN_TASK_STATUSES.has(ts.status)).map(([id]) => id), ...unclaimed]
       : [],
   );
 
@@ -628,36 +739,104 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   // written. A task left non-terminal is one this command was never going to close, so
   // the refusal is certain from here — and refusing after rewriting its neighbours
   // would leave the state file changed by a command that failed.
-  const remaining = Object.entries(tasks)
-    .filter(([id, ts]) => !superseding.has(id) && !TERMINAL_TASK_STATUSES.has(ts.status))
-    .map(([id]) => id);
+  const remaining = [
+    ...Object.entries(tasks)
+      .filter(([id, ts]) => !superseding.has(id) && !TERMINAL_TASK_STATUSES.has(ts.status))
+      .map(([id]) => id),
+    ...unclaimed.filter((id) => !superseding.has(id)),
+  ];
   if (remaining.length > 0) {
-    throw new CommandError(`Cannot complete: ${remaining.length} task(s) not done`, remaining);
+    throw new CommandError(`Cannot complete: ${remaining.length} task(s) not done${neverClaimed(unclaimed.filter((id) => !superseding.has(id)))}`, remaining);
   }
 
   // A plan that changed code in the project's codebase closes on the whole suite, run once, here after every task is done.
+  // A plan whose Done When says how each part is seen also runs those commands and its invariants once, after the suite.
   let checks: Record<string, unknown> | undefined;
-  if (outcome !== "superseded" && deps.checks !== undefined) {
+  const planned = await planContentOf(project, milestone, msState.plan);
+  const doneWhenAtClose = planned === null ? [] : parseDoneWhen(planned);
+  const saysHowSeen = doneWhenAtClose.some((entry) => entry.command !== undefined || entry.look !== undefined);
+  const { looksOf } = await import("../tasks/waiting.js");
+  const looks = outcome === "superseded" ? [] : looksOf(doneWhenAtClose);
+  const settledOn = msState.built?.settledOn;
+  // A reader given now, or kept with the build the person's yes closes.
+  const reader = given ?? msState.built?.reader;
+  // A plan that says how its done is seen, or whose tasks kept a proof, names its reader or says there was none.
+  const namesReader = reader !== undefined || saysHowSeen || Object.values(tasks).some((entry: any) => entry.proof !== undefined);
+  const readerAnswer: ReaderAnswer = reader ?? { nobody: NOBODY_READ };
+  const proofsOf = async (): Promise<PlanProofs | undefined> => {
+    if (!saysHowSeen && !Object.values(tasks).some((entry: any) => entry.proof !== undefined || entry.weakened !== undefined)) return undefined;
+    const { planProofs } = await import("../tasks/close-checks.js");
+    const { resolveBehaviour } = await import("../design/resolve.js");
+    const aims = Object.fromEntries(Object.keys(tasks).map((id) => [id, planned === null ? undefined : resolveBehaviour(planned, id).aim]));
+    return planProofs(doneWhenAtClose, tasks as Record<string, any>, aims, settledOn);
+  };
+  // Built and unchanged since: the looks are shown again as they were, and nothing runs again.
+  if (looks.length > 0 && msState.built !== undefined && settledOn === undefined) {
+    // A reader who read the proofs after the build is kept with it, for the close the yes makes; nothing runs again.
+    let shown: Built = msState.built;
+    if (given !== undefined) {
+      shown = await changeMilestoneState(msPath, milestone, (fresh) => {
+        if (fresh.built !== undefined) fresh.built.reader = given;
+        return fresh.built ?? shown;
+      });
+    }
+    return builtAnswer(project, milestone, shown, await proofsOf(), undefined, readerAnswer);
+  }
+  if (outcome !== "superseded" && deps.checks !== undefined && settledOn === undefined) {
     const prefix = `codebases/${project}/`;
     const files = (await planTasksOf(project, milestone, msState.plan)).flatMap((task) => task.files ?? []).filter((file) => file.startsWith(prefix));
-    const checked = await deps.checks.milestone({ project, milestone, files: files.map((file) => file.slice(prefix.length)) });
+    const { parsePlanInvariants: invariantsOf } = await import("../tools/get-next-tasks.js");
+    const commands =
+      !saysHowSeen || planned === null
+        ? []
+        : [
+            ...doneWhenAtClose.flatMap((entry) => (entry.command === undefined ? [] : [{ check: "done-when" as const, command: entry.command }])),
+            ...invariantsOf(planned).map((command) => ({ check: "invariant" as const, command })),
+          ];
+    const checked = await deps.checks.milestone({ project, milestone, files: files.map((file) => file.slice(prefix.length)), ...(commands.length === 0 ? {} : { commands }) });
     if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
     checks = { ...checked.checks, message: checked.message };
+  }
+
+  // Written to the state as it is now: a task opened again while the checks ran stops the close.
+  const writeClosing = (apply: (fresh: any) => void): Promise<void> =>
+    changeMilestoneState(msPath, milestone, async (fresh) => {
+      const added = (await unclaimedTasks(project, milestone, fresh.plan ?? msState.plan, fresh.tasks ?? {})).filter((id) => !superseding.has(id));
+      const reopened = [
+        ...Object.entries((fresh.tasks ?? {}) as Record<string, { status: string }>)
+          .filter(([id, ts]) => !superseding.has(id) && !TERMINAL_TASK_STATUSES.has(ts.status))
+          .map(([id]) => id),
+        ...added,
+      ];
+      if (reopened.length > 0) throw new CommandError(`Cannot complete: ${reopened.length} task(s) changed while the checks ran and are not done${neverClaimed(added)}`, reopened);
+      apply(fresh);
+    });
+
+  if (looks.length > 0 && settledOn === undefined) {
+    const built: Built = { at: new Date().toISOString(), looks, ...(summaryNotes ? { summaryNotes } : {}), ...(given === undefined ? {} : { reader: given }) };
+    await writeClosing((fresh) => {
+      fresh.built = built;
+    });
+    return builtAnswer(project, milestone, built, await proofsOf(), checks, readerAnswer);
   }
 
   // Past the gate the close is happening, so the supersessions are recorded: the reason
   // survives on each task rather than only in the milestone's ledger entry.
   if (superseding.size > 0) {
     for (const id of superseding) tasks[id] = { status: "superseded", reason };
-    await writeYaml(msPath, msState);
+    await writeClosing((fresh) => {
+      for (const id of superseding) fresh.tasks[id] = tasks[id];
+    });
   }
 
   const metaPath = projectPath(project, "state", "meta.yaml");
   if (await fileExists(metaPath)) {
-    const meta = await readYaml<{ version: number; lastUpdated: string; activeMilestones: string[] }>(metaPath);
-    meta.activeMilestones = (meta.activeMilestones ?? []).filter((m) => m !== milestone);
-    meta.lastUpdated = new Date().toISOString();
-    await writeYaml(metaPath, meta);
+    await withFileLock(metaPath, async () => {
+      const meta = await readYaml<{ version: number; lastUpdated: string; activeMilestones: string[] }>(metaPath);
+      meta.activeMilestones = (meta.activeMilestones ?? []).filter((m) => m !== milestone);
+      meta.lastUpdated = new Date().toISOString();
+      await writeYaml(metaPath, meta);
+    });
   }
 
   const summaryPath = projectPath(project, "summary.md");
@@ -677,6 +856,8 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     `**Completed**: ${endDate}`,
     `**Plan**: ${msState.plan || "unknown"}`, "",
     "**Tasks Completed**:", ...taskLines, "",
+    ...(settledOn === undefined ? [] : [`**Looks**: seen by the person on ${settledOn}`, ""]),
+    ...(namesReader ? [readerSummaryLine(reader), ""] : []),
     `**Notes**: ${summaryNotes || "No additional notes."}`, "",
   ].join("\n");
 
@@ -741,10 +922,57 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     detect,
   };
   if (planInvariants.length > 0) result.invariants = { commands: planInvariants, reminder: INVARIANTS_REMINDER };
+  const proofs = await proofsOf();
+  if (proofs !== undefined) result.proofs = proofs;
+  if (settledOn !== undefined) result.looks = { settledOn };
+  if (namesReader) result.reader = readerAnswer;
   if (doneWhen.length > 0) {
     result.doneWhen = { checklist: renderDoneWhenChecklist(doneWhen), reminder: DONE_WHEN_REMINDER };
   }
   const knowledge = await knowledgeLineFor(project, planTasks.flatMap((task) => task.files ?? []));
   if (knowledge) result.knowledge = knowledge;
   return result;
+}
+
+/** The answer of a plan that is built: its proofs, and the looks with the text the person is shown and the keep that their yes runs. */
+async function builtAnswer(project: string, milestone: string, built: Built, proofs: PlanProofs | undefined, checks: Record<string, unknown> | undefined, reader: ReaderAnswer): Promise<any> {
+  const { config } = await import("../config.js");
+  const { savedAnswer } = await import("../rules/keep.js");
+  const { text, keep } = savedAnswer({ kind: "plan-looks", input: { project, milestone, builtAt: built.at, looks: built.looks } }, config);
+  return {
+    project,
+    milestone,
+    outcome: "built",
+    message:
+      `The plan is built: every proof passed, and ${built.looks.length} look(s) wait for the person. Show the person the text whole and run keep after their yes; ` +
+      "it makes the plan done today. A wish is a task added to this plan; once it closes on its proof, complete shows the looks again. Work that builds on this plan goes on meanwhile.",
+    ...(checks === undefined ? {} : { checks }),
+    ...(proofs === undefined ? {} : { proofs }),
+    reader,
+    looks: { text, keep },
+  };
+}
+
+/** The person's yes to the looks of a plan as it was built, kept by keep: the plan is done that day. Refused when the plan changed since it was shown. */
+export async function settleLooksCore(input: LooksInput): Promise<any> {
+  const { projectPath, fileExists } = await import("../utils/files.js");
+  const { isSameBuild } = await import("../tasks/waiting.js");
+  const { todayDate } = await import("../utils/history.js");
+  const msPath = projectPath(input.project, "state", "milestones", `${input.milestone}.yaml`);
+  if (!(await fileExists(msPath))) throw new CommandError(`Milestone "${input.milestone}" not found`);
+  const built = await changeMilestoneState(msPath, input.milestone, async (msState: { plan?: string; tasks?: Record<string, unknown>; built?: Built }) => {
+    if (!isSameBuild(msState.built, input)) {
+      throw new CommandError(`The plan ${input.milestone} is no longer as it was built at ${input.builtAt}: run complete to show the person its looks as they are now.`);
+    }
+    const unclaimed = await unclaimedTasks(input.project, input.milestone, msState.plan, msState.tasks ?? {});
+    if (unclaimed.length > 0) {
+      throw new CommandError(
+        `The plan ${input.milestone} holds ${unclaimed.join(", ")}, added since it was built at ${input.builtAt} and never claimed: build it and close it on its proof, then run complete to show the person the looks again.`,
+        unclaimed,
+      );
+    }
+    msState.built.settledOn = todayDate();
+    return msState.built;
+  });
+  return completeCore({ project: input.project, milestone: input.milestone, summaryNotes: built.summaryNotes });
 }

@@ -27,6 +27,7 @@ import {
   claimTaskCore,
   updateStatusCore,
   completeCore,
+  resolveMilestoneName,
 } from "./commands/core.js";
 import type { CloseChecks } from "./tasks/close-checks.js";
 
@@ -110,7 +111,9 @@ Commands:
   create-plan     Create a plan file (requires: project, name, specRef, overview, phases)
   claim-task      Claim a task (requires: project, milestone, taskId; milestone may be a descriptive phrase, normalized to kebab-case)
   update-status   Update task status (requires: project, milestone, taskId, status)
-  complete        Complete a milestone (requires: project, milestone)
+  complete        Complete a milestone (requires: project, milestone; optional reader: { by, found }, who read the proofs and did not build the plan); a plan with looks left is built, and done on the person's yes through keep
+  found-later     Record a fault found in a task that closed as proven (requires: project, milestone, taskId, by: later-task | second-reader | release-checks | person, missed: in one line, what the proof had missed, in the finder's own words and never the person's) — refuses a task that never closed as proven; answers the record and the plan's figures
+  looks           The plans whose looks wait for the person (optional project; startLines with limit, the lines the start of a session prints)
   checkpoint      Write or refresh the milestone's working-notes file (state/notes/{milestone}.md) from its plan and state, keeping the agent-written part (requires: project, milestone; optional handoff:true) — returns notesPath and changed; with handoff also records it and returns handoffId and a one-line resumePrompt for a fresh session
   resume          Start a fresh session on a milestone from its working-notes file: refreshes the generated part, records the resume (requires: project, milestone; optional handoff id from checkpoint's resumePrompt) — returns notesPath, nextAction, inProgress, handoff {id, found} or null, notesBehind (activity since the last checkpoint, so the agent-written part may be behind); an unknown handoff id is found:false, not an error; the notes themselves are read from the file
   init            Init a project (requires: name, vision, stack; optional workspace, default the instance's default workspace)
@@ -170,7 +173,7 @@ Commands:
   browser-check   Say whether the one supported browser driver (playwright-core) will start a browser in a workspace (optional: workspace, default the default workspace): the driver's presence and version in the workspace's node_modules, each browser build the driver's own installer names in its dry run with its folder and whether the folder exists, ready (the driver is installed and every build is present) and next, the command lines that make it ready (the tools-install line when the driver is missing, the browser-install line when a build is missing); reads only, writes nothing and starts nothing but the driver's dry run; exit 1 for an unknown workspace
   browser-install Fetch the browser builds of the workspace's copy of the driver, by the driver's own installer (optional: workspace, default the default workspace; dryRun, default true): the dry run answers the driver, the builds and the command line, and starts no install; with dryRun false it starts the installer once from the workspace's node_modules and answers as browser-check does; the download goes to the driver's own cache, never into the workspace; refuses an unknown workspace and a workspace without the driver (the message gives the tools-install line), exit 1 with the installer's last lines when it fails; nothing else ever starts it, and it needs the network
   workspaces      List the mounted workspaces (no input): mode instance|legacy, the default, and per workspace its sphere, boundary, path and project count, plus any project name held by two workspaces, and the engine in use (its folder, version and layout root|own-folder, and the release version and commit its release.yaml names when it has one); read-only
-  release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and smoke (the archive is unpacked into a temporary install and used from the command inside its own engine folder: install-init, workspaces, setup, a project, both generators, the launcher and a night dry run, with the network off where the system allows, and engine-verify must find the engine folder unchanged); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer carries a review field (no review on record, or the last review and whether the files of the tree are the ones it read; it never stops a build) and ends with the commands to publish the two files; needs the package registry, and nothing it produces does
+  release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and smoke (the archive is unpacked into a temporary install and used from the command inside its own engine folder: install-init, workspaces, setup, a project, both generators, the launcher and a night dry run, with the network off where the system allows, and engine-verify must find the engine folder unchanged); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer carries a review field (no review on record, or the last review and whether the files of the tree are the ones it read; it never stops a build), a waiting field when plans of the tree's project wait for the person's looks (it never stops a build either) and ends with the commands to publish the two files; needs the package registry, and nothing it produces does
   install-init    Make the folder that holds this engine an install (requires: name kebab-case, boundary never-leaves|may-sync; optional sphere, default the name, and description): run from the command inside engine/{version}/ of a folder with no instance.yaml, it writes instance.yaml with the engine version and every shipped migration recorded, the first workspace, config.json from the engine's template, the folders the product ships empty, a .gitignore for an install, a setup state marked incomplete so the first-run steps apply, and the generated files of every supported host; refuses a folder that holds an instance.yaml or an mcp-server folder and a command that does not sit in engine/{version}/; writes nothing inside the engine folder, runs no git and prints the git command that would make the folder a repository
   migrate-instance  Turn an instance with the engine at its root into an install in a new folder (requires: from, the old root, or a staging copy of it; optional dryRun default true, check, placements, report, livedAt, the absolute path the instance lived at when the source is a copy, keepName, true when the new folder keeps its own name at the switch): run from the command inside engine/{version}/ of the new folder, which holds an unpacked release archive and no instance.yaml; the default is a dry run that gives every file of the old root one answer (engine, changed engine, left by the release's rule, generated, copied or carried to its destination, left behind with its reason), lists the trees copied whole, the content written new, the changed engine files by folder, the placements and the conflicts, and writes nothing; a file that matches no rule stops the plan and is named; refuses a new folder that already holds an instance.yaml unless the receipt of its own unfinished run lies there, an old root that is not an instance with the engine at its root, a new folder inside the old root or the other way round, a livedAt that is not an absolute path or that lies inside the new folder or holds it, a keepName that is not true or false, and an engine folder with no release record; placements are a list of {path, destination} or {path, leave} (a reason) or {settingsEntry, leave}; report names a file outside the old root that receives the full plan; reads the old root and never writes it, never writes inside the engine folder, runs no git
   engine-verify   Compare an engine folder with the release record at its top, release.yaml (no input): the folder the command sits in when it lies in the root's engine folder (so a later version is checked before the upgrade), the folder in use otherwise; reports the folder, inUse (whether it is the one instance.yaml records), recorded (that version, in an install), the version and commit the record names and the missing, changed and added files, exit 0 when the folder equals the record and 1 when it does not; where the engine folder has no record (the engine is the root, or a checkout) it says there is nothing to compare with and exits 0; read-only
@@ -862,12 +865,19 @@ async function cmdCreatePlan(data: any): Promise<void> {
   const traceErrors = traceDoneWhen(specContent, normalizedSpecRef, doneWhen);
   if (traceErrors.length > 0) fail("Plan Done When does not trace to the spec", traceErrors);
 
-  // Verify-quality gate: every task verify must be a runnable command, not prose.
-  const { assessVerify, assessInvariants } = await import("./validation/verify-quality.js");
+  const { doneWhenUnseen } = await import("./validation/plan-review.js");
+  const unseen = (doneWhen ?? []).flatMap((entry: import("./templates/plan.js").DoneWhenEntry, index: number) => {
+    const problem = doneWhenUnseen(entry);
+    return problem === null ? [] : [`doneWhen.${index} "${entry.outcome}": ${problem}`];
+  });
+  if (unseen.length > 0) fail("Plan Done When does not say how each outcome is seen", unseen);
+
+  // Verify-quality gate: every task verify must be a command that can fail.
+  const { assessProof, assessInvariants } = await import("./validation/verify-quality.js");
   const proseVerifies: string[] = [];
   for (const phase of phasesNorm) {
     for (const task of phase.tasks) {
-      const assessment = assessVerify(String(task.verify ?? ""));
+      const assessment = assessProof(String(task.verify ?? ""));
       if (!assessment.runnable) {
         proseVerifies.push(`${task.task}: ${assessment.reason}`);
       }
@@ -875,7 +885,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
   }
   if (proseVerifies.length > 0) {
     fail(
-      "Plan has tasks whose verify is not a runnable command. Replace prose verifies with an executable command (e.g. a test or build invocation).",
+      "Plan has tasks whose verify cannot fail: each is refused with the reason and how to write it so that it can.",
       proseVerifies,
     );
   }
@@ -884,7 +894,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
   const proseInvariants = assessInvariants((invariants ?? []).map(String));
   if (proseInvariants.length > 0) {
     fail(
-      "Plan has invariants that are not runnable commands. Each invariant must be an executable command that asserts a property that already holds.",
+      "Plan has invariants that cannot fail. Each invariant must be a command whose failure reaches its exit code and that asserts a property that already holds.",
       proseInvariants,
     );
   }
@@ -977,6 +987,35 @@ function packageVersion(): string {
 
 async function cmdComplete(data: any): Promise<void> {
   await runCore(async (input) => completeCore(input, { checks: await closeChecks() }), { currentVersion: packageVersion(), ...data });
+}
+
+async function cmdFoundLater(data: unknown): Promise<void> {
+  const input = onlyFields(data, "found-later", ["project", "milestone", "taskId", "by", "missed"]);
+  const { FoundLaterRefusal, foundLaterFigures, readFoundLaterInput, recordFoundLater } = await import("./metrics/found-later.js");
+  const { fileExists, projectPath } = await import("./utils/files.js");
+  const { todayDate } = await import("./utils/history.js");
+  try {
+    const asked = readFoundLaterInput(input);
+    const record = { ...asked, milestone: resolveMilestoneName(asked.milestone) };
+    if (!(await fileExists(projectPath(record.project, "project.md")))) fail(`Unknown project "${record.project}"`);
+    const stateDir = projectPath(record.project, "state");
+    const recorded = await recordFoundLater(stateDir, record, todayDate());
+    succeed({ ...(recorded === null ? { recorded: false, reason: "the same record is there already" } : { recorded }), figures: await foundLaterFigures(stateDir, record.milestone) });
+  } catch (error) {
+    if (error instanceof FoundLaterRefusal) fail(error.message);
+    throw error;
+  }
+}
+
+async function cmdLooks(data: unknown): Promise<void> {
+  const input = onlyFields(data, "looks", ["project", "startLines", "limit"]);
+  if (input.project !== undefined && typeof input.project !== "string") fail("Invalid looks input: project must be a string");
+  const { waitingLines, waitingPlans } = await import("./tasks/waiting.js");
+  const plans = await waitingPlans(input.project as string | undefined);
+  if (input.startLines !== true) succeed({ waiting: plans });
+  const limit = typeof input.limit === "number" && input.limit > 0 ? input.limit : 1500;
+  const text = waitingLines(plans, limit);
+  return finishWith(0, "stdout", text === "" ? "" : `${text}\n`);
 }
 
 async function cmdCheckpoint(data: any): Promise<void> {
@@ -2134,10 +2173,18 @@ async function cmdReleaseBuild(data: unknown): Promise<void> {
   const { releaseBuild, ReleaseBuildError } = await import("./release/build.js");
   const tree = resolve(config.rootDir, (input.tree as string | undefined) ?? ".");
   // The project is the first folder of the tree's place under the codebases; any other tree has no project.
-  const lastReview = async () => {
+  const projectOfTree = async (): Promise<string | null> => {
     const [project] = relative(config.codebasesDir, tree).split(sep);
     const { findProject } = await import("./workspaces/resolve.js");
-    if (project === "" || project === ".." || findProject(config.instance, project) === null) return null;
+    return project === "" || project === ".." || findProject(config.instance, project) === null ? null : project;
+  };
+  const waitingLooks = async () => {
+    const project = await projectOfTree();
+    return project === null ? [] : (await import("./tasks/waiting.js")).waitingPlans(project);
+  };
+  const lastReview = async () => {
+    const project = await projectOfTree();
+    if (project === null) return null;
     const { readLastReviewRecord } = await import("./review/record.js");
     const last = await readLastReviewRecord(config.rootDir, project);
     // A review of another repository of the project says nothing of this tree.
@@ -2150,6 +2197,7 @@ async function cmdReleaseBuild(data: unknown): Promise<void> {
       await releaseBuild({
         tree,
         lastReview,
+        waitingLooks,
         target: resolve(config.rootDir, input.target),
         dryRun: (input.dryRun as boolean | undefined) ?? true,
         trial: (input.trial as boolean | undefined) ?? false,
@@ -3586,6 +3634,8 @@ async function main(): Promise<void> {
     "claim-task": cmdClaimTask,
     "update-status": cmdUpdateStatus,
     "complete": cmdComplete,
+    "looks": cmdLooks,
+    "found-later": cmdFoundLater,
     "checkpoint": cmdCheckpoint,
     "resume": cmdResume,
     "init": cmdInit,

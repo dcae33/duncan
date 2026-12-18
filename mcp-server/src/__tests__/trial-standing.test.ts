@@ -73,7 +73,7 @@ describe("a trial keeps the workflow", () => {
       name: "spring",
       specRef: "beds",
       overview: "Plant the beds.",
-      doneWhen: [{ outcome: "the check passes", meets: ["SC-001"] }],
+      doneWhen: [{ outcome: "the check passes", meets: ["SC-001"], command: "npm test" }],
       phases: [{ name: "Plant", tasks: [{ task: "P1.1", name: "Dig", files: ["a"], owner: "lead", implements: ["FR-001"], action: "Dig.", verify: "node -e \"process.exit(0)\"", done: "Dug." }] }],
     });
     expect(run("claim-task", { project: "garden", milestone: "spring", taskId: "P1.1" })).toMatchObject({ status: "in_progress" });

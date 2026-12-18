@@ -9,6 +9,7 @@ import { readRule, type Rule } from "./record.js";
 import { repositoryHookText, type RepositoryHookInput } from "./repository.js";
 import { parseSetInput, rulesSet, type SetInput } from "./set.js";
 import { RULES_SETTINGS_FILE } from "./settings.js";
+import { looksText, type Look, type LooksInput } from "../tasks/waiting.js";
 
 /**
  * What is to be shown to the person before it is kept: one file of machine data for each saved
@@ -19,8 +20,8 @@ import { RULES_SETTINGS_FILE } from "./settings.js";
 
 export const PROPOSALS_FOLDER = "assistant/rules/proposals";
 
-/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move and a repository's hook, the one that saves it, since no other keeps one. */
-export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save" } as const;
+/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move, a repository's hook and the looks of a plan, the one that saves it, since no other keeps one. */
+export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete" } as const;
 export type ProposalKind = keyof typeof PROPOSAL_KINDS;
 /** The kinds that change the memory of a place; the owner's switch of the rule on the memory speaks of these alone. */
 export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule", "rules-move", "rules-move-back"] as const;
@@ -76,7 +77,8 @@ export type ProposalContent =
   | { kind: "rules-move"; input: MoveGroup }
   | { kind: "rules-move-back"; input: MoveBack }
   | { kind: "rules-settings"; input: SetInput }
-  | { kind: "repository-hook"; input: RepositoryHookInput };
+  | { kind: "repository-hook"; input: RepositoryHookInput }
+  | { kind: "plan-looks"; input: LooksInput };
 
 export interface SavedProposal {
   name: string;
@@ -144,6 +146,12 @@ export function contentOf(kind: unknown, data: unknown): ProposalContent {
       const input = fieldsOf(kind, data, ["repository", "action"], []) as unknown as RepositoryHookInput;
       if (!["put", "take-out"].includes(input.action)) throw new ProposalFault("A proposal of the kind repository-hook needs action as put or take-out.");
       return { kind, input };
+    }
+    case "plan-looks": {
+      const { looks, ...input } = fieldsOf(kind, data, ["project", "milestone", "builtAt"], [], ["looks"]);
+      const isLook = (look: unknown): look is Look => isFields(look) && ["outcome", "open", "see"].every((field) => typeof look[field] === "string") && Object.keys(look).length === 3;
+      if (!Array.isArray(looks) || looks.length === 0 || !looks.every(isLook)) throw new ProposalFault("A proposal of the kind plan-looks needs looks as a list of outcome, open and see.");
+      return { kind, input: { ...(input as Omit<LooksInput, "looks">), looks } };
     }
     default:
       throw new ProposalFault(`No kind of proposal is named ${String(kind)} (the kinds: ${Object.keys(PROPOSAL_KINDS).join(", ")}).`);
@@ -248,6 +256,8 @@ export function proposalText(content: ProposalContent, places: RulesPlaces, rule
       return settingsText(content.input, places, ruleNames);
     case "repository-hook":
       return repositoryHookText(content.input, places.rootDir);
+    case "plan-looks":
+      return looksText(content.input);
   }
 }
 
@@ -264,6 +274,8 @@ function aboutOf(content: ProposalContent): string {
       return `${basename(content.input.repository)}-${content.input.action}`;
     case "learned":
       return targetName(content.input.proposal.target);
+    case "plan-looks":
+      return `${content.input.project}-${content.input.milestone}`;
     default:
       return targetName(content.input.target);
   }

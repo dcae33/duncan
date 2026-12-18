@@ -21,7 +21,7 @@
  */
 
 import { contentHash } from "../utils/hash.js";
-import { TEXT_WORK_LEVELS, type TextWorkLevel } from "../validation/schemas.js";
+import { BEHAVIOUR_KINDS, TEXT_WORK_LEVELS, type BehaviourKind, type TextWorkLevel } from "../validation/schemas.js";
 import { BASE_AXES, resolveAxes } from "./axes.js";
 import type { Axis, AxisOverride } from "./axes.js";
 import type { TokenSnapshot } from "./tokens.js";
@@ -154,6 +154,16 @@ export function renderDesignSystemDeclaration(declaration: DesignSystemDeclarati
   return `Design system: ${declaration.designSystem}${version}${pin}`;
 }
 
+/** The text of one task's block in a plan. */
+function taskBlock(planContent: string, taskId: string): string | undefined {
+  // Split on task boundaries rather than matching a block with a regex: the plan is YAML-ish text and
+  // a lookahead for "the next task or the end" is easy to write in a dialect the runtime does not have.
+  return planContent
+    .split(/^- task:/m)
+    .slice(1)
+    .find((candidate) => candidate.trimStart().startsWith(taskId));
+}
+
 /**
  * Resolve a declared field for one task: the task's own value if it has one, otherwise the plan's.
  *
@@ -168,11 +178,7 @@ function resolvePlanField(
   taskKey: string,
   planLabel: string,
 ): string | null {
-  // Split on task boundaries rather than matching a block with a regex: the plan is YAML-ish text and
-  // a lookahead for "the next task or the end" is easy to write in a dialect the runtime does not have.
-  const blocks = planContent.split(/^- task:/m).slice(1);
-  const block = blocks.find((candidate) => candidate.trimStart().startsWith(taskId));
-  const taskValue = block?.match(new RegExp(`^\\s+${taskKey}:\\s*(\\S+)`, "m"))?.[1];
+  const taskValue = taskBlock(planContent, taskId)?.match(new RegExp(`^\\s+${taskKey}:\\s*(\\S+)`, "m"))?.[1];
   if (taskValue) return taskValue;
   return planContent.match(new RegExp(`^\\*\\*${planLabel}\\*\\*:\\s*(\\S+)`, "m"))?.[1] ?? null;
 }
@@ -197,6 +203,28 @@ export function resolveUiWork(planContent: string, taskId: string): string | nul
 export function resolveTextWork(planContent: string, taskId: string): TextWorkLevel | null {
   const declared = resolvePlanField(planContent, taskId, "textWork", "Text work");
   return TEXT_WORK_LEVELS.find((level) => level === declared) ?? null;
+}
+
+/** What a task does to behaviour, with the aim of work that keeps it. */
+export interface TaskBehaviour {
+  kind: BehaviourKind;
+  /** Whether the task says its kind; unsaid, it is new. */
+  declared: boolean;
+  aim?: string;
+  aimSeen?: string;
+}
+
+/**
+ * What a task does to behaviour: its own declaration, else new behaviour or the mending of a fault, as
+ * for every plan made before the field. A value that is no kind reads as unsaid. Every reader asks here.
+ */
+export function resolveBehaviour(planContent: string, taskId: string): TaskBehaviour {
+  const block = taskBlock(planContent, taskId) ?? "";
+  const line = (key: string): string | undefined => block.match(new RegExp(`^\\s+${key}:[ \\t]*(.+)$`, "m"))?.[1].trim();
+  const said = BEHAVIOUR_KINDS.find((candidate) => candidate === line("behaviour"));
+  const aim = line("aim");
+  const aimSeen = line("aimSeen");
+  return { kind: said ?? "new", declared: said !== undefined, ...(aim === undefined ? {} : { aim }), ...(aimSeen === undefined ? {} : { aimSeen }) };
 }
 
 /**

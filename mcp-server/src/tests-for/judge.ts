@@ -75,7 +75,8 @@ export const isOutsideTask = (judgement: Judgement): boolean =>
 
 const lastCommit = (repositoryDir: string): Promise<string | null> => resolveCommit(repositoryDir, "HEAD");
 
-async function extractWithGit(repositoryDir: string, commit: string, folder: string): Promise<boolean> {
+/** Puts the files of a commit or a tree into a folder; false when it cannot. */
+export async function extractWithGit(repositoryDir: string, commit: string, folder: string): Promise<boolean> {
   const tarFile = `${folder}.tar`;
   try {
     if ((await git(repositoryDir, ["archive", "--format=tar", "-o", tarFile, commit])) === null) return false;

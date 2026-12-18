@@ -211,3 +211,28 @@ describe("reading runs nothing and stays fast", () => {
     expect(took).toBeLessThan(500);
   });
 });
+
+describe("the line's own list", () => {
+  const listOf = (line: string) => read(line).list.map(({ run, operator, subshell, keywords }) => [run?.program ?? null, operator, subshell ?? null, keywords ?? null]);
+
+  it("keeps the operator after a subshell on the subshell, with the text inside it", () => {
+    expect(listOf("(cd web && npm test) && echo ok")).toEqual([
+      [null, "&&", "cd web && npm test", null],
+      ["echo", null, null, null],
+    ]);
+    expect(listOf("(npm test)\necho ok")).toEqual([
+      [null, ";", "npm test", null],
+      ["echo", null, null, null],
+    ]);
+  });
+
+  it("names the reserved words that open and close a group or a compound", () => {
+    expect(listOf("npm test || { echo failed; exit 1; }")).toEqual([
+      ["npm", "||", null, null],
+      ["echo", ";", null, ["{"]],
+      ["exit", ";", null, null],
+      [null, null, null, ["}"]],
+    ]);
+    expect(listOf("if ! npm test; then exit 1; fi").map(([, , , keywords]) => keywords)).toEqual([["if"], ["then"], ["fi"]]);
+  });
+});

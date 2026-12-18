@@ -87,11 +87,11 @@ describe("plan-review", () => {
     expect(result.findings).toEqual([]);
   });
 
-  test("flags prose verify, code-in-action, and oversized tasks", async () => {
+  test("flags prose verify and code-in-action, and not the number of files a task touches", async () => {
     const plan = buildPlan([
       baseTask({ task: "P1.1", verify: "make sure it works" }),
       baseTask({ task: "P1.2", action: "Add `const handler = () => {}` to the file." }),
-      baseTask({ task: "P1.3", files: ["a/x.ts", "b/y.ts", "c/z.ts", "d/w.ts", "e/v.ts"] }),
+      baseTask({ task: "P1.3", files: ["a/x.ts", "b/y.ts", "c/z.ts", "d/w.ts", "e/v.ts"], verify: "npm test -- p13" }),
     ]);
     await writeFile(join(plansDir(), "20260101-p.md"), plan, "utf-8");
     const result = await reviewPlan(PROJECT, "20260101-p.md");
@@ -99,7 +99,7 @@ describe("plan-review", () => {
     const rules = result.findings.map((finding) => finding.rule);
     expect(rules).toContain("verify-runnable");
     expect(rules).toContain("describe-not-prescribe");
-    expect(rules).toContain("oversized-task");
+    expect(rules).toHaveLength(2);
   });
 
   test("reports plan-not-found for a missing plan", async () => {

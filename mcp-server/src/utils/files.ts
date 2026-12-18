@@ -2,6 +2,7 @@ import { readFile, writeFile, rename, mkdir, access, readdir } from "node:fs/pro
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { config } from "../config.js";
+import { lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
 import { legacyInstance, type LoadedInstance } from "../workspaces/instance.js";
 import { UnknownWorkspaceError, defaultWorkspace, findProject, projectsDirOf, workspaceByName, type ProjectRef } from "../workspaces/resolve.js";
 
@@ -37,6 +38,22 @@ export async function writeYaml(filePath: string, data: unknown): Promise<void> 
   const tmpPath = `${filePath}.tmp`;
   await writeFile(tmpPath, content, "utf-8");
   await rename(tmpPath, filePath);
+}
+
+/**
+ * Run a read, change and write of a file under a lock beside it, so that two commands at once cannot
+ * lose each other's change. The lock is the heavy-job registry's kind: one left by a stopped command
+ * is taken over. Hold it only for the reading and the writing, never while tests run.
+ */
+export async function withFileLock<T>(filePath: string, action: () => Promise<T>): Promise<T> {
+  const lock = `${filePath}.lock`;
+  const deadline = lockDeadline();
+  while (!tryLock(lock, deadline)) await new Promise((wake) => setTimeout(wake, 20));
+  try {
+    return await action();
+  } finally {
+    releaseLock(lock);
+  }
 }
 
 /**

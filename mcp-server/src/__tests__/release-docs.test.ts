@@ -1261,6 +1261,51 @@ describe("version 1.0.14 and its notes", () => {
   });
 });
 
+describe("version 1.0.18 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string): string => {
+    const start = text.indexOf("## 1.0.18 (");
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.17 with a summary line and the new and changed parts", () => {
+    const section = entry(changelog);
+    expect(section).toMatch(/^## 1\.0\.18 \(\d{4}-\d{2}-\d{2}\)\n\nWork is judged by its proof and not by its size\.\n/);
+    for (const heading of ["### New", "### Changes", "### Guides and reference"]) expect(section).toContain(heading);
+    expect(changelog.indexOf("## 1.0.18 (")).toBeLessThan(changelog.indexOf("## 1.0.17 ("));
+  });
+
+  it("says what a person notices: no hold for size, proofs refused, a longer close with its time, and the rules that went or changed", () => {
+    const section = entry(changelog);
+    for (const phrase of [
+      "**A plan is no longer held back for its size.**",
+      "**A proof that cannot fail is refused.**",
+      "`npm test | tail -5`",
+      "**A close takes longer.**",
+      "8 to 9 seconds a task",
+      "The rule that cut hard work into several plans is gone.",
+      "now holds for work on screens",
+      "`domains/it/control-posture.md`",
+      "shows first, in a dry run, what it would change and where, and waits for your yes",
+      "from 9,785 to 8,936 words",
+      "`found-later`",
+      "`reader`",
+      "`docs/guides/working-by-proof.md`",
+    ])
+      expect(section).toContain(phrase);
+  });
+
+  it("has an upgrade section: nothing to migrate, plans from before need nothing, and the way back", () => {
+    const section = entry(upgrade);
+    for (const phrase of ["**Nothing to migrate.**", "Plans made before need nothing", "**A close takes longer:**", "**Start a new agent session,**", "**Going back to 1.0.17:**", "answer its looks first"]) {
+      expect(section).toContain(phrase);
+    }
+    expect(upgrade.indexOf("## 1.0.18 (")).toBeLessThan(upgrade.indexOf("## 1.0.17 ("));
+    expect(entry(changelog) + section).not.toContain("\u2014");
+  });
+});
+
 describe("version 1.0.17 and its notes", () => {
   const changelog = read("CHANGELOG.md");
   const upgrade = read("UPGRADE.md");

@@ -83,7 +83,7 @@ If you use a different agent, the skills are plain Markdown — read `domains/it
 
 ## 6. Try the workflow
 
-Create a spec, then a plan, then mark tasks done as you ship:
+Create a spec, then a plan, then mark tasks done as you ship. Each part of done and each task names its proof: a command that fails while the work is missing and passes once it is there. The guide `docs/guides/working-by-proof.md` says how the workflow judges work by those proofs.
 
 ```bash
 # Spec: what you want
@@ -93,10 +93,13 @@ node mcp-server/dist/cli.js create-spec '{
   "objective": "Email + password sign-in with session cookies.",
   "actors": [{ "name": "User", "description": "End user signing in" }],
   "requirements": [
-    { "id": "FR-001", "name": "Sign-in", "description": "User submits email+password and receives a session cookie." }
+    { "id": "FR-001", "name": "Sign-in", "description": "User submits email+password and receives a session cookie.", "acceptance": "A test signs a user in and finds the session cookie" }
   ],
   "constraints": ["No third-party identity providers in v1"],
-  "interfaces": []
+  "interfaces": { "provides": "POST /sign-in", "consumes": "the users table" },
+  "successCriteria": [
+    { "id": "SC-001", "outcome": "A user with a valid password is signed in", "observedBy": "the sign-in tests" }
+  ]
 }'
 
 # Plan: how
@@ -105,6 +108,9 @@ node mcp-server/dist/cli.js create-plan '{
   "name": "user-auth",
   "specRef": "user-auth.md",
   "overview": "Sign-in endpoint, session middleware, login form.",
+  "doneWhen": [
+    { "outcome": "A user with a valid password gets a session cookie", "meets": ["SC-001"], "command": "npm test -- sign-in" }
+  ],
   "phases": [
     {
       "name": "Backend",
@@ -116,13 +122,16 @@ node mcp-server/dist/cli.js create-plan '{
           "owner": "backend",
           "implements": ["FR-001"],
           "action": "Implement POST /sign-in returning a session cookie.",
-          "verify": "curl -i -d email=...&password=... localhost:3000/sign-in | head -1",
+          "verify": "npm test -- sign-in",
           "done": "Endpoint returns 200 with Set-Cookie header on valid creds."
         }
       ]
     }
   ]
 }'
+
+# Before you start a task, claim it; when you mark it done, its verify and the tests of the change run first:
+node mcp-server/dist/cli.js claim-task '{ "project": "my-app", "milestone": "user-auth", "taskId": "P1.1" }'
 
 # As you work, mark tasks done:
 node mcp-server/dist/cli.js update-status '{

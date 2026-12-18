@@ -79,8 +79,9 @@ describe("spec successCriteria", () => {
 describe("plan doneWhen", () => {
   it("accepts entries with and without meets", () => {
     const doneWhen = [
-      { outcome: "create-plan rejects a plan without Done When", meets: ["SC-001"] },
-      { outcome: "npm test passes in both repos" },
+      { outcome: "create-plan rejects a plan without Done When", meets: ["SC-001"], command: "npm test -- create" },
+      { outcome: "npm test passes in both repos", command: "npm test" },
+      { outcome: "the guide reads plainly", look: { open: "docs/guide.md", see: "each step in one sentence" } },
     ];
     expect(validatePlan(plan({ doneWhen }), create)).toEqual({ valid: true, errors: [] });
   });
@@ -92,7 +93,7 @@ describe("plan doneWhen", () => {
   });
 
   it("rejects malformed meets ids, empty outcomes and an empty list with field paths", () => {
-    expect(validatePlan(plan({ doneWhen: [{ outcome: "x", meets: ["FR-001"] }] }), create).errors.join(" ")).toMatch(
+    expect(validatePlan(plan({ doneWhen: [{ outcome: "x", meets: ["FR-001"], command: "npm test" }] }), create).errors.join(" ")).toMatch(
       /doneWhen\.0\.meets\.0: meets entries must match SC-XXX/,
     );
     expect(validatePlan(plan({ doneWhen: [{ outcome: "" }] }), create).errors.join(" ")).toMatch(/doneWhen\.0\.outcome/);
@@ -101,5 +102,13 @@ describe("plan doneWhen", () => {
 
   it("leaves a plan without the field valid when requiredness is not asked for (legacy plans)", () => {
     expect(validatePlan(plan())).toEqual({ valid: true, errors: [] });
+    expect(validatePlan(plan({ doneWhen: [{ outcome: "npm test passes" }] }))).toEqual({ valid: true, errors: [] });
+  });
+
+  it("holds a new plan back on an entry that names neither a command nor a look, and on a look half named", () => {
+    expect(validatePlan(plan({ doneWhen: [{ outcome: "npm test passes" }] }), create).errors).toEqual([
+      "doneWhen.0: say how it is seen, a command or a look by the person (look: open and see)",
+    ]);
+    expect(validatePlan(plan({ doneWhen: [{ outcome: "x", look: { open: "docs/a.md", see: "" } }] }), create).errors.join(" ")).toMatch(/doneWhen\.0\.look\.see/);
   });
 });

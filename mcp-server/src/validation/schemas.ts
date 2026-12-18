@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assessProof } from "./verify-quality.js";
 
 // ---------------------------------------------------------------------------
 // Spec schemas
@@ -81,7 +82,7 @@ function validateScSequence(criteria: Array<{ id: string }>): string[] {
 
 const taskIdPattern = /^P\d+\.\d+$/;
 
-/** Control-posture levels (agent-rules.md § Control Posture). */
+/** Control-posture levels (domains/it/control-posture.md). */
 export const POSTURE_LEVELS = ["autopilot", "standard", "review", "driver"] as const;
 
 const postureSchema = z.enum(POSTURE_LEVELS, {
@@ -121,6 +122,16 @@ const textWorkSchema = z.enum(TEXT_WORK_LEVELS, {
   error: `textWork must be one of: ${TEXT_WORK_LEVELS.join(", ")}`,
 });
 
+/**
+ * What a task does to behaviour. Unsaid, it makes new behaviour or mends a fault, and its proof has to
+ * fail without the work. `keeps` is a refactor, a clean-up or the update of a package: the tests that
+ * were there pass before and after, and the task names its aim apart. `both` does each and proves each.
+ */
+export const BEHAVIOUR_KINDS = ["new", "keeps", "both"] as const;
+export type BehaviourKind = (typeof BEHAVIOUR_KINDS)[number];
+/** The words that leave a task's aim to the second reader's look, in place of a command. */
+export const SECOND_READER = "second reader";
+
 const taskSchema = z.object({
   task: z.string().regex(taskIdPattern, "Task ID must match P{n}.{n} pattern (e.g. P1.1)"),
   name: z.string().min(1),
@@ -131,6 +142,10 @@ const taskSchema = z.object({
   uiWork: uiWorkSchema.optional(),
   // Per-task text-work declaration, before the plan's.
   textWork: textWorkSchema.optional(),
+  behaviour: z.enum(BEHAVIOUR_KINDS, { error: `behaviour must be one of: ${BEHAVIOUR_KINDS.join(", ")}` }).optional(),
+  // What work that keeps behaviour is for, and how that is seen: a command that tells old from new, or the second reader.
+  aim: z.string().min(1).optional(),
+  aimSeen: z.string().min(1).optional(),
   // Per-task design-system override, for the task built against a partner's system. Same granularity
   // as uiWork above and for the same reason: a plan is a mixed unit of work.
   designSystem: z.string().min(1).optional(),
@@ -171,6 +186,8 @@ const contractsSchema = z.object({
 const doneWhenEntrySchema = z.object({
   outcome: z.string().min(1),
   meets: z.array(z.string().regex(scIdPattern, "meets entries must match SC-XXX pattern")).optional(),
+  command: z.string().min(1).optional(),
+  look: z.object({ open: z.string().min(1), see: z.string().min(1) }).optional(),
 });
 
 const planSchema = z.object({
@@ -195,9 +212,19 @@ const planSchema = z.object({
  * Cross-phase validation: unique task IDs, valid blockedBy refs, parallel file safety.
  */
 function validatePlanCrossRefs(
-  phases: Array<{ name: string; tasks: Array<{ task: string; parallel: boolean; files: string[]; blockedBy: string[] }> }>
+  phases: Array<{ name: string; tasks: Array<{ task: string; parallel: boolean; files: string[]; blockedBy: string[]; behaviour?: BehaviourKind; aim?: string; aimSeen?: string }> }>
 ): string[] {
   const errors: string[] = [];
+
+  for (const t of phases.flatMap((phase) => phase.tasks)) {
+    if ((t.behaviour === "keeps" || t.behaviour === "both") && (t.aim === undefined || t.aimSeen === undefined)) {
+      errors.push(`Task "${t.task}" keeps behaviour: name its aim and how it is seen (aimSeen: a command that tells old from new, or "${SECOND_READER}")`);
+    }
+    if (t.aimSeen !== undefined && t.aimSeen !== SECOND_READER) {
+      const proof = assessProof(t.aimSeen);
+      if (!proof.runnable) errors.push(`Task "${t.task}" aimSeen is refused: ${proof.reason}`);
+    }
+  }
   const allTaskIds = new Set<string>();
   const duplicates: string[] = [];
 
@@ -322,6 +349,13 @@ export function validatePlan(data: unknown, options: ValidateOptions = {}): Vali
     errors.push(...validatePlanCrossRefs(result.data.phases));
     if (!result.data.doneWhen && options.requireDoneCriteria) {
       errors.push("doneWhen: required for a new plan (at least one entry with an observable outcome)");
+    }
+    if (options.requireDoneCriteria) {
+      for (const [index, entry] of (result.data.doneWhen ?? []).entries()) {
+        if (entry.command === undefined && entry.look === undefined) {
+          errors.push(`doneWhen.${index}: say how it is seen, a command or a look by the person (look: open and see)`);
+        }
+      }
     }
   }
 

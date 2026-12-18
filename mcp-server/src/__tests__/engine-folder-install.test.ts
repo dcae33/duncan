@@ -73,7 +73,7 @@ describe("an install with the engine in a folder of its own", () => {
       name: "spring",
       specRef: "beds",
       overview: "Plant the beds.",
-      doneWhen: [{ outcome: "npm test passes", meets: ["SC-001"] }],
+      doneWhen: [{ outcome: "npm test passes", meets: ["SC-001"], command: "npm test" }],
       phases: [{ name: "Plant", tasks: [{ task: "P1.1", name: "Dig", files: ["a"], owner: "lead", implements: ["FR-001"], action: "Dig.", verify: "npm test", done: "Dug." }] }],
     });
     expect(plan.path.startsWith(join(root, "workspaces", "main", "projects", "garden", "plans"))).toBe(true);

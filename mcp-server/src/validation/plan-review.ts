@@ -2,8 +2,8 @@
  * Plan-review checks — the deterministic, draft-quality checks `/plan-review`
  * runs over a single draft plan before it's finalized. Read-only.
  *
- * Scope is the draft plan itself: verify quality, oversized-task decomposition
- * signals, and the describe-not-prescribe rule (no code in a task `action`).
+ * Scope is the draft plan itself: verify quality, the describe-not-prescribe rule
+ * (no code in a task `action`), and remarks that hold nothing back.
  * Cross-artifact *integrity* (does each `implements` resolve, milestone
  * consistency) is the `validate` engine's job and is deliberately not duplicated
  * here — the skill delegates that to `validate`.
@@ -19,13 +19,14 @@ import {
   parsePlanTasks,
   parsePlanPosture,
   planDeclaresContracts,
+  parsePlanInvariants,
   type PlanTask,
 } from "../tools/get-next-tasks.js";
-import { assessVerify } from "./verify-quality.js";
-import { assessTaskSize, suggestSubtasks } from "./decomposition.js";
+import { assessProof, assessInvariants } from "./verify-quality.js";
+import { tasksSharingOneProof } from "./decomposition.js";
 import { parseStackRules, suggestVerify } from "./stack-rules.js";
 import { resolveTextWork } from "../design/resolve.js";
-import { parseDoneWhen } from "../templates/plan.js";
+import { parseDoneWhen, type DoneWhenEntry } from "../templates/plan.js";
 
 export interface ReviewFinding {
   rule: string;
@@ -112,9 +113,31 @@ export function isVagueDoneWhen(outcome: string): boolean {
   return VAGUE_OUTCOME.test(outcome) && !OBSERVABLE.some((pattern) => pattern.test(outcome));
 }
 
+/** Why a Done When entry of a new plan does not say how it is seen, or null when it does. */
+export function doneWhenUnseen(entry: DoneWhenEntry): string | null {
+  if (entry.command === undefined && entry.look === undefined) return "names neither a command nor a look by the person";
+  if (entry.command !== undefined) {
+    const proof = assessProof(entry.command);
+    if (!proof.runnable) return `its command is refused: ${proof.reason}`;
+  }
+  if (entry.look !== undefined) {
+    if (entry.look.open.trim() === "") return "its look names nothing to open";
+    if (entry.look.see.trim() === "" || isVagueDoneWhen(entry.look.see)) return `its look says nothing that can be seen ("${entry.look.see}"): name what is there when it is right`;
+  }
+  return null;
+}
+
 /** A Done When outcome that names something seen rendered. */
 export function namesRenderedObservation(outcome: string): boolean {
   return RENDERED.some((pattern) => pattern.test(outcome));
+}
+
+/** Files of program code, as against documents, settings and data. */
+const CODE_FILE = /\.([cm]?[jt]sx?|sh|bash|zsh|ps1|py|rb|go|rs|java|kt|cs|php|swift|c|cc|cpp|h|vue|svelte|css|scss|sass|less)$/i;
+
+/** Whether a task changes code: one of its files is program code. */
+export function changesCode(task: PlanTask): boolean {
+  return task.files.some((file) => CODE_FILE.test(file));
 }
 
 /** Detect code in a task action (describe-not-prescribe). */
@@ -172,15 +195,25 @@ export function reviewPlanContent(planFileName: string, content: string, project
   // Stack-appropriate verify suggestion, derived from the project's project.md.
   const suggestedVerify: string | null = projectMd ? suggestVerify(parseStackRules(projectMd)) : null;
 
+  const advisories: ReviewFinding[] = [];
+
   // Per-task checks.
   for (const task of tasks) {
-    const verifyAssessment = assessVerify(task.verify);
-    if (!verifyAssessment.runnable) {
+    const proof = assessProof(task.verify);
+    if (!proof.runnable) {
       const suggestion = suggestedVerify ? ` Suggested (from project.md): \`${suggestedVerify}\`.` : "";
       findings.push({
         rule: "verify-runnable",
         taskId: task.task,
-        message: `verify is not runnable: ${verifyAssessment.reason}.${suggestion}`,
+        message: `verify is refused: ${proof.reason}.${suggestion}`,
+      });
+    } else if (proof.unread !== undefined) {
+      advisories.push({ rule: "verify-unread", taskId: task.task, message: `verify was let through without being read whole: ${proof.unread}.` });
+    } else if (proof.looksOnly && changesCode(task)) {
+      advisories.push({
+        rule: "verify-looks-only",
+        taskId: task.task,
+        message: "verify only looks for a word or a file, on a task that changes code: a test or a run of the code would show the work does what it is for.",
       });
     }
 
@@ -192,22 +225,23 @@ export function reviewPlanContent(planFileName: string, content: string, project
         message: `action ${code.reason} — plans describe intent in prose; the implementing agent chooses the code.`,
       });
     }
+  }
 
-    const size = assessTaskSize(task);
-    if (size.oversized) {
-      const subtasks = suggestSubtasks(task);
-      findings.push({
-        rule: "oversized-task",
-        taskId: task.task,
-        message: `oversized (${size.signals.join("; ")}) — consider splitting into ${subtasks.length} subtasks.`,
-      });
-    }
+  for (const failure of assessInvariants(parsePlanInvariants(content))) {
+    findings.push({ rule: "verify-runnable", message: `invariant is refused: ${failure}.` });
+  }
+
+  for (const { first, second } of tasksSharingOneProof(tasks)) {
+    advisories.push({
+      rule: "one-proof-two-tasks",
+      taskId: second,
+      message: `${first} and ${second} follow each other with the same verify and no other task waits for ${first}, so they may be one task. A remark; it holds nothing back.`,
+    });
   }
 
   // Contracts-first advisory (driver posture only in v2): cards are filed
   // against declared contracts, so a driver plan without them is flagged —
   // never blocked — before implementation starts.
-  const advisories: ReviewFinding[] = [];
   if (parsePlanPosture(content) === "driver" && !planDeclaresContracts(content)) {
     advisories.push({
       rule: "contracts-first",
@@ -217,7 +251,7 @@ export function reviewPlanContent(planFileName: string, content: string, project
   }
 
   // UI work that is never declared means the design system is never loaded and the adherence check
-  // never runs, silently. Advisory in the manner of oversized-task: it informs, it never blocks.
+  // never runs, silently. An advisory: it informs, it never blocks.
   if (!parsePlanUiWork(content)) {
     const { looksUi, uiFiles } = looksLikeUiWork(tasks);
     if (looksUi) {
@@ -248,10 +282,14 @@ export function reviewPlanContent(planFileName: string, content: string, project
     });
   }
 
-  // Done When advisories. A plan without the section predates it and draws neither.
+  // A plan whose entries say how each is seen is held to it; one from before, with outcomes alone, draws remarks only.
   const doneWhen = parseDoneWhen(content);
+  const saysHowSeen = doneWhen.some((entry) => entry.command !== undefined || entry.look !== undefined);
   for (const entry of doneWhen) {
-    if (isVagueDoneWhen(entry.outcome)) {
+    const unseen = saysHowSeen ? doneWhenUnseen(entry) : null;
+    if (unseen !== null) {
+      findings.push({ rule: "done-when-unseen", message: `Done When entry "${entry.outcome}" ${unseen}.` });
+    } else if (!saysHowSeen && isVagueDoneWhen(entry.outcome)) {
       advisories.push({
         rule: "done-when-vague",
         message:
@@ -262,7 +300,7 @@ export function reviewPlanContent(planFileName: string, content: string, project
   }
   const uiWork = parsePlanUiWork(content);
   if (doneWhen.length > 0 && (uiWork === "ui" || uiWork === "explore")) {
-    if (!doneWhen.some((entry) => namesRenderedObservation(entry.outcome))) {
+    if (!doneWhen.some((entry) => namesRenderedObservation([entry.outcome, entry.look?.open ?? "", entry.look?.see ?? ""].join(" ")))) {
       advisories.push({
         rule: "ui-done-unrendered",
         message:

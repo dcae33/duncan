@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHECK_KIND, listJobsOf } from "../heavy/registry";
-import { type CloseChecked, type CloseChecksDeps, checkMilestone, checkTask } from "../tasks/close-checks";
+import { type CloseChecked, type CloseChecksDeps, type PlanCommand, checkMilestone, checkTask } from "../tasks/close-checks";
 import { readKnownFailures } from "../tests-for/known-failures";
 import type { JobRunner, RunnerResult } from "../tests-for/run";
 import { type SmallProject, makeInstall, put, removeRoots } from "./tests-for-fixture";
@@ -201,6 +201,60 @@ describe("the close of a plan and the known failures", () => {
   });
 });
 
+describe("a command of the plan that runs the suite again", () => {
+  const close = (project: SmallProject, commands: PlanCommand[], runners: ReturnType<typeof stubs>, files = ["src/a.js"]) =>
+    checkMilestone({ project: project.name, milestone: "m1", files, commands }, depsFor(project, runners));
+  const withScripts = (project: SmallProject, scripts: Record<string, string>): void =>
+    put(project.app, "package.json", JSON.stringify({ devDependencies: { jest: "*" }, jest: { testEnvironment: "node" }, scripts }));
+
+  it("is proven by the suite's whole run of its package on the same work and not run again, and the answer says so", async () => {
+    const project = changed();
+    withScripts(project, { test: "jest --runInBand" });
+    const at = `codebases/${project.name}`;
+    const commands: PlanCommand[] = [
+      { check: "done-when", command: `cd ${at} && npm test` },
+      { check: "invariant", command: `npm test --prefix ${at}` },
+      { check: "invariant", command: `npm --prefix ${at} test` },
+      { check: "invariant", command: `./duncan heavy-run '${JSON.stringify({ command: ["npm", "test"], cwd: at })}'` },
+      { check: "invariant", command: `cd ${at} && npx jest` },
+    ];
+    const runners = stubs([], [ok]);
+    const checked = await close(project, commands, runners);
+    expect(runners.calls).toHaveLength(1);
+    expect(runners.verified).toEqual([]);
+    expect(checked.closes).toBe(true);
+    expect(checked.checks.passed.filter((entry) => entry.provenBy !== undefined).map((entry) => entry.command)).toEqual(commands.map((entry) => entry.command));
+    expect(checked.message).toContain(`The done-when command cd ${at} && npm test was not run again: the whole suite of ${project.name} passed just before on the same work, and this command runs the same tests.`);
+  });
+
+  it("runs when it could run more or other than the suite, or when the suite did not run whole", async () => {
+    const project = changed();
+    withScripts(project, { test: "jest", pretest: "node build.js" });
+    const at = `codebases/${project.name}`;
+    const commands: PlanCommand[] = [
+      { check: "done-when", command: `cd ${at} && npm test` },
+      { check: "done-when", command: `cd ${at} && npx jest src/__tests__/a.test.js` },
+      { check: "done-when", command: `cd ${at} && npm test -- a` },
+      { check: "done-when", command: `CI=1 npm test --prefix ${at}` },
+      { check: "done-when", command: `cd ${at} && npx jest && echo ok` },
+      { check: "done-when", command: `cd ${at}/src && npx jest` },
+    ];
+    const runners = stubs([], [ok]);
+    expect((await close(project, commands, runners)).closes).toBe(true);
+    expect(runners.verified).toEqual(commands.map((entry) => entry.command));
+
+    withScripts(project, { test: "jest --ci" });
+    const again = stubs([], [ok]);
+    await close(project, [{ check: "done-when", command: `cd ${at} && npm test` }], again);
+    expect(again.verified).toEqual([`cd ${at} && npm test`]);
+
+    const noSuite = stubs([], []);
+    await close(project, [{ check: "done-when", command: `cd ${at} && npx jest` }], noSuite, []);
+    expect(noSuite.calls).toEqual([]);
+    expect(noSuite.verified).toEqual([`cd ${at} && npx jest`]);
+  });
+});
+
 describe("a check's own entry", () => {
   const checksOf = (project: SmallProject) => listJobsOf(registryDir, project.app).filter((entry) => entry.kind === CHECK_KIND);
 
@@ -243,6 +297,19 @@ describe("a check's own entry", () => {
   });
 });
 
+describe("the proof without the work at a task's close", () => {
+  it("says how the proof was shown when the task closes, and asks nothing more of a task with no kind given", async () => {
+    const project = changed();
+    const runners = stubs([ok], [ok]);
+    const request = { project: project.name, milestone: "m1", taskId: "P1.1", verify: "npm run check" };
+    const plain = await checkTask(request, depsFor(project, runners));
+    expect(plain.message).toBe("Task P1.1 closes: verify and tests passed.");
+    const proven = await checkTask({ ...request, behaviour: { kind: "new", declared: false }, claimed: { at: "", once: "the project has no codebase at codebases/x" } }, depsFor(project, stubs([ok], [ok])));
+    expect(proven).toMatchObject({ closes: true, proof: { kind: "new", parts: [{ shown: "once-only" }] } });
+    expect(proven.message).toBe("Task P1.1 closes: verify and tests passed. How it was proven: the proof: proven once only, the project has no codebase at codebases/x.");
+  });
+});
+
 describe("update-status with the checks", () => {
   const stubChecks = (checked: Partial<CloseChecked> = {}) => {
     const asked: unknown[] = [];
@@ -280,9 +347,64 @@ describe("update-status with the checks", () => {
   it("asks the checks with the task's verify from the plan and answers with their field when the task closes", async () => {
     const stub = stubChecks({ message: "Task P1.1 closes: verify and tests passed." });
     const result = await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done" }, { checks: stub.checks });
-    expect(stub.asked).toEqual([{ project: "demo", milestone: "m1", taskId: "P1.1", verify: "npm test" }]);
+    expect(stub.asked).toEqual([
+      {
+        project: "demo",
+        milestone: "m1",
+        taskId: "P1.1",
+        verify: "npm test",
+        behaviour: { kind: "new", declared: false },
+        claimed: { at: expect.any(String), once: "the project has no codebase at codebases/demo", noCodebase: true },
+        projectDir: join(TEST_ROOT, "domains", "it", "projects", "demo"),
+      },
+    ]);
     expect(result).toMatchObject({ status: "done", checks: { ran: [], failed: [], message: "Task P1.1 closes: verify and tests passed." } });
     expect(await stateOf()).toContain("done");
+  });
+
+  it("takes a kind said at the close only with its reason and where the plan says none, and keeps the proof's record", async () => {
+    const stub = stubChecks({ proof: { kind: "keeps", saidAtClose: "a rename", parts: [{ part: "keeps", shown: "kept-unreached", evidence: "none reach" }], ranOn: "" } });
+    const refused = await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done", kind: "keeps" }, { checks: stub.checks }).catch((caught) => caught);
+    expect(refused.message).toContain("Missing required: kindReason");
+    await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done", kind: "keeps", kindReason: "a rename", aim: "one name for the total", aimSeen: "! grep -rq oldTotal src" }, { checks: stub.checks });
+    expect(stub.asked[0]).toMatchObject({ behaviour: { kind: "keeps", declared: true, aim: "one name for the total", aimSeen: "! grep -rq oldTotal src" }, saidAtClose: "a rename" });
+    const state = await stateOf();
+    expect(state).toContain("saidAtClose: a rename");
+    expect(state).not.toContain("claimed:");
+  });
+
+  it.each(["keeps", "both"])("refuses a kind %s said at the close without its aim and how it is seen, writing nothing", async (kind) => {
+    const stub = stubChecks({});
+    const before = await stateOf();
+    for (const [given, missing] of [
+      [{}, "Missing required: aim, aimSeen"],
+      [{ aim: "one name for the total" }, "Missing required: aimSeen"],
+      [{ aimSeen: "second reader" }, "Missing required: aim."],
+    ] as const) {
+      const refused = await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done", kind, kindReason: "a rename", ...given }, { checks: stub.checks }).catch((caught) => caught);
+      expect(refused).toBeInstanceOf(CommandError);
+      expect(refused.message).toContain(missing);
+    }
+    expect(stub.asked).toEqual([]);
+    expect(await stateOf()).toBe(before);
+  });
+
+  it("judges an aimSeen said at the close as a plan's proof is judged, and takes the second reader as it is", async () => {
+    const stub = stubChecks({});
+    const before = await stateOf();
+    const refused = await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done", kind: "keeps", kindReason: "a rename", aim: "one name", aimSeen: "echo renamed" }, { checks: stub.checks }).catch((caught) => caught);
+    expect(refused.message).toBe('Task "P1.1" aimSeen is refused: it only prints, so it passes whatever the work did; run the check itself, a command that fails when the work is missing');
+    expect(stub.asked).toEqual([]);
+    expect(await stateOf()).toBe(before);
+    await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done", kind: "both", kindReason: "a rename and a field", aim: "one name", aimSeen: "second reader" }, { checks: stub.checks });
+    expect(stub.asked[0]).toMatchObject({ behaviour: { kind: "both", declared: true, aim: "one name", aimSeen: "second reader" } });
+  });
+
+  it("refuses a kind at the close where the plan says one", async () => {
+    const plan = join(TEST_ROOT, "domains", "it", "projects", "demo", "plans", "20260101-m1.md");
+    await writeFile(plan, (await readFile(plan, "utf-8")).replace("  parallel: false", "  behaviour: new\n  parallel: false"), "utf-8");
+    const refused = await updateStatusCore({ project: "demo", milestone: "m1", taskId: "P1.1", status: "done", kind: "keeps", kindReason: "x" }, { checks: stubChecks({}).checks }).catch((caught) => caught);
+    expect(refused.message).toContain("says its kind in the plan (new)");
   });
 
   it("refuses the close with the checks field and changes no state when a check fails", async () => {

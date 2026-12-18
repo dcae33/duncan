@@ -385,8 +385,12 @@ export function commandTarget(command: string): { head: string; hash: string } {
   return { head: head.join(" "), hash };
 }
 
-/** The workflow CLI as it is invoked: `node [path/]dist/cli.js <command>`, anywhere in a command. */
-const WORKFLOW_CALL = /(?:^|[\s;&|(])node\s+(?:\S*\/)?dist\/cli\.js\s+([a-z][a-z0-9-]*)/g;
+/**
+ * The workflow CLI as it is invoked: `node [path/]dist/cli.js <command>` anywhere in a command, or an
+ * install's launcher `[path/]duncan <command>` where a command starts, so that a folder named duncan
+ * among a program's arguments is not taken for it.
+ */
+const WORKFLOW_CALL = /(?:^|[\s;&|(])node\s+(?:\S*\/)?dist\/cli\.js\s+([a-z][a-z0-9-]*)|(?:^\s*|[;&|(\n]\s*)(?:\S*\/)?duncan\s+([a-z][a-z0-9-]*)/g;
 
 /**
  * A call's JSON argument, single-quoted or double-quoted with its inner quotes escaped, as the
@@ -418,12 +422,12 @@ function argumentText(argument: RegExpMatchArray): string | null {
 export function workflowCallsOf(command: string): AgentEventWorkflow[] {
   const calls: AgentEventWorkflow[] = [];
   for (const match of command.matchAll(WORKFLOW_CALL)) {
-    const workflow: AgentEventWorkflow = { command: match[1] };
+    const workflow: AgentEventWorkflow = { command: match[1] ?? match[2] };
     calls.push(workflow);
 
     const start = match.index ?? 0;
-    // The pattern opens on the separator before `node`, which belongs to what precedes the call.
-    const before = command.slice(0, match[0].startsWith("node") ? start : start + 1);
+    // The pattern may open on the separator before the program, which belongs to what precedes the call.
+    const before = command.slice(0, /^[\s;&|(]/.test(match[0]) ? start + 1 : start);
     const argument =
       command.slice(start + match[0].length).match(JSON_ARGUMENT) ?? before.match(PIPED_ARGUMENT);
     const json = argument ? argumentText(argument) : null;

@@ -117,7 +117,7 @@ describe("a root with two workspaces", () => {
         name: "spring",
         specRef: "beds",
         overview: "Plant the beds.",
-        doneWhen: [{ outcome: "npm test passes", meets: ["SC-001"] }],
+        doneWhen: [{ outcome: "npm test passes", meets: ["SC-001"], command: "npm test" }],
         phases: [
           {
             name: "Plant",

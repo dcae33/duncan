@@ -6,6 +6,7 @@ import { MARKS_DIR } from "../../annotate/store.js";
 import { toKebabCase } from "../../utils/naming.js";
 import { projectsDirAmong, type WorkspaceFolder } from "../../workspaces/resolve.js";
 import type { AttributedEvent } from "../attribution.js";
+import { FOUND_LATER_FILE, isClosedAsProven, readFoundLater } from "../found-later.js";
 import type { ReportRow, SectionContext, SectionDraft } from "./index.js";
 
 /**
@@ -155,8 +156,9 @@ const inWindow = (ts: string, context: SectionContext): boolean => {
 
 /**
  * Quality signals per milestone in the report: corrections and take-overs, superseded tasks and a
- * superseded milestone, tasks claimed more than once, gate commands that failed, and annotation
- * marks. A figure no source could give is reported as unmeasured, with a null count.
+ * superseded milestone, the tasks closed as proven and how many of them were found wrong later, tasks
+ * claimed more than once, gate commands that failed, and annotation marks. A figure no source could
+ * give is reported as unmeasured, with a null count.
  */
 export async function qualitySection(context: SectionContext): Promise<SectionDraft> {
   const activity = (await readActivityEvents(join(context.rootDir, ACTIVITY_EVENTS_PATH))).events.filter((event) =>
@@ -193,6 +195,8 @@ export async function qualitySection(context: SectionContext): Promise<SectionDr
     if (record === null) {
       rows.push(row("superseded tasks", null, "no ledger entry or milestone state"));
       rows.push(row("superseded milestone", null, "no ledger entry"));
+      rows.push(row("closed as proven", null, "no ledger entry or milestone state"));
+      rows.push(row("closed as proven, found wrong later", null, "no ledger entry or milestone state"));
     } else {
       const superseded = Object.values(record.tasks).filter((task) => task?.status === "superseded").length;
       rows.push(row("superseded tasks", superseded, record.source));
@@ -201,6 +205,11 @@ export async function qualitySection(context: SectionContext): Promise<SectionDr
           ? row("superseded milestone", record.outcome === "superseded" ? 1 : 0, "ledger: outcome")
           : row("superseded milestone", null, "not closed: no ledger entry"),
       );
+      const closed = new Set(Object.keys(record.tasks).filter((task) => isClosedAsProven(record.tasks[task]?.status)));
+      const stateDir = join(projectsDirAmong(scope.project, context.projectsDir, context.workspaces), scope.project, "state");
+      const wrong = new Set((await readFoundLater(stateDir)).filter((entry) => entry.milestone === scope.milestone && closed.has(entry.task)).map((entry) => entry.task));
+      rows.push(row("closed as proven", closed.size, record.source));
+      rows.push(row("closed as proven, found wrong later", wrong.size, `state/${FOUND_LATER_FILE}`));
     }
 
     const gateFailures = context.events.filter(
