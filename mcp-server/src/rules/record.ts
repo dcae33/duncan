@@ -76,6 +76,14 @@ export const CHECK_VALUES = {
   path: z.strictObject({
     paths: plainValues.min(1, "names no path"),
   }),
+  delete: z
+    .strictObject({
+      /** Places whose files it holds, each star one folder's name and the last one all below. */
+      paths: plainValues.min(1, "names no path").optional(),
+      /** Whether it also holds for all that lies outside the root and the system's temporary folders. */
+      outside: z.boolean().optional(),
+    })
+    .refine((values) => values.paths !== undefined || values.outside === true, { path: ["paths"], error: "names no place, and the check does not name what lies outside the root either (outside: true)" }),
   "step-before": z.strictObject({
     program: plainValue,
     subcommand: plainValue.optional(),

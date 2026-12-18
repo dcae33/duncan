@@ -108,7 +108,7 @@ describe("a plan that can be kept", () => {
         { group: "installs", rules: 1, marks: ["doubtful"] },
       ],
       before: { core: 3, reminder: 1, statement: 1, all: 5 },
-      after: { stays: 1, same: 1, records: { checked: 1, moment: 1, always: 2 }, all: 5 },
+      after: { stays: 1, same: 1, gone: 0, records: { checked: 1, moment: 1, always: 2 }, all: 5 },
       parted: [{ line: PAINT, into: 2 }],
       unlisted: [{ file: "memory/topic_deliveries.md", line: "The desk is by the door." }, { file: "memory/topic_deliveries.md", line: "Never leave a parcel in the rain." }],
       trials: [{ rule: "no-forced-install", trial: "Not tried on past sessions: no session of the past 4 weeks is recorded here." }],
@@ -126,6 +126,42 @@ describe("a plan that can be kept", () => {
 
   it("may say that a rule is the same as a line the plan keeps", async () => {
     expect((await check([{ ...door, records: undefined, "same-as": FORCE }, paint, force, delivery])).after).toMatchObject({ same: 1, all: 4 });
+  });
+});
+
+describe("a rule that is let go", () => {
+  const letGo = (entry: Entry, why = "No shop of mine has a gate.") => ({ ...entry, records: undefined, stays: undefined, "let-go": why });
+
+  it("is counted apart, and is shown with its reason and where its words stay", async () => {
+    const rules = [letGo(door), paint, force, letGo(delivery, "Nothing is delivered here.")];
+    expect((await check(rules)).after).toMatchObject({ stays: 0, same: 0, gone: 2, all: 3 });
+    makeRepository();
+    const { text } = await save(rules, "doors");
+    expect(text).toContain("From now on: 2 go, with nothing in their place.");
+    expect(text).toContain(`1. ${DOOR}\n   Today: a core rule, which every session is given at its start.\n   It goes, and no rule holds it from now on: No shop of mine has a gate.\n   Its words stay in the report of this move.`);
+    expect(text).toContain("It goes, and no rule holds it from now on: Nothing is delivered here.\n   That file stays, without its trigger.");
+  });
+
+  it("holds no more once it is kept, stands in the report, and comes back whole", async () => {
+    makeRepository();
+    const rules = [letGo(door), paint, force, letGo(delivery, "Nothing is delivered here.")];
+    const kept = (await keepMoveGroup(await savedGroup(rules, "doors"), places(), NOW)) as { before: { all: number }; after: { all: number }; report: string };
+    expect([kept.before.all, kept.after.all]).toEqual([4, 2]);
+    expect(readFileSync(workspace("memory", "CORE.md"), "utf-8")).toBe(CORE.replace(`- ${DOOR}\n`, ""));
+    expect(readFileSync(workspace("memory", "topic_deliveries.md"), "utf-8")).not.toContain("triggers:");
+    expect(readFileSync(workspace("memory", "topic_deliveries.md"), "utf-8")).toContain("Never leave a parcel in the rain.");
+    const report = readFileSync(workspace(kept.report), "utf-8");
+    expect(report).toContain("The difference: 2 fewer since you let them go.");
+    expect(report).toContain(`1. ${DOOR}\n   - stood as: a core rule, which every session is given at its start\n   - now: let go, held by nothing: No shop of mine has a gate.`);
+    await takeMoveBack(await savedBack("doors"), places(), new Date(NOW.getTime() + 60_000));
+    expect(readFileSync(workspace("memory", "CORE.md"), "utf-8")).toBe(CORE);
+    expect(readFileSync(workspace("memory", "topic_deliveries.md"), "utf-8")).toBe(REMINDER);
+  });
+
+  it("holds no other, and is no note that is read only when looked up", async () => {
+    expect(await refusalsOf([letGo(door), { ...paint, records: undefined, rewording: undefined, "same-as": DOOR }, force, delivery])).toEqual([expect.stringContaining(`is the same as "${DOOR}", which is no rule that is there`)]);
+    expect(await refusalsOf([...ALL, { from: { file: "memory/topic_deliveries.md", line: "The desk is by the door." }, group: "doors", "let-go": "No desk." }])).toEqual([expect.stringContaining("is only a note")]);
+    expect(await refusalsOf([{ ...door, "let-go": "Both." }, paint, force, delivery])).toEqual(expect.arrayContaining([expect.stringContaining("goes to records and let-go")]));
   });
 });
 

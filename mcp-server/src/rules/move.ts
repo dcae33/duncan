@@ -31,6 +31,8 @@ const entrySchema = z.strictObject({
   stays: z.string().min(1).optional(),
   /** The rule that says the same: its name, or the line another entry moves or keeps. */
   "same-as": z.string().min(1).optional(),
+  /** Why it goes with nothing in its place. */
+  "let-go": z.string().min(1).optional(),
   /** Both versions, where a record's line is not the line it comes from. */
   rewording: z.strictObject({ from: z.string().min(1), to: z.array(z.string().min(1)).min(1) }).optional(),
   marks: z.array(z.enum(MOVE_MARKS)).default([]),
@@ -75,7 +77,7 @@ export interface MoveAnswer {
   groups: { group: string; rules: number; marks: string[]; kept?: string }[];
   before: Record<MovedRule["origin"], number> & { all: number };
   /** A line parted into several is one before and its records after. */
-  after: { stays: number; same: number; records: Record<RuleLevel, number>; all: number };
+  after: { stays: number; same: number; gone: number; records: Record<RuleLevel, number>; all: number };
   parted: { line: string; into: number }[];
   /** Bullets of the memory and the conventions that the plan lists nowhere: a reason or a detail, or a rule passed over. */
   unlisted: { file: string; line: string }[];
@@ -158,11 +160,13 @@ function originOf(from: MoveEntry["from"], today: Today): Pick<MovedRule, "origi
   return linesOf(path).some((each) => plainLine(each) === line) ? { origin: "statement", line } : `${shown(from)} does not stand in the file.`;
 }
 
+const DESTINATIONS = ["records", "stays", "same-as", "let-go"] as const;
+
 /** The faults of one rule's destination, and the records it becomes. */
 function destinationOf(entry: MoveEntry, line: string, refusals: string[]): MovedRule["rules"] {
   const says = (fault: string): number => refusals.push(`${shown(entry.from)} ${fault}`);
-  const named = (["records", "stays", "same-as"] as const).filter((field) => entry[field] !== undefined);
-  if (named.length !== 1) says(named.length === 0 ? "goes nowhere: give it records, stays or same-as." : `goes to ${named.join(" and ")}: it can go to one alone.`);
+  const named = DESTINATIONS.filter((field) => entry[field] !== undefined);
+  if (named.length !== 1) says(named.length === 0 ? "goes nowhere: give it records, stays, same-as or let-go." : `goes to ${named.join(" and ")}: it can go to one alone.`);
   const rules = (entry.records ?? []).flatMap((text, index) => {
     const reading = readRule(text);
     if ("rule" in reading) return [{ rule: reading.rule, text }];
@@ -228,6 +232,8 @@ export function checkedMove(plan: MovePlan, instance: LoadedInstance, places: Ru
     else if (rule.origin !== "statement" && "by" in rule.holder && rule.holder.by.origin === "statement" && rule.holder.records.length === 0) refusals.push(`${shown(entry.from)} is the same as "${rule.holder.by.line}", which stays a line that no session is given: the rule would hold nowhere.`);
   }
 
+  for (const { entry, origin } of moved) if (entry["let-go"] !== undefined && origin === "statement" && entry.from.file !== CONVENTIONS) refusals.push(`${shown(entry.from)} is only a note, which no session is given, so there is nothing to let go: give it stays.`);
+
   for (const { entry } of moved) if (entry.marks.includes("doubtful") && moved.filter((other) => other.entry.group === entry.group).length > 1) refusals.push(`${shown(entry.from)} is doubtful and shares the group ${entry.group}: a doubtful rule is a group of its own.`);
   if (refusals.length === 0) for (const rule of moved) if (rule.kept === undefined) refusals.push(...faultsOfChange(rule, today.folder));
   if (refusals.length > 0) throw new MoveRefusal(refusals);
@@ -243,7 +249,7 @@ function leavesWithout(workspace: string, holder: LoadedRule, instance: LoadedIn
 function holderOf(named: string, moved: MovedRule[], inForce: LoadedRule[]): Holder | undefined {
   const rule = inForce.find(({ name }) => name === named);
   if (rule !== undefined) return { inForce: rule };
-  const by = moved.find(({ entry, line, rules }) => entry["same-as"] === undefined && (line === named || rules.some((record) => record.rule.name === named)));
+  const by = moved.find(({ entry, line, rules }) => entry["same-as"] === undefined && entry["let-go"] === undefined && (line === named || rules.some((record) => record.rule.name === named)));
   return by === undefined ? undefined : { by, records: by.rules.map((record) => record.rule).filter(({ name }) => by.line === named || name === named) };
 }
 
@@ -275,6 +281,7 @@ function groupRule({ entry, origin, line, when, rules, holder }: MovedRule): Gro
     ...(when === undefined ? {} : { said: momentInWords(when) }),
     ...(rules.length === 0 ? {} : { records: rules.map(({ text }) => text) }),
     ...(entry.stays === undefined ? {} : { stays: entry.stays }),
+    ...(entry["let-go"] === undefined ? {} : { gone: entry["let-go"] }),
     ...(holder === undefined ? {} : { same: { words: holderInWords(holder), records: "by" in holder ? holder.records.map(({ name }) => name) : [holder.inForce.name] } }),
     marks: entry.marks,
   };
@@ -331,7 +338,7 @@ export async function moveGroupOf(path: string, name: string, instance: LoadedIn
 export function moveCounts({ plan, moved }: CheckedMove, instance: LoadedInstance, rootDir: string): Omit<MoveAnswer, "trials"> {
   const from = (origin: MovedRule["origin"]): number => moved.filter((rule) => rule.origin === origin).length;
   const records = moved.flatMap(({ rules }) => rules);
-  const going = (field: "stays" | "same-as"): number => moved.filter(({ entry }) => entry[field] !== undefined).length;
+  const going = (field: "stays" | "same-as" | "let-go"): number => moved.filter(({ entry }) => entry[field] !== undefined).length;
   const listed = new Set(moved.map(({ entry, line }) => `${entry.from.file} ${line}`));
   const groups = [...new Set(moved.map(({ entry }) => entry.group))].map((group) => {
     const members = moved.filter(({ entry }) => entry.group === group);
@@ -345,6 +352,7 @@ export function moveCounts({ plan, moved }: CheckedMove, instance: LoadedInstanc
     after: {
       stays: going("stays"),
       same: going("same-as"),
+      gone: going("let-go"),
       records: Object.fromEntries(RULE_LEVELS.map((level) => [level, records.filter(({ rule }) => rule.level === level).length])) as Record<RuleLevel, number>,
       all: going("stays") + records.length,
     },

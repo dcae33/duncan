@@ -119,11 +119,11 @@ function withoutTrigger(text: string, file: string): string {
 }
 
 /** A statement taken out of the conventions, when nothing that belongs to it would be lost. */
-function withoutConvention(text: string, { line, records = [] }: GroupRule): string {
+function withoutConvention(text: string, { line, records = [], gone }: GroupRule): string {
   if (isHeading(line)) throw new MoveFault(`"${line}" (${CONVENTIONS}) is a heading: name a line below it.`);
   const { left, below } = withoutStatement(text, line);
   const lost = below.find((each) => !records.some((record) => record.includes(each)));
-  if (lost !== undefined) throw new MoveFault(`"${line}" (${CONVENTIONS}) has lines below it that would go with it: no record holds "${lost}". Put them into the text of a record.`);
+  if (lost !== undefined) throw new MoveFault(`"${line}" (${CONVENTIONS}) has lines below it that would go with it: ${gone === undefined ? `no record holds "${lost}". Put them into the text of a record` : `"${lost}" is one of them. Take them out first, or let the line stay`}.`);
   return left;
 }
 

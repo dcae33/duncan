@@ -1,7 +1,7 @@
 import { readdirSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, normalize, resolve } from "node:path";
-import { NAMING_PROGRAMS, readCommand, type CommandReading, type ProgramRun } from "./command.js";
+import { NAMING_PROGRAMS, readCommand, SUBSTITUTED, type CommandReading, type ProgramRun } from "./command.js";
 import type { Check } from "./record.js";
 import { runTextCheck } from "./text-checks.js";
 
@@ -263,6 +263,9 @@ function withValues(word: string, values: Record<string, string[]>): string[] {
   return [word, ...known.map((value) => word.replace(name[0], () => value))];
 }
 
+/** What xargs hands to a run, as the rest of the line names it. */
+const handedOn = (run: ProgramRun, reading: CommandReading): string[] => (run.through.includes("xargs") ? reading.runs.filter((other) => other !== run).flatMap((other) => other.arguments) : []);
+
 type PathValues = Extract<Check, { kind: "path" }>;
 
 function checkPath(check: PathValues, act: Act, context: CheckContext): CheckAnswer {
@@ -292,9 +295,7 @@ export function checkCommandPaths(reading: CommandReading, cwd: string, guarded:
   for (const run of reading.runs) {
     if (onlyReads(run) || skip(run)) continue;
     const folder = run.git?.folder ?? run.folder;
-    // What xargs hands on is named by the rest of the line.
-    const handedOn = run.through.includes("xargs") ? reading.runs.filter((other) => other !== run).flatMap((other) => other.arguments) : [];
-    for (const argument of [...writtenWords(run).flatMap((word) => withValues(word, reading.values)), ...handedOn]) {
+    for (const argument of [...writtenWords(run).flatMap((word) => withValues(word, reading.values)), ...handedOn(run, reading)]) {
       const named = namesProtected(argument, folder, home, guarded, WHOLE_FOLDER_PROGRAMS.has(run.program));
       if (named !== undefined) return { answer: "breaks", on: `${shown(run)} (names ${named})`, named };
     }
@@ -303,6 +304,67 @@ export function checkCommandPaths(reading: CommandReading, cwd: string, guarded:
   if (unknownFolder !== undefined) return { answer: "cannot-judge", why: `the folder ${shown(unknownFolder)} runs in is only known when the line runs` };
   if (reading.redirections.some((redirection) => WRITING_REDIRECTIONS.has(redirection.operator) && redirection.path === undefined)) return { answer: "cannot-judge", why: "a redirection's target is only known when the line runs" };
   return CLEAR;
+}
+
+type DeleteValues = Extract<Check, { kind: "delete" }>;
+
+const DELETING_PROGRAMS = new Set(["rm", "rmdir", "unlink", "shred", "trash", "trash-put"]);
+/** The system's folders for what may go at any time. */
+const TEMPORARY_FOLDERS = [...new Set([tmpdir(), "/tmp", "/var/tmp"])];
+
+/** The words of a run that name what it deletes: all of a deleting program's, and the folders find starts from when it deletes. */
+function deletedWords(run: ProgramRun): string[] {
+  if (DELETING_PROGRAMS.has(run.program)) return nonOptions(run.arguments);
+  const deletes = run.program === "find" && (run.arguments.includes("-delete") || programsOfFind(run).some(({ program }) => DELETING_PROGRAMS.has(program)));
+  if (!deletes) return [];
+  const end = run.arguments.findIndex((argument) => /^[-(!]/.test(argument));
+  const folders = run.arguments.slice(0, end === -1 ? undefined : end);
+  return folders.length === 0 ? ["."] : folders;
+}
+
+/** A word as the values the line gives its name make it, or as it is written. */
+function namedBy(word: string, values: Record<string, string[]>): string[] {
+  const [written, ...made] = withValues(word, values);
+  return made.length === 0 ? [written] : made;
+}
+
+/** A word with each list in braces written out, as the shell reads it. */
+function withoutBraces(word: string): string[] {
+  const found = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/.exec(word);
+  return found === null ? [word] : found[2].split(",").flatMap((each) => withoutBraces(`${found[1]}${each}${found[3]}`));
+}
+
+const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder === "/" ? "" : folder}/`);
+
+/** Whether a step deletes something in one of the places, where each path leads, and not how it is written. */
+function checkDelete(check: DeleteValues, act: Act, context: CheckContext): CheckAnswer {
+  if (act.kind !== "command") return CLEAR;
+  const home = context.home ?? homedir();
+  const reading = readCommand(act.command, act.cwd, home);
+  const guarded: ProtectedPaths = { patterns: throughLinks(context.rootDir, protectedPaths(check.paths ?? [], context).patterns), byFolder: true };
+  const free = [...throughLinks(context.rootDir, [context.rootDir]), ...TEMPORARY_FOLDERS];
+  let unknown: string | undefined;
+  for (const run of reading.runs) {
+    if (DELETING_PROGRAMS.has(run.program) && run.through.includes("xargs")) {
+      const named = handedOn(run, reading).map((word) => namesProtected(word, run.folder, home, guarded)).find((path) => path !== undefined);
+      if (named !== undefined) return { answer: "breaks", on: `${shown(run)} (deletes ${named}, handed on by xargs)`, named };
+      unknown ??= `what xargs hands to ${shown(run)} is only known when the line runs`;
+    }
+    for (const word of deletedWords(run).flatMap(withoutBraces).flatMap((each) => namedBy(each, reading.values))) {
+      const written = word === "~" || word.startsWith("~/") ? join(home, word.slice(1)) : word;
+      // What find hands to the program it runs is named by its own folders.
+      if (written === "{}") continue;
+      if (written.includes("$") || written.includes(SUBSTITUTED) || (run.folder === undefined && !isAbsolute(written))) {
+        unknown ??= `what ${shown(run)} deletes is only known when the line runs`;
+        continue;
+      }
+      const path = resolve(run.folder ?? "/", written);
+      if (isProtected(path, guarded, true)) return { answer: "breaks", on: `${shown(run)} (deletes ${path})`, named: path };
+      if (check.outside === true && !free.some((folder) => isWithin(path, folder))) return { answer: "breaks", on: `${shown(run)} (deletes ${path}, outside ${context.rootDir})`, named: path };
+    }
+  }
+  if (unknown === undefined && reading.unreadable.some(({ text }) => /\b(rm|rmdir|unlink|shred|trash)\b/.test(text))) unknown = "part of the line could not be read";
+  return unknown === undefined ? CLEAR : { answer: "cannot-judge", why: unknown };
 }
 
 /** Whether a file matching a path pattern exists, a star standing for anything within one folder's name. */
@@ -360,6 +422,8 @@ export function runCheck(check: Check, act: Act, context: CheckContext): CheckAn
       return checkCommand(check, act, context);
     case "path":
       return checkPath(check, act, context);
+    case "delete":
+      return checkDelete(check, act, context);
     case "step-before":
       return checkStepBefore(check, act, context);
     case "message":

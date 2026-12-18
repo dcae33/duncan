@@ -758,10 +758,13 @@ The checks are a closed set the engine carries. Their values are plain words, ph
 |---|---|---|
 | `command` | `program`, `subcommands`, `options`, `arguments`, `required` | `{ kind: command, program: git, subcommands: [push], options: [--force, -f] }` |
 | `path` | `paths` (from the root, `~/`, or absolute) | `{ kind: path, paths: [secrets/*] }` |
+| `delete` | `paths` (the same), `outside` (all that lies outside the root and the system's temporary folders) | `{ kind: delete, paths: [engine/*], outside: true }` |
 | `step-before` | `program`, `subcommand`, `needs` | `{ kind: step-before, program: duncan, subcommand: claim-task, needs: "workspaces/*/projects/*/plans/*.review.md" }` |
 | `message` | `max-lines`, `max-length`, `no-trailer`, `words`, `patterns` | `{ kind: message, max-lines: 1, no-trailer: true }` |
 | `text` | `files`, `except-files` (files among those that it leaves out), `conversation`, `words`, `phrases`, `signs`, `patterns`, `weak` | `{ kind: text, files: ["*.md"], words: [delve, seamless] }`, `{ kind: text, files: ["*.md"], except-files: ["drafts/*"], words: [delve] }` |
 | `agent-order` | `must-hold`, `models` | `{ kind: agent-order, must-hold: [no commit] }` |
+
+`delete` judges where a deletion leads and not how it is written: `rm`, `rmdir`, `unlink`, `shred` and `trash`, and `find` that deletes or hands what it finds to one of them, from the folder the step is in at that point. In `paths` a star stands for one folder's name and the last one for all below, and a folder above a named place counts as that place. Moving and writing are the business of `path`. A path only known when the line runs is recorded as `cannot-judge`, and what a program in another language deletes by itself is not seen.
 
 A command is read for what it does: the folder option, a change of folder, a shell, a wrapper, an alias and a full path all name the same act. Each refusal (`refused`), question (`asked`), saying of a rule (`said`), breach found after a step or in a message (`broken`), check that could not judge (`cannot-judge`) and fault (`failed`) is one line in `assistant/rules/events.jsonl`, with the rule, the kind of step (a tool's name, `prompt`, `message` or `commit`), the time and the session, never the step's text. The guide is [`docs/guides/rules.md`](../docs/guides/rules.md).
 
@@ -914,9 +917,9 @@ It answers for each sign in how many messages and on how many days it stands, in
 
 Checks the plan of a move of the rules a workspace keeps today into records. It takes `plan`, the path of the plan's file, and is read only.
 
-The plan is YAML or JSON with `workspace` and `rules`. Each rule has `from` (`file` from the workspace's folder and `line`, or no line for a memory file's reminder), `group`, and one of `records` (the whole text of each record it becomes), `stays` (why it stays) or `same-as` (the rule or line that says the same); `rewording` with `from` and `to` where its words change, and `marks` (`doubtful`, which is a group of its own, `one-place-only`, `no-way-to-recognise`).
+The plan is YAML or JSON with `workspace` and `rules`. Each rule has `from` (`file` from the workspace's folder and `line`, or no line for a memory file's reminder), `group`, and one of `records` (the whole text of each record it becomes), `stays` (why it stays), `same-as` (the rule or line that says the same) or `let-go` (why the person does not need it any more: it goes with nothing in its place, and its words stay in the report); `rewording` with `from` and `to` where its words change, and `marks` (`doubtful`, which is a group of its own, `one-place-only`, `no-way-to-recognise`).
 
-It refuses the whole plan and names each line at fault: a core line or a reminder left out or listed twice, a record that does not read or takes a name that is there, words that change without both versions, a file of another workspace. Else it answers with the count `before` and `after`, what was `parted`, each bullet that is `unlisted`, and the trial of each record a check holds.
+It refuses the whole plan and names each line at fault: a core line or a reminder left out or listed twice, a record that does not read or takes a name that is there, words that change without both versions, a file of another workspace. A `let-go` is refused for a line that is only a note, which no session is given. Else it answers with the count `before` and `after` (there `same` and `gone` are the rules that go, with and without another that says the same), what was `parted`, each bullet that is `unlisted`, and the trial of each record a check holds.
 
 ### rules-move-save
 

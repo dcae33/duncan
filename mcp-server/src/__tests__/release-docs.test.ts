@@ -1260,3 +1260,23 @@ describe("version 1.0.14 and its notes", () => {
     expect(changelog + upgrade).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
   });
 });
+
+describe("version 1.0.17 and its notes", () => {
+  const changelog = read("CHANGELOG.md");
+  const upgrade = read("UPGRADE.md");
+  const entry = (text: string): string => {
+    const start = text.indexOf("## 1.0.17 (");
+    return text.slice(start, text.indexOf("\n## ", start + 1));
+  };
+
+  it("has a changelog entry above 1.0.16 that names what a rule can do now", () => {
+    for (const phrase of ["`let-go`", "its words stay in the report", "`delete`", "`outside: true`", "stay free"]) expect(entry(changelog)).toContain(phrase);
+    expect(changelog.indexOf("## 1.0.17 (")).toBeLessThan(changelog.indexOf("## 1.0.16 ("));
+  });
+
+  it("has an upgrade section that sends who skipped 1.0.16 to its notes, and says the way back", () => {
+    for (const phrase of ["**Nothing to migrate.**", "read the notes of 1.0.16 below too", "**Start a new agent session,**", "**Going back to 1.0.16:**"]) expect(entry(upgrade)).toContain(phrase);
+    expect(upgrade.indexOf("## 1.0.17 (")).toBeLessThan(upgrade.indexOf("## 1.0.16 ("));
+    expect(entry(changelog) + entry(upgrade)).not.toContain("\u2014");
+  });
+});

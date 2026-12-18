@@ -131,6 +131,57 @@ describe("the check of a step before another", () => {
   });
 });
 
+describe("the check on what a step deletes", () => {
+  const asks: Check = { kind: "delete", paths: ["engine/*", "workspaces/*"], outside: true };
+  const answerOf = (line: string, cwd = ROOT): string => runCheck(asks, command(line, cwd), context).answer;
+
+  it.each([
+    ["a file in one of the places", "rm workspaces/home/projects/orders/todos.md"],
+    ["a file named from inside its folder", "cd workspaces/home/projects/orders && rm todos.md"],
+    ["a folder of one of the places", "rm -rf engine/1.0.15"],
+    ["the same by its full path", "rm -rf /install/engine/1.0.15"],
+    ["a path that leads there by a way round", "rm codebases/app/../../workspaces/home/a.md"],
+    ["what lies above them", "rm -rf ."],
+    ["all that a star stands for", "rm -rf workspaces/*/projects/orders"],
+    ["one of a list in braces", "rm -r {codebases/app/dist,workspaces/home/a.md}"],
+    ["a name given before", "OLD=engine/1.0.15; rm -rf $OLD"],
+    ["what find deletes", "find workspaces/home -name '*.md' -delete"],
+    ["what find hands to rm", "find engine -name '*.log' -exec rm {} +"],
+    ["what a list hands to rm", "find workspaces/home -name '*.md' | xargs rm -f"],
+    ["a file outside the root", "rm /srv/orders/a.csv"],
+    ["a file in the home folder", "rm -rf ~/notes"],
+    ["the folder above the root", "rmdir .."],
+    ["inside a shell", "bash -c 'rm -rf ../other'"],
+  ])("stops %s", (_name, line) => {
+    expect(runCheck(asks, command(line), context)).toEqual({ answer: "breaks", on: expect.stringContaining("(deletes /"), named: expect.any(String) });
+  });
+
+  it.each([
+    ["work in a codebase", "rm -rf codebases/app/dist"],
+    ["a scratch file", "rm .ai/scratch/orders.csv"],
+    ["the system's temporary folders", "rm -rf /tmp/orders /var/tmp/orders"],
+    ["find in a codebase", "find codebases/app -name '*.log' -delete"],
+    ["find that only reads", "find workspaces/home -name '*.md' -exec wc -l {} +"],
+    ["what only writes or moves there", "mv codebases/app/a.md workspaces/home/a.md && echo x > workspaces/home/b.md"],
+    ["a word that only names it", "echo rm workspaces/home/a.md"],
+  ])("lets through %s", (_name, line) => {
+    expect(answerOf(line)).toBe("clear");
+  });
+
+  it("cannot judge what is only known when the line runs, and says so", () => {
+    expect(runCheck(asks, command('rm -rf "$BUILD"'), context)).toEqual({ answer: "cannot-judge", why: expect.stringContaining("only known when the line runs") });
+    expect(answerOf("rm $(git ls-files -o)")).toBe("cannot-judge");
+    expect(answerOf("git ls-files -o | xargs rm")).toBe("cannot-judge");
+    expect(answerOf('cd "$BUILD" && rm a.md')).toBe("cannot-judge");
+  });
+
+  it("speaks of the places alone without outside, and names something at all", () => {
+    expect(runCheck({ kind: "delete", paths: ["engine/*"] }, command("rm /srv/a.csv"), context)).toEqual({ answer: "clear" });
+    const text = "---\nname: no-loss\nrule: Nothing is lost.\nlevel: checked\ncheck: { kind: delete }\nacts: ask\ngiven-by: operator\ngiven-on: 2026-12-17\n---\n\nWhy.\n";
+    expect(readRule(text)).toEqual({ faults: [{ field: "check.paths", reason: expect.stringContaining("names no place") }] });
+  });
+});
+
 describe("a rule's values are only ever compared", () => {
   it("runs nothing that a value of any field holds", () => {
     const folder = mkdtempSync(join(tmpdir(), "rules-checks-values-"));
@@ -140,6 +191,7 @@ describe("a rule's values are only ever compared", () => {
       { kind: "command", program, subcommands: [program], options: [program], arguments: [program], required: [program] },
       { kind: "command", program: "git", options: [program] },
       { kind: "path", paths: [program] },
+      { kind: "delete", paths: [program], outside: true },
       { kind: "step-before", program, subcommand: program, needs: program },
     ]);
     for (const check of checks) {

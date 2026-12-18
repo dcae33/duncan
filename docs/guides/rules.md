@@ -22,6 +22,8 @@ The rules of this level that ship with the product are on for everybody:
 
 A rule is held by what a command does, not by how it begins. `git -C repo commit`, `cd repo && git commit`, `bash -c "git commit"`, `/usr/bin/git commit`, an alias given on the line or kept in git's settings, and a command handed to `heavy-run` are the same commit. The words inside a message, a search or an echo are not.
 
+A rule of your own can also hold what an agent deletes, by where it leads: your records, the engine's folder, or anything outside Duncan. "Ask me before you delete something outside Duncan" is enough for the agent to propose it. Work in a codebase and temporary files stay free.
+
 A refusal reads like this:
 
 ```
@@ -110,6 +112,8 @@ This loosens it: what was refused is asked.
 Its file: workspaces/home/memory/rules/no-forced-install.md
 ```
 
+To let a rule go, say "I do not need that rule any more". You are shown it whole, and your yes takes its file away. Where the workspace is a repository and the file was committed, git still has it.
+
 The rules the product ships are not changed this way; turn one off if it does not fit you.
 
 ## Taking apart a rule that names no way to recognise it
@@ -166,9 +170,9 @@ To begin, say "let us move the rules of this workspace". The agent sorts them an
 
 Then, for each group:
 
-- The agent saves it with `rules-move-save`, and you are asked with the group's whole text: each rule with its words, where it stands today, how it holds from now on, and both versions where the words change.
+- The agent saves it with `rules-move-save`, and you are asked with the group's whole text: each rule with its words, where it stands today, how it holds from now on, and both versions where the words change. A rule you do not need any more can go at this point: say so, and it stands in the text as one that nothing holds from now on. Its words stay in the report.
 - Your yes moves the whole group or, if anything goes wrong, none of it. After a no nothing is written; say what should be different, and the agent changes the plan and asks again.
-- What was not committed yet in the memory is committed first, by itself, so that nothing of yours is mixed in. The move is a commit of its own, with a report in the workspace's `reports/` that counts the rules before and after and says where each went. The count changes only where a rule was parted into several, where a note became a rule, or where two said the same, and the report says which.
+- What was not committed yet in the memory is committed first, by itself, so that nothing of yours is mixed in. The move is a commit of its own, with a report in the workspace's `reports/` that counts the rules before and after and says where each went. The count changes only where a rule was parted into several, where a note became a rule, where two said the same, or where you let one go, and the report says which.
 - The rules hold from the next step on. A rule always present reaches the other sessions at their next start.
 
 If something reads wrong later, say "take the group back" and its name. You are asked once more, and then the files of the group are as they were and its new rules are gone. Where a later group changed the same file, the later one comes back first; the answer names it. So to take everything back, begin with the group kept last.
@@ -247,7 +251,7 @@ A check stops a mistake, not a person or a program set on getting round it. What
 - a file a script writes without the line naming it: the look after a shell step counts only the files the line names;
 - the look after a shell step that failed: the host may send no event for it, so a script that wrote and then failed is not looked at;
 - a command that hides what it does: a program or a path that is only known when the line runs, a script in another language that writes a file it builds the name of, an alias kept in the GitHub command line's own settings file (which is on the list of secrets files, so the hook does not read it);
-- what another program does by itself: a script file, a make target or a release tool that commits, a command sent to another machine or a container, an archive unpacked or a patch applied over the folder that holds the memory;
+- what another program does by itself: a script file, a deletion made in another language, a make target or a release tool that commits, a command sent to another machine or a container, an archive unpacked or a patch applied over the folder that holds the memory;
 - a program run outside the host: a cron job, your own terminal, an editor. A person who edits a file is not an agent and is not stopped;
 - a host that runs no hooks. Gemini CLI, Cursor, Codex and GitHub Copilot read the sheet and the rules as words in their init files; nothing checks a step there, no rule is said at its moment, and the two files in a codebase do nothing for them. The hook for commit messages holds there too, since git runs it. The table in `mcp-server/TOOLS.md` says what holds on each host.
 

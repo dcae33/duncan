@@ -18,10 +18,12 @@ const keptRuleSchema = z.object({
   line: z.string(),
   /** Where it stood, in words. */
   stood: z.string(),
-  /** The records it became; none for one that stays or goes since another says the same. */
+  /** The records it became; none for one that stays or goes. */
   records: z.array(z.string()),
   /** The rules that hold it in its place, for one that went since they say the same. */
   "held-by": z.array(z.string()).optional(),
+  /** Why the person let it go, with nothing in its place. */
+  "let-go": z.string().optional(),
 });
 const keptSchema = z.object({ move: z.literal("kept"), group: z.string(), day: z.string(), files: z.array(z.string()), rules: z.array(keptRuleSchema) });
 const backSchema = z.object({ move: z.literal("taken-back"), group: z.string(), day: z.string(), report: z.string() });
@@ -97,18 +99,20 @@ const countTable = (before: InForce, after: InForce): string[] => [
 function whyOther(rules: GroupRule[]): string {
   const parts = rules.reduce((sum, { records = [] }) => sum + Math.max(0, records.length - 1), 0);
   const notes = rules.filter(({ origin, records }) => origin === "statement" && records !== undefined).length;
-  const gone = rules.filter(({ origin, same }) => origin !== "statement" && same !== undefined).length;
+  const [twice, letGo] = (["same", "gone"] as const).map((field) => rules.filter((rule) => rule.origin !== "statement" && rule[field] !== undefined).length);
   const why = [
     ...(parts === 0 ? [] : [`${parts} more since a rule was parted into several`]),
     ...(notes === 0 ? [] : [`${notes} more since a line that no session was given is a rule now`]),
-    ...(gone === 0 ? [] : [`${gone} fewer since another rule says the same`]),
+    ...(twice === 0 ? [] : [`${twice} fewer since another rule says the same`]),
+    ...(letGo === 0 ? [] : [`${letGo} fewer since you let ${letGo === 1 ? "it" : "them"} go`]),
   ];
   return why.length === 0 ? "The two counts are equal." : `The difference: ${why.join("; ")}.`;
 }
 
-function wentTo({ records = [], stays, same }: GroupRule): string {
+function wentTo({ records = [], stays, same, gone }: GroupRule): string {
   if (stays !== undefined) return `stays: ${stays}`;
   if (same !== undefined) return `gone, held by: ${same.words.replace(/\n/g, " ")}`;
+  if (gone !== undefined) return `let go, held by nothing: ${gone}`;
   return records.map(ruleOf).map(({ name, level, rule }) => `${name} (${level}): ${rule}`).join("; ");
 }
 
@@ -126,6 +130,7 @@ export function keptReport({ workspace, group, rules }: MoveGroup, files: string
       stood: standsToday(rule),
       records: (rule.records ?? []).map((text) => ruleOf(text).name),
       ...(rule.same === undefined ? {} : { "held-by": rule.same.records }),
+      ...(rule.gone === undefined ? {} : { "let-go": rule.gone }),
     })),
   };
   return headed(head, [

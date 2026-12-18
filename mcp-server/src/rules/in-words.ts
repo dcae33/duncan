@@ -22,6 +22,8 @@ export function checkInWords(check: Check): string {
       ].join(" ");
     case "path":
       return `a step that writes, moves or removes ${listed(check.paths)}`;
+    case "delete":
+      return `a step that deletes ${listed([...(given(check.paths) ? [`something in ${listed(check.paths)}`] : []), ...(check.outside === true ? ["anything outside Duncan's root and the temporary folders"] : [])])}`;
     case "step-before":
       return `a run of ${check.program}${check.subcommand === undefined ? "" : ` ${check.subcommand}`} while no file ${check.needs} is there`;
     case "message":

@@ -74,7 +74,7 @@ describe("TOOLS.md § Rules", () => {
 
   it("gives the form of a rule, each kind of check with an example, the commands and the owner's file", () => {
     for (const field of ["`name`", "`rule`", "`level`", "`for`", "`applies`", "`when`", "`check`", "`acts`", "`instead`", "`lets-through`", "`given-by`"]) expect(section).toContain(`| ${field}`);
-    for (const kind of ["command", "path", "step-before", "message", "text", "agent-order"]) expect(section).toMatch(new RegExp(`\\| \`${kind}\` \\|[^\\n]*\\| \`\\{ kind: ${kind}, `));
+    for (const kind of Object.keys(CHECK_VALUES)) expect(section).toMatch(new RegExp(`\\| \`${kind}\` \\|[^\\n]*\\| \`\\{ kind: ${kind}, `));
     for (const heading of ["### rules-set", "### rules-status", "### rules-called", "### The owner's file: rules-settings.yaml"]) expect(section).toContain(heading);
   });
 

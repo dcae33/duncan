@@ -18,6 +18,9 @@ import { sheetMadeAgain } from "./sheet.js";
  * places go, so that at no moment a rule is without both.
  */
 
+/** Whether a kept rule went from where it stood: into records, since another says the same, or with nothing in its place. */
+const leftItsPlace = (rule: KeptGroup["rules"][number]): boolean => rule.records.length > 0 || rule["held-by"] !== undefined || rule["let-go"] !== undefined;
+
 /** For this long a keeping that was begun is taken to be running still. */
 const RUNS_FOR_MS = 60_000;
 
@@ -223,7 +226,7 @@ export async function moveBackOf(group: string, workspace: string | undefined, p
     group,
     report: kept.report,
     day: kept.day,
-    rules: kept.rules.map(({ line, stood, records, "held-by": heldBy }) => ({ line, stood, records, stayed: records.length === 0 && heldBy === undefined })),
+    rules: kept.rules.map((rule) => ({ line: rule.line, stood: rule.stood, records: rule.records, stayed: !leftItsPlace(rule) })),
     files: changes.flatMap(({ file, was }) => (was === undefined ? [] : [{ file, mark: textMark(was) }])),
     uncommitted: await uncommittedIn(folder),
   };
@@ -248,7 +251,7 @@ export async function takeMoveBack(input: MoveBack, places: MovePlaces, now = ne
   const before = inForceIn(workspace, places);
   const after = { ...before };
   for (const { was, now: again } of changes) if (again === undefined && was !== undefined) after[ruleOf(was).level] -= 1;
-  for (const { origin, records, "held-by": heldBy } of kept.rules) if (origin !== "statement" && (records.length > 0 || heldBy !== undefined)) after[origin === "core" ? "core" : "reminders"] += 1;
+  for (const rule of kept.rules) if (rule.origin !== "statement" && leftItsPlace(rule)) after[rule.origin === "core" ? "core" : "reminders"] += 1;
   changes.push({ file: report, was: undefined, now: backReport(workspace, kept, day, before, after) });
   return {
     ...(await carryOut({ workspace, group, message: backMessage(group), report, changes, before, after }, places, now)),

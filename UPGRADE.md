@@ -2,6 +2,22 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.17 (2026-12-17)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.17 and has nothing else to apply. Coming from a version before 1.0.16, read the notes of 1.0.16 below too: they hold what changes for you.
+- **Two things a rule could not do:** go in the move of your rules with nothing in its place, and hold a deletion by where it leads. No rule of yours changes by itself, and the rules the product ships are as they were.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **Otherwise nothing has to be done.**
+
+### Good to know
+
+- **Going back to 1.0.16:** it does not read a rule with the check `delete`, says so at the start of a session and holds nothing of it. Take such a rule away first, and take back with 1.0.17 a moved group in which you let a rule go.
+
 ## 1.0.16 (2026-12-17)
 
 ### What changed

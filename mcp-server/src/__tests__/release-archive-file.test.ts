@@ -87,6 +87,8 @@ describe("the archive's content", () => {
     expect(isLeftOut("mcp-server/srcs/a.js")).toBe(false);
     expect(isLeftOut(".git/config")).toBe(true);
     expect(isLeftOut(".gitignore")).toBe(false);
+    for (const laid of ["CLAUDE.local.md", ".claude/settings.local.json"]) expect(isLeftOut(laid)).toBe(true);
+    expect(isLeftOut(".claude/settings.json")).toBe(false);
   });
 
   it("names the init files and the command wrappers of the three hosts as left out, and nothing the generators read", () => {

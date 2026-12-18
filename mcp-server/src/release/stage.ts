@@ -19,6 +19,9 @@ const HOST_DISCOVERED = [
   "GEMINI.md",
   ".cursorrules",
   ".github/copilot-instructions.md",
+  // What an install lays into a checkout under its codebases, which names the folder of that install.
+  "CLAUDE.local.md",
+  ".claude/settings.local.json",
   ".claude/skills",
   ".cursor/commands",
   ".gemini/commands",

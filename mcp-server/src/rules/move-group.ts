@@ -30,6 +30,8 @@ const groupRuleSchema = z.strictObject({
   stays: z.string().min(1).optional(),
   /** The rule that says the same, in words, and the records of the plan that hold it. */
   same: z.strictObject({ words: z.string().min(1), records: z.array(z.string()) }).optional(),
+  /** Why the person lets it go, with nothing in its place. */
+  gone: z.string().min(1).optional(),
   marks: z.array(z.enum(MOVE_MARKS)),
 });
 const uncommittedSchema = z.array(z.enum(Object.keys(SNAPSHOT_PARTS) as [keyof typeof SNAPSHOT_PARTS]));
@@ -101,7 +103,7 @@ const GOES: Record<RuleLevel, (count: number) => string> = {
 function countsLine(rules: GroupRule[]): string {
   const levels = rules.flatMap(({ records = [] }) => records.map((text) => ruleOf(text).level));
   const parted = rules.filter(({ records = [] }) => records.length > 1);
-  const [stays, same] = [rules.filter((rule) => rule.stays !== undefined).length, rules.filter((rule) => rule.same !== undefined).length];
+  const [stays, same, gone] = (["stays", "same", "gone"] as const).map((field) => rules.filter((rule) => rule[field] !== undefined).length);
   const goes = [
     ...(["checked", "moment", "always"] as const).flatMap((level) => {
       const count = levels.filter((each) => each === level).length;
@@ -109,6 +111,7 @@ function countsLine(rules: GroupRule[]): string {
     }),
     ...(stays === 0 ? [] : [`${numbered(stays, "stays where it is", "stay where they are")}`]),
     ...(same === 0 ? [] : [`${numbered(same, "goes", "go")}, since another rule says the same`]),
+    ...(gone === 0 ? [] : [`${numbered(gone, "goes", "go")}, with nothing in ${gone === 1 ? "its" : "their"} place`]),
   ];
   const parts = parted.reduce((sum, { records = [] }) => sum + records.length, 0);
   return `From now on: ${goes.join("; ")}.${parted.length === 0 ? "" : ` ${numbered(parted.length, "rule is", "rules are")} parted into ${parts}.`}`;
@@ -131,7 +134,7 @@ const MARKS_IN_WORDS: Record<(typeof MOVE_MARKS)[number], string> = {
 const recordLines = (rule: Rule): string[] => [...[...ruleInWords(rule)].slice(1).map(([heading, words]) => `${heading}: ${words}`), `Its name: ${rule.name}`, `Noted with it: ${rule.reason}`];
 
 function ruleBlock(each: GroupRule, number: number): string {
-  const { line, records = [], stays, same, marks, origin, file } = each;
+  const { line, records = [], stays, same, gone, marks, origin, file } = each;
   const rules = records.map(ruleOf);
   const isReworded = rules.length > 1 || (rules.length === 1 && rules[0].rule !== line);
   const isInMemoryFile = origin !== "core" && file !== "conventions.md" && stays === undefined;
@@ -141,6 +144,7 @@ function ruleBlock(each: GroupRule, number: number): string {
     ...rules.flatMap((rule, index) => [...(isReworded ? [`From now on${rules.length > 1 ? ` (${index + 1} of ${rules.length})` : ""}: ${rule.rule}`] : []), ...recordLines(rule)]),
     ...(stays === undefined ? [] : [`It stays where it is: ${stays}`]),
     ...(same === undefined ? [] : [`It goes, since this says the same: ${same.words}`]),
+    ...(gone === undefined ? [] : [`It goes, and no rule holds it from now on: ${gone}`, ...(isInMemoryFile ? [] : ["Its words stay in the report of this move."])]),
     ...(isInMemoryFile ? [origin === "reminder" ? "That file stays, without its trigger." : "The line stays in that file as a note."] : []),
     ...marks.map((mark) => MARKS_IN_WORDS[mark]),
   ]

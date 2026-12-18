@@ -84,7 +84,8 @@ interface Segment {
 }
 
 const MAX_DEPTH = 8;
-const PLACEHOLDER = "__duncan_substitution_";
+/** What stands in a word where the line substitutes a command. */
+export const SUBSTITUTED = "__duncan_substitution_";
 const PLACEHOLDER_PATTERN = /__duncan_substitution_[a-z0-9]+__/g;
 /** `cat` given a here document: the one substitution whose output the line holds whole. */
 const HERE_DOCUMENT_TO_CAT = /^\s*cat\s*<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n([\s\S]*?)\n\t*\3\s*$/;
@@ -99,7 +100,7 @@ const REDIRECTION = /^(\d*|&)(>>|>\||>|<>|<)(&\d*-?|&-)?/;
 const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word);
 /** Whether the words so far only open a block, so that what comes next stands where a command starts. */
 const holdsNoProgram = (text: string): boolean => text.split(/\s+/).every((word) => word === "" || KEYWORDS.has(word));
-const isMadeAtRunTime = (word: string): boolean => word.includes("$") || word.includes(PLACEHOLDER) || /[*?[]/.test(word);
+const isMadeAtRunTime = (word: string): boolean => word.includes("$") || word.includes(SUBSTITUTED) || /[*?[]/.test(word);
 
 const ANSI_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\u0007", b: "\b", e: "\u001b", E: "\u001b", f: "\f", v: "\v" };
 
@@ -342,7 +343,7 @@ class Reader {
       atWordStart = true;
     };
     const substitute = (inner: string, kind: string): void => {
-      const placeholder = `${PLACEHOLDER}${this.substitutions++}__`;
+      const placeholder = `${SUBSTITUTED}${this.substitutions++}__`;
       current.substitutions.push({ text: inner, kind });
       current.text += placeholder;
       const document = kind === "$( )" ? HERE_DOCUMENT_TO_CAT.exec(inner) : null;
@@ -463,7 +464,7 @@ class Reader {
       if (text.startsWith("$((", index)) {
         const end = matchingClose(text, index + 1, "(", ")");
         if (end === -1) return unreadableRest("an arithmetic expansion is not closed"), segments;
-        current.text += `${PLACEHOLDER}x__`;
+        current.text += `${SUBSTITUTED}x__`;
         index = end;
         atWordStart = false;
         continue;
@@ -511,7 +512,7 @@ class Reader {
             inner += 2;
           } else if (text.startsWith("$((", inner)) {
             const close = matchingClose(text, inner + 1, "(", ")");
-            current.text += `${PLACEHOLDER}x__`;
+            current.text += `${SUBSTITUTED}x__`;
             inner = close;
           } else if (text.startsWith("$(", inner)) {
             const close = matchingClose(text, inner + 1, "(", ")");
@@ -775,7 +776,7 @@ class Reader {
 export function wordAsWritten(word: string, reading: CommandReading): string | undefined {
   if (/\$[A-Za-z_{(0-9@*#?!$-]/.test(word)) return undefined;
   const filled = word.replace(PLACEHOLDER_PATTERN, (placeholder) => reading.outputs[placeholder] ?? placeholder);
-  return filled.includes(PLACEHOLDER) ? undefined : filled;
+  return filled.includes(SUBSTITUTED) ? undefined : filled;
 }
 
 /** Read a command line for the programs it would run, from the folder it is run in. */

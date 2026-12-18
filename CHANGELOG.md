@@ -2,6 +2,17 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.17 (2026-12-17)
+
+A rule you do not need any more can go, and a rule can hold what an agent deletes by where it leads.
+
+### New
+- **Let a rule go while you move your rules.** A plan of the move can say `let-go` with the reason. You see the rule and that nothing holds it from now on, its words stay in the report, and taking the group back brings it back. Until now a rule could go in the move only where another said the same. A rule that has its own file goes as before, when you say that you do not need it.
+- **A check on what a step deletes.** `delete` holds the places a rule names, and with `outside: true` all that lies outside the root and the system's temporary folders. It follows the path: from inside a folder, through a name the line gives, a list in braces or `find`. Work in a codebase and temporary files stay free.
+
+### Guides and reference
+- The guide `docs/guides/rules.md` and the section Rules in `mcp-server/TOOLS.md` say both, with what is not seen.
+
 ## 1.0.16 (2026-12-17)
 
 Your rules are held by code where code can hold them, said at the step they speak of, and given whole to every session.
