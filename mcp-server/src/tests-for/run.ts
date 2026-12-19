@@ -156,7 +156,7 @@ async function rememberPicks(plan: PackagePlan, project: string, context: RunCon
     const since = [...new Set([...memory.picksSinceWhole, ...picked])].sort();
     const next = { ...memory, lastPicks: plan.toRun === "all" ? null : plan.toRun, picksSinceWhole: since };
     if (!counts) return next;
-    const state = { at, files: plan.state };
+    const state = { at, files: plan.state, ...(Object.keys(plan.withoutVersion).length === 0 ? {} : { withoutVersion: plan.withoutVersion }) };
     return { ...next, passed: state, ...(whole ? { whole: state, picksSinceWhole: [] } : {}) };
   });
   return counts && whole ? clearKnownFailures(context.rootDir, project, plan.path) : [];

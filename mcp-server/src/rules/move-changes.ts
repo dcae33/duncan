@@ -51,9 +51,48 @@ export function readOrNone(path: string): string | undefined {
   }
 }
 
-export function underwayMove(rootDir: string): Underway | undefined {
-  const text = readOrNone(join(rootDir, UNDERWAY_FILE));
-  return text === undefined ? undefined : (JSON.parse(text) as Underway);
+/** The refusal of a note that cannot be trusted: nothing is put back from it and nothing is kept. */
+export function noteRefusal(reason: string): MoveFault {
+  return new MoveFault(
+    `The note of a move that stopped halfway, ${UNDERWAY_FILE}, ${reason}. Nothing was put back and nothing was kept. The person reads the note: if the move was their own, they give each file the text it had before and remove the note; if not, they remove the note. Then they run the command again. The person does this, since an agent cannot change or remove the note.`,
+  );
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isTextOrAbsent = (value: unknown): boolean => value === undefined || isText(value);
+const isChange = (value: unknown): boolean => {
+  const change = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  return isText(change.file) && isTextOrAbsent(change.was) && isTextOrAbsent(change.now);
+};
+
+/** Why what the note holds is no note, or nothing when it is one. */
+function shapeFault(note: unknown, now: Date): string | undefined {
+  const { workspace, group, startedAt, report, changes } = (typeof note === "object" && note !== null ? note : {}) as Record<string, unknown>;
+  if (![workspace, group, startedAt, report].every(isText) || !Array.isArray(changes) || changes.length === 0 || !changes.every(isChange)) return "it has another shape";
+  const started = Date.parse(startedAt as string);
+  if (Number.isNaN(started)) return "its start time is no time";
+  if (started > now.getTime()) return "its start time lies ahead of now";
+  return undefined;
+}
+
+/** The note of a move under way, nothing when there is none, or its refusal when it cannot be read as one. */
+export function underwayMove(rootDir: string, now = new Date()): Underway | undefined {
+  let text: string | undefined;
+  try {
+    text = readOrNone(join(rootDir, UNDERWAY_FILE));
+  } catch (error) {
+    throw noteRefusal(`cannot be read: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
+  }
+  if (text === undefined) return undefined;
+  let note: unknown;
+  try {
+    note = JSON.parse(text);
+  } catch {
+    throw noteRefusal("cannot be read: it is not JSON");
+  }
+  const fault = shapeFault(note, now);
+  if (fault !== undefined) throw noteRefusal(`cannot be read: ${fault}`);
+  return note as Underway;
 }
 
 const RECORDS = join(MEMORY, RULES_FOLDER);

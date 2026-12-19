@@ -30,16 +30,81 @@ export class ChangeError extends Error {}
 
 const READ_AT_ONCE = 32;
 
+const EXECUTABLE_MARK = "+executable";
+
 /** A file's fingerprint, or null when it is not a file git would track (a folder, a submodule, a nested repository). */
 export async function fingerprint(path: string): Promise<string | null> {
   try {
     const entry = await lstat(path);
     if (entry.isSymbolicLink()) return `link:${await readlink(path)}`;
     if (!entry.isFile()) return null;
-    return createHash("sha1").update(await readFile(path)).digest("hex");
+    const hash = createHash("sha1").update(await readFile(path)).digest("hex");
+    // Only an executable file gets the mark, so a record written before the bit counted still reads for every other file.
+    return (entry.mode & 0o100) === 0 ? hash : `${hash}${EXECUTABLE_MARK}`;
   } catch {
     return null;
   }
+}
+
+/** The two files at a package's top whose version alone may change, each with the version fields it holds. */
+export const VERSIONED_FILES = ["package.json", "package-lock.json"];
+
+/** A text of one of the versioned files without its version fields, or null when it is no JSON object. */
+function withoutVersionText(name: string, text: string): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { version: _version, ...rest } = value as Record<string, unknown>;
+  const packages = rest.packages as Record<string, unknown> | undefined;
+  const top = name === "package-lock.json" && typeof packages === "object" && packages !== null ? packages[""] : undefined;
+  if (typeof top === "object" && top !== null && !Array.isArray(top)) {
+    const { version: _topVersion, ...topRest } = top as Record<string, unknown>;
+    rest.packages = { ...packages, "": topRest };
+  }
+  return JSON.stringify(rest);
+}
+
+/** The second fingerprint of a versioned file: its hash without the version fields, or null when it is no JSON object. */
+export function withoutVersionFingerprint(name: string, text: string): string | null {
+  const stripped = withoutVersionText(name, text);
+  return stripped === null ? null : createHash("sha1").update(stripped).digest("hex");
+}
+
+/** The second fingerprints of the versioned files at a package's top, by their path from the repository's top. */
+export async function versionlessState(repository: string, packageDir: string): Promise<FileState> {
+  const state: FileState = {};
+  for (const name of VERSIONED_FILES) {
+    const path = relative(repository, join(packageDir, name)).split("\\").join("/");
+    const text = await readFile(join(repository, path), "utf-8").catch(() => null);
+    const second = text === null ? null : withoutVersionFingerprint(name, text);
+    if (second !== null) state[path] = second;
+  }
+  return state;
+}
+
+/**
+ * The versioned files of a change at the package's top whose only difference is the version, from the
+ * package's folder: known from the commit the change was read against, or from the second fingerprints a
+ * record kept. Where the text before is known by neither, the file is not among them.
+ */
+export async function versionOnlyFiles(repository: string, packageDir: string, change: Change, before: { commit: string } | { kept: FileState | undefined }): Promise<string[]> {
+  const now = await versionlessState(repository, packageDir);
+  const found: string[] = [];
+  for (const name of VERSIONED_FILES) {
+    const path = relative(repository, join(packageDir, name)).split("\\").join("/");
+    if (!change.changed.includes(path) || now[path] === undefined) continue;
+    let earlier: string | null | undefined;
+    if ("commit" in before) {
+      const text = await git(repository, ["show", `${before.commit}:${path}`]);
+      earlier = text === null ? null : withoutVersionFingerprint(name, text);
+    } else earlier = before.kept?.[path];
+    if (earlier === now[path]) found.push(name);
+  }
+  return found.sort();
 }
 
 const splitNul = (text: string): string[] => text.split("\0").filter((entry) => entry !== "");
@@ -51,7 +116,12 @@ async function listedFiles(repository: string): Promise<string[]> {
   return [...new Set(splitNul(listing))].filter((path) => !path.endsWith("/"));
 }
 
-/** The state of the files of a repository: the hash of each file git tracks or sees as new and does not ignore. */
+/**
+ * The state of the files of a repository, by the one rule of the same tree: two trees are the same when they hold
+ * the same paths that git tracks or sees as new and does not ignore, and each path has the same content hash, or
+ * the same target for a link, and the same executable bit. What git ignores and what is no file (an empty folder,
+ * a nested repository) are left out; times of change and the state of the index count for nothing.
+ */
 export async function readState(repository: string): Promise<FileState> {
   const paths = await listedFiles(repository);
   const state: FileState = {};

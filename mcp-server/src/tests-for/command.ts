@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { heavyRunCommandLine } from "../heavy/guard.js";
 import { git } from "../knowledge/git.js";
-import { type Change, ChangeError, type ChangeRequest, readChange, readState } from "./change.js";
+import { type Change, ChangeError, type ChangeRequest, readChange, readState, versionlessState, versionOnlyFiles } from "./change.js";
 import { MapError, type MapRepository, type TestMap, checkRepositoryAgainstFiles, readTestMap } from "./map.js";
 import { type FileState, type PackageMemory, type Passed, emptyMemory, readPassed } from "./passed.js";
 import { type Picks, type Reason, detectRunner, listAllTests, pickTests } from "./pick.js";
@@ -52,6 +52,10 @@ export interface PackagePlan {
   memory: PackageMemory;
   /** The files of the repository as they were read, which a pass keeps. */
   state: FileState;
+  /** The second fingerprints of the versioned files at the package's top, which a pass keeps beside the state. */
+  withoutVersion: FileState;
+  /** The versioned files, from the package's folder, whose only difference is the version. */
+  versionOnly: string[];
   change: Change;
   runner: string;
   picks: Picks | null;
@@ -201,7 +205,13 @@ export async function planTestsFor(input: TestsForInput, context: TestsForContex
     if (map === null) change = ownFiles(target, targets, change);
     const runner = detectRunner(target.packageDir);
     const coversChange = input.all === true || (input.files === undefined && input.since === undefined && input.again !== true);
-    const base = { coversChange, path: target.path, packageDir: target.packageDir, repositoryDir: target.repositoryDir, ...(target.map === undefined ? {} : { map: target.map }), memory, state, change, runner };
+    const withoutVersion = await versionlessState(target.repositoryDir, target.packageDir);
+    const kept = request.passed === undefined ? undefined : (input.all === true ? memory.whole : memory.passed)?.withoutVersion;
+    const versionOnly =
+      change.basis === "named-files" ? []
+      : change.basis === "passed" ? await versionOnlyFiles(target.repositoryDir, target.packageDir, change, { kept })
+      : await versionOnlyFiles(target.repositoryDir, target.packageDir, change, { commit: input.since ?? "HEAD" });
+    const base = { coversChange, path: target.path, packageDir: target.packageDir, repositoryDir: target.repositoryDir, ...(target.map === undefined ? {} : { map: target.map }), memory, state, withoutVersion, versionOnly, change, runner };
     if (input.again === true && input.all !== true) {
       const last = memory.lastPicks;
       packages.push({ ...base, picks: null, toRun: last === undefined ? null : last === null ? "all" : last, nothingChanged: null });
@@ -216,7 +226,7 @@ export async function planTestsFor(input: TestsForInput, context: TestsForContex
       packages.push({ ...base, picks: null, toRun: null, nothingChanged: { since: change.basis === "passed" ? ((input.all === true ? memory.whole : memory.passed)?.at ?? null) : null } });
       continue;
     }
-    const picks = await pickTests({ repository: target.repositoryDir, packageDir: target.packageDir, change, map: target.map, all: input.all });
+    const picks = await pickTests({ repository: target.repositoryDir, packageDir: target.packageDir, change, map: target.map, all: input.all, versionOnly });
     const toRun: string[] | "all" | null = picks.unsupported ? null : picks.whole !== null ? "all" : picks.picks.length > 0 ? picks.picks.map((entry) => entry.test) : null;
     packages.push({ ...base, picks, toRun, nothingChanged: null });
   }
@@ -263,6 +273,8 @@ export interface PackageAnswer {
   picks?: { test: string; reasons: string[] }[];
   whole?: { cause: string; because: string };
   noTestFound?: string[];
+  /** The changed files, from the package's folder, whose only difference is the version. */
+  versionOnly?: string[];
   passedAt?: string;
   command?: string;
 }
@@ -296,6 +308,7 @@ export function answerFor(plan: PackagePlan, cliPath: string): PackageAnswer {
     count: { picked: plan.toRun === "all" ? picks.totalTests : picks.picks.length, of: picks.totalTests },
     picks: picks.picks.map((entry) => ({ test: entry.test, reasons: entry.reasons.map(describeReason) })),
     ...(picks.unreached.length > 0 ? { noTestFound: picks.unreached } : {}),
+    ...(plan.versionOnly.length > 0 ? { versionOnly: plan.versionOnly } : {}),
     ...(command === undefined ? {} : { command }),
   };
   if (picks.whole !== null) {

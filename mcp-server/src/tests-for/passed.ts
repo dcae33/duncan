@@ -15,7 +15,8 @@ const PASSED_FORMAT = 1;
 /** The hash of every file git does not ignore, by its path from the repository's top. */
 export type FileState = Record<string, string>;
 
-const stateSchema = z.object({ at: z.string(), files: z.record(z.string(), z.string()) });
+/** withoutVersion: the second fingerprints of package.json and package-lock.json at the package's top, made without their version fields; a record from before has none. */
+const stateSchema = z.object({ at: z.string(), files: z.record(z.string(), z.string()), withoutVersion: z.record(z.string(), z.string()).optional() });
 
 const packageSchema = z.object({
   passed: stateSchema.optional(),

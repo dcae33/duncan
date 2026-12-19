@@ -137,7 +137,10 @@
       "Edit(**/assistant/models/**)",
       "Edit(**/assistant/tests/**/known-failures.json)",
       "Edit(**/assistant/reviews/**)",
-      "Edit(**/assistant/host/**)"
+      "Edit(**/assistant/host/**)",
+      "Edit(**/assistant/rules/move-underway.json)",
+      "Edit(**/assistant/rules/proposals/**)",
+      "Edit(**/assistant/tests/**)"
     ],
     "additionalDirectories": [
       ".."

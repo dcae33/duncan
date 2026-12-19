@@ -11,6 +11,7 @@ import { writeSpendingLimit } from "../models/limit";
 import { secretListDenials } from "../secrets/list";
 import { readStanding, spendingDir } from "../models/spending";
 import { makeFakeClaude, type FakeClaude, type FakeClaudeCall } from "./helpers/fake-claude";
+import { expectKeeperClosed } from "./helpers/keeper-closed";
 import { OUTSIDE_SANDBOX, openInstall } from "./helpers/open-sessions";
 import { CREDENTIAL_REFUSED, VENDOR_CREDIT_SPENT, startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
 
@@ -48,7 +49,7 @@ beforeEach(() => {
   install = { rootDir: root, workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX };
 });
 afterEach(async () => {
-  for (const keeper of await keepers()) await expect(fetch(keeper.address)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+  for (const keeper of await keepers()) await expectKeeperClosed(keeper);
   await standIn?.close();
   standIn = undefined;
   rmSync(base, { recursive: true, force: true });
@@ -304,7 +305,7 @@ describe("a keeper", () => {
     expect(await startSession(request(prepare()))).toMatchObject(expected);
     const [keeper, ...others] = await keepers();
     expect(others).toEqual([]);
-    await expect(fetch(keeper.address)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+    await expectKeeperClosed(keeper);
   });
 
   it("is opened for a session the check on spending refuses, since that is asked last, and closed again", async () => {

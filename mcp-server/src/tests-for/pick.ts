@@ -50,6 +50,8 @@ export interface PickRequest {
   change: Change;
   map?: MapRepository;
   all?: boolean;
+  /** The versioned files, from the package's folder, whose only difference is the version: no change of the configuration. */
+  versionOnly?: string[];
 }
 
 /** The most changed files asked of Jest one by one, which is what tells each file's tests apart. */
@@ -127,7 +129,9 @@ export async function pickTests(request: PickRequest): Promise<Picks> {
   const base = { runner, unsupported: false, totalTests: allTests.length };
 
   const outside = (path: string): boolean => path.startsWith("../");
-  const configuration = everyChanged.filter(({ path }) => !outside(path) && !path.includes("/") && CONFIGURATION_FILES.some((pattern) => pattern.test(path))).map(({ path }) => path);
+  const configuration = everyChanged
+    .filter(({ path }) => !outside(path) && !path.includes("/") && CONFIGURATION_FILES.some((pattern) => pattern.test(path)) && !(request.versionOnly ?? []).includes(path))
+    .map(({ path }) => path);
   const shared = map === undefined ? [] : everyChanged.filter(({ path }) => matchesAny(map.shared, path)).map(({ path }) => path);
 
   if (request.all === true) return { ...base, picks: [], whole: { cause: "asked" }, unreached: [] };

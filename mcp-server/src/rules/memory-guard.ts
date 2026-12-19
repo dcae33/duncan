@@ -1,11 +1,13 @@
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { shellQuote } from "../heavy/shell.js";
-import { checkCommandPaths, checkWritePath, protectedPaths, throughLinks, type Act, type ProtectedPaths } from "./checks.js";
+import { PASSED_FOLDER } from "../tests-for/passed.js";
+import { checkCommandPaths, checkWritePath, isProtected, protectedPaths, throughLinks, type Act, type ProtectedPaths } from "./checks.js";
 import { readCommand, wordAsWritten, type CommandReading, type ProgramRun } from "./command.js";
 import type { DecideContext, RuleFinding } from "./decide.js";
 import { workspaceFolders, type LoadedRule } from "./load.js";
-import { isOfMemory, MADE_KINDS, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, proposalText, type SavedProposal } from "./proposals.js";
+import { UNDERWAY_FILE } from "./move-changes.js";
+import { isOfMemory, MADE_KINDS, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, PROPOSALS_FOLDER, proposalText, type SavedProposal } from "./proposals.js";
 
 /**
  * The guard of the shipped rule on the memory: the memory folder of every workspace (its rules
@@ -68,6 +70,53 @@ export function memoryPaths(rootDir: string, rule?: LoadedRule): ProtectedPaths 
   return { patterns: throughLinks(rootDir, [...new Set([...patterns, ...declared])]), byFolder: true };
 }
 
+/** Machine data the keeping and the checks trust, each place with what to do in place of a write there. */
+const MACHINE_DATA: { path: string; instead: string }[] = [
+  { path: UNDERWAY_FILE, instead: "Leave it to the person: the person removes it once they have read it, and then the command is run again." },
+  { path: `${PROPOSALS_FOLDER}/*`, instead: "To change a proposal, save it again with the command that saved it, which answers a new keep command." },
+  { path: `${PASSED_FOLDER}/*`, instead: "To change what the record says, run the tests with tests-for or heavy-run, which write it." },
+];
+
+const MACHINE_DATA_RULE = "The note of a move under way, the saved proposals and the records of the tests are machine data that only Duncan's own commands write.";
+
+/** The places of machine data on a root, as absolute patterns beside the memory's own. */
+export function machineDataPaths(rootDir: string): ProtectedPaths {
+  return { patterns: throughLinks(rootDir, MACHINE_DATA.map(({ path }) => join(rootDir, path))), byFolder: true };
+}
+
+/** The Duncan commands that write to a path their input gives, with the fields that give it. */
+const PATH_WRITING_COMMANDS = new Map<string, string[]>([
+  ["export-product", ["target"]],
+  ["release-build", ["target", "workDir"]],
+  ["workspace-init", ["path"]],
+  ["workspace-mount", ["path"]],
+  ["migrate-instance", ["report"]],
+]);
+
+function machineDataRefusal(rule: LoadedRule, on: string, path: string, rootDir: string): RuleFinding {
+  const places = MACHINE_DATA.filter((place) => isProtected(path, { patterns: throughLinks(rootDir, [join(rootDir, place.path)]), byFolder: true }, true));
+  return { rule: { ...rule, rule: MACHINE_DATA_RULE }, acts: "refuse", on: `${on}: ${path} is machine data that only Duncan's own commands write`, instead: places.map(({ instead }) => instead).join(" ") };
+}
+
+/** Whether a line writes a place of machine data; Duncan's own runs are passed over, but for the fields that name where they write. */
+function machineDataFinding(rule: LoadedRule, reading: CommandReading, duncanRuns: DuncanRun[], act: Extract<Act, { kind: "command" }>, rootDir: string, home: string): RuleFinding | undefined {
+  const guarded = machineDataPaths(rootDir);
+  const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => duncanRuns.some((duncan) => duncan.run === run));
+  if (written.answer === "breaks") return machineDataRefusal(rule, written.on, written.named ?? written.on, rootDir);
+  for (const duncan of duncanRuns) {
+    const fields = PATH_WRITING_COMMANDS.get(duncan.command);
+    const data = fields === undefined || duncan.input === undefined ? undefined : fieldsIn(duncan.input);
+    if (fields === undefined || data === undefined) continue;
+    for (const field of fields) {
+      const value = data[field];
+      if (typeof value !== "string") continue;
+      const path = [resolve(duncan.run.folder ?? act.cwd, value), resolve(rootDir, value)].find((each) => isProtected(each, guarded, true));
+      if (path !== undefined) return machineDataRefusal(rule, `${duncan.command} with ${field} ${value}`, path, rootDir);
+    }
+  }
+  return undefined;
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
@@ -128,6 +177,8 @@ function fieldsIn(input: string): Record<string, unknown> | undefined {
 export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | { cannotJudge: string } {
   const guarded = memoryPaths(context.rootDir, rule);
   if (act.kind === "write") {
+    const machine = checkWritePath(act, machineDataPaths(context.rootDir));
+    if (machine.answer === "breaks") return machineDataRefusal(rule, act.tool, resolve(act.cwd, act.path), context.rootDir);
     const answer = checkWritePath(act, guarded);
     return answer.answer === "breaks" ? { rule, acts: "refuse", on: answer.on } : "clear";
   }
@@ -144,6 +195,9 @@ export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext):
     if (inside === "clear" || "cannotJudge" in inside) continue;
     return inside.acts === "ask" ? { rule, acts: "refuse", on: `${inside.on} through heavy-run`, instead: WITHOUT_HEAVY_RUN } : inside;
   }
+
+  const machine = machineDataFinding(rule, reading, duncanRuns, act, context.rootDir, home);
+  if (machine !== undefined) return machine;
 
   const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => answeredHere.has(run));
   if (written.answer === "breaks") return { rule, acts: "refuse", on: written.on };

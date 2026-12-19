@@ -9,6 +9,7 @@ import { changesOf, isRecordFile, MoveFault, readOrNone, textMark, underwayMove,
 import { backMessage, keepMessage, ruleOf, SNAPSHOT_MESSAGE, type MoveBack, type MoveGroup } from "./move-group.js";
 import { allOf, backReport, keptGroups, keptReport, OLDER_ENGINE, reportFile, type InForce, type KeptGroup } from "./move-report.js";
 import { inForceIn, moveGroupOf, uncommittedIn, workspaceOf } from "./move.js";
+import { noteFault } from "./move-note.js";
 import { sheetMadeAgain } from "./sheet.js";
 
 /**
@@ -81,12 +82,17 @@ async function undo(folder: string, changes: FileChange[]): Promise<void> {
 
 /** Undo what a keeping that stopped halfway left; one that had committed left nothing. Answers the group that was put back, if any. */
 async function finishStopped(places: MovePlaces, now: Date): Promise<string | undefined> {
-  const underway = underwayMove(places.rootDir);
+  const underway = underwayMove(places.rootDir, now);
   if (underway === undefined) return undefined;
   if (now.getTime() - Date.parse(underway.startedAt) < RUNS_FOR_MS) throw new MoveFault(`Another move, of the group ${underway.group}, was begun less than a minute ago and may still be running: nothing was written. Try again in a minute.`);
-  const folder = workspaceOf(underway.workspace, places.instance).personalDir;
-  const isWhole = await isCommitted(folder, underway);
-  if (!isWhole) await undo(folder, underway.changes);
+  const mounted = places.instance.workspaces.find(({ name }) => name === underway.workspace);
+  const isWhole = mounted !== undefined && (await isCommitted(mounted.personalDir, underway));
+  if (!isWhole) {
+    // The note may have been written by another hand than the move's: nothing is put back that HEAD does not hold.
+    const fault = await noteFault(underway, places.instance);
+    if (fault !== undefined) throw fault;
+    await undo(workspaceOf(underway.workspace, places.instance).personalDir, underway.changes);
+  }
   rmSync(join(places.rootDir, UNDERWAY_FILE), { force: true });
   sheetMadeAgain(places);
   return isWhole ? undefined : underway.group;

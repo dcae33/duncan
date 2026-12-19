@@ -183,8 +183,8 @@ function destinationOf(entry: MoveEntry, line: string, refusals: string[]): Move
 }
 
 /** Check a plan against the workspace as it is now; every fault is named at once. */
-export function checkedMove(plan: MovePlan, instance: LoadedInstance, places: RulesPlaces): CheckedMove {
-  const stopped = underwayMove(places.rootDir);
+export function checkedMove(plan: MovePlan, instance: LoadedInstance, places: RulesPlaces & { now?: Date }): CheckedMove {
+  const stopped = underwayMove(places.rootDir, places.now);
   if (stopped !== undefined) throw new MoveRefusal([`The move of the group ${stopped.group} of ${stopped.workspace} stopped halfway: some of its rules stand at their old place and their new one, and none is lost. Run its keep command again, which puts every file back first, or save its taking back with rules-move-back.`]);
   const today = todayOf(workspaceOf(plan.workspace, instance), places.rootDir);
   const keptBefore = new Map(keptGroups(today.folder).map((kept) => [kept.group, kept]));

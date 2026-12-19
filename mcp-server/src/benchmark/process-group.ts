@@ -21,24 +21,34 @@ export function isGroupAlive(group: number): boolean {
   }
 }
 
+/** How long a killed group may take to be gone before killGroup answers all the same. */
+export const GONE_LIMIT_MS = 5000;
+const ASKED_EVERY_MS = 20;
+
 const sleep = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-/** SIGTERM the group, then SIGKILL after the grace period if any of it is left. */
+async function waitUntilGone(group: number, waitMs: number): Promise<void> {
+  const deadline = Date.now() + waitMs;
+  while (isGroupAlive(group) && Date.now() < deadline) await sleep(ASKED_EVERY_MS);
+}
+
+/** SIGTERM the group, then SIGKILL after the grace period if any of it is left; answers when the group is gone. */
 export async function killGroup(group: number, graceMs = TERMINATE_GRACE_MS): Promise<void> {
   try {
     process.kill(-group, "SIGTERM");
   } catch {
     return;
   }
-  const deadline = Date.now() + graceMs;
-  while (isGroupAlive(group) && Date.now() < deadline) await sleep(50);
-  if (isGroupAlive(group)) {
-    try {
-      process.kill(-group, "SIGKILL");
-    } catch {
-      // Already gone between the check and the kill.
-    }
+  await waitUntilGone(group, graceMs);
+  if (!isGroupAlive(group)) return;
+  try {
+    process.kill(-group, "SIGKILL");
+  } catch {
+    // Already gone between the check and the kill.
+    return;
   }
+  // A killed process stays in its group until it is reaped, which under load takes longer than the caller's next line.
+  await waitUntilGone(group, GONE_LIMIT_MS);
 }
 
 /** Track a live group, optionally with a pid file in its run directory so another process can see and stop it. */
