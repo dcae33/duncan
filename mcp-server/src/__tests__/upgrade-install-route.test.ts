@@ -254,7 +254,10 @@ describeRoute("the route of an upgrade of an install with two engine folders", (
     const before = fingerprint(fixture.root);
     const dry = JSON.parse(launcher(fixture, "engine-paths", "{}").stdout);
     expect(dry.status).toBe("pending");
-    expect(dry.files).toEqual(listed(version));
+    // engine-paths shows each line too; the upgrade's list names the same mentions without it.
+    const withoutText = dry.files.map((live: any) => ({ ...live, mentions: live.mentions.map(({ text: _line, ...mention }: any) => mention) }));
+    expect(withoutText).toEqual(listed(version));
+    expect(dry.files.flatMap((live: any) => live.mentions).every((mention: any) => mention.text.includes(mention.mention))).toBe(true);
     expect(fingerprint(fixture.root)).toEqual(before);
 
     const applied = JSON.parse(launcher(fixture, "engine-paths", '{"dryRun":false}').stdout);

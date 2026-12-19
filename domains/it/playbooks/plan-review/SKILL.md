@@ -40,12 +40,13 @@ Invoke the engine — don't eyeball these:
 ```
 node mcp-server/dist/cli.js review-plan '{"project":"<project>","plan":"<plan-file>"}'
 ```
-It returns `{ plan, findings: [{ rule, taskId?, message }], advisories, ready }`; only findings hold the plan back. They cover:
+It returns `{ plan, findings: [{ rule, taskId?, message }], advisories, ready }`; only findings hold the plan back. When the plan gives a reason for its posture, shows a sign of what it touches, or stands at another level than standard, the answer also holds a `posture` entry: `level`, `from` (`plan`, `project` or `default`), `reason` when there is one, and `signs`, each a Contracts section or a task's file of a data shape or a risky boundary. The checks cover:
 - **`verify-runnable`**: a task `verify`, or an invariant, cannot fail: it is prose, only prints, or swallows its failure (a pipe into a program that always ends well, an alternative that is always true). The finding gives the reason and how to write it so that it can fail.
 - **`verify-unread`** and **`verify-looks-only`** (remarks): a part of the verify the reader could not read, so it was let through; and a task that changes program code whose verify only looks for a word or a file.
 - **`describe-not-prescribe`** — a task `action` contains a fenced **code block** or language-specific syntax. Plans describe *intent* in prose; the implementing agent chooses the code. Flag and quote the offending task.
 - **`done-when-unseen`**: in a plan whose Done When says how its entries are seen, an entry with neither a `command` nor a `look` (`open` and `see`), a command that cannot fail, or a look whose `see` is vague. A plan from before, with outcomes alone, is never held back by it.
 - **`done-when-vague`** and **`ui-done-unrendered`** (advisories) — a Done When entry names nothing observable, or a `ui`/`explore` plan's Done When names nothing rendered.
+- **`posture-unreasoned`** (a remark): the plan shows a sign and stands at standard or autopilot with no Posture reason line. It names the level, where it comes from and the signs.
 - **`one-proof-two-tasks`** (a remark): two tasks in a row have the same verify and nothing else waits for the first, so they may be one task. It holds nothing back. The size of a task is no finding: a task is cut where a part is proven by itself and something builds on it, or where the operator decides in between, never by its count of files.
 
 **Success criteria and Done When.** A new plan carries a Done When section whose entries meet the spec's success criteria (create-plan enforces presence and tracing). Check that the entries are what the operator will actually judge by; if the operator never said, propose a criterion and ask rather than accept the draft's guess.
@@ -65,16 +66,20 @@ Fold in any violations that name this plan — especially `implements-fr-resolve
 
 > Forward FR-**coverage** ("every spec FR is implemented") is **not** a per-plan check: a spec is routinely covered by several plans, so requiring one plan to cover all of its spec's FRs is a false positive. Coverage across all of a spec's plans is a project-level concern, not a draft review.
 
-### 3. Consistency with past plans (judgment)
+### 3. Posture (judgment)
+Where the answer of `review-plan` holds a `posture` entry, read the reason against the signs. Say so, as a remark that holds nothing back, when the reason names none of the things the plan touches, or only says that standard is the usual choice. Where the answer holds `posture-unreasoned`, propose a level and a reason yourself, and mark them as your own, not the author's. A plan with no `posture` entry needs nothing here.
+
+### 4. Consistency with past plans (judgment)
 Compare the draft against existing plans in the project's `plans/` directory:
 - Task-id scheme (`P{phase}.{task}`), owner roles, and file-path conventions match the project's norm.
 - `verify` style is consistent with how sibling plans verify similar work.
 Note deviations as findings; these are advisory.
 - A task whose `verify` runs the whole suite is a finding unless it is the plan's last task: the whole suite runs once, in the last task, and every task before it names the tests that prove it.
 
-### 4. Verdict
+### 5. Verdict
 - If there are no findings: report **`ready`**.
 - Otherwise: list findings grouped by task, with the suggested fix for each, and end with the count. Do not write any changes — the operator edits the plan (or asks you to) and re-runs review.
+- When the answer holds a `posture` entry, the question that puts the plan to the operator for his yes names, in this order: the posture and where it was declared; the author's reason in his words, or that there is none; what the plan touches, by its signs; and your recommendation, to keep the level or to take another, with one sentence of why. Where you recommend another level than the author, say both. You never change the plan and never set a posture: the operator's answer does, and the author then makes the plan again or the operator edits the line. A plan with no `posture` entry is put to him as before.
 
 ## Next step
 A `ready` verdict makes the plan the contract an implementing agent works from. From here, execution runs through the CLI — there is no skill for the doing-the-work middle; that is the CLI's surface by design:
@@ -89,4 +94,4 @@ If the verdict listed findings, the plan isn't ready: the operator edits it (or 
 - **Read-only.** This skill never edits the plan, never stages or commits.
 - Always drive the CLI for the deterministic checks; reserve your own judgment for consistency-with-past-plans.
 - Plans **describe, never prescribe code** — enforce `describe-not-prescribe` strictly; a task action with a fenced code block or code syntax is a finding, even if everything else is clean.
-- A remark (`one-proof-two-tasks`, `verify-unread`, `verify-looks-only`) is shown and holds nothing back; the operator decides whether the plan changes.
+- A remark (`one-proof-two-tasks`, `verify-unread`, `verify-looks-only`, `posture-unreasoned`) is shown and holds nothing back; the operator decides whether the plan changes.

@@ -64,7 +64,7 @@ describe("engine-paths on an install with two engine folders", () => {
     expect(report.status).toBe("pending");
     expect(report.dryRun).toBe(true);
     expect(report.files).toEqual([
-      { file: "workspaces/main/memory/rule.md", mentions: [{ line: 1, mention: "engine/1.0.0/domains/it/agent-rules.md", now: "engine/1.1.0/domains/it/agent-rules.md" }] },
+      { file: "workspaces/main/memory/rule.md", mentions: [{ line: 1, mention: "engine/1.0.0/domains/it/agent-rules.md", now: "engine/1.1.0/domains/it/agent-rules.md", text: "- Read engine/1.0.0/domains/it/agent-rules.md before acting." }] },
     ]);
     expect(await everyFile()).toEqual(before);
   });
@@ -80,6 +80,7 @@ describe("engine-paths on an install with two engine folders", () => {
         file: "workspaces/main/memory/rule.md",
         line: 2,
         mention: "engine/1.0.0/domains/it/retired.md",
+        text: "- The retired guide engine/1.0.0/domains/it/retired.md is gone.",
         reason: "engine/1.1.0/domains/it/retired.md does not exist in engine/1.1.0",
       },
     ]);
@@ -176,7 +177,7 @@ describe("engine-paths on the live files beyond memory", () => {
 
     const report = await run({ dryRun: false });
 
-    expect(report.left).toContainEqual({ file: ".claude/agents/reviewer.md", line: 1, mention: "engine/1.0.0/domains/it/retired.md", reason: "engine/1.1.0/domains/it/retired.md does not exist in engine/1.1.0" });
+    expect(report.left).toContainEqual({ file: ".claude/agents/reviewer.md", line: 1, mention: "engine/1.0.0/domains/it/retired.md", text: "Persona: engine/1.0.0/domains/it/retired.md", reason: "engine/1.1.0/domains/it/retired.md does not exist in engine/1.1.0" });
     expect(await readFile(join(root, ".claude/agents/reviewer.md"), "utf-8")).toBe("Persona: engine/1.0.0/domains/it/retired.md\n");
   });
 });

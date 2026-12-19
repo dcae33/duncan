@@ -1,6 +1,6 @@
 # Control posture
 
-The guide for an agent working on a plan or task that declares a posture other than `standard`. Read it before the first task of such a plan, and keep to it while the posture is live. Under `standard`, the default, nothing here applies but the escalation below, which the agents' rules repeat. It was part of the agents' rules until 2026-12-18 and moved here whole on the operator's word, since few plans declare a posture (3 of 151 on that day).
+The guide for an agent working on a plan or task that declares a posture other than `standard`. It comes with the claim of each task under such a posture; keep to it while the posture is live. Under `standard`, the default, nothing here applies but the escalation below, which the agents' rules repeat. It was part of the agents' rules until 2026-12-18 and moved here whole on the operator's word, since few plans declare a posture (3 of 151 on that day).
 
 How much decision-making the operator delegates, declared per context. Posture is a collaboration contract, orthogonal to the permission modes of the agents' rules (write authority): an agent in driver posture may hold full edit permissions and still surface every design decision before writing it. The guide for a person who chooses one is `docs/guides/standard-vs-driver.md`.
 
@@ -17,7 +17,7 @@ Honest cost framing: driver is slower and more token-hungry per unit of code, by
 
 ## Declaration and precedence
 
-- **Declaration homes are file-canonical**: a labeled `Posture:` line in the project's `project.md`; the optional `posture` field at plan level or on a single task (plan schema, values `autopilot|standard|review|driver`); and a one-sentence mid-flight instruction ("switch to driver for this file").
+- **Declaration homes are file-canonical**: a labeled `Posture:` line in the project's `project.md`; the optional `posture` field at plan level or on a single task (plan schema, values `autopilot|standard|review|driver`), the plan's with its reason in `postureReason`, written on the `**Posture reason**:` line under it; and a one-sentence mid-flight instruction ("switch to driver for this file").
 - **Precedence**: explicit mid-flight instruction > task field > plan field > `project.md` line > `standard` default. Absent fields fall through; nothing needs declaring to keep the standard behaviour.
 - **State the active posture when starting work on a task**, in one line ("Posture: driver (from plan)"), so the operator always knows which contract is live.
 

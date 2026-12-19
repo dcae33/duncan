@@ -7,6 +7,7 @@ import { ToolError, ErrorCode, formatToolError, formatToolSuccess } from "../uti
 import { checkForLegacyPlans } from "../validation/legacy-gate.js";
 import { computeHints } from "../utils/task-hints.js";
 import { extractContextHints, matchContextHints } from "../utils/context-hints.js";
+import { POSTURE_LEVELS } from "../validation/schemas.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -75,6 +76,8 @@ export interface PlanTask {
   action: string;
   verify: string;
   done: string;
+  /** The task's own posture, when its block declares one. */
+  posture?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,6 +162,7 @@ export function parsePlanTasks(content: string): PlanTask[] {
       action: fields.action ?? "",
       verify: fields.verify ?? "",
       done: fields.done ?? "",
+      ...(fields.posture ? { posture: fields.posture } : {}),
     });
   }
 
@@ -211,6 +215,60 @@ export function parsePlanInvariants(content: string): string[] {
 export function parsePlanPosture(content: string): string | null {
   const match = content.match(/^\*\*Posture\*\*:\s*(\S+)\s*$/m);
   return match ? match[1] : null;
+}
+
+/** Parses the plan-level `**Posture reason**:` line, the reason given with the posture (null when none). */
+export function parsePlanPostureReason(content: string): string | null {
+  return content.match(/^\*\*Posture reason\*\*:[ \t]*(.*?)[ \t]*$/m)?.[1] || null;
+}
+
+/** Where the posture live for a task was declared. */
+export type PostureSource = "task" | "plan" | "project";
+
+export interface DeclaredPosture {
+  level: (typeof POSTURE_LEVELS)[number];
+  from: PostureSource;
+}
+
+/** Parses the labelled `Posture:` line of a project's `project.md` (null when none declared). */
+export function parseProjectPosture(projectContent: string): string | null {
+  return projectContent.match(/^\s*(?:\*\*)?Posture(?:\*\*)?:\s*`?([A-Za-z]+)/m)?.[1].toLowerCase() ?? null;
+}
+
+/** The first level declared, in the order given; a word that is no level is passed over, so it refuses nothing. */
+function firstDeclaredPosture<Source extends string>(declared: [Source, string | null | undefined][]): { level: (typeof POSTURE_LEVELS)[number]; from: Source } | null {
+  for (const [from, word] of declared) {
+    const level = POSTURE_LEVELS.find((candidate) => candidate === word);
+    if (level) return { level, from };
+  }
+  return null;
+}
+
+const planThenProject = (planContent: string, projectContent: string): ["plan" | "project", string | null][] => [
+  ["plan", parsePlanPosture(planContent)],
+  ["project", parseProjectPosture(projectContent)],
+];
+
+/**
+ * The posture live for a task, in the order the guide on posture gives: the task's own field, else
+ * the plan's line, else the project's. A word that is no level is passed over, so it refuses nothing.
+ */
+export function resolveTaskPosture(planContent: string, taskId: string, projectContent: string): DeclaredPosture | null {
+  return firstDeclaredPosture<PostureSource>([
+    ["task", parsePlanTasks(planContent).find((planTask) => planTask.task === taskId)?.posture],
+    ...planThenProject(planContent, projectContent),
+  ]);
+}
+
+/** The posture in effect for a whole plan and where it comes from. */
+export interface PlanPosture {
+  level: (typeof POSTURE_LEVELS)[number];
+  from: "plan" | "project" | "default";
+}
+
+/** The posture in effect for a plan: the claim's order without the task, and standard when nothing declares one. */
+export function resolvePlanPosture(planContent: string, projectContent: string | null): PlanPosture {
+  return firstDeclaredPosture(planThenProject(planContent, projectContent ?? "")) ?? { level: "standard", from: "default" };
 }
 
 /** Whether the plan declares a `## Contracts` section (empty ones never render). */

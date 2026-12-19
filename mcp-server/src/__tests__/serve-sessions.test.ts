@@ -232,6 +232,13 @@ describe("each address refuses, with the refusal that comes first, and changes n
     nothingStarted();
   });
 
+  it("session-start with a class that is not a word, naming the field that may be left out", async () => {
+    const refused = await asPerson("session-start", { project: "billing", words: "x", modelClass: 5 });
+    expect(refused.status).toBe(400);
+    expect(String(parsed(refused.text).error)).toBe('The request is not of the form this address takes: send {"project": the name of a project or null, "words": what is wanted, "modelClass": one of light, standard, frontier, which may be left out}.');
+    nothingStarted();
+  });
+
   it("a session of the host holds no pass, so a request from inside it cannot answer", async () => {
     const values = [browser.cookie.split("=")[1], browser[PASS_HEADER]];
     environment.FAKE_FIND = Buffer.from(values[0]).toString("hex");

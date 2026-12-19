@@ -120,6 +120,27 @@ describe("the reference of serve", () => {
     expect(settings).toContain("`serve` refuses to start");
   });
 
+  it("gives the two settings of the class with their default and what a wrong value does, in the place the settings are listed", () => {
+    const tools = read("mcp-server", "TOOLS.md");
+    const settings = tools.slice(tools.indexOf("**Settings.**"), tools.indexOf("\n\n", tools.indexOf("**Settings.**")));
+    for (const phrase of ["`hostSessionClass`", "`hostProjectClasses`", "standard when it is absent or null", "a project the install does not hold is left alone", 'hostSessionClass in config.json is "huge": it must be one of light, standard, frontier']) {
+      expect(settings).toContain(phrase);
+    }
+  });
+
+  it("gives the start address with its class, the order that decides it, its refusal and the class set aside, and the sign in the part a page asks for", () => {
+    for (const phrase of ['"modelClass"', "may be left out", '"huge" is not a class of model: the classes are light, standard, frontier. No session was started.', "is set aside", "the class fixed for the project, the class sent, the project's default, the install's default, standard", "`modelClass`", '"work-sign"']) {
+      expect(reference).toContain(phrase);
+    }
+  });
+
+  it("names the entry that fixes a class only as what the code that starts the host can give, and no member, administrator or paid part", () => {
+    expect(reference).toContain("`fixedClassOf`");
+    expect(reference).toContain("The code that starts the host can give");
+    expect(reference).toContain("`serve` gives none");
+    expect(reference).not.toMatch(/\bmembers?\b|administrator|\bpaid\b/i);
+  });
+
   it("lists the approval tool among the server's tools, as offered only to a session of the host", () => {
     const tools = read("mcp-server", "TOOLS.md");
     const part = section(tools, "# Part 2", "## Choosing the right surface");
@@ -224,6 +245,22 @@ describe("the guide on the host's sessions", () => {
     const beside = section(guide, "## Beside the vendor's own apps", "\n## ");
     expect(beside).toContain("nothing of the vendor's cloud");
     expect(beside).toContain("not listed in the vendor's apps");
+  });
+
+  it("says what the sign shows, what its time means, and that the page ends nothing and warns at no length of silence", () => {
+    const sign = section(guide, "## While a run goes", "\n## ");
+    for (const phrase of ["Starting the agent", "Thinking", "Running a step", "A call to the service failed. Trying again", "Waits for your answer", "last sign of life 43 s ago", "61 min 5 s", "ends no run and gives no warning", "Sending your message", "This page no longer hears from the host", "reduced motion", "was tried again 3 times"]) {
+      expect(sign).toContain(phrase);
+    }
+  });
+
+  it("says the choice of the class in the form, the two settings with their default and what a wrong value does, and names no fixed class", () => {
+    const model = section(guide, "## The model a session runs on", "\n## ");
+    for (const phrase of ['"Model"', "light, standard and frontier", "Standard (sonnet)", "`hostSessionClass`", "`hostProjectClasses`", "standard when it is not set", "stops the console from starting", "Class: standard. Model reported:", "No class was chosen."]) {
+      expect(model).toContain(phrase);
+    }
+    expect(guide).not.toContain("It names no model, so the command line chooses its own default.");
+    expect(guide).not.toMatch(/\bmembers?\b|administrator|\bpaid\b|fixedClassOf/i);
   });
 
   it("is plain, with no em dash, and holds no identifier of a task or a requirement", () => {

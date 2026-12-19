@@ -58,4 +58,4 @@ A task proven once only was not tried a second time. The end of the plan names e
 
 Tests made weaker are named, not judged. A test taken out while another is added in the same file shows only as changed expectations.
 
-When a fault turns up later in work that closed as proven, record it with `found-later`: the task, who found it and what the proof missed, in one line. The figures of each plan then say how many of its proven tasks were wrong, which is how you can tell whether these rules help.
+When a fault turns up later in work that closed as proven, record it with `found-later`: the task, who found it and what the proof missed, in one line. The figures of each plan then say how many of its proven tasks were wrong, which is how you can tell whether these rules help. When the work had no task of its own, such as a mend by the main session or the build of a release, give `work` in place of the task: one line that names the work, for a plan the project knows. Such a record is counted apart, as `withoutTask`, so the count of proven tasks found wrong stays true.

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { ReaderComparison } from "../metrics/capture.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
 
 /** What only the person can judge waits to the end of a plan: built, a plan's looks are shown in one round, and the person's yes to all makes it done. */
@@ -18,6 +19,8 @@ export interface Built {
   summaryNotes?: string;
   /** Who read the proofs against what done means, and did not build the plan, with what they found; kept for the close the yes makes. */
   reader?: { by: string; found: string };
+  /** What the comparison of that reader's session with the plan's builders found when the reader was given; the later close repeats it. */
+  readerComparison?: ReaderComparison;
   /** The day of the person's yes to every look. */
   settledOn?: string;
 }

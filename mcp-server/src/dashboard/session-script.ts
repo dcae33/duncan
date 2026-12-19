@@ -6,6 +6,7 @@
  */
 
 import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
+import type { WorkDoing } from "../host/work-sign.js";
 
 /** The names the pass's module gives, written into the served file under the same name, since the functions below are served as they are. */
 const WRITE_PASS = { header: PASS_HEADER, storage: PASS_STORAGE };
@@ -83,6 +84,93 @@ export function isNewlyWaiting(before: string | undefined, now: string): boolean
   return now === "waiting-for-person" && before !== "waiting-for-person";
 }
 
+/** What the sign says: the host's answer of what the run does, or what only the page knows, a message being sent or the host lost. */
+export type SignDoing = WorkDoing | { kind: "sending" } | { kind: "lost"; since: string };
+
+/** The sign as it is drawn: what it says, the moment its time counts from, and the host's own clock at the drawing. */
+export interface SignView {
+  doing: SignDoing;
+  since?: string;
+  hostNow?: string;
+}
+
+/** A length of time in words: seconds up to a minute, then minutes and seconds, also over an hour. */
+export function durationWords(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return whole < 60 ? `${whole} s` : `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}
+
+/** The words of the sign for what is going on. */
+export function signWords(doing: SignDoing): string {
+  if (doing.kind === "starting") return "Starting the agent";
+  if (doing.kind === "thinking") return "Thinking";
+  if (doing.kind === "step") return doing.open > 1 ? `Running ${doing.open} steps, the latest ${doing.tool}: ${doing.what}` : `Running a step: ${doing.tool}: ${doing.what}`;
+  if (doing.kind === "retrying") return `A call to the service failed. Trying again, attempt ${doing.attempt} of ${doing.most}${doing.status === undefined ? "" : ` (status ${doing.status})`}`;
+  if (doing.kind === "waiting-for-person") return "Waits for your answer";
+  if (doing.kind === "waiting-turn") return doing.place === undefined ? "Waits for a free place in the line." : `Waits for a free place: number ${doing.place} in the line.`;
+  if (doing.kind === "sending") return "Sending your message";
+  if (doing.kind === "lost") return `This page no longer hears from the host, since ${doing.since}`;
+  return "";
+}
+
+/** The time beside the words: since the last sign of life while something is at work, how long while the session waits for the person, and none otherwise. */
+export function signTimeWords(doing: SignDoing, seconds: number): string {
+  if (doing.kind === "starting" || doing.kind === "thinking" || doing.kind === "step" || doing.kind === "retrying") return `last sign of life ${durationWords(seconds)} ago`;
+  if (doing.kind === "waiting-for-person") return `for ${durationWords(seconds)}`;
+  return "";
+}
+
+/** Whether the sign moves: only while the agent or the service is at work. */
+export function isMoving(doing: SignDoing): boolean {
+  return doing.kind === "starting" || doing.kind === "thinking" || doing.kind === "step" || doing.kind === "retrying" || doing.kind === "sending";
+}
+
+/** Text made safe to put into the page's markup. */
+export function escapeText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** The sign in markup, nothing when no run is going: the mark, the words and the time, with what the script needs to count on. */
+export function drawSign(view: SignView): string {
+  const words = signWords(view.doing);
+  if (words === "") return "";
+  const seconds = view.since === undefined || view.hostNow === undefined ? 0 : (Date.parse(view.hostNow) - Date.parse(view.since)) / 1000;
+  const time = signTimeWords(view.doing, seconds);
+  const counts = time !== "" && view.since !== undefined && view.hostNow !== undefined ? ` data-since="${escapeText(view.since)}" data-host-now="${escapeText(view.hostNow)}"` : "";
+  return `<p class="work-sign" data-kind="${escapeText(view.doing.kind)}"${isMoving(view.doing) ? " data-moving" : ""}${counts}><span class="work-mark" aria-hidden="true"></span><span class="work-words">${escapeText(words)}</span>${time === "" ? "" : ` <span class="work-time muted">${escapeText(time)}</span>`}</p>`;
+}
+
+/** The sign at the click on Send: sending, unless the sign of a run is shown, which goes on describing the run the message waits for. */
+export function signAtSend(shownKind: string | null): string | undefined {
+  return shownKind === null ? drawSign({ doing: { kind: "sending" } }) : undefined;
+}
+
+/** After the host answered a message: a refusal takes away the sign the click put there; the host's part decides the rest. */
+export function signAfterAnswer(shownKind: string | null, isRefused: boolean): "remove" | "keep" {
+  return isRefused && shownKind === "sending" ? "remove" : "keep";
+}
+
+/** The time beside the words now: the host's count at the drawing, carried on by the browser's own clock since the drawing came, so a clock that differs counts rightly. */
+export function countedTime(kind: string, since: string, hostNow: string, receivedAt: number, browserNow: number): string {
+  return signTimeWords({ kind } as SignDoing, (Date.parse(hostNow) - Date.parse(since) + browserNow - receivedAt) / 1000);
+}
+
+/** The sign once the stream to the host broke: still, saying since when, by the browser's clock. */
+export function lostSign(at: Date): string {
+  return drawSign({ doing: { kind: "lost", since: at.toTimeString().slice(0, 8) } });
+}
+
+/** What the page does when its stream to the host breaks or comes back. */
+export function onStream(event: "error" | "open", isLost: boolean): "lose" | "ask-anew" | "nothing" {
+  if (event === "error") return isLost ? "nothing" : "lose";
+  return isLost ? "ask-anew" : "nothing";
+}
+
+/** The sentence for the status line when what is going on changed: the sign's new words once, and nothing when they stayed or went. */
+export function signNews(before: string, after: string): string | undefined {
+  return after !== "" && after !== before ? after : undefined;
+}
+
 /** The page's own part: following the session, putting in what the host draws, and sending the buttons. */
 const THIN = `
 (function () {
@@ -95,6 +183,8 @@ const THIN = `
   var asking = false;
   var again = false;
   var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var signAt = Date.now();
+  var lost = false;
 
   function enable(root) {
     root.querySelectorAll("button[disabled]").forEach(function (button) { if (!button.hasAttribute("data-sent")) button.disabled = false; });
@@ -113,8 +203,27 @@ const THIN = `
     return document.getElementById(id);
   }
 
+  function signElement() { return document.querySelector("#work-sign .work-sign"); }
+  function shownKind() { var sign = signElement(); return sign ? sign.getAttribute("data-kind") : null; }
+  function wordsShown() { var words = document.querySelector("#work-sign .work-words"); return words ? words.textContent : ""; }
+  function tell(before) { var news = signNews(before, wordsShown()); if (news) document.getElementById("work-news").textContent = news; }
+  // A sign the page drew itself is replaced by the host's next part whatever it holds.
+  function putSign(html) {
+    var before = wordsShown();
+    document.getElementById("work-sign").innerHTML = html;
+    handed["work-sign"] = undefined;
+    tell(before);
+  }
+  function count() {
+    var sign = signElement();
+    var time = sign && sign.querySelector(".work-time");
+    if (lost || !time || !sign.hasAttribute("data-since")) return;
+    time.textContent = countedTime(sign.getAttribute("data-kind"), sign.getAttribute("data-since"), sign.getAttribute("data-host-now"), signAt, Date.now());
+  }
+
   function apply(answer) {
     var wasAtEnd = atEnd();
+    var before = wordsShown();
     var shown = Array.prototype.map.call(conversation.querySelectorAll("[data-key]"), function (element) { return element.getAttribute("data-key"); });
     var places = placesOf(shown, answer.items);
     answer.items.forEach(function (item, index) {
@@ -126,7 +235,10 @@ const THIN = `
     });
     drawn = answer.last;
     conversation.setAttribute("data-last", String(drawn));
-    ["session-top", "held-apart", "controls"].forEach(function (id) { var made = replaceById(id, answer[id]); if (made) enable(made); });
+    ["session-top", "work-sign", "held-apart", "controls"].forEach(function (id) { var made = replaceById(id, answer[id]); if (made) enable(made); });
+    signAt = Date.now();
+    lost = false;
+    tell(before);
     var mark = document.getElementById("waiting-mark");
     if (mark) mark.remove();
     if (answer.mark) document.querySelector(".wrap").prepend(fromHtml(answer.mark));
@@ -165,14 +277,18 @@ const THIN = `
     if (!write || (button && button.hasAttribute("data-sent"))) return;
     if (button) { button.setAttribute("data-sent", ""); button.disabled = true; }
     say(where, "");
+    var isMessage = write.address === "/api/session-send";
+    var sending = isMessage ? signAtSend(shownKind()) : undefined;
+    if (sending !== undefined) putSign(sending);
+    function refused() { if (isMessage && signAfterAnswer(shownKind(), true) === "remove") putSign(""); }
     fetch(write.address, { method: "POST", headers: write.headers, body: JSON.stringify(write.body) })
       .then(function (answer) {
         return answer.json().catch(function () { return {}; }).then(function (body) {
-          if (!answer.ok) say(where, body.error || "The host answered " + answer.status + ": nothing was done.");
+          if (!answer.ok) { refused(); say(where, body.error || "The host answered " + answer.status + ": nothing was done."); }
           else if (write.address === "/api/session-send") { document.getElementById("message-text").value = ""; handed.controls = undefined; }
         });
       })
-      .catch(function () { say(where, "The host could not be reached: it may have stopped. Nothing was sent."); })
+      .catch(function () { refused(); say(where, "The host could not be reached: it may have stopped. Nothing was sent."); })
       .then(function () { if (button) { button.removeAttribute("data-sent"); button.disabled = false; } refresh(); });
   }
 
@@ -214,11 +330,20 @@ const THIN = `
   var stream = new EventSource(addressesOf(session, drawn).stream);
   stream.addEventListener("line", refresh);
   stream.addEventListener("state", refresh);
+  stream.addEventListener("error", function () {
+    if (onStream("error", lost) !== "lose") return;
+    putSign(lostSign(new Date()));
+    lost = true;
+  });
+  stream.addEventListener("open", function () {
+    if (onStream("open", lost) === "ask-anew") refresh();
+  });
+  setInterval(count, 1000);
 })();
 `;
 
 /** The served file: the pass's names, the functions above as they are, then the page's own part. */
 export const SESSION_SCRIPT = `"use strict";
 var WRITE_PASS = ${JSON.stringify(WRITE_PASS)};
-${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting].map((decide) => decide.toString()).join("\n")}
+${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting, durationWords, signWords, signTimeWords, isMoving, escapeText, drawSign, signAtSend, signAfterAnswer, countedTime, lostSign, onStream, signNews].map((decide) => decide.toString()).join("\n")}
 ${THIN}`;

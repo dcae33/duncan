@@ -95,11 +95,17 @@ export function sheetOf(places: RulesPlaces): Sheet {
     const sources = rules.map((rule) => rule.source.file);
     const known = new Set(lines.map(plainLine));
     const coreFile = relative(places.rootDir, join(dir, "memory", CORE_FILE));
+    const own: string[] = [];
     for (const written of coreLines(join(dir, "memory"))) {
       // A heading of the core file groups its lines one level below the place's own heading.
       const line = written.startsWith("#") ? `### ${written.replace(/^#+\s*/, "")}` : written;
       if (!isHeading(line) && known.has(plainLine(line))) continue;
       known.add(plainLine(line));
+      own.push(line);
+    }
+    // A heading stands only over a line of its own, so a core file whose rules moved to records prints nothing.
+    for (const [index, line] of own.entries()) {
+      if (isHeading(line) && (index === own.length - 1 || isHeading(own[index + 1]))) continue;
       lines.push(line);
       sources.push(coreFile);
     }

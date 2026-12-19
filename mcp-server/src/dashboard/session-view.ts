@@ -1,6 +1,8 @@
-import type { Reading, ReadingItem, StepItem } from "../host/reading.js";
+import type { Reading, ReadingItem, RetryItem, StepItem } from "../host/reading.js";
 import type { HeldStep, HostSessionRecord } from "../host/sessions.js";
-import { agentText, SESSION_TEXT_STYLE, textBox, textLine } from "./session-text.js";
+import type { WorkSign } from "../host/work-sign.js";
+import { drawSign, type SignDoing } from "./session-script.js";
+import { agentText, hideKnown, SESSION_TEXT_STYLE, textBox, textLine } from "./session-text.js";
 import { agoOf, costOf, figuresOf, SESSIONS_STYLE, statePill } from "./sessions-view.js";
 import { esc, page, THEME } from "./templates.js";
 
@@ -18,6 +20,10 @@ export interface SessionPageView {
   reading: Reading;
   /** The words the host will send when an interrupted session goes on. */
   goOnWords?: string;
+  /** What the run is doing and when it last gave a sign of life; no sign without it. */
+  work?: WorkSign;
+  /** The model the command line reported in the ready line of the latest run that has one. */
+  model?: string;
   hidden: readonly string[];
   now: Date;
 }
@@ -136,12 +142,19 @@ function heldBody(session: string, held: HeldStep, hidden: readonly string[]): s
   return held.questions === undefined ? `${inputOf(held, hidden)}${stepAnswer(session, held)}` : questionAnswer(session, held, hidden);
 }
 
+/** A row of retries in words: how often the call was tried again, and the status when the command line gave one. */
+export function retriesSentence(row: Pick<RetryItem, "attempts" | "status">): string {
+  const often = row.attempts === 1 ? "once" : `${row.attempts} times`;
+  return `A call to the service failed and was tried again ${often}${row.status === undefined ? ". The command line gave no cause." : ` (status ${row.status}).`}`;
+}
+
 /** One item of the conversation, the same drawing on the page drawn whole and for the page followed live. */
 export function drawItem(item: ReadingItem, context: DrawContext, session = ""): string {
   const key = `data-key="${esc(item.key)}" data-last="${item.last}"`;
   if (item.kind === "sent") return `<div class="item sent" ${key}><p class="who muted">${item.by === "host" ? "Sent by the host" : "Sent"}</p><p class="sent-text">${textLine(item.text, context.hidden)}</p></div>`;
   if (item.kind === "said") return `<div class="item agent" ${key}><p class="who muted">Agent</p>${agentText(item.text, context.hidden)}</div>`;
   if (item.kind === "host") return `<p class="item host muted" ${key}>${textLine(item.text, context.hidden)}</p>`;
+  if (item.kind === "retry") return `<p class="item host muted" ${key}>${textLine(retriesSentence(item), context.hidden)}</p>`;
   if (item.kind === "end") {
     const how = ENDS[item.how] ?? item.how;
     const failed = item.failed && item.how === "success" ? ", with an error" : "";
@@ -163,14 +176,31 @@ function unmatchedHeld(record: HostSessionRecord, reading: Reading, hidden: read
     .join("")}</div>`;
 }
 
-/** The session's top: project, state, figures as the record has them, and when. */
-function sessionTop(record: HostSessionRecord, now: Date): string {
+/** The class asked for and the model that ran, both, so that a difference between them can be seen. */
+function classAndModel(record: HostSessionRecord, model: string | undefined, hidden: readonly string[]): string {
+  const asked = record.modelClass === undefined ? "No class was chosen." : `Class: ${record.modelClass}.`;
+  const ran = model === undefined ? "No model reported yet." : `Model reported: ${textLine(model, hidden)}.`;
+  return `<span class="muted">${asked} ${ran}</span>`;
+}
+
+/** The session's top: project, state, the class and the model, figures as the record has them, and when. */
+function sessionTop(view: Pick<SessionPageView, "record" | "model" | "hidden" | "now">): string {
+  const { record, now } = view;
   const { tokens } = record;
   return `<div class="card session-top" id="session-top" data-state="${esc(record.state)}">
-      <p class="line-head">${statePill(record)}<span class="project">${record.project === null ? '<span class="muted">No project</span>' : esc(record.project)}</span></p>
+      <p class="line-head">${statePill(record)}<span class="project">${record.project === null ? '<span class="muted">No project</span>' : esc(record.project)}</span>${classAndModel(record, view.model, view.hidden)}</p>
       <p>${figuresOf(record)}<span class="muted">: ${tokens.input.toLocaleString("en-US")} in, ${tokens.output.toLocaleString("en-US")} out, ${tokens.cacheRead.toLocaleString("en-US")} read from the cache, ${tokens.cacheCreation.toLocaleString("en-US")} written to it. The cost is as the command line counted it, also on a subscription.</span></p>
       <p class="muted">Started ${esc(agoOf(record.startedAt, now))}, changed ${esc(agoOf(record.changedAt, now))}. ${record.runs} ${record.runs === 1 ? "run" : "runs"}.${record.state === "waiting-turn" && record.place !== undefined ? ` Waits for a free place: number ${record.place} in the line.` : ""}</p>
     </div>`;
+}
+
+/** The place of the sign at the end of the conversation, there also when empty so the page's script can fill it; the host's clock goes with it. */
+function workSignPlace(view: Pick<SessionPageView, "work" | "hidden" | "now">): string {
+  const { work } = view;
+  if (work === undefined) return '<div id="work-sign"></div>';
+  const doing: SignDoing = work.doing.kind === "step" ? { ...work.doing, tool: hideKnown(work.doing.tool, view.hidden), what: hideKnown(work.doing.what, view.hidden) } : work.doing;
+  const since = work.doing.kind === "waiting-for-person" ? work.doing.since : work.lastSignOfLife;
+  return `<div id="work-sign">${drawSign({ doing, ...(since === undefined ? {} : { since }), hostNow: view.now.toISOString() })}</div>`;
 }
 
 /** Below the conversation: the messages that wait, the box, the stop and the going on. */
@@ -228,6 +258,14 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .message p, .go-on p { margin: 0 0 6px; }
 .waiting { display: grid; gap: 10px; margin-bottom: var(--gap); }
 .waiting .card { margin: 0; }
+.heard-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.work-sign { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 var(--gap); min-width: 0; overflow-wrap: anywhere; }
+.work-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.work-sign[data-moving] .work-mark { animation: work-mark 1.6s ease-in-out infinite; }
+@keyframes work-mark { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) {
+  .work-sign[data-moving] .work-mark { animation-duration: 6s; }
+}
 `;
 
 export const SESSION_PAGE_STYLE = SESSIONS_STYLE + SESSION_TEXT_STYLE + SESSION_STYLE;
@@ -238,7 +276,7 @@ export const sessionPageStyleElement = (): string => THEME + SESSION_PAGE_STYLE;
 const contextOf = (view: Pick<SessionPageView, "record" | "hidden">): DrawContext => ({ hidden: view.hidden, held: new Map((view.record.held ?? []).map((held) => [held.id, held])) });
 
 /** What the page followed live is handed from a place on: the items that came or changed, each drawn as the whole page draws it, and the parts that follow the state. */
-export function renderSessionPart(view: SessionPageView, everything: Reading): { last: number; state: string; items: { key: string; html: string }[]; "session-top": string; "held-apart": string; controls: string } {
+export function renderSessionPart(view: SessionPageView, everything: Reading): { last: number; state: string; items: { key: string; html: string }[]; "session-top": string; "work-sign": string; "held-apart": string; controls: string } {
   const { record, reading } = view;
   const context = contextOf(view);
   // A step that comes to wait is given again by the host's sentence that says so, and drawn then with its buttons.
@@ -246,7 +284,8 @@ export function renderSessionPart(view: SessionPageView, everything: Reading): {
     last: reading.last,
     state: record.state,
     items: reading.items.map((entry) => ({ key: entry.key, html: drawItem(entry, context, record.id) })),
-    "session-top": sessionTop(record, view.now),
+    "session-top": sessionTop(view),
+    "work-sign": workSignPlace(view),
     "held-apart": unmatchedHeld(record, everything, view.hidden),
     controls: sessionControls(view),
   };
@@ -259,11 +298,13 @@ export function renderSessionPage(view: SessionPageView): string {
   const body = `
     <p class="muted"><a href="/">&larr; Console</a></p>
     <h1>Session</h1>
-    ${sessionTop(record, view.now)}
+    ${sessionTop(view)}
     <p class="needs-script muted" id="needs-script">The buttons on this page need its script, which has not loaded. Reload the page.</p>
     <h2>Conversation</h2>
     <p class="muted" id="session-news" role="status"></p>
     <div class="conversation" id="conversation" data-session="${esc(record.id)}" data-last="${reading.last}">${reading.items.map((item) => drawItem(item, context, record.id)).join("")}</div>
+    <p class="heard-only" id="work-news" role="status"></p>
+    ${workSignPlace(view)}
     ${unmatchedHeld(record, reading, view.hidden)}
     ${sessionControls(view)}
     <script src="${SESSION_SCRIPT_PATH}"></script>`;

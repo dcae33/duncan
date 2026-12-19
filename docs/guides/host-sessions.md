@@ -1,6 +1,6 @@
 # Agent sessions from the console
 
-The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). The reference is the section on `serve` in `mcp-server/TOOLS.md`.
+The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, which model it runs on, what its page shows while a run goes, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). The reference is the section on `serve` in `mcp-server/TOOLS.md`.
 
 ## Open the console
 
@@ -34,15 +34,29 @@ The static pages that the `dashboard` command writes show no sessions.
 
 ## Start a session
 
-The first page lists the sessions, and under them is the form "Start a session". Pick a project, or "No project", write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded. The first page follows its list by itself: every few seconds it asks the console which sessions there are and in which state, and when that has changed it loads again. It does not load again while you have written something in the form, while the form is being sent, or while the tab is hidden. A session's last line is shown as its words, without the marks of a link, strong words or code. Where the form is, the page says when this browser holds no second value of the pass: that it cannot change things here yet, and that the link the console printed in its terminal makes it able to. The line goes when the browser holds the value. On a trial the form is not there: one card in its place says that the install is a trial and cannot start sessions, why, and what makes it full.
+The first page lists the sessions, and under them is the form "Start a session". Pick a project, or "No project", leave the model as it is or pick another, write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded. The first page follows its list by itself: every few seconds it asks the console which sessions there are and in which state, and when that has changed it loads again. It does not load again while you have written something in the form, while the form is being sent, or while the tab is hidden. A session's last line is shown as its words, without the marks of a link, strong words or code. Where the form is, the page says when this browser holds no second value of the pass: that it cannot change things here yet, and that the link the console printed in its terminal makes it able to. The line goes when the browser holds the value. On a trial the form is not there: one card in its place says that the install is a trial and cannot start sessions, why, and what makes it full.
 
 A session you start with a project is told that the work is in that project. A session with none works at the install's root and finds its own way.
 
 If the session cannot start, it is still in the list, as "Not started", with the reason in the starter's own words. The spending limit, the sign-in and, on a trial, the trial's sentence are the usual ones. Your message stays, and it is sent again with the next message you send to that session.
 
+## The model a session runs on
+
+The field "Model" of the form offers the classes of the install's model setting, light, standard and frontier, each with the name the install gives it, such as "Standard (sonnet)". Standard is selected, unless the install or the project has a default of its own. When you pick a project, the form selects that project's default. A class you picked yourself stays when you change the project. A session keeps its class for all its runs: the class cannot be changed after the start.
+
+An install that sets nothing runs a new session on the standard class. Before this version a session of the console named no model, and the command line chose its own default.
+
+The top of a session's page says the class and the model the command line reported when the run began, such as "Class: standard. Model reported: sonnet.", so you can see when what ran is not what was asked. Until the first run has reported, it says "No model reported yet." A session started before this version has no class: its runs name no model, as before, and its page says "No class was chosen."
+
+Two settings in `config.json` at the root, beside `hostSessionsAtOnce`, give the defaults:
+- `hostSessionClass` is the class of the console's sessions of every project, standard when it is not set;
+- `hostProjectClasses` gives single projects a class of their own by name, such as `{"billing": "light"}`. A project the install does not hold is left alone, since its workspace may be mounted again.
+
+A class picked in the form comes before the project's default, and the project's default before the install's. A value that is none of the classes stops the console from starting and says which entry is wrong. The reference has the details.
+
 ## What a session of the console is
 
-It is a session opened at the root of the install, as one you open by hand would be. It has the install's memory, rules and hooks, and the same sign-in and spending limit as every session Duncan starts, which [`model-setting.md`](model-setting.md) describes. It names no model, so the command line chooses its own default. It starts through the one place that starts every model session, so it runs in the sandbox. A machine that cannot build the sandbox starts no session: the install is a trial, and the page says why, as [`sandbox.md`](sandbox.md) does.
+It is a session opened at the root of the install, as one you open by hand would be. It has the install's memory, rules and hooks, and the same sign-in and spending limit as every session Duncan starts, which [`model-setting.md`](model-setting.md) describes. Each run names the model of the session's class, as the model setting names it. It starts through the one place that starts every model session, so it runs in the sandbox. A machine that cannot build the sandbox starts no session: the install is a trial, and the page says why, as [`sandbox.md`](sandbox.md) does.
 
 The install's memory is loaded when the session starts and not again at each message: the memory hook prints nothing when it sees a conversation continued.
 
@@ -71,6 +85,22 @@ It cannot write, by any tool and any route:
 While a run goes you may see empty folders where one of these does not exist yet. A repository without `.claude`, say, shows an empty `.claude` folder, and one without `.git/hooks` shows an empty `hooks` folder, so that the session cannot make there the file that would run later. The host takes them away when the run ends, if they are still empty and its own.
 
 The sandbox's own description is in [`sandbox.md`](sandbox.md).
+
+## While a run goes
+
+Under the conversation, above the message box, a sign shows that the agent is at work, what it is doing and how long ago its run last gave a sign of life. Its words say one of these:
+- "Starting the agent", until the command line says it is ready;
+- "Thinking", when it is ready and no step is open: the model has been asked and has not answered, or is answering;
+- "Running a step: Bash: npm test", with the tool and what the step is about as the conversation shows them, or "Running 3 steps, the latest ..." when several are open;
+- "A call to the service failed. Trying again, attempt 2 of 10 (status 529)", the status left out when the command line gave none;
+- "Waits for your answer", with how long, while a step or a question waits for you;
+- the place in the line, while the session waits its turn.
+
+The time beside the words, such as "last sign of life 43 s ago", counts on each second. A sign of life is any line the run wrote, shown in the conversation or not, or a sentence of the console about that run; before the first line it is the start of the run. The time is in seconds up to a minute, then in minutes and seconds, and still so over an hour: "61 min 5 s". The page concludes nothing from it. It ends no run and gives no warning after a length of silence: whether to stop the run is yours to decide.
+
+The mark beside the words moves slowly while the agent or the service is at work, and is still while the session waits for you or for its turn. With reduced motion asked for in the browser or the system it moves more slowly, and the words and the time stay as they are. When you press "Send", the sign says "Sending your message" at once, and from the console's answer on it says what the run does. When the run ends, however it ends, the sign is gone. If the page loses its connection to the console, the sign stops and says "This page no longer hears from the host, since 14:03:05", and it takes up again when the connection is back.
+
+A call to the service that failed and was tried again leaves one quiet line in the conversation, such as "A call to the service failed and was tried again 3 times (status 529).", so a slow run can be explained afterwards.
 
 ## How a step is asked
 
@@ -148,6 +178,7 @@ A session whose folder is damaged is left out of the list alone, and the first p
 ## What this version leaves out
 
 - A button that allows a step always.
+- Changing the class of a session after its start.
 - The phone and other devices: the console listens on this machine only.
 - A sound or a notice of the system when a session waits. The page's title says "Waits for you" and the note at the top of the pages shows it.
 - Paging a long conversation: a page is drawn whole.

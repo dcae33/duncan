@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
-import { LARGEST_FILE, TEXT_FILE, findMovedMentions, recordFolder, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
+import { LARGEST_FILE, TEXT_FILE, findMovedMentions, recordFolder, type RecordKinds, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
 import { RECEIPT_FILE } from "../instance-migration/plan.js";
 import { SUPPORTED_TOOLS } from "../self-improving/init-files.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
@@ -118,7 +118,7 @@ export function rootEngineFiles(rootDir: string): string[] {
  * Read the files for mentions of the moved paths in a table. A file in a record folder is counted under
  * its folder and not listed, as the migration does; any other is listed with its lines. Reads only.
  */
-export async function scanForMovedPaths(rootDir: string, table: ReadonlyMap<string, string>, files: readonly string[]): Promise<MovedPathScan> {
+export async function scanForMovedPaths(rootDir: string, table: ReadonlyMap<string, string>, files: readonly string[], kinds: RecordKinds = {}): Promise<MovedPathScan> {
   const result: MovedPathScan = { files: [], records: [] };
   const counted = new Map<string, StaleRecords>();
   for (const path of [...new Set(files)].sort()) {
@@ -126,7 +126,7 @@ export async function scanForMovedPaths(rootDir: string, table: ReadonlyMap<stri
     if (!TEXT_FILE.test(path) || lstatSync(path).size > LARGEST_FILE) continue;
     const mentions = findMovedMentions(await readFile(path, "utf-8"), table, { rootPrefix: rootDir });
     if (mentions.length === 0) continue;
-    const folder = recordFolder(shown);
+    const folder = recordFolder(shown, kinds);
     if (folder === undefined) {
       result.files.push({ file: shown, mentions });
       continue;

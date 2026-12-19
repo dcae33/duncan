@@ -236,7 +236,7 @@ describe("the script", () => {
     expect(script.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect(script.headers.get("x-content-type-options")).toBe("nosniff");
     expect(script.body).toBe(SESSION_SCRIPT);
-    for (const name of ["headersOf", "writeOf", "bodyOf", "placeDrawn", "addressesOf", "placesOf", "isNewlyWaiting"]) expect(script.body).toContain(`function ${name}(`);
+    for (const name of ["headersOf", "writeOf", "bodyOf", "placeDrawn", "addressesOf", "placesOf", "isNewlyWaiting", "drawSign", "countedTime", "signAtSend", "signAfterAnswer", "lostSign", "onStream", "signNews"]) expect(script.body).toContain(`function ${name}(`);
     expect(script.body).toContain(`var WRITE_PASS = ${JSON.stringify({ header: PASS_HEADER, storage: PASS_STORAGE })};`);
     expect(script.body).toContain("window.localStorage.getItem(WRITE_PASS.storage)");
     expect(script.body).toContain("headers: write.headers");

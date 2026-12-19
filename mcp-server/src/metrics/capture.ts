@@ -427,7 +427,8 @@ export async function backfillFromRecorded(options: {
  * summary decay already hold: a milestone's record is not hostage to a metrics problem.
  *
  * It runs no transcript import: completion happens inside a session's workflow call, which should
- * not wait on one. Its usage block reads the store as the last import left it.
+ * not wait on one. Its usage block reads the store as the last import left it. Only a close given a
+ * reader imports, for the comparison below.
  */
 export async function snapshotOnComplete(): Promise<boolean> {
   try {
@@ -448,5 +449,82 @@ export async function snapshotOnComplete(): Promise<boolean> {
     return await appendSnapshot(join(config.rootDir, METRICS_PATH), record);
   } catch {
     return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The reader of a plan's proofs against its builders
+// ---------------------------------------------------------------------------
+
+/** What the close found when it compared the session that names the reader with the sessions that built the plan. */
+export interface ReaderComparison {
+  /** builder: that session claimed tasks of the plan; other: it claimed none; not-compared: with the reason. */
+  finding: "builder" | "other" | "not-compared";
+  sentence: string;
+  /** builder and other: how many of the plan's tasks that session claimed, and of how many. */
+  claimed?: number;
+  tasks?: number;
+  reason?: string;
+}
+
+export interface ReaderComparisonOptions {
+  /** The host's transcript root; without it there is no record to compare with. */
+  transcriptRoot?: string;
+  project: string;
+  milestone: string;
+  /** How many tasks the plan has. */
+  tasks: number;
+  /** The day the plan was started, so the events read begin there; all events without it. */
+  started?: string;
+}
+
+const NO_RECORD = "there is no record of this host's sessions";
+
+const notCompared = (reason: string): ReaderComparison => ({
+  finding: "not-compared",
+  reason,
+  sentence: `The reader was not compared with the builders: ${reason}.`,
+});
+
+/**
+ * Import what the host wrote since the last import, then compare the session whose running call is
+ * this close with the sessions that claimed the plan's tasks. Never throws: what could not be read is
+ * the reason it gives, and the close goes on.
+ */
+export async function compareReaderWithBuilders(options: ReaderComparisonOptions): Promise<ReaderComparison> {
+  const { transcriptRoot, project, milestone, tasks } = options;
+  if (transcriptRoot === undefined) return notCompared(NO_RECORD);
+  try {
+    const { config } = await import("../config.js");
+    const { workspaceContext } = await import("../workspaces/commands.js");
+    const { AGENT_EVENTS_DIR, readAgentEvents } = await import("./agent-event-store.js");
+    const { loadAttributionSources } = await import("./attribution.js");
+    const { importTranscripts } = await import("./import.js");
+    const { buildersOfPlan, sessionOfRunningClose } = await import("./builders.js");
+    const { DATA_POINT_REVIEWS_PATH } = await import("./data-point-reviews.js");
+    const storeDir = join(config.rootDir, AGENT_EVENTS_DIR);
+
+    const imported = await importTranscripts({ transcriptRoot, storeDir, reviewsPath: join(config.rootDir, DATA_POINT_REVIEWS_PATH) });
+    const rootFault = imported.unreadable.find((entry) => entry.path === transcriptRoot);
+    if (rootFault !== undefined) return notCompared(rootFault.reason === "ENOENT" ? NO_RECORD : `the records could not be read (${rootFault.reason})`);
+
+    const caller = await sessionOfRunningClose(transcriptRoot, project, milestone);
+    if (caller.found === "no-record") return notCompared(NO_RECORD);
+    if (caller.found === "unreadable") return notCompared(`the records could not be read (${caller.reason})`);
+    if (caller.found === "none") return notCompared("this close was not found running in the records");
+    if (caller.found === "many") return notCompared(`this close was found running in more than one session (${caller.sessionIds.join(", ")})`);
+
+    const events = (await readAgentEvents(storeDir, options.started === undefined ? {} : { since: options.started })).events;
+    const sources = await loadAttributionSources(config.rootDir, config.projectsDir, workspaceContext(config.instance).workspaces);
+    const builders = buildersOfPlan(events, sources, project, milestone);
+    if (builders.length === 0) return notCompared("no claim of the plan's tasks was found in the records");
+    const claimed = builders.find((builder) => builder.sessionId === caller.sessionId)?.tasks.length ?? 0;
+    if (claimed === 0) {
+      return { finding: "other", claimed, tasks, sentence: `The session that names the reader claimed none of the plan's ${tasks} tasks.` };
+    }
+    const who = builders.length === 1 ? "the builder" : "one of the builders";
+    return { finding: "builder", claimed, tasks, sentence: `The session that names the reader claimed ${claimed} of the plan's ${tasks} tasks, so the reader is ${who}.` };
+  } catch (error) {
+    return notCompared(`the records could not be read (${(error as Error).message})`);
   }
 }

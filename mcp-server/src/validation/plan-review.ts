@@ -18,8 +18,11 @@ import { projectPath, readMarkdown, fileExists } from "../utils/files.js";
 import {
   parsePlanTasks,
   parsePlanPosture,
+  parsePlanPostureReason,
+  resolvePlanPosture,
   planDeclaresContracts,
   parsePlanInvariants,
+  type PlanPosture,
   type PlanTask,
 } from "../tools/get-next-tasks.js";
 import { assessProof, assessInvariants } from "./verify-quality.js";
@@ -41,6 +44,15 @@ export interface ReviewResult {
    * precedent) so an advisory can never flip `ready`. */
   advisories: ReviewFinding[];
   ready: boolean;
+  /** For the question to the operator; present only when the plan has a reason, shows a sign or stands above or below standard. */
+  posture?: PostureEntry;
+}
+
+export interface PostureEntry {
+  level: PlanPosture["level"];
+  from: PlanPosture["from"];
+  reason?: string;
+  signs: PostureSign[];
 }
 
 
@@ -79,6 +91,79 @@ const NOT_PEOPLES_FOLDER = /(^|\/)(plans|specs|notes|state|decisions|adr|researc
  */
 export function textFilesForPeople(files: readonly string[]): string[] {
   return files.filter((file) => TEXT_FILE.test(file) && !NOT_PEOPLES_FOLDER.test(file) && (PEOPLES_FOLDER.test(file) || PEOPLES_FILE.test(file)));
+}
+
+/** What a plan touches that its posture should answer for: its declared contracts, a data shape, a risky boundary. */
+export type PostureSignKind = "contracts" | "data-shape" | "boundary";
+
+export interface PostureSign {
+  kind: PostureSignKind;
+  /** The task and the file, for a sign read from a path. */
+  task?: string;
+  file?: string;
+}
+
+/** The two lists of paths, matched on the folders and on the name without its last ending, so auth.config.ts is no sign. */
+const DATA_SHAPE_FOLDERS = new Set(["migration", "migrations", "schema", "schemas"]);
+const DATA_SHAPE_NAMES = new Set(["schema", "schemas"]);
+const DATA_SHAPE_FILE = /(\.(sql|prisma|proto|graphql)$)|(^(openapi|swagger))/;
+const BOUNDARY_WORDS = new Set(["auth", "secret", "secrets", "credential", "credentials", "permission", "permissions"]);
+const BOUNDARY_FOLDERS = new Set([...BOUNDARY_WORDS, "deploy", "infra", "terraform", "k8s"]);
+const BOUNDARY_FILE = /^(\.env|dockerfile)/;
+/** A test or a document is never a sign, in whatever folder it stands. */
+const NEVER_A_SIGN_FOLDERS = new Set(["test", "tests", "__tests__"]);
+const NEVER_A_SIGN_FILE = /(\.(test|spec)\.[^.]+$)|(\.(md|mdx|txt)$)/;
+
+function signOfPath(path: string): PostureSignKind | null {
+  const parts = path.toLowerCase().split("/").filter((part) => part !== "");
+  const name = parts.pop() ?? "";
+  const lastEnding = name.lastIndexOf(".");
+  const stem = lastEnding > 0 ? name.slice(0, lastEnding) : name;
+  if (parts.some((folder) => NEVER_A_SIGN_FOLDERS.has(folder)) || NEVER_A_SIGN_FILE.test(name)) return null;
+  if (parts.some((folder) => DATA_SHAPE_FOLDERS.has(folder)) || DATA_SHAPE_NAMES.has(stem) || DATA_SHAPE_FILE.test(name)) return "data-shape";
+  const inWorkflows = parts.some((folder, index) => folder === ".github" && parts[index + 1] === "workflows");
+  if (inWorkflows || parts.some((folder) => BOUNDARY_FOLDERS.has(folder)) || BOUNDARY_WORDS.has(stem) || BOUNDARY_FILE.test(name)) return "boundary";
+  return null;
+}
+
+/** What a plan touches, read from its Contracts section and its tasks' paths, never its words; a task at review or driver gives none. */
+export function postureSigns(content: string): PostureSign[] {
+  const signs: PostureSign[] = planDeclaresContracts(content) ? [{ kind: "contracts" }] : [];
+  for (const task of parsePlanTasks(content)) {
+    if (task.posture === "review" || task.posture === "driver") continue;
+    for (const file of task.files ?? []) {
+      const kind = signOfPath(file);
+      if (kind !== null) signs.push({ kind, task: task.task, file });
+    }
+  }
+  return signs;
+}
+
+const POSTURE_FROM: Record<PlanPosture["from"], string> = {
+  plan: "declared by the plan",
+  project: "declared by the project in project.md",
+  default: "the default, as neither the plan nor the project declares one",
+};
+
+/** The posture entry of the review's answer, or null when the plan has no reason, no sign and stands at standard. */
+function postureEntry(content: string, projectMd: string | null): PostureEntry | null {
+  const { level, from } = resolvePlanPosture(content, projectMd);
+  const reason = parsePlanPostureReason(content);
+  const signs = postureSigns(content);
+  if (reason === null && signs.length === 0 && level === "standard") return null;
+  return { level, from, ...(reason === null ? {} : { reason }), signs };
+}
+
+/** The remark on a plan that shows a sign and stands at standard or autopilot with no reason, or null. */
+function postureUnreasoned(entry: PostureEntry | null): string | null {
+  if (entry === null || entry.signs.length === 0 || (entry.level !== "standard" && entry.level !== "autopilot") || entry.reason !== undefined) return null;
+  const { level, from, signs } = entry;
+  const named = signs.slice(0, 3).map((sign) => (sign.kind === "contracts" ? "its Contracts section" : `${sign.task} ${sign.file}`));
+  const rest = signs.length > 3 ? ` and ${signs.length - 3} more` : "";
+  return (
+    `posture ${level} (${POSTURE_FROM[from]}) is given no reason, and the plan touches a data shape, a contract or a risky boundary: ${named.join(", ")}${rest}. ` +
+    `To answer it, add the reason on a Posture reason line, or choose review or driver. A remark; it holds nothing back.`
+  );
 }
 
 /** The plan's UI-work declaration, if it has one. */
@@ -250,6 +335,10 @@ export function reviewPlanContent(planFileName: string, content: string, project
     });
   }
 
+  const posture = postureEntry(content, projectMd);
+  const unreasoned = postureUnreasoned(posture);
+  if (unreasoned !== null) advisories.push({ rule: "posture-unreasoned", message: unreasoned });
+
   // UI work that is never declared means the design system is never loaded and the adherence check
   // never runs, silently. An advisory: it informs, it never blocks.
   if (!parsePlanUiWork(content)) {
@@ -311,5 +400,5 @@ export function reviewPlanContent(planFileName: string, content: string, project
     }
   }
 
-  return { plan: planFileName, findings, advisories, ready: findings.length === 0 };
+  return { plan: planFileName, findings, advisories, ready: findings.length === 0, ...(posture === null ? {} : { posture }) };
 }

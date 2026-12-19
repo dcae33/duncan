@@ -96,6 +96,8 @@ export interface TranscriptRead {
   /** Earliest and latest record timestamps seen in this read. */
   firstTs?: string;
   lastTs?: string;
+  /** The calls of the held final message whose results have not arrived: those still running. */
+  running?: AgentEvent[];
 }
 
 /** Session files of one transcript directory, each followed by its subagent files. */
@@ -364,7 +366,10 @@ export async function readTranscriptFile(
   const ordered = [...messages.values()];
   const final = ordered[ordered.length - 1];
   const held = final !== undefined && final.calls.some((id) => calls.get(id)?.event.status === undefined);
-  if (held) read.resumeOffset = final.offset;
+  if (held) {
+    read.resumeOffset = final.offset;
+    read.running = final.calls.map((id) => (calls.get(id) as CallState).event).filter((event) => event.status === undefined);
+  }
 
   for (const state of held ? ordered.slice(0, -1) : ordered) {
     const contextSize = contextSizeOf(state.tokens);
@@ -406,6 +411,52 @@ export async function readTranscriptFile(
 
   read.events.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
   return read;
+}
+
+/** How long ago a record may have changed last and still hold a call that is running. */
+const RUNNING_WITHIN_MS = 24 * 60 * 60 * 1000;
+
+/** The end of a record read for its final message; a running call is the last thing written. */
+const RUNNING_TAIL_BYTES = 1024 * 1024;
+
+export interface RunningCalls {
+  /** Every call still running in the records, as agent events, in file order. */
+  calls: AgentEvent[];
+  /** Folders and files that could not be read, with why. */
+  unreadable: { path: string; reason: string }[];
+}
+
+/**
+ * The calls still running in every session and subagent record under the root changed in the last
+ * day: those of a file's final message with no result yet, as the import holds them back. Throws
+ * when the root itself cannot be read, so the caller can tell a missing root from a broken one.
+ */
+export async function readRunningCalls(transcriptRoot: string, nowMs = Date.now()): Promise<RunningCalls> {
+  const folders = (await readdir(transcriptRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory()).sort(byName);
+  const found: RunningCalls = { calls: [], unreadable: [] };
+  const reasonOf = (error: unknown): string => (error as NodeJS.ErrnoException)?.code ?? String(error);
+  for (const folder of folders) {
+    const dir = join(transcriptRoot, folder.name);
+    let files: TranscriptFile[];
+    try {
+      files = await listTranscriptFiles(dir);
+    } catch (error) {
+      found.unreadable.push({ path: dir, reason: reasonOf(error) });
+      continue;
+    }
+    for (const file of files) {
+      try {
+        const { size, mtimeMs } = await stat(file.path);
+        if (nowMs - mtimeMs > RUNNING_WITHIN_MS) continue;
+        // A read that starts inside a line skips that line, which is never the final message's.
+        const read = await readTranscriptFile(file, { offset: Math.max(0, size - RUNNING_TAIL_BYTES) });
+        found.calls.push(...(read.running ?? []));
+      } catch (error) {
+        found.unreadable.push({ path: file.path, reason: reasonOf(error) });
+      }
+    }
+  }
+  return found;
 }
 
 /** A whole session, main file and subagents, read from the beginning. */

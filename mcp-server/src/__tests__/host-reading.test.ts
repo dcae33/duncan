@@ -191,3 +191,40 @@ describe("a line that cannot be read", () => {
     ]);
   });
 });
+
+describe("a failed call that was tried again", () => {
+  const retry = (attempt: number, status: number | null = null): unknown => ({ type: "system", subtype: "api_retry", attempt, max_retries: 10, retry_delay_ms: 600, error_status: status, error: "unknown" });
+  const retries = (after = 0): ReadingItem[] => items(after).filter((item) => item.kind === "retry");
+  const keysOf = (given: ReadingItem[]): [string, number][] => given.map((item) => [item.key, "attempts" in item ? item.attempts : 0]);
+
+  it("gives one item for one retry, with no status when the line gave none", () => {
+    line(1, { type: "system", subtype: "init", session_id: "c1" });
+    line(1, retry(1));
+    expect(retries()).toEqual([{ key: "retry-2", kind: "retry", place: 2, last: 2, run: 1, at, attempts: 1, most: 10 }]);
+  });
+
+  it("gives one item for three in a row, changed in place under the same key, so a page that drew the first is given it again", () => {
+    line(1, retry(1));
+    line(1, retry(2, 529));
+    line(1, { type: "system", subtype: "hook_started" });
+    line(1, retry(3, 529));
+    expect(retries()).toEqual([{ key: "retry-1", kind: "retry", place: 1, last: 4, run: 1, at, attempts: 3, most: 10, status: 529 }]);
+    expect(keysOf(retries(1))).toEqual([["retry-1", 3]]);
+  });
+
+  it("leaves the row as it stands when output follows, and a retry after the output makes a new one", () => {
+    line(1, retry(1));
+    line(1, said("Part of the answer."));
+    line(1, retry(1, 529));
+    expect(keysOf(retries())).toEqual([
+      ["retry-1", 1],
+      ["retry-3", 1],
+    ]);
+  });
+
+  it("gives no item for any other line of the system", () => {
+    line(1, { type: "system", subtype: "thinking_tokens", estimated_tokens: 40, estimated_tokens_delta: 40 });
+    line(1, { type: "system", subtype: "status", status: "compacting" });
+    expect(items().filter((item) => item.kind !== "sent")).toEqual([]);
+  });
+});

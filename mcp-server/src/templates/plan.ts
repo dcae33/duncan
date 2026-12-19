@@ -93,6 +93,8 @@ export interface PlanData {
   status?: string;
   /** Optional plan-level control posture (autopilot|standard|review|driver) */
   posture?: string;
+  /** Optional reason for the plan-level posture, one line, written only beside a posture */
+  postureReason?: string;
   /** Optional plan-level UI-work declaration (none|mixed|ui|explore) */
   uiWork?: string;
   /** Optional plan-level text-work declaration (none|text) */
@@ -213,6 +215,7 @@ export function renderPlan(data: PlanData): string {
   lines.push("");
   lines.push(`**Status**: ${data.status ?? "planned"}`);
   if (data.posture) lines.push(`**Posture**: ${data.posture}`);
+  if (data.posture && data.postureReason) lines.push(`**Posture reason**: ${data.postureReason}`);
   if (data.uiWork) lines.push(`**UI work**: ${data.uiWork}`);
   if (data.textWork) lines.push(`**Text work**: ${data.textWork}`);
   if (data.designSystem) lines.push(`**Design system override**: ${data.designSystem}`);

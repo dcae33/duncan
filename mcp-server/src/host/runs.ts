@@ -1,14 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseAgentOutput } from "../benchmark/usage.js";
 import { currentPidSpace } from "../heavy/registry.js";
 import { adapterFor, claudeAdapter, CLAUDE_PROGRAM } from "../models/claude-adapter.js";
+import { isModelClass, MODEL_CLASSES, type ModelClass } from "../models/classes.js";
 import { startSession, startTimeOf, type ModelInstall, type SessionResult } from "../models/session.js";
 import { approvalServerOf, createHostApprovals, engineApprovalProgram, makeAskingFolders, type HostApprovals } from "./approvals.js";
 import { goOnMessage } from "./recovery.js";
 import { appendEvent, appendSent, conversationFolder, createSession, readEvents, readSession, sessionFolder, updateSession, type HostSessionRecord, type RunEnd, type SessionTokens, type WaitingMessage } from "./sessions.js";
-import { DEFAULT_SESSIONS_AT_ONCE, type SessionsAtOnce } from "./setting.js";
+import { DEFAULT_SESSIONS_AT_ONCE, decideSessionClass, type SessionClassesSetting, type SessionsAtOnce } from "./setting.js";
 
 /**
  * The host starts a session and runs it: one message, one run of the CLI, at the install's root as the
@@ -20,7 +21,7 @@ import { DEFAULT_SESSIONS_AT_ONCE, type SessionsAtOnce } from "./setting.js";
 /** A run may wait a night for the person, so it is given a day before it is cut. */
 export const HOST_RUN_LIMIT_MS = 24 * 60 * 60 * 1000;
 
-export { DEFAULT_SESSIONS_AT_ONCE, SESSIONS_AT_ONCE_KEY, resolveSessionsAtOnce, type SessionsAtOnce } from "./setting.js";
+export { DEFAULT_SESSIONS_AT_ONCE, SESSIONS_AT_ONCE_KEY, resolveSessionsAtOnce, resolveSessionClasses, type SessionsAtOnce } from "./setting.js";
 
 export class HostSettingError extends Error {}
 
@@ -40,10 +41,26 @@ export interface HostRunsContext {
   approvalProgram?: readonly string[];
   /** How many sessions run at once, as the install's setting gives it; the default without it. */
   atOnce?: SessionsAtOnce;
+  /** The default classes of new sessions, as the install's settings give them; standard for every session without them. */
+  classes?: SessionClassesSetting;
+  /** The class fixed for a project, given in code by whoever starts the host; see HostOptions. */
+  fixedClassOf?: FixedClassOf;
   now?: () => Date;
 }
 
+/**
+ * The class fixed for a project, or for no project, or nothing when none is: answered at once. A program
+ * beside the engine gives it in code when it starts the host; it is no setting, so the person it binds
+ * cannot take it off. To move under the general way for a component to plug into the engine, once there is one.
+ */
+export type FixedClassOf = (project: string | null) => ModelClass | undefined;
+
 export type StartAnswer = { session: HostSessionRecord } | { refused: string };
+
+export interface NewSessionClass {
+  modelClass: ModelClass;
+  fixed: boolean;
+}
 
 /** A message is taken: it runs now, or it waits for the run that is going. */
 export type SendAnswer = { message: WaitingMessage; waits: boolean } | { refused: string };
@@ -57,8 +74,10 @@ export interface StopAnswer {
 }
 
 export interface HostRuns {
-  /** Make a session and start its first run; a project that does not exist starts nothing. */
-  start: (given: { project: string | null; words: string }) => StartAnswer;
+  /** Make a session and start its first run; a project that does not exist, or a class that is none of the classes, starts nothing. */
+  start: (given: { project: string | null; words: string; modelClass?: string }) => StartAnswer;
+  /** The class a new session of the project, or of no project, would run on when none is asked, and whether it is fixed. */
+  newSessionClass: (project: string | null) => NewSessionClass;
   /** A message to a session: it continues the conversation now, or waits while a run is going. */
   send: (id: string, text: string) => SendAnswer;
   /** Take back a message that waits, by its own identifier. */
@@ -82,7 +101,35 @@ function projectExists(install: ModelInstall, project: string): boolean {
   return PROJECT_NAME.test(project) && install.workspaces.some((workspace) => existsSync(join(workspace.dir, "projects", project)));
 }
 
+/** The projects the install holds, in every workspace. */
+function projectsOf(install: ModelInstall): string[] {
+  return install.workspaces.flatMap((workspace) => {
+    try {
+      return readdirSync(join(workspace.dir, "projects"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && PROJECT_NAME.test(entry.name)).map((entry) => entry.name);
+    } catch {
+      return [];
+    }
+  });
+}
+
+const forProject = (project: string | null): string => (project === null ? "a session with no project" : `the project ${project}`);
+
+/** The class fixed for a project, or the sentence that says why the answer cannot be used; a throw counts as such an answer. */
+function fixedClassFor(fixedClassOf: FixedClassOf | undefined, project: string | null): { fixed?: ModelClass } | { problem: string } {
+  if (fixedClassOf === undefined) return {};
+  let answer: unknown;
+  try {
+    answer = fixedClassOf(project);
+  } catch (error) {
+    return { problem: `The class fixed for ${forProject(project)} could not be read: ${error instanceof Error ? error.message : String(error)}.` };
+  }
+  if (answer === undefined) return {};
+  return isModelClass(answer) ? { fixed: answer } : { problem: `The class fixed for ${forProject(project)} is ${JSON.stringify(answer)}: it must be one of ${MODEL_CLASSES.join(", ")}.` };
+}
+
 const noSession = (id: string): string => `There is no session ${id} in this host.`;
+
+export const notAClass = (value: string): string => `${JSON.stringify(value)} is not a class of model: the classes are ${MODEL_CLASSES.join(", ")}. No session was started.`;
 
 export const STOPPED_SENTENCE = "The run was stopped on the person's word.";
 export const NOTHING_TO_STOP = "The session has no run going: nothing was stopped.";
@@ -142,6 +189,12 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
   const adapter = adapterFor(program[0]) ?? claudeAdapter;
   if (context.atOnce !== undefined && "problem" in context.atOnce) throw new HostSettingError(context.atOnce.problem);
   const atOnce = context.atOnce?.count ?? DEFAULT_SESSIONS_AT_ONCE;
+  if (context.classes !== undefined && "problem" in context.classes) throw new HostSettingError(context.classes.problem);
+  const classes = context.classes?.classes ?? { projects: {} };
+  for (const project of [...projectsOf(install), null]) {
+    const fixed = fixedClassFor(context.fixedClassOf, project);
+    if ("problem" in fixed) throw new HostSettingError(`${fixed.problem} The host does not start.`);
+  }
   const approvalProgram = context.approvalProgram ?? engineApprovalProgram();
   const approvals = createHostApprovals(root, now);
   const going = new Map<string, Promise<void>>();
@@ -220,6 +273,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       pidFile,
       purpose: "a session of the host",
       ...(conversationCostUsd === undefined ? {} : { conversationCostUsd }),
+      ...(before.modelClass === undefined ? {} : { modelClass: before.modelClass }),
       install,
       isHostSession: true,
       conversationFolder: conversationFolder(root, id),
@@ -320,12 +374,23 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
   const newMessage = (text: string, by?: "host"): WaitingMessage => ({ id: randomBytes(8).toString("hex"), text, at: now().toISOString(), ...(by === undefined ? {} : { by }) });
 
   return {
-    start: ({ project, words }) => {
+    start: ({ project, words, modelClass }) => {
+      const fixed = fixedClassFor(context.fixedClassOf, project);
+      if ("problem" in fixed) return { refused: `${fixed.problem} No session was started.` };
+      // A class sent for a project whose class is fixed is set aside: a refusal would tell of a choice the form does not show.
+      const asked = fixed.fixed === undefined ? modelClass : undefined;
+      if (asked !== undefined && !isModelClass(asked)) return { refused: notAClass(asked) };
       if (project !== null && !projectExists(install, project)) return { refused: `There is no project ${project} in this install: no session was started.` };
-      const created = createSession(root, { project, firstWords: words, state: "running", now: now() });
+      const created = createSession(root, { project, firstWords: words, modelClass: decideSessionClass({ project, ...(asked === undefined ? {} : { asked }), classes, ...fixed }), state: "running", now: now() });
       updateSession(root, created.id, (present) => ({ ...present, waiting: [newMessage(words)] }), now());
       ask(created.id);
       return { session: readSession(root, created.id) ?? created };
+    },
+    newSessionClass: (project) => {
+      // An answer of the entry that cannot be used shows the choice: the start then refuses with its sentence.
+      const answer = fixedClassFor(context.fixedClassOf, project);
+      const fixed = "fixed" in answer ? answer.fixed : undefined;
+      return { modelClass: decideSessionClass({ project, classes, ...(fixed === undefined ? {} : { fixed }) }), fixed: fixed !== undefined };
     },
     send: (id, text) => {
       const message = newMessage(text);

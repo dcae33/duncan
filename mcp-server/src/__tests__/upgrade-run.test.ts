@@ -7,6 +7,7 @@ jest.mock("../config.js", () => ({ config: {} }));
 import { loadInstance } from "../workspaces/instance";
 import { readEngineState } from "../upgrade/state";
 import { upgrade, type RootFiles } from "../upgrade/run";
+import { correctEnginePaths } from "../upgrade/engine-paths";
 import type { CommandEngine } from "../config-root";
 import type { Migration } from "../upgrade/registry";
 
@@ -497,6 +498,22 @@ describe("upgrade of an install, the live files that name the old engine folder"
     expect(report.records).toEqual([{ folder: "workspaces/work/projects/billing/plans", files: 1, mentions: 1 }]);
     expect(await read("workspaces/work/memory/rule.md")).toBe(RULE);
     expect(await read("workspaces/work/projects/billing/plans/20260101-plan.md")).toBe(PLAN);
+  });
+
+  it("counts a research file and a file with a date in its name under records, and lists the same files as engine-paths once the version is recorded", async () => {
+    await withMentions();
+    await put("workspaces/work/projects/billing/research/2026-11-02-rules.md", PLAN);
+    await put("workspaces/work/projects/billing/handover-2026-12-09.md", PLAN);
+    expect((await run()).records).toHaveLength(3);
+    const report = await run({ dryRun: false });
+    const paths = await correctEnginePaths({ rootDir: root, domain: "it", installed: true });
+    expect(report.records).toEqual([
+      { folder: "workspaces/work/projects/billing", files: 1, mentions: 1 },
+      { folder: "workspaces/work/projects/billing/plans", files: 1, mentions: 1 },
+      { folder: "workspaces/work/projects/billing/research", files: 1, mentions: 1 },
+    ]);
+    expect(paths.records).toEqual(report.records);
+    expect(report.stale?.map((live) => live.file)).toEqual([...new Set([...paths.files.map((live) => live.file), ...paths.left.map((entry) => entry.file)])]);
   });
 
   it("carries the same list in the applied run, without the files that run wrote again", async () => {

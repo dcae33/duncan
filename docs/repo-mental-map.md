@@ -275,7 +275,7 @@ Three execution models:
 
 - Never push to `origin`.
 - Never commit to `main`/`master`.
-- Never create / drop / migrate databases without explicit approval.
+- Never create / drop / migrate databases without the operator's explicit approval. Production is changed only by a script that runs first as a dry run, showing what it would change and where; the real run waits for the operator's yes.
 - The leading agent decides which mode the team operates in.
 
 ---

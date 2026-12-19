@@ -3,6 +3,7 @@ import { parseDoneWhen, renderDoneWhenChecklist, type DoneWhenEntry } from "../t
 import type { PlanTask } from "../tools/get-next-tasks.js";
 import type { CloseChecks, PlanProofs } from "../tasks/close-checks.js";
 import type { Built, LooksInput } from "../tasks/waiting.js";
+import type { ReaderComparison } from "../metrics/capture.js";
 
 /**
  * Callable command core — the write-command logic (claim-task, update-status,
@@ -264,7 +265,7 @@ export async function claimTaskCore(data: any): Promise<any> {
   const milestone = resolveMilestoneName(data.milestone);
 
   const { projectPath, fileExists, readYaml, writeYaml, readMarkdown, ensureDir, resolvePlanRef } = await import("../utils/files.js");
-  const { parsePlanTasks, parsePlanInvariants, INVARIANTS_REMINDER } = await import("../tools/get-next-tasks.js");
+  const { parsePlanTasks, parsePlanInvariants, resolveTaskPosture, INVARIANTS_REMINDER } = await import("../tools/get-next-tasks.js");
   const { join } = await import("node:path");
 
   const msDir = projectPath(project, "state", "milestones");
@@ -287,8 +288,9 @@ export async function claimTaskCore(data: any): Promise<any> {
   let isTextWork = false;
   let designSystemOverride: string | null = null;
   let task: PlanTask | undefined;
+  let planContent = "";
   if (planFile) {
-    const planContent = await readMarkdown(planFile);
+    planContent = await readMarkdown(planFile);
     planInvariants = parsePlanInvariants(planContent);
     doneWhen = parseDoneWhen(planContent);
     const { resolveUiWork, resolveTextWork, resolveDesignSystemOverride } = await import("../design/resolve.js");
@@ -298,6 +300,7 @@ export async function claimTaskCore(data: any): Promise<any> {
     task = parsePlanTasks(planContent).find((t) => t.task === taskId);
   }
   refuseClaim(read, taskId, task);
+  const posture = resolveTaskPosture(planContent, taskId, await readMarkdown(projectPath(project, "project.md")).catch(() => ""));
 
   // A task claimed again keeps the state of its first claim, which its close compares against.
   const { keepClaimedState, triedOnceOnly } = await import("../tasks/claimed-state.js");
@@ -342,24 +345,26 @@ export async function claimTaskCore(data: any): Promise<any> {
     const designSystem = await loadDesignSystemForClaim(project, designSystemOverride);
     if (designSystem) result.designSystem = designSystem;
   }
-  if (isTextWork) result.writingGuide = await writingGuideForClaim();
+  if (posture && posture.level !== "standard") result.postureGuide = { ...posture, ...(await guideForClaim(POSTURE_GUIDE, "The guide on posture")) };
+  if (isTextWork) result.writingGuide = await guideForClaim(WRITING_GUIDE, "The guide on writing");
   return result;
 }
 
-/** The product's guide on writing, from the engine's folder. */
+/** The product's guides that come with a claim, from the engine's folder. */
 const WRITING_GUIDE = "domains/it/writing.md";
+const POSTURE_GUIDE = "domains/it/control-posture.md";
 
-/** The guide whole, so the agent that claims a task with text to write need not be told to open it; one that cannot be read is said and stops no claim. */
-async function writingGuideForClaim(): Promise<{ path: string; text: string } | { path: string; fault: string }> {
+/** A guide whole, so the agent that claims the task need not be told to open it; one that cannot be read is said and stops no claim. */
+async function guideForClaim(guide: string, name: string): Promise<{ path: string; text: string } | { path: string; fault: string }> {
   const { config } = await import("../config.js");
   const { join, relative } = await import("node:path");
   const { readFile } = await import("node:fs/promises");
-  const file = join(config.engineDir, WRITING_GUIDE);
+  const file = join(config.engineDir, guide);
   const path = relative(config.rootDir, file);
   try {
     return { path, text: await readFile(file, "utf8") };
   } catch (error) {
-    return { path, fault: `The guide on writing could not be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), so this task was claimed without it. Tell the person.` };
+    return { path, fault: `${name} could not be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), so this task was claimed without it. Tell the person.` };
   }
 }
 
@@ -444,6 +449,8 @@ function buildTokenIndex(tokens: { name: string; scope: string }[]): Record<stri
 /** What the commands pass to a core: the checks of a close, which a call without them skips. */
 export interface CoreDeps {
   checks?: CloseChecks;
+  /** The root of the host's records, which a close given a reader compares it against; without it there is no record. */
+  transcriptRoot?: string;
 }
 
 /** The tasks of a milestone's plan, or none when it has no plan file. */
@@ -670,9 +677,12 @@ function readerOf(value: unknown): ProofReader | undefined {
   return { by: by.trim(), found: found.trim() };
 }
 
-/** The line of the summary that names the second reader. */
-const readerSummaryLine = (reader: ProofReader | undefined): string =>
-  reader === undefined ? "**Proofs read by**: nobody but the session that built the plan" : `**Proofs read by**: ${reader.by}. Found: ${reader.found}`;
+/** The line of the summary that names the second reader, with what the comparison with the builders found. */
+function readerSummaryLine(reader: ProofReader | undefined, comparison: ReaderComparison | undefined): string {
+  if (reader === undefined) return "**Proofs read by**: nobody but the session that built the plan";
+  const line = `**Proofs read by**: ${reader.by}. Found: ${reader.found}`;
+  return comparison === undefined ? line : `${line}${/[.!?]$/.test(line) ? "" : "."} ${comparison.sentence}`;
+}
 
 /**
  * Complete a milestone (every task terminal — done or superseded). Returns the
@@ -763,6 +773,13 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   // A plan that says how its done is seen, or whose tasks kept a proof, names its reader or says there was none.
   const namesReader = reader !== undefined || saysHowSeen || Object.values(tasks).some((entry: any) => entry.proof !== undefined);
   const readerAnswer: ReaderAnswer = reader ?? { nobody: NOBODY_READ };
+  // A reader is compared when given; the close the person's yes makes repeats what was found then.
+  let readerComparison: ReaderComparison | undefined = given === undefined ? msState.built?.readerComparison : undefined;
+  const compareGiven = async (): Promise<void> => {
+    if (given === undefined) return;
+    const { compareReaderWithBuilders } = await import("../metrics/capture.js");
+    readerComparison = await compareReaderWithBuilders({ transcriptRoot: deps.transcriptRoot, project, milestone, tasks: Object.keys(tasks).length, ...(msState.started === undefined ? {} : { started: msState.started }) });
+  };
   const proofsOf = async (): Promise<PlanProofs | undefined> => {
     if (!saysHowSeen && !Object.values(tasks).some((entry: any) => entry.proof !== undefined || entry.weakened !== undefined)) return undefined;
     const { planProofs } = await import("../tasks/close-checks.js");
@@ -775,12 +792,13 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     // A reader who read the proofs after the build is kept with it, for the close the yes makes; nothing runs again.
     let shown: Built = msState.built;
     if (given !== undefined) {
+      await compareGiven();
       shown = await changeMilestoneState(msPath, milestone, (fresh) => {
-        if (fresh.built !== undefined) fresh.built.reader = given;
+        if (fresh.built !== undefined) Object.assign(fresh.built, { reader: given, readerComparison });
         return fresh.built ?? shown;
       });
     }
-    return builtAnswer(project, milestone, shown, await proofsOf(), undefined, readerAnswer);
+    return builtAnswer(project, milestone, shown, await proofsOf(), undefined, readerAnswer, readerComparison);
   }
   if (outcome !== "superseded" && deps.checks !== undefined && settledOn === undefined) {
     const prefix = `codebases/${project}/`;
@@ -797,6 +815,7 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
     checks = { ...checked.checks, message: checked.message };
   }
+  await compareGiven();
 
   // Written to the state as it is now: a task opened again while the checks ran stops the close.
   const writeClosing = (apply: (fresh: any) => void): Promise<void> =>
@@ -813,11 +832,17 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     });
 
   if (looks.length > 0 && settledOn === undefined) {
-    const built: Built = { at: new Date().toISOString(), looks, ...(summaryNotes ? { summaryNotes } : {}), ...(given === undefined ? {} : { reader: given }) };
+    const built: Built = {
+      at: new Date().toISOString(),
+      looks,
+      ...(summaryNotes ? { summaryNotes } : {}),
+      ...(given === undefined ? {} : { reader: given }),
+      ...(readerComparison === undefined ? {} : { readerComparison }),
+    };
     await writeClosing((fresh) => {
       fresh.built = built;
     });
-    return builtAnswer(project, milestone, built, await proofsOf(), checks, readerAnswer);
+    return builtAnswer(project, milestone, built, await proofsOf(), checks, readerAnswer, readerComparison);
   }
 
   // Past the gate the close is happening, so the supersessions are recorded: the reason
@@ -857,7 +882,7 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     `**Plan**: ${msState.plan || "unknown"}`, "",
     "**Tasks Completed**:", ...taskLines, "",
     ...(settledOn === undefined ? [] : [`**Looks**: seen by the person on ${settledOn}`, ""]),
-    ...(namesReader ? [readerSummaryLine(reader), ""] : []),
+    ...(namesReader ? [readerSummaryLine(reader, readerComparison), ""] : []),
     `**Notes**: ${summaryNotes || "No additional notes."}`, "",
   ].join("\n");
 
@@ -926,6 +951,7 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   if (proofs !== undefined) result.proofs = proofs;
   if (settledOn !== undefined) result.looks = { settledOn };
   if (namesReader) result.reader = readerAnswer;
+  if (readerComparison !== undefined) result.readerComparison = readerComparison;
   if (doneWhen.length > 0) {
     result.doneWhen = { checklist: renderDoneWhenChecklist(doneWhen), reminder: DONE_WHEN_REMINDER };
   }
@@ -935,7 +961,15 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
 }
 
 /** The answer of a plan that is built: its proofs, and the looks with the text the person is shown and the keep that their yes runs. */
-async function builtAnswer(project: string, milestone: string, built: Built, proofs: PlanProofs | undefined, checks: Record<string, unknown> | undefined, reader: ReaderAnswer): Promise<any> {
+async function builtAnswer(
+  project: string,
+  milestone: string,
+  built: Built,
+  proofs: PlanProofs | undefined,
+  checks: Record<string, unknown> | undefined,
+  reader: ReaderAnswer,
+  readerComparison: ReaderComparison | undefined,
+): Promise<any> {
   const { config } = await import("../config.js");
   const { savedAnswer } = await import("../rules/keep.js");
   const { text, keep } = savedAnswer({ kind: "plan-looks", input: { project, milestone, builtAt: built.at, looks: built.looks } }, config);
@@ -949,6 +983,7 @@ async function builtAnswer(project: string, milestone: string, built: Built, pro
     ...(checks === undefined ? {} : { checks }),
     ...(proofs === undefined ? {} : { proofs }),
     reader,
+    ...(readerComparison === undefined ? {} : { readerComparison }),
     looks: { text, keep },
   };
 }

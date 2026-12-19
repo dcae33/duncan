@@ -87,6 +87,7 @@ node mcp-server/dist/cli.js complete '{
 ```
 
 - Where the session that built the plan is the only one, leave `reader` out: the close then says that nobody else has read the proofs, in its answer and in the summary. Never name as reader the session that built the plan.
+- Given a reader, the close compares the session that names it with the sessions that claimed the plan's tasks, and says what it found in its answer (`readerComparison`) and at the end of the summary's line on who read the proofs: that this session claimed some of the plan's tasks, with the count, so the reader is the builder or one of the builders; that it claimed none of them; or that the reader was not compared, and why. The close refuses nothing for it: the plan closes in each case.
 
 ### 4. Update Context Files
 

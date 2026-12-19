@@ -156,8 +156,8 @@ const inWindow = (ts: string, context: SectionContext): boolean => {
 
 /**
  * Quality signals per milestone in the report: corrections and take-overs, superseded tasks and a
- * superseded milestone, the tasks closed as proven and how many of them were found wrong later, tasks
- * claimed more than once, gate commands that failed, and annotation marks. A figure no source could
+ * superseded milestone, the tasks closed as proven and how many of them were found wrong later, the
+ * faults found later in work of the plan that had no task, tasks claimed more than once, gate commands that failed, and annotation marks. A figure no source could
  * give is reported as unmeasured, with a null count.
  */
 export async function qualitySection(context: SectionContext): Promise<SectionDraft> {
@@ -197,6 +197,7 @@ export async function qualitySection(context: SectionContext): Promise<SectionDr
       rows.push(row("superseded milestone", null, "no ledger entry"));
       rows.push(row("closed as proven", null, "no ledger entry or milestone state"));
       rows.push(row("closed as proven, found wrong later", null, "no ledger entry or milestone state"));
+      rows.push(row("found wrong later, without a task", null, "no ledger entry or milestone state"));
     } else {
       const superseded = Object.values(record.tasks).filter((task) => task?.status === "superseded").length;
       rows.push(row("superseded tasks", superseded, record.source));
@@ -207,9 +208,11 @@ export async function qualitySection(context: SectionContext): Promise<SectionDr
       );
       const closed = new Set(Object.keys(record.tasks).filter((task) => isClosedAsProven(record.tasks[task]?.status)));
       const stateDir = join(projectsDirAmong(scope.project, context.projectsDir, context.workspaces), scope.project, "state");
-      const wrong = new Set((await readFoundLater(stateDir)).filter((entry) => entry.milestone === scope.milestone && closed.has(entry.task)).map((entry) => entry.task));
+      const found = (await readFoundLater(stateDir)).filter((entry) => entry.milestone === scope.milestone);
+      const wrong = new Set(found.flatMap((entry) => (entry.task !== undefined && closed.has(entry.task) ? [entry.task] : [])));
       rows.push(row("closed as proven", closed.size, record.source));
       rows.push(row("closed as proven, found wrong later", wrong.size, `state/${FOUND_LATER_FILE}`));
+      rows.push(row("found wrong later, without a task", found.filter((entry) => entry.task === undefined).length, `state/${FOUND_LATER_FILE}`));
     }
 
     const gateFailures = context.events.filter(

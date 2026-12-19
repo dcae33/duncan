@@ -11,7 +11,11 @@ import { join } from "node:path";
  * FAKE_CHILD (start a process that adds a line to this file every tenth of a second), FAKE_REACH (addresses,
  * comma separated, to try and log as reached or not), FAKE_CONNECT (a host:port to ask the proxy for), FAKE_HOLD (a folder:
  * before its result it writes <pid>.held there with its arguments and waits for <pid>.release) and FAKE_USAGE (the usage
- * its result reports, as JSON) FAKE_NO_SESSION (name no conversation in its events) and FAKE_NO_CONVERSATION (asked to continue a conversation, say as the CLI does that it holds none, and fail).
+ * its result reports, as JSON) FAKE_NO_SESSION (name no conversation in its events) and FAKE_NO_CONVERSATION (asked to continue a conversation, say as the CLI does that it holds none, and fail),
+ * FAKE_MODEL (the model its ready line names; the --model it was given when absent), FAKE_RETRY (the retries to print after
+ * the ready line, comma separated, each an attempt with its status after a colon when it has one: "1,2:529"), FAKE_THINKING
+ * (print two thinking_tokens lines and a first output) and FAKE_PAUSE (with FAKE_HOLD: after each line it prints before its
+ * result it writes <pid>.paused-<n> there, counted from 1, and waits for <pid>.go-<n>).
  */
 const PROGRAM = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -28,8 +32,21 @@ const source = environment.FAKE_SOURCE ?? (environment.ANTHROPIC_API_KEY ? "ANTH
 const say = (event) => console.log(JSON.stringify({ ...(environment.FAKE_NO_SESSION ? {} : { session_id: "fake-" + process.pid }), ...event }));
 const resumeAt = argv.indexOf("--resume");
 if (environment.FAKE_NO_CONVERSATION && resumeAt >= 0) { console.error("No conversation found with session ID: " + argv[resumeAt + 1]); say({ type: "result", subtype: "error_during_execution", is_error: true, result: "" }); process.exit(1); }
-say({ type: "system", subtype: "hook_started" });
-say({ type: "system", subtype: "init", ...(source === "absent" ? {} : { apiKeySource: source }) });
+const modelAt = argv.indexOf("--model");
+const model = environment.FAKE_MODEL ?? (modelAt >= 0 ? argv[modelAt + 1] : undefined);
+const before = [{ type: "system", subtype: "hook_started" }, { type: "system", subtype: "init", ...(source === "absent" ? {} : { apiKeySource: source }), ...(model === undefined ? {} : { model }) }];
+for (const retry of (environment.FAKE_RETRY || "").split(",").filter(Boolean)) {
+  const [attempt, status] = retry.split(":");
+  before.push({ type: "system", subtype: "api_retry", attempt: Number(attempt), max_retries: 10, retry_delay_ms: 600, error_status: status === undefined ? null : Number(status), error: status === undefined ? "unknown" : "overloaded" });
+}
+if (environment.FAKE_THINKING) before.push({ type: "system", subtype: "thinking_tokens", estimated_tokens: 40, estimated_tokens_delta: 40 }, { type: "system", subtype: "thinking_tokens", estimated_tokens: 80, estimated_tokens_delta: 40 }, { type: "assistant", message: { content: [{ type: "text", text: "Looking at the port." }] } });
+const paused = (count) => new Promise((resolve) => {
+  if (!environment.FAKE_PAUSE || !environment.FAKE_HOLD) return resolve();
+  const at = (name) => require("node:path").join(environment.FAKE_HOLD, process.pid + name);
+  fs.writeFileSync(at(".paused-" + count), "");
+  const check = setInterval(() => { if (fs.existsSync(at(".go-" + count))) { clearInterval(check); resolve(); } }, 20);
+});
+const printed = before.reduce((previous, event, index) => previous.then(() => { say(event); return paused(index + 1); }), Promise.resolve());
 const ask = () => fetch(environment.ANTHROPIC_BASE_URL + "/v1/messages", { method: "POST", headers: { "x-api-key": environment.ANTHROPIC_API_KEY }, body: JSON.stringify({ model: "small" }) }).then((answer) => answer.text());
 const finish = (answer = "The port is 8080, set in src/config.json.") => {
   const secret = environment.FAKE_ECHO ? environment.ANTHROPIC_API_KEY : undefined;
@@ -56,7 +73,7 @@ const checks = Promise.all([
   Promise.all((environment.FAKE_REACH || "").split(",").filter(Boolean).map((url) => reach(url).then((reached) => [url, reached]))),
   environment.FAKE_CONNECT ? connectThrough(environment.FAKE_CONNECT) : Promise.resolve(null),
 ]).then(([reached, connected]) => { if (reached.length > 0 || connected !== null) fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, reached: Object.fromEntries(reached), connected }) + "\\n"); });
-const answered = checks.then(() => (environment.FAKE_ASK ? ask() : undefined));
+const answered = printed.then(() => checks).then(() => (environment.FAKE_ASK ? ask() : undefined));
 const held = () => new Promise((resolve) => {
   if (!environment.FAKE_HOLD) return resolve();
   const at = (name) => require("node:path").join(environment.FAKE_HOLD, process.pid + name);

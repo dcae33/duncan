@@ -89,6 +89,20 @@ const postureSchema = z.enum(POSTURE_LEVELS, {
   error: `posture must be one of: ${POSTURE_LEVELS.join(", ")}`,
 });
 
+/** The longest reason a plan's posture takes, on its one line. */
+export const POSTURE_REASON_LIMIT = 600;
+
+const postureReasonSchema = z.string().superRefine((reason, context) => {
+  const problem = /[\r\n]/.test(reason)
+    ? "holds more than one line: write the reason for the posture on one line"
+    : reason.trim() === ""
+      ? "holds only blanks: say what the work touches and why the posture fits it"
+      : reason.length > POSTURE_REASON_LIMIT
+        ? `holds ${reason.length} characters: write the reason for the posture in at most ${POSTURE_REASON_LIMIT}`
+        : null;
+  if (problem !== null) context.addIssue({ code: "custom", message: `postureReason ${problem}` });
+});
+
 /**
  * Whether a plan's work involves UI, so the workflow can load the project's design system and run the
  * adherence check instead of relying on anyone remembering to.
@@ -195,6 +209,8 @@ const planSchema = z.object({
   doneWhen: z.array(doneWhenEntrySchema).min(1).optional(),
   // Optional plan-level posture; same fall-through as the task field.
   posture: postureSchema.optional(),
+  // Optional reason for the plan's posture, written on a line of its own under the Posture line.
+  postureReason: postureReasonSchema.optional(),
   // Optional plan-level UI-work declaration; absent parses exactly as before.
   uiWork: uiWorkSchema.optional(),
   // Optional plan-level text-work declaration; absent parses exactly as before.
@@ -347,6 +363,9 @@ export function validatePlan(data: unknown, options: ValidateOptions = {}): Vali
   // Cross-reference checks if basic parsing succeeded.
   if (result.success) {
     errors.push(...validatePlanCrossRefs(result.data.phases));
+    if (result.data.postureReason !== undefined && result.data.posture === undefined) {
+      errors.push(`postureReason is given with no posture: name the level in posture (${POSTURE_LEVELS.join(", ")}) that the reason is for`);
+    }
     if (!result.data.doneWhen && options.requireDoneCriteria) {
       errors.push("doneWhen: required for a new plan (at least one entry with an observable outcome)");
     }

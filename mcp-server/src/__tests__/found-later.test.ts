@@ -37,7 +37,7 @@ describe("the record", () => {
     const recorded = await recordFoundLater(stateDir(), ask(), "2026-12-18");
     expect(recorded).toEqual({ milestone: "prices", task: "P1.1", by: "later-task", missed: "a change of the same size in the same second was read as no change", on: "2026-12-18" });
     expect(parse(await readFile(join(stateDir(), "found-later.yaml"), "utf-8"))).toEqual({ found: [recorded] });
-    expect(await foundLaterFigures(stateDir(), "prices")).toEqual({ closedAsProven: 2, foundWrong: 1 });
+    expect(await foundLaterFigures(stateDir(), "prices")).toEqual({ closedAsProven: 2, foundWrong: 1, withoutTask: 0 });
   });
 
   it("keeps a second fault of the same task and counts the task once, and the same record only once", async () => {
@@ -45,7 +45,7 @@ describe("the record", () => {
     expect(await recordFoundLater(stateDir(), ask(), "2026-12-19")).toBeNull();
     await recordFoundLater(stateDir(), ask({ by: "person", missed: "the page did not fit a phone" }), "2026-12-19");
     expect(parse(await readFile(join(stateDir(), "found-later.yaml"), "utf-8")).found).toHaveLength(2);
-    expect(await foundLaterFigures(stateDir(), "prices")).toEqual({ closedAsProven: 2, foundWrong: 1 });
+    expect(await foundLaterFigures(stateDir(), "prices")).toEqual({ closedAsProven: 2, foundWrong: 1, withoutTask: 0 });
   });
 
   it("is refused for a task that never closed as proven: absent, still open or superseded", async () => {

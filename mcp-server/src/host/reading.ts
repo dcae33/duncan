@@ -38,9 +38,11 @@ export type ReadingItem =
   | (ItemBase & { kind: "said"; text: string })
   | (ItemBase & { kind: "step"; id: string; tool: string; what: string; input: Record<string, unknown>; result?: StepResult; asked?: StepAsked })
   | (ItemBase & { kind: "host"; text: string })
+  | (ItemBase & { kind: "retry"; attempts: number; most: number; status?: number | string })
   | (ItemBase & { kind: "end"; how: string; failed: boolean; tokens: SessionTokens; costUsd?: number });
 
 export type StepItem = Extract<ReadingItem, { kind: "step" }>;
+export type RetryItem = Extract<ReadingItem, { kind: "retry" }>;
 
 export interface Reading {
   items: ReadingItem[];
@@ -59,7 +61,8 @@ interface Block {
   is_error?: unknown;
 }
 
-interface Line {
+/** A line of the command line's output, as far as the reading looks into it. */
+export interface OutputLine {
   type?: unknown;
   isMeta?: unknown;
   isCompactSummary?: unknown;
@@ -68,6 +71,23 @@ interface Line {
   is_error?: unknown;
   usage?: unknown;
   total_cost_usd?: unknown;
+  attempt?: unknown;
+  max_retries?: unknown;
+  error_status?: unknown;
+}
+
+/** The command line's line that says a call to the service failed and is tried again. */
+const RETRY_SUBTYPE = "api_retry";
+
+/** A retry line's figures, or undefined for any other line; the status only when the line gives one. */
+export function retryOf(line: OutputLine | undefined): { attempt?: number; most: number; status?: number | string } | undefined {
+  if (line?.type !== "system" || line.subtype !== RETRY_SUBTYPE) return undefined;
+  const status = line.error_status;
+  return {
+    ...(typeof line.attempt === "number" ? { attempt: line.attempt } : {}),
+    most: typeof line.max_retries === "number" ? line.max_retries : 0,
+    ...(typeof status === "number" || (typeof status === "string" && status !== "") ? { status } : {}),
+  };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -83,7 +103,7 @@ function resultText(content: unknown): string {
 }
 
 /** The words of a message the person sent, when the line is one: a transcript keeps them, the stream of a run does not. */
-function sentText(line: Line): string | undefined {
+function sentText(line: OutputLine): string | undefined {
   if (line.isMeta === true || line.isCompactSummary === true) return undefined;
   const content = line.message?.content;
   if (typeof content === "string") return content;
@@ -113,6 +133,8 @@ export function readingOf(events: PlacedEvent[], sent: readonly SentMessage[] = 
   const items: ReadingItem[] = [];
   const steps = new Map<string, StepItem>();
   const runsSeen = new Set<number>();
+  /** The row of retries output has not yet followed, which the next retry changes in place. */
+  let retries: RetryItem | undefined;
 
   for (const { place, event } of events) {
     const base = { place, last: place, run: event.run, at: event.at };
@@ -136,15 +158,30 @@ export function readingOf(events: PlacedEvent[], sent: readonly SentMessage[] = 
       continue;
     }
 
-    let line: Line;
+    let line: OutputLine;
     try {
       const parsed: unknown = JSON.parse(event.line);
       if (!isRecord(parsed)) continue;
-      line = parsed as Line;
+      line = parsed as OutputLine;
     } catch {
       continue;
     }
     const content = Array.isArray(line.message?.content) ? (line.message.content as Block[]) : [];
+    const retry = retryOf(line);
+    if (retry !== undefined) {
+      const attempts = retry.attempt ?? (retries?.run === event.run ? retries.attempts + 1 : 1);
+      if (retries?.run === event.run) {
+        retries.attempts = attempts;
+        retries.most = retry.most;
+        retries.last = place;
+        if (retry.status !== undefined) retries.status = retry.status;
+      } else {
+        retries = { ...base, key: `retry-${place}`, kind: "retry", attempts, most: retry.most, ...(retry.status === undefined ? {} : { status: retry.status }) };
+        items.push(retries);
+      }
+      continue;
+    }
+    if (line.type !== "system") retries = undefined;
 
     if (line.type === "assistant") {
       content.forEach((block, index) => {

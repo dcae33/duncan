@@ -39,11 +39,11 @@ The leading agent decides which mode a team operates in. The hard rules above ho
 
 ## Control Posture
 
-A plan or task may declare how much decision-making the operator delegates: `autopilot`, `standard` (the default), `review` or `driver`. When the plan or task in hand declares a posture other than `standard`, read the guide `domains/it/control-posture.md` before its first task and keep to it while that posture is live: it holds the levels, where they are declared, the decision cards, slices and steering, contracts and drift entries, the audit pass and the events each moment emits (moved there whole on the operator's word, 2026-12-18).
+A plan or task may declare how much decision-making the operator delegates: `autopilot`, `standard` (the default), `review` or `driver`. When the plan or task in hand declares a posture other than `standard`, the guide `domains/it/control-posture.md` comes with the claim; keep to it while the posture lasts, and read it yourself for a posture said in the middle of the work. It holds the levels, where they are declared, decision cards, slices and steering, contracts and drift entries, the audit pass and each moment's events.
 
 - **State the active posture when starting work on a task**, in one line ("Posture: driver (from plan)"), so the operator always knows which contract is live.
 - **Say when the risk outgrows the posture.** When the risk found during a task exceeds what the declared posture anticipated (a contract, a data shape or a risky boundary the plan never flagged), recommend a higher posture for that task in one sentence and continue only on the operator's call. Never change the posture yourself.
-- **While drafting a plan**, suggest `driver` where contracts or data shapes are at stake (a guideline, 2026-10-05).
+- **While drafting a plan**, propose its posture with the reason in `postureReason`: `review` or `driver` where the plan declares contracts or changes data shapes or a risky boundary; the operator decides.
 
 ## UI Work
 

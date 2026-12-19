@@ -170,7 +170,7 @@ async function staleEngineMentions(input: UpgradeInput, exclude: ReadonlySet<str
   const files = [...liveFiles(input.rootDir, instance.workspaces), ...rootEngineFiles(input.rootDir)];
   const others = await versionsMentioned(files, input.engineVersion);
   const table = new Map([...others].map((version) => [`${ENGINE_FOLDER}/${version}`, `${ENGINE_FOLDER}/${input.engineVersion}`]));
-  const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files);
+  const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files, { dated: true });
   return { stale: scan.files.filter((live) => !exclude.has(live.file)), records: scan.records };
 }
 

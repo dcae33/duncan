@@ -178,6 +178,8 @@ export function sheetLines(check: SheetCheck): string[] {
     ...check.changed.map((change) => `- changed: ${change.before} -> now: ${change.after}`),
     ...check.removed.map((line) => `- taken away: ${line}`),
   ];
+  // Behind by headings alone, no rule changed: the sheet is made again and there is nothing to act on.
+  if (changes.length === 0 && check.madeAgain === true) return [];
   const lines = [`${SHEET_FILE} changed after this session read it, and is made again. Act on these as they are now:`];
   for (const [index, change] of changes.entries()) {
     if ([...lines, change].join("\n").length > SHEET_LINES_LIMIT) {

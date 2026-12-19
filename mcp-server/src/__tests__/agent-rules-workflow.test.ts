@@ -131,10 +131,13 @@ describe("control posture in a guide of its own", () => {
     }
   });
 
-  it("is named by the rules, read when a posture other than standard is declared", () => {
+  it("is named by the rules, which say it comes with the claim when a posture other than standard is declared", () => {
     const text = section(rules, "## Control Posture");
     expect(text).toContain("`domains/it/control-posture.md`");
     expect(text).toContain("declares a posture other than `standard`");
+    expect(text).toContain("comes with the claim");
+    expect(text).toContain("read it yourself for a posture said in the middle of the work");
+    expect(text).not.toContain("before its first task");
     expect(text).toContain("State the active posture when starting work on a task");
     expect(text).toContain("continue only on the operator's call");
   });

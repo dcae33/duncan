@@ -22,8 +22,9 @@ export type SignIn = (typeof SIGN_INS)[number];
 export const CREDENTIAL_KINDS = ["bearer", "api-key"] as const;
 export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 
-export const MODEL_CLASSES = ["light", "standard", "frontier"] as const;
-export type ModelClass = (typeof MODEL_CLASSES)[number];
+import type { ModelClass } from "./classes.js";
+
+export { MODEL_CLASSES, type ModelClass } from "./classes.js";
 export type ModelNames = Record<ModelClass, string>;
 
 export const DEFAULT_MODEL_NAMES: ModelNames = { light: "haiku", standard: "sonnet", frontier: "opus" };

@@ -112,7 +112,7 @@ Commands:
   claim-task      Claim a task (requires: project, milestone, taskId; milestone may be a descriptive phrase, normalized to kebab-case)
   update-status   Update task status (requires: project, milestone, taskId, status)
   complete        Complete a milestone (requires: project, milestone; optional reader: { by, found }, who read the proofs and did not build the plan); a plan with looks left is built, and done on the person's yes through keep
-  found-later     Record a fault found in a task that closed as proven (requires: project, milestone, taskId, by: later-task | second-reader | release-checks | person, missed: in one line, what the proof had missed, in the finder's own words and never the person's) — refuses a task that never closed as proven; answers the record and the plan's figures
+  found-later     Record a fault found in a task that closed as proven (requires: project, milestone, taskId, by: later-task | second-reader | release-checks | person, missed: in one line, what the proof had missed, in the finder's own words and never the person's) — refuses a task that never closed as proven; or, in its second form, work in place of taskId: one line of at most 120 characters naming the work of the plan the fault lay in when it had no task, taken for a plan the project knows, open or closed; refuses both taskId and work, and neither; answers the record and the plan's figures (closedAsProven, foundWrong, withoutTask)
   looks           The plans whose looks wait for the person (optional project; startLines with limit, the lines the start of a session prints)
   checkpoint      Write or refresh the milestone's working-notes file (state/notes/{milestone}.md) from its plan and state, keeping the agent-written part (requires: project, milestone; optional handoff:true) — returns notesPath and changed; with handoff also records it and returns handoffId and a one-line resumePrompt for a fresh session
   resume          Start a fresh session on a milestone from its working-notes file: refreshes the generated part, records the resume (requires: project, milestone; optional handoff id from checkpoint's resumePrompt) — returns notesPath, nextAction, inProgress, handoff {id, found} or null, notesBehind (activity since the last checkpoint, so the agent-written part may be behind); an unknown handoff id is found:false, not an error; the notes themselves are read from the file
@@ -181,7 +181,7 @@ Commands:
   where           Print a project's folder and workspace (requires: project); read-only; a name held by two workspaces is a conflict, never resolved by picking one
   boundary-check  Scan a may-sync workspace for work data (requires: workspace; optional format json|text, default json): the names of projects in never-leaves workspaces as whole words, plus the patterns of .ai/deny-list.yaml; each finding is file, line and pattern name, never the matched text; refuses a never-leaves workspace; without a deny-list only project names are checked and the result says so; read-only, exit 1 on any finding
   upgrade         Bring this instance up to the engine version of the working tree (optional dryRun, default true): compares mcp-server/package.json with the engine version recorded in instance.yaml (an instance that recorded none reads as 0.9.0), refuses a tree older than the record, lists the pending migrations with the file operations each plans and the UPGRADE.md notes of every version in between, and with dryRun false applies the migrations in order, recording each id as it finishes and the version once all did; states the git command that keeps a checkpoint branch before applying, and after it lists what changed and what needs you; never runs git and never commits; in an install it is run from engine/{version}/ and reads the notes there, is refused (nothing written) from any other place or a folder not named after the version, lists willWrite, the live files that name the old engine folder (stale, records) and later versions unpacked (newer) and, where stale is not empty, correctWith, the line that corrects them with engine-paths; the applied run writes the init files, host settings and wrappers itself and leaves out every git line where the root is no repository; every report holds sandbox, the part models-status shows (whether the install is full or a trial, whether this machine can build the sandbox, what the next session would be, and the old file that ran sessions open where it is still there) with a finding before anything is applied on a trial, and the finding and the old file first in needsOperator: they are findings and never a refusal to upgrade; exit 1 on a refusal or a failed migration
-  engine-paths    Show the pointers in every file of each workspace and in your own agent files that name an engine folder other than the one in use, with what each becomes (optional dryRun, default true); with dryRun false rewrite those whose target exists in the engine folder in use, name the others under left, and never change a record, a root file or an engine file; where the engine is the root nothing is to correct
+  engine-paths    Show the pointers in every file of each workspace and in your own agent files that name an engine folder other than the one in use, each with what it becomes and text, the line it stands on cut to 200 characters (optional dryRun, default true; optional leave, a list of files from the root this run does not rewrite, refused when one holds no mention); with dryRun false rewrite those whose target exists in the engine folder in use, name the others under left, among them a mention that names the folder and not a file in it and every mention of a file in leave, and never change a record (a research folder and a file with a date in its name among them), a root file or an engine file; where the engine is the root nothing is to correct
   engine-drift    List where this instance's engine files differ from the product version it last merged (optional ref, default the product remote's next branch; remote, branch): engine files that differ or are missing, engine files only here, and the neutralized files separately as expected divergence, by git blob id with read-only git; a missing product ref is reported as unknown, not as a failure
   knowledge-gaps  List the open knowledge gaps from the questions store, grouped by project: asks flagged as a gap, answered from code or not at all, or judged unanswered, that no later record closes (optional project, since YYYY-MM-DD) — read-only; a missing store lists nothing
   snapshot-metrics Append one dated record of the approved metric sources — corpus health, questions asked, graph size, tests, portfolio validate, cumulative effort, routing, ledgered milestones, usage (the governor's figures for the week and cumulative totals, after importing new transcripts) — each read in isolation, unreadable ones named (optional trigger on-demand|complete|wrap-up; backfill:true derives history from recorded baselines, idempotent) — the tracked series at assistant/metrics/snapshots.jsonl
@@ -820,7 +820,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
   const { traceDoneWhen } = await import("./validation/done-criteria.js");
   const { dirname } = await import("node:path");
 
-  const { project, name, specRef, overview, dependencies, phases, posture, contracts, invariants, uiWork, textWork, designSystem, doneWhen } =
+  const { project, name, specRef, overview, dependencies, phases, posture, postureReason, contracts, invariants, uiWork, textWork, designSystem, doneWhen } =
     data;
   if (!project || !name || !specRef || !overview || !phases) {
     fail("Missing required: project, name, specRef, overview, phases");
@@ -856,7 +856,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
   }));
 
   const validation = validatePlan(
-    { phases: phasesNorm, posture, contracts, invariants, uiWork, textWork, designSystem, doneWhen },
+    { phases: phasesNorm, posture, postureReason, contracts, invariants, uiWork, textWork, designSystem, doneWhen },
     { requireDoneCriteria: true },
   );
   if (!validation.valid) fail("Plan validation failed", validation.errors);
@@ -924,6 +924,7 @@ async function cmdCreatePlan(data: any): Promise<void> {
     invariants,
     phases: planPhases,
     posture,
+    postureReason,
     // The declarations of UI and text work and a design-system override are plan-level fields like posture:
     // the reviewer reads them back from the rendered lines, so they have to be written here.
     uiWork,
@@ -935,7 +936,20 @@ async function cmdCreatePlan(data: any): Promise<void> {
   await writeMarkdown(planPath, markdown);
 
   const totalTasks = planPhases.reduce((sum: number, p: any) => sum + p.tasks.length, 0);
-  succeed({ path: planPath, phases: planPhases.length, totalTasks });
+  const postureAsk = postureAskFor(posture, postureReason);
+  succeed({ path: planPath, phases: planPhases.length, totalTasks, ...(postureAsk === null ? {} : { postureAsk }) });
+}
+
+/** What create-plan says when a plan was made without its posture or without the reason for it. */
+function postureAskFor(posture: string | undefined, postureReason: string | undefined): string | null {
+  const levels = "the levels are described in domains/it/control-posture.md and docs/guides/standard-vs-driver.md";
+  if (posture === undefined) {
+    return `No posture is given: propose one in posture with the reason for it in postureReason before the plan goes to the operator, who decides; ${levels}.`;
+  }
+  if (postureReason === undefined) {
+    return `The posture ${posture} is given with no reason: propose the reason in postureReason before the plan goes to the operator, who decides; ${levels}.`;
+  }
+  return null;
 }
 
 // Thin wrapper: the CLI turns a core result into a succeed() exit and a
@@ -986,11 +1000,15 @@ function packageVersion(): string {
 }
 
 async function cmdComplete(data: any): Promise<void> {
-  await runCore(async (input) => completeCore(input, { checks: await closeChecks() }), { currentVersion: packageVersion(), ...data });
+  const { homedir } = await import("node:os");
+  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  // The host's records, which a close given a reader compares it against.
+  const transcriptRoot = claudeTranscriptRoot(homedir());
+  await runCore(async (input) => completeCore(input, { checks: await closeChecks(), transcriptRoot }), { currentVersion: packageVersion(), ...data });
 }
 
 async function cmdFoundLater(data: unknown): Promise<void> {
-  const input = onlyFields(data, "found-later", ["project", "milestone", "taskId", "by", "missed"]);
+  const input = onlyFields(data, "found-later", ["project", "milestone", "taskId", "work", "by", "missed"]);
   const { FoundLaterRefusal, foundLaterFigures, readFoundLaterInput, recordFoundLater } = await import("./metrics/found-later.js");
   const { fileExists, projectPath } = await import("./utils/files.js");
   const { todayDate } = await import("./utils/history.js");
@@ -2615,8 +2633,12 @@ async function cmdUpgrade(data: unknown): Promise<void> {
 
 /** The pointers in the workspaces' memory and top files that name another engine folder: shown by default, corrected on dryRun false. */
 async function cmdEnginePaths(data: unknown): Promise<void> {
-  const input = onlyFields(data, "engine-paths", ["dryRun"]);
+  const input = onlyFields(data, "engine-paths", ["dryRun", "leave"]);
   if (input.dryRun !== undefined && typeof input.dryRun !== "boolean") fail("Invalid engine-paths input: dryRun must be true or false");
+  const leave = input.leave;
+  if (leave !== undefined && (!Array.isArray(leave) || leave.some((file) => typeof file !== "string" || file === ""))) {
+    fail("Invalid engine-paths input: leave must be a list of files from the root");
+  }
   const config = await workspaceConfig();
   const { correctEnginePaths } = await import("./upgrade/engine-paths.js");
   try {
@@ -2626,6 +2648,7 @@ async function cmdEnginePaths(data: unknown): Promise<void> {
         domain: config.domain,
         installed: config.engineDir !== config.rootDir,
         dryRun: (input.dryRun as boolean | undefined) ?? true,
+        ...(leave === undefined ? {} : { leave: leave as string[] }),
       }),
     );
   } catch (error) {
@@ -3025,7 +3048,7 @@ async function cmdServe(data: any): Promise<void> {
   const { startHost, endHost } = await import("./host/instance.js");
   const { config } = await import("./config.js");
   const port = typeof data?.port === "number" ? data.port : DEFAULT_SERVE_PORT;
-  const start = await startHost(config.rootDir, port, { currentVersion: packageVersion(), runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce } });
+  const start = await startHost(config.rootDir, port, { currentVersion: packageVersion(), runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses } });
   if (!start.started) fail(start.sentence);
   const { handle } = start;
   // An interrupt from the terminal too ends the runs first, so none outlives its host.

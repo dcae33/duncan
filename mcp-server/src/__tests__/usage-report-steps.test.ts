@@ -140,6 +140,7 @@ describe("quality", () => {
       "superseded milestone": [0, "ledger: outcome"],
       "closed as proven": [1, "ledger"],
       "closed as proven, found wrong later": [0, "state/found-later.yaml"],
+      "found wrong later, without a task": [0, "state/found-later.yaml"],
       "gate failures": [1, "agent events: test, build or check command with status error"],
       "annotation marks": [1, "assistant/annotations"],
     });
@@ -151,6 +152,7 @@ describe("quality", () => {
       "superseded milestone": [null, "not closed: no ledger entry"],
       "closed as proven": [0, "milestone state"],
       "closed as proven, found wrong later": [0, "state/found-later.yaml"],
+      "found wrong later, without a task": [0, "state/found-later.yaml"],
       "gate failures": [0, "agent events: test, build or check command with status error"],
       "annotation marks": [null, "assistant/annotations: marks record no milestone"],
     });

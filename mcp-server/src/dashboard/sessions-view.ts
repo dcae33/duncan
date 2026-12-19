@@ -2,6 +2,7 @@ import type { DeskSession } from "../host/desk.js";
 import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
 import { whatOf } from "../host/recovery.js";
 import type { HostSessionRecord, SessionList } from "../host/sessions.js";
+import { MODEL_CLASSES, type ModelClass } from "../models/classes.js";
 import { becomingFull, type TrialStanding } from "../sandbox/setting.js";
 import type { DashboardModel } from "./model.js";
 import { INLINE, SESSION_TEXT_STYLE, textLine } from "./session-text.js";
@@ -21,11 +22,25 @@ export interface FirstPageView {
   desk: DeskSession[];
   /** The projects a session can be started in. */
   projects: string[];
+  classes: ClassChoice;
   /** The credentials the host knows, hidden wherever a session's words are shown. */
   hidden: readonly string[];
   now: Date;
   /** Set on a trial, which shows why no session starts in place of the form. */
   trial?: TrialStanding;
+}
+
+/** What the form selects for a project, or for no project, when nobody picks, and whether the class is fixed there. */
+export interface ClassOfProject {
+  modelClass: ModelClass;
+  fixed: boolean;
+}
+
+/** The choice of the class the form draws: the install's name for each class, and what each project of the form selects. */
+export interface ClassChoice {
+  names?: Record<ModelClass, string>;
+  noProject: ClassOfProject;
+  projects: Record<string, ClassOfProject>;
 }
 
 /** A state as a word and a pill of the theme's colours, so it never rests on colour alone. */
@@ -103,13 +118,29 @@ function hiddenLine(sessions: SessionList): string {
   return `<p class="muted">${sessions.hidden.length === 1 ? "One entry of the index is not shown, since" : `${sessions.hidden.length} entries of the index are not shown, since`} it cannot be read: ${named}.</p>`;
 }
 
-function startForm(projects: string[]): string {
+/** An entry of the project's field, carrying for the script what the form selects when it is picked. */
+function projectOption(value: string, words: string, choice: ClassOfProject | undefined): string {
+  const carried = choice === undefined ? "" : ` data-class="${choice.modelClass}"${choice.fixed ? " data-fixed" : ""}`;
+  return `<option value="${esc(value)}"${carried}>${esc(words)}</option>`;
+}
+
+const classWords = (modelClass: ModelClass, names: ClassChoice["names"]): string => {
+  const word = modelClass.charAt(0).toUpperCase() + modelClass.slice(1);
+  return names === undefined ? word : `${word} (${esc(names[modelClass])})`;
+};
+
+function startForm(projects: string[], classes: ClassChoice): string {
+  const first = classes.noProject;
   return `<form id="start-form" class="card start-form">
       <h2>Start a session</h2>
       <label for="start-project">Project</label>
       <select id="start-project" name="project">
-        <option value="">No project</option>${projects.map((project) => `<option value="${esc(project)}">${esc(project)}</option>`).join("")}
+        ${projectOption("", "No project", first)}${projects.map((project) => projectOption(project, project, Object.hasOwn(classes.projects, project) ? classes.projects[project] : undefined)).join("")}
       </select>
+      <div class="class-choice" id="start-class-choice"${first.fixed ? " hidden" : ""}>
+        <label for="start-class">Model</label>
+        <select id="start-class" name="modelClass">${MODEL_CLASSES.map((modelClass) => `<option value="${modelClass}"${modelClass === first.modelClass ? " selected" : ""}>${classWords(modelClass, classes.names)}</option>`).join("")}</select>
+      </div>
       <label for="start-words">What is wanted</label>
       <textarea id="start-words" name="words" rows="4" required></textarea>
       <p class="needs-script muted" id="start-needs-script">Starting a session needs the page's script, which has not loaded. Reload the page.</p>
@@ -147,6 +178,8 @@ export const SESSIONS_STYLE = `
 .line-text { min-width: 0; overflow-wrap: break-word; }
 .start-form { display: flex; flex-direction: column; gap: 6px; }
 .start-form h2 { margin: 0 0 4px; }
+.class-choice { display: flex; flex-direction: column; gap: 6px; }
+.class-choice[hidden] { display: none; }
 select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px; padding: 6px 10px; width: 100%; min-width: 0; }
 textarea { resize: vertical; }
@@ -171,7 +204,7 @@ export function renderFirstPage(view: FirstPageView): string {
     <h1>Sessions</h1>
     ${sessions.sessions.length === 0 ? `<p class="muted">No session yet.${view.trial === undefined ? " Start one below." : ""}</p>` : `<div class="sessions">${sessions.sessions.map((record) => sessionLine(record, view)).join("")}</div>`}
     ${hiddenLine(sessions)}
-    ${view.trial === undefined ? startForm(view.projects) : trialCard(view.trial)}
+    ${view.trial === undefined ? startForm(view.projects, view.classes) : trialCard(view.trial)}
     <h2>Opened elsewhere</h2>
     <p class="muted">Sessions of this install opened in a terminal, an editor or the vendor's own app in the last seven days. They can only be read here.</p>
     ${view.desk.length === 0 ? '<p class="muted">None in the last seven days.</p>' : `<div class="sessions">${view.desk.map((session) => deskLine(session, view)).join("")}</div>`}
@@ -202,6 +235,19 @@ export function lacksPass(kept: string | null | undefined): boolean {
   return typeof kept !== "string" || kept === "";
 }
 
+/** What the choice of the class shows once a project is picked: none where its class is fixed, else the class the person picked themself or the project's own. */
+export function classOnProject(project: { modelClass: string; fixed: boolean }, ownPick: string | undefined): { shown: boolean; selected: string } {
+  if (project.fixed) return { shown: false, selected: project.modelClass };
+  return { shown: true, selected: ownPick === undefined ? project.modelClass : ownPick };
+}
+
+/** What the form sends: the class only while the choice is shown. */
+export function startBody(project: string, words: string, modelClass: string | undefined): { project: string | null; words: string; modelClass?: string } {
+  const body: { project: string | null; words: string; modelClass?: string } = { project: project === "" ? null : project, words: words };
+  if (modelClass !== undefined) body.modelClass = modelClass;
+  return body;
+}
+
 /** How often the first page asks the console for the list, in milliseconds. */
 export const LIST_POLL_MS = 5000;
 
@@ -213,12 +259,22 @@ const FIRST_PAGE_THIN = `
   var button = document.getElementById("start-button");
   var refusal = document.getElementById("start-refusal");
   var noPass = document.getElementById("start-no-pass");
+  var classChoice = document.getElementById("start-class-choice");
+  var classField = document.getElementById("start-class");
+  var ownPick;
   var writing = false;
   var drawn;
   function kept() {
     try { return window.localStorage.getItem(WRITE_PASS.storage); } catch (error) { return null; }
   }
   function sayPass() { noPass.hidden = !lacksPass(kept()); }
+  function showClass() {
+    var picked = form.elements.project.selectedOptions[0];
+    if (!picked || !picked.hasAttribute("data-class")) return;
+    var decided = classOnProject({ modelClass: picked.getAttribute("data-class"), fixed: picked.hasAttribute("data-fixed") }, ownPick);
+    classChoice.hidden = !decided.shown;
+    classField.value = decided.selected;
+  }
   function follow() {
     sayPass();
     if (document.hidden) return;
@@ -234,6 +290,9 @@ const FIRST_PAGE_THIN = `
   document.getElementById("start-needs-script").hidden = true;
   button.disabled = false;
   sayPass();
+  showClass();
+  form.elements.project.addEventListener("change", showClass);
+  classField.addEventListener("change", function () { ownPick = classField.value; });
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     var project = form.elements.project.value;
@@ -245,7 +304,7 @@ const FIRST_PAGE_THIN = `
     var headers = { "content-type": "application/json" };
     var held = kept();
     if (held) headers[WRITE_PASS.header] = held;
-    fetch("/api/session-start", { method: "POST", headers: headers, body: JSON.stringify({ project: project === "" ? null : project, words: words }) })
+    fetch("/api/session-start", { method: "POST", headers: headers, body: JSON.stringify(startBody(project, words, classChoice.hidden ? undefined : classField.value)) })
       .then(function (answer) {
         return answer.json().catch(function () { return {}; }).then(function (body) {
           if (answer.ok && body.session) { location.assign("/sessions/" + encodeURIComponent(body.session.id)); return; }
@@ -269,5 +328,5 @@ const FIRST_PAGE_THIN = `
 /** The first page's script, served by the host: the functions above as they are, then the page's own part; it sends the form with the second value of the pass this browser keeps and shows a refusal where it happened, in the address's own words. */
 export const FIRST_PAGE_SCRIPT = `"use strict";
 var WRITE_PASS = ${JSON.stringify({ header: PASS_HEADER, storage: PASS_STORAGE })};
-${[listSignature, mayReload, lacksPass].map((decide) => decide.toString()).join("\n")}
+${[listSignature, mayReload, lacksPass, classOnProject, startBody].map((decide) => decide.toString()).join("\n")}
 ${FIRST_PAGE_THIN}`;

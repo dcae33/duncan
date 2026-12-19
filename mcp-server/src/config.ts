@@ -20,7 +20,7 @@ import {
   resolveRootDir,
   rootDirs,
 } from "./config-root.js";
-import { resolveSessionsAtOnce, type SessionsAtOnce } from "./host/setting.js";
+import { resolveSessionClasses, resolveSessionsAtOnce, type SessionClassesSetting, type SessionsAtOnce } from "./host/setting.js";
 import { loadInstance, type LoadedInstance } from "./workspaces/instance.js";
 import { SETTINGS_FILE, readSettingsFile } from "./workspaces/settings.js";
 import type { MountedWorkspace } from "./workspaces/resolve.js";
@@ -75,6 +75,8 @@ interface Config {
   heavyJobEstimates: HeavyJobEstimates;
   /** How many sessions the host runs at once, or what is wrong with the setting, which the host refuses to start on (see host/setting.ts) */
   hostSessionsAtOnce: SessionsAtOnce;
+  /** The default class of the console's sessions, for the install and for single projects, or what is wrong with them, which the host refuses to start on (see host/setting.ts) */
+  hostSessionClasses: SessionClassesSetting;
 }
 
 interface ConfigOverrides {
@@ -89,6 +91,8 @@ interface ConfigOverrides {
   heavyHeadroomMb?: unknown;
   heavyJobEstimates?: unknown;
   hostSessionsAtOnce?: unknown;
+  hostSessionClass?: unknown;
+  hostProjectClasses?: unknown;
 }
 
 function buildConfig(): Config {
@@ -142,6 +146,7 @@ function buildConfig(): Config {
     heavyHeadroomMb: resolveHeavyHeadroomMb(overrides.heavyHeadroomMb, process.env[HEAVY_HEADROOM_ENV]),
     heavyJobEstimates: resolveHeavyJobEstimates(overrides.heavyJobEstimates),
     hostSessionsAtOnce: resolveSessionsAtOnce(overrides.hostSessionsAtOnce),
+    hostSessionClasses: resolveSessionClasses(overrides.hostSessionClass, overrides.hostProjectClasses),
   };
 }
 

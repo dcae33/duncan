@@ -60,12 +60,23 @@ export const IMPORT_MARK = "@";
 /** Where a path may start: after nothing that belongs to a longer path, an import mark of its own aside. */
 export const PATH_START = "(?<![\\w.-])(?<![\\w.@-]@)";
 
+/** A date written as year, month and day in a file's name. */
+const DATED_NAME = /(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)/;
+
+/** The kinds of record a reader counts beyond the shared ones. */
+export interface RecordKinds {
+  /** A file in a folder named research, and a file whose name holds a date: what was read or said on a day, which engine-paths and the upgrade's list leave as written. */
+  dated?: boolean;
+}
+
 /** The folder a record file is counted under: up to its record folder, else its own folder. */
-export function recordFolder(file: string): string | undefined {
+export function recordFolder(file: string, kinds: RecordKinds = {}): string | undefined {
   const segments = file.split("/");
-  const inFolder = segments.findIndex((segment, index) => index < segments.length - 1 && RECORD_FOLDERS.has(segment));
+  const name = segments[segments.length - 1];
+  const isRecordFolder = (segment: string): boolean => RECORD_FOLDERS.has(segment) || (kinds.dated === true && segment === "research");
+  const inFolder = segments.findIndex((segment, index) => index < segments.length - 1 && isRecordFolder(segment));
   if (inFolder !== -1) return segments.slice(0, inFolder + 1).join("/");
-  return RECORD_FILES.has(segments[segments.length - 1]) ? segments.slice(0, -1).join("/") : undefined;
+  return RECORD_FILES.has(name) || (kinds.dated === true && DATED_NAME.test(name)) ? segments.slice(0, -1).join("/") : undefined;
 }
 
 /** Old path to the path that resolves now, for every file and folder that moved or now sits in the engine folder. */

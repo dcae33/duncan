@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { MODEL_CLASSES, type ModelClass } from "../models/classes.js";
 import { questionSchema } from "./asking.js";
 
 /**
@@ -53,6 +54,8 @@ const recordSchema = z.object({
   id: z.string().regex(SESSION_ID),
   project: z.string().nullable(),
   firstWords: z.string(),
+  /** The class of model every run of the session asks for, written at its start; a session from before has none and names no model. */
+  modelClass: z.enum(MODEL_CLASSES).optional(),
   state: z.enum(SESSION_STATES),
   startedAt: z.string(),
   changedAt: z.string(),
@@ -118,11 +121,11 @@ function writeRecord(rootDir: string, record: HostSessionRecord): void {
 }
 
 /** Make a session: its folder, its conversation's folder and its first record. */
-export function createSession(rootDir: string, given: { project: string | null; firstWords: string; state?: SessionState; now?: Date }): HostSessionRecord {
+export function createSession(rootDir: string, given: { project: string | null; firstWords: string; modelClass?: ModelClass; state?: SessionState; now?: Date }): HostSessionRecord {
   const id = randomBytes(16).toString("hex");
   const at = (given.now ?? new Date()).toISOString();
   mkdirSync(conversationFolder(rootDir, id), { recursive: true, mode: 0o700 });
-  const record: HostSessionRecord = { format: 1, id, project: given.project, firstWords: given.firstWords, state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
+  const record: HostSessionRecord = { format: 1, id, project: given.project, firstWords: given.firstWords, ...(given.modelClass === undefined ? {} : { modelClass: given.modelClass }), state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
   writeRecord(rootDir, record);
   return record;
 }

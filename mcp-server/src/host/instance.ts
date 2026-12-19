@@ -5,7 +5,7 @@ import { currentPidSpace, isPidAlive } from "../heavy/registry.js";
 import { startTimeOf } from "../models/session.js";
 import { makeHostPass } from "./pass.js";
 import { recoverSessions, type Recovered } from "./recovery.js";
-import { createHostRuns, type HostRuns, type HostRunsContext } from "./runs.js";
+import { createHostRuns, type FixedClassOf, type HostRuns, type HostRunsContext } from "./runs.js";
 
 /**
  * One host per install. The host that starts writes a record of itself under assistant/host/: its
@@ -102,7 +102,9 @@ export type HostStart = { started: true; handle: ServeHandle; record: HostRecord
 export interface HostOptions {
   currentVersion?: string;
   /** What the host's runs are given besides the install's root: its workspaces, the setting of how many at once, and in tests the stand-in. */
-  runs?: Omit<HostRunsContext, "install"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
+  runs?: Omit<HostRunsContext, "install" | "fixedClassOf"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
+  /** The class fixed for a project, given in code by a program that starts the host beside the engine; the serve command gives none. */
+  fixedClassOf?: FixedClassOf;
 }
 
 /** Start the host of the install, unless one runs already; the caller ends it with endHost at an orderly end. */
@@ -115,7 +117,7 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
   try {
     recovered = await recoverSessions(rootDir);
     const { install, ...given } = options.runs ?? {};
-    runs = createHostRuns({ ...given, install: { workspaces: [], ...install, rootDir } });
+    runs = createHostRuns({ ...given, install: { workspaces: [], ...install, rootDir }, ...(options.fixedClassOf === undefined ? {} : { fixedClassOf: options.fixedClassOf }) });
   } catch (error) {
     releaseHostRecord(rootDir);
     throw error;

@@ -18,19 +18,21 @@ import { renderCardsPage } from "./cards-view.js";
 import { DEFAULT_SERVE_PORT } from "./port.js";
 import { isNamedLocally, writeRefusal } from "../utils/local-request.js";
 import { NOT_THE_PERSONS_BROWSER, PASS_SCRIPT, PASS_SCRIPT_PATH, type HostPass } from "../host/pass.js";
-import type { HostRuns } from "../host/runs.js";
+import type { HostRuns, NewSessionClass } from "../host/runs.js";
 import { eventsAfter, followSession, placeOf } from "../host/follow.js";
 import { isSessionId, listSessions, readEvents, readSession, type HostSessionRecord } from "../host/sessions.js";
 import { readSessionItems } from "../host/reading.js";
+import { reportedModelOf, workSignOf } from "../host/work-sign.js";
 import { goOnMessage } from "../host/recovery.js";
 import { renderSessionPage, renderSessionPart, SESSION_SCRIPT_PATH, sessionPageStyleElement } from "./session-view.js";
 import { SESSION_SCRIPT } from "./session-script.js";
 import { listDeskSessions, readDeskSession } from "../host/desk.js";
 import { deskPageStyleElement, renderDeskPage } from "./desk-view.js";
 import { readCredential } from "../models/credential.js";
-import { readModelSetting } from "../models/setting.js";
+import { DEFAULT_MODEL_CLASS, MODEL_CLASSES } from "../models/classes.js";
+import { readModelSetting, type ModelNames } from "../models/setting.js";
 import { sessionPageHeaders } from "./session-text.js";
-import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, firstPageStyleElement, renderFirstPage } from "./sessions-view.js";
+import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, firstPageStyleElement, renderFirstPage, type ClassChoice } from "./sessions-view.js";
 import { installStanding } from "../sandbox/setting.js";
 import { z } from "zod";
 
@@ -83,7 +85,11 @@ const answered = (result: object): SessionAnswer => ("refused" in result && type
 
 /** The writes that act on the host's sessions, each calling the host's own function. */
 const SESSION_WRITES: Record<string, (runs: HostRuns, body: unknown) => Promise<SessionAnswer>> = {
-  "session-start": sessionWrite(z.strictObject({ project: z.string().nullable(), words: z.string().min(1) }), '{"project": the name of a project or null, "words": what is wanted}', (runs, body) => answered(runs.start(body))),
+  "session-start": sessionWrite(
+    z.strictObject({ project: z.string().nullable(), words: z.string().min(1), modelClass: z.string().optional() }),
+    `{"project": the name of a project or null, "words": what is wanted, "modelClass": one of ${MODEL_CLASSES.join(", ")}, which may be left out}`,
+    (runs, body) => answered(runs.start(body)),
+  ),
   "session-send": sessionWrite(z.strictObject({ session: sessionId, text: z.string().min(1) }), '{"session": its identifier, "text": the message}', (runs, body) => answered(runs.send(body.session, body.text))),
   "session-take-back": sessionWrite(z.strictObject({ session: sessionId, message: z.string().min(1) }), '{"session": its identifier, "message": the identifier of the waiting message}', (runs, body) => answered(runs.takeBack(body.session, body.message))),
   "session-stop": sessionWrite(z.strictObject({ session: sessionId }), '{"session": its identifier}', async (runs, body) => {
@@ -116,6 +122,8 @@ export interface ServeContext {
   runs?: HostRuns;
   /** The command line's own folder, where the desk sessions' transcripts are; its variable or the home's when absent. */
   vendorFolder?: string;
+  /** The host's clock, which the sign of work counts from; the tests give the clock they give the host's runs. */
+  now?: () => Date;
 }
 
 /** Collect a request body and parse it as JSON ({} for an empty body). */
@@ -394,6 +402,22 @@ function knownCredentials(): string[] {
   }
 }
 
+/** The install's name for each class, which the form shows beside it; none when the setting cannot be read. */
+function modelNames(): ModelNames | undefined {
+  try {
+    return readModelSetting(config.rootDir, config.workspaces ?? []).setting?.names;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What the form selects for each project and for no project, and whether the class is fixed there; standard and free in a console that runs no sessions. */
+function classChoice(projects: readonly string[], runs: HostRuns | undefined): ClassChoice {
+  const classOf = (project: string | null): NewSessionClass => runs?.newSessionClass(project) ?? { modelClass: DEFAULT_MODEL_CLASS, fixed: false };
+  const names = modelNames();
+  return { ...(names === undefined ? {} : { names }), noProject: classOf(null), projects: Object.fromEntries(projects.map((project) => [project, classOf(project)])) };
+}
+
 /** The sessions that wait for the person, for the mark at the top of every page the host draws: how many, and the one that has waited longest. */
 function waitingNow(): WaitingSessions | undefined {
   const waiting = listSessions(config.rootDir).sessions.filter((record) => record.state === "waiting-for-person");
@@ -420,11 +444,13 @@ const SCRIPTS: Record<string, string> = { [FIRST_PAGE_SCRIPT_PATH]: FIRST_PAGE_S
 async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<void> {
   const model = await buildDashboardModel();
   const standing = installStanding();
+  const projects = model.projects.map((project) => project.slug);
   const html = renderFirstPage({
     model,
     sessions: listSessions(config.rootDir),
     desk: await listDeskSessions(config.rootDir, ctx.vendorFolder === undefined ? {} : { vendorFolder: ctx.vendorFolder }),
-    projects: model.projects.map((project) => project.slug),
+    projects,
+    classes: classChoice(projects, ctx.runs),
     hidden: knownCredentials(),
     now: new Date(),
     ...(standing.kind === "trial" ? { trial: standing } : {}),
@@ -433,7 +459,7 @@ async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<vo
 }
 
 /** One session's page, drawn whole from its files at the moment it is asked for. */
-function sendHostSessionPage(res: ServerResponse, id: string): void {
+function sendHostSessionPage(res: ServerResponse, id: string, now: Date): void {
   const root = config.rootDir;
   const record = readSession(root, id);
   const reading = record === undefined ? undefined : readSessionItems(root, id);
@@ -442,12 +468,14 @@ function sendHostSessionPage(res: ServerResponse, id: string): void {
     return;
   }
   const goOnWords = record.state === "interrupted" ? goOnMessage(record, readEvents(root, id)) : undefined;
-  const html = renderSessionPage({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), hidden: knownCredentials(), now: new Date() });
+  const events = eventsAfter(root, id, 0);
+  const model = reportedModelOf(events);
+  const html = renderSessionPage({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), work: workSignOf(record, events), ...(model === undefined ? {} : { model }), hidden: knownCredentials(), now });
   sendSessionPage(res, 200, html, sessionPageStyleElement());
 }
 
 /** A session's page from a place on, for the page that follows it: the same drawing as the whole page, as data, with the mark of a waiting session. */
-function sendHostSessionPart(res: ServerResponse, id: string, url: URL): void {
+function sendHostSessionPart(res: ServerResponse, id: string, url: URL, now: Date): void {
   const root = config.rootDir;
   const after = placeOf(url.searchParams.get("after") ?? "0");
   if (after === undefined) {
@@ -462,7 +490,9 @@ function sendHostSessionPart(res: ServerResponse, id: string, url: URL): void {
     return;
   }
   const goOnWords = record.state === "interrupted" ? goOnMessage(record, readEvents(root, id)) : undefined;
-  const part = renderSessionPart({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), hidden: knownCredentials(), now: new Date() }, everything);
+  const events = eventsAfter(root, id, 0);
+  const model = reportedModelOf(events);
+  const part = renderSessionPart({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), work: workSignOf(record, events), ...(model === undefined ? {} : { model }), hidden: knownCredentials(), now }, everything);
   sendData(res, 200, { ...part, mark: waitingMark(waitingNow()) });
 }
 
@@ -539,11 +569,11 @@ export async function handleRequest(
       return;
     }
     if (route.kind === "session") {
-      sendHostSessionPage(res, route.id);
+      sendHostSessionPage(res, route.id, ctx.now?.() ?? new Date());
       return;
     }
     if (route.kind === "session-items") {
-      sendHostSessionPart(res, route.id, url);
+      sendHostSessionPart(res, route.id, url, ctx.now?.() ?? new Date());
       return;
     }
     if (route.kind === "desk") {
@@ -617,7 +647,7 @@ export async function handleRequest(
  */
 export function startServer(
   port: number = DEFAULT_SERVE_PORT,
-  options: { currentVersion?: string; pass?: HostPass; runs?: HostRuns; vendorFolder?: string } = {},
+  options: { currentVersion?: string; pass?: HostPass; runs?: HostRuns; vendorFolder?: string; now?: () => Date } = {},
 ): Promise<ServeHandle> {
   const broadcaster = createBroadcaster();
   const ctx: ServeContext = {
@@ -626,6 +656,7 @@ export function startServer(
     ...(options.pass === undefined ? {} : { pass: options.pass }),
     ...(options.runs === undefined ? {} : { runs: options.runs }),
     ...(options.vendorFolder === undefined ? {} : { vendorFolder: options.vendorFolder }),
+    ...(options.now === undefined ? {} : { now: options.now }),
   };
   const server = createServer((req, res) => {
     void handleRequest(req, res, ctx);

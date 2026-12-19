@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { ENGINE_FOLDER } from "../config-root.js";
 import { LARGEST_FILE, PATH_START, TEXT_FILE, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
 import { loadInstance } from "../workspaces/instance.js";
-import type { LiveMentions } from "../workspaces/mount.js";
 import { compareVersions, isVersion } from "./registry.js";
 import { readEngineState } from "./state.js";
 
@@ -12,7 +11,8 @@ import { readEngineState } from "./state.js";
  * Correcting the pointers the live files hold into an engine folder that is no longer in use: every
  * file of each mounted workspace and the operator's own agent files. The upgrade lists them and writes
  * none; this command shows them as a dry run and, applied, rewrites those whose target exists in the
- * engine folder in use. Records, the root's own files and the engine folders are never written. Config-free: the root and the domain arrive as arguments.
+ * engine folder in use. Records, files in a research folder and files with a date in their name among them, the root's own files and the engine folders
+ * are never written. Config-free: the root and the domain arrive as arguments.
  */
 
 export interface EnginePathsInput {
@@ -22,12 +22,25 @@ export interface EnginePathsInput {
   installed: boolean;
   /** Default true: show what would change and write nothing. */
   dryRun?: boolean;
+  /** Files from the root that this run does not rewrite; each has to hold a mention. */
+  leave?: readonly string[];
+}
+
+/** A mention with the line it stands on, so the person who gives the word sees what the line says. */
+export interface ShownMention extends StaleMention {
+  text: string;
+}
+
+export interface ShownFile {
+  file: string;
+  mentions: ShownMention[];
 }
 
 export interface LeftMention {
   file: string;
   line: number;
   mention: string;
+  text: string;
   reason: string;
 }
 
@@ -47,8 +60,8 @@ export interface EnginePathsReport {
   dryRun: boolean;
   message: string;
   /** The files with a mention that is, or in an applied run was, corrected. */
-  files: LiveMentions[];
-  /** Mentions that stay because the path does not exist in the engine folder in use. */
+  files: ShownFile[];
+  /** Mentions that stay: the path does not exist in the engine folder in use, the mention names the folder alone, or the person left the file. */
   left: LeftMention[];
   /** Mentions in record folders, counted and never rewritten. */
   records: StaleRecords[];
@@ -76,6 +89,17 @@ export async function versionsMentioned(files: readonly string[], inUse: string)
 /** One line with the mention replaced where it stands as a whole path, never inside a longer one. */
 function replaceMention(line: string, mention: string, now: string): string {
   return line.replace(new RegExp(`${PATH_START}${escapeForPattern(mention)}(?![\\w@-]|/[\\w.@-]|\\.[\\w@-])`, "g"), now);
+}
+
+/** The longest text of a line shown with a mention. */
+const MOST_TEXT = 200;
+
+/** The line a mention stands on, cut to at most MOST_TEXT characters so that the mention is always inside the cut. */
+export function lineAround(line: string, mention: string): string {
+  if (line.length <= MOST_TEXT) return line;
+  const at = Math.max(0, line.indexOf(mention));
+  const start = Math.min(Math.max(0, at - Math.floor((MOST_TEXT - mention.length) / 2)), line.length - MOST_TEXT);
+  return line.slice(start, start + MOST_TEXT);
 }
 
 const emptyReport = (dryRun: boolean, message: string): EnginePathsReport => ({ status: "nothing", dryRun, message, files: [], left: [], records: [], folders: [] });
@@ -111,15 +135,32 @@ export async function correctEnginePaths(input: EnginePathsInput): Promise<Engin
   const files = liveFiles(input.rootDir, workspaces);
   const others = await versionsMentioned(files, inUse);
   const table = new Map([...others].map((version) => [`${ENGINE_FOLDER}/${version}`, `${ENGINE_FOLDER}/${inUse}`]));
-  const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files);
+  const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files, { dated: true });
 
-  const corrected: LiveMentions[] = [];
+  const leave = new Set(input.leave ?? []);
+  const withMention = new Set(scan.files.map((live) => live.file));
+  const unknown = [...leave].filter((file) => !withMention.has(file));
+  if (unknown.length > 0) {
+    throw new Error(`leave names ${unknown.join(", ")}, which ${unknown.length === 1 ? "is no file" : "are no files"} with a mention of another engine folder. Nothing was written.`);
+  }
+
+  const corrected: ShownFile[] = [];
   const left: LeftMention[] = [];
   for (const live of scan.files) {
-    const rewritable: StaleMention[] = [];
+    const lines = (await readFile(join(input.rootDir, live.file), "utf-8")).split("\n");
+    const rewritable: ShownMention[] = [];
     for (const mention of live.mentions) {
-      if (existsSync(join(input.rootDir, mention.now))) rewritable.push(mention);
-      else left.push({ file: live.file, line: mention.line, mention: mention.mention, reason: `${mention.now} does not exist in ${ENGINE_FOLDER}/${inUse}` });
+      const shown = { ...mention, text: lineAround(lines[mention.line - 1] ?? "", mention.mention) };
+      // A bare folder name speaks about a version and points at nothing an agent opens.
+      const reason = leave.has(live.file)
+        ? "the person left it"
+        : table.has(mention.mention.replace(/\/+$/, ""))
+          ? "it names the engine folder and not a file in it"
+          : existsSync(join(input.rootDir, mention.now))
+            ? undefined
+            : `${mention.now} does not exist in ${ENGINE_FOLDER}/${inUse}`;
+      if (reason === undefined) rewritable.push(shown);
+      else left.push({ file: live.file, line: mention.line, mention: mention.mention, text: shown.text, reason });
     }
     if (rewritable.length > 0) corrected.push({ file: live.file, mentions: rewritable });
   }

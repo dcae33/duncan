@@ -410,7 +410,7 @@ const DATA = {
 
     { id:"control-posture", tier:1, name:"Control Posture", cat:"core", cvar:"--core", status:"shipped", x:0.62, y:0.44,
       blurb:"Choose how much the agent decides on its own — decision cards, slices, a driver mode, and a watched approval rate.",
-      achieved:"A declared posture (autopilot → standard → review → driver) sets how the agent engages the loop: genuine forks surface as decision cards in a file inbox for accept / steer / take-over, and driver mode adds contracts-first artifacts, a pre-implementation drift registry, and two-point plan invariants. loop-metrics reports per-class acceptance and flags rubber-stamping when the approval rate runs too high.",
+      achieved:"A declared posture (autopilot → standard → review → driver) sets how the agent engages the loop: genuine forks surface as decision cards in a file inbox for accept / steer / take-over, and driver mode adds contracts-first artifacts and a pre-implementation drift registry, while two-point plan invariants hold at every posture. loop-metrics reports per-class acceptance and flags rubber-stamping when the approval rate runs too high.",
       caveats:["Posture is operator-declared — the agent surfaces a risk mismatch but never self-escalates.","The rubber-stamp flag is a signal, not a verdict — read it against basis counts.","Terminal-first: the web companion can answer cards, but the files stay canonical."],
       future:["Watch the approval-rate signal over real driver-mode use (dated review).","Tighten the decision-class taxonomy if cards fire on convention-settled calls."],
       spec:["control-posture.md","control-posture-v2.md"],

@@ -30,7 +30,7 @@ import { deskFolder } from "../host/desk";
 import { PASS_HEADER, PASS_STORAGE, makeHostPass, type HostPass } from "../host/pass";
 import { openLink } from "./helpers/open-link";
 import { appendEvent, appendSent, createSession, sessionsFolder, updateSession, type HostSessionRecord } from "../host/sessions";
-import { sessionPageStyleElement } from "../dashboard/session-view";
+import { drawItem, sessionPageStyleElement } from "../dashboard/session-view";
 import { createHostRuns } from "../host/runs";
 import { readSession } from "../host/sessions";
 import { makeFakeClaude } from "./helpers/fake-claude";
@@ -144,10 +144,11 @@ describe("the sessions on the first page", () => {
 });
 
 describe("the form that starts a session", () => {
-  it("offers no project or each project of the install, asks what is wanted, and needs the page's script", async () => {
+  it("offers no project or each project of the install, the class, asks what is wanted, and needs the page's script", async () => {
     const { body } = await get("/");
     const form = body.slice(body.indexOf('<form id="start-form"'), body.indexOf("</form>"));
-    expect(form).toMatch(/<option value="">No project<\/option><option value="alpha">alpha<\/option><option value="beta">beta<\/option>/);
+    expect(form).toMatch(/<option value="" data-class="standard">No project<\/option><option value="alpha" data-class="standard">alpha<\/option><option value="beta" data-class="standard">beta<\/option>/);
+    expect(form).toContain('<option value="light">Light (haiku)</option><option value="standard" selected>Standard (sonnet)</option><option value="frontier">Frontier (opus)</option>');
     expect(form).toContain('<textarea id="start-words" name="words" rows="4" required></textarea>');
     expect(form).toContain('<button type="submit" id="start-button" disabled>Start</button>');
     expect(form).toContain("Starting a session needs the page's script, which has not loaded.");
@@ -367,6 +368,29 @@ describe("the session's page", () => {
     expect(conversation).not.toMatch(/<details[^>]* open>/);
     expect(conversation).toContain("Run 1 ended: answered. 15 tokens, $0.02 reported so far.");
     expect((await get(`/sessions/${id}`)).body).toContain('data-last="7"');
+  });
+
+  it("shows each row of failed calls tried again as one quiet line, in the drawing whole and in the part the page asks for, also after the run", async () => {
+    const retry = (attempt: number, status: number | null = null): unknown => ({ type: "system", subtype: "api_retry", attempt, max_retries: 10, retry_delay_ms: 600, error_status: status, error: "unknown" });
+    const { id } = session({ state: "done", runs: 1 }, 1);
+    line(id, retry(1));
+    line(id, { type: "assistant", message: { content: [{ type: "text", text: "Part of it." }] } });
+    line(id, retry(1, 529));
+    line(id, retry(2, 529));
+    line(id, retry(3, 529));
+    line(id, { type: "result", subtype: "success", is_error: false, total_cost_usd: 0.02, usage: { input_tokens: 10, output_tokens: 5 } });
+    const conversation = conversationOf((await get(`/sessions/${id}`)).body);
+    expect(conversation).toContain('<p class="item host muted" data-key="retry-1" data-last="1"><span class="text-line">A call to the service failed and was tried again once. The command line gave no cause.</span></p>');
+    expect(conversation).toContain('<p class="item host muted" data-key="retry-3" data-last="5"><span class="text-line">A call to the service failed and was tried again 3 times (status 529).</span></p>');
+    const part = JSON.parse((await get(`/sessions/${id}/items?after=3`)).body) as { items: { key: string; html: string }[] };
+    expect(part.items.map((item) => item.key)).toEqual(["retry-3", "end-6"]);
+  });
+
+  it("hides a credential in what the line of failed calls says of the fault, as every text of a session", () => {
+    const row = { key: "retry-1", kind: "retry" as const, place: 1, last: 1, run: 1, at, attempts: 2, most: 10, status: "refused for sk-made-for-the-test" };
+    const drawn = drawItem(row, { hidden: ["sk-made-for-the-test"], held: new Map() });
+    expect(drawn).toContain("tried again 2 times (status refused for ");
+    expect(drawn).not.toContain("sk-made-for-the-test");
   });
 
   it("shows a held step open and in full with the buttons to allow and refuse and a field for words, and no way to allow always", async () => {
