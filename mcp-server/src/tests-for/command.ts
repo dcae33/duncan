@@ -1,5 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { heavyRunCommandLine } from "../heavy/guard.js";
 import { git } from "../knowledge/git.js";
@@ -129,7 +129,7 @@ interface Target {
   map?: MapRepository;
 }
 
-async function targetsOf(input: TestsForInput, codebase: string, context: TestsForContext, map: TestMap | null): Promise<Target[]> {
+async function targetsOf(input: Pick<TestsForInput, "project">, codebase: string, context: TestsForContext, map: TestMap | null): Promise<Target[]> {
   if (map !== null) {
     const targets: Target[] = [];
     const problems: string[] = [];
@@ -150,6 +150,21 @@ async function targetsOf(input: TestsForInput, codebase: string, context: TestsF
     }
   }
   return targets;
+}
+
+export interface FoundPackage extends Target {
+  project: string;
+}
+
+/** The package of a project of a mounted workspace that a folder is, or null when it is none. */
+export async function findPackage(folder: string, context: TestsForContext): Promise<FoundPackage | null> {
+  const project = asPath(relative(context.codebasesDir, folder)).split("/")[0];
+  if (project === "" || project === ".." || isAbsolute(project)) return null;
+  const projectDir = context.projectDir(project);
+  if (projectDir === null) return null;
+  const targets = await targetsOf({ project }, join(context.codebasesDir, project), context, await readTestMap(projectDir));
+  const target = targets.find((candidate) => resolve(candidate.packageDir) === resolve(folder));
+  return target === undefined ? null : { ...target, project };
 }
 
 /** Without a map, a package takes the changed files that lie in it and not in a package nested in it, and those no package holds. */

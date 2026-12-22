@@ -12,7 +12,7 @@ node mcp-server/dist/cli.js tests-for '{"project":"shop"}'
 
 It reads git in the project's codebase and changes nothing there. For each package of the codebase it works out which files changed, picks the tests that call for, and answers. With `"run":true` it then runs them. The tests are Jest's: a package that runs another test runner is named in the answer and nothing is picked, so name its tests by hand.
 
-The change is what differs from the files as they were when their tests last passed through this command: staged, unstaged and new files, whatever commits lie in between. The first time, it is what differs from the last commit. Files that git ignores do not count. A call may name the files instead (`"files":["api/src/orders.ts"]`, from the project's codebases folder) or a commit (`"since":"<commit>"`, the files that differ from it now).
+The change is what differs from the files as they were when their tests last passed through this command: staged, unstaged and new files, whatever commits lie in between. The first time, it is what differs from the last commit. Files that git ignores do not count, and neither do a new time of change or what is staged; the executable bit does. A call may name the files instead (`"files":["api/src/orders.ts"]`, from the project's codebases folder) or a commit (`"since":"<commit>"`, the files that differ from it now).
 
 ## How a test is picked
 
@@ -38,6 +38,7 @@ A removed file is looked for as it was, by name.
 
 - `message` is how many of how many test files were picked.
 - `noTestFound` lists the changed files no test was found for. They are named and never passed over, so look at each: a document may need no test, a source file may.
+- `versionOnly` lists `package.json` or the lock file when only the version changed in it. That alone does not call for the whole suite.
 - `command` is the heavy-run line that runs the picks, which is what `run` does for you.
 - `status` is `picked`, `whole` (the whole suite, with its cause), `nothing-to-run` (a change no test was found for), `nothing-changed` (it says when the tests last passed), `unsupported` (another runner) or `again`.
 
@@ -66,7 +67,25 @@ Patterns are written from the package's folder, with `*` inside a folder, `**` a
 
 ## When the whole suite runs
 
-The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once when a plan that changes code closes, after every task is done, and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Picking never replaces that run.
+The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`; a version changed alone does not count), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once when a plan that changes code closes, after every task is done, and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Picking never replaces that run.
+
+Whichever way the whole suite ran, one pass is enough. A pass by `tests-for`, by `heavy-run` of the package's test script, by the hook at a turn's end or by the close of a task or a plan is written into one record, and `tests-for`, the hook and the closes read it. None of them runs the suite again on the same tree. The tree is the same when git lists the same files, each with the same content, the same target for a link and the same executable bit. When one byte differs, the tests run.
+
+A whole run in which a test failed is not written, also when the failure is judged not to be the change's. The turn or the task may then end well, and the next close still runs the suite.
+
+A task whose work changed nothing in the repositories since its claim closes on its verify, without tests. Git settings that turn line ends or hide the executable bit take this away, since git then cannot tell that nothing changed.
+
+## The gate
+
+Before you hand work over, run the whole suite once, with one command:
+
+```
+node mcp-server/dist/cli.js tests-for '{"project":"shop","all":true,"run":true}'
+```
+
+Then change nothing. The close of the plan reads the pass and does not run the suite again, and the same command without `run` answers `nothing-changed`.
+
+`heavy-run` of the test script writes the same record when it can be sure of what passed, and prints a line that says so or why not. Still prefer `tests-for` here: it builds first where the build is due, while `heavy-run` runs the tests on the build that is there and then does not remember them; and it does not run again what already stands, while `heavy-run` always runs what it is given.
 
 ## A miss
 

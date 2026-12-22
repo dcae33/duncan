@@ -179,6 +179,13 @@ If something reads wrong later, say "take the group back" and its name. You are 
 
 A move that was stopped halfway, by a power cut for example, has lost no rule. Run the same `keep` again, or take the group back: either puts the files in order first.
 
+Sometimes the answer is that the note of the stopped move was refused. The note is the file `assistant/rules/move-underway.json`, in which a move writes what each file was before it begins. Duncan puts back only what it can prove from the note, and refuses it when it cannot be read, names a file no move writes, names a text the last commit of the workspace does not hold, or names a workspace that is not mounted. Nothing was put back then, nothing was kept, and the note is still there. What to do is yours and not the agent's, which can neither change nor remove the note:
+
+1. Open the note and see which move it speaks of.
+2. If the move was yours, give each file it names the text it had before, then remove the note. The texts are in the note under `was`, and in the workspace's git history.
+3. If you know of no such move, remove the note and look at who could have written it.
+4. Have the command run again.
+
 ## Whether your rules are followed
 
 Open the console and choose Rules, or go to its address `/rules`. The page shows every rule with what it did in the past four weeks, which rules are off, and what the figures propose. `./duncan rules-status '{}'` gives the same as data. Each rule has four figures:
@@ -252,10 +259,13 @@ A check stops a mistake, not a person or a program set on getting round it. What
 - the look after a shell step that failed: the host may send no event for it, so a script that wrote and then failed is not looked at;
 - a command that hides what it does: a program or a path that is only known when the line runs, a script in another language that writes a file it builds the name of, an alias kept in the GitHub command line's own settings file (which is on the list of secrets files, so the hook does not read it);
 - what another program does by itself: a script file, a deletion made in another language, a make target or a release tool that commits, a command sent to another machine or a container, an archive unpacked or a patch applied over the folder that holds the memory;
+- the note of a move under way, where it is written past the guard. The guard holds an agent's tools and shell commands on a host that runs its hook. A note can still be written some other way: by a person, by a program an agent starts whose writes the guard cannot read, or on a host that runs no hooks. Against such a note the check proves only that each text is what the workspace's HEAD holds for that file at that moment, and whoever can also move HEAD (a branch made or moved, `symbolic-ref`, a write into the `.git` folder) chooses which commit that is. So outside the guard a forged note can still set a file of a move to the text of a commit HEAD is made to name, and lose an edit that was not committed;
 - a program run outside the host: a cron job, your own terminal, an editor. A person who edits a file is not an agent and is not stopped;
 - a host that runs no hooks. Gemini CLI, Cursor, Codex and GitHub Copilot read the sheet and the rules as words in their init files; nothing checks a step there, no rule is said at its moment, and the two files in a codebase do nothing for them. The hook for commit messages holds there too, since git runs it. The table in `mcp-server/TOOLS.md` says what holds on each host.
 
 The settings' own denials stay as a second line beside the hook.
+
+Three places outside the memory are guarded with it, since Duncan trusts what they hold: the note of a move under way (`assistant/rules/move-underway.json`), the saved proposals (`assistant/rules/proposals/`) and the records of the tests (`assistant/tests/`). Only Duncan's own commands write them. An agent's write there is refused and you are not asked. An agent may read them, but a script that reads one of them by its path is refused, as for the memory, because the guard cannot see that it only reads. The files as they were when a task was claimed are named in the project's state, which lies outside this guard.
 
 ## For people who work on the product
 

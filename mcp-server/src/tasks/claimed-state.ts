@@ -10,7 +10,8 @@ import { findRepositories } from "../tests-for/command.js";
  * by this task or another, and without what git ignores, are written into git as one tree object through
  * an index of their own in a temporary folder. No commit, ref, branch or stash is made, the repository's
  * own index is only read, and no file of the person's is touched. Nothing refers to the tree, so git
- * lets it go by itself once the task's record no longer names it.
+ * lets it go by itself once the task's record no longer names it. The same trees tell a close whether
+ * anything changed since the claim, by the rule of the same tree that tests-for/change.ts states.
  */
 
 export interface KeptRepository {
@@ -59,6 +60,57 @@ export async function keepClaimedState(codebasesDir: string, project: string, no
     repositories.push({ path: relative(codebasesDir, resolve(repository)), tree, commit: await resolveCommit(repository, "HEAD") });
   }
   return { at, repositories };
+}
+
+/** Settings under which git takes two different files for one, or does not look at a file again. */
+const HIDING_SETTINGS: [key: string, hides: RegExp][] = [
+  ["core.fileMode", /^(false|no|off|0)$/i],
+  ["core.symlinks", /^(false|no|off|0)$/i],
+  ["core.trustctime", /^(false|no|off|0)$/i],
+  ["core.checkStat", /^minimal$/i],
+  ["core.autocrlf", /^(?!(false|no|off|0)?$)/i],
+];
+const CONVERTING_ATTRIBUTES = ["text", "eol", "crlf", "filter", "ident", "working-tree-encoding"];
+const PATHS_AT_ONCE = 1000;
+
+/** Whether git's tree of a repository shows every difference of the rule: the executable bit, links, and the bytes of each file as they lie on disk. */
+async function treeShowsEveryDifference(repository: string): Promise<boolean> {
+  for (const [key, hides] of HIDING_SETTINGS) {
+    const value = await git(repository, ["config", "--get", key]);
+    if (value !== null && hides.test(value.trim())) return false;
+  }
+  const listing = await git(repository, ["ls-files", "-z", "-v", "--cached", "--others", "--exclude-standard"]);
+  if (listing === null) return false;
+  const entries = listing.split("\0").filter((entry) => entry !== "");
+  // A small letter marks a file git was told to take as unchanged, S one it was told to leave out of the folder.
+  if (entries.some((entry) => /^[a-zS] /.test(entry))) return false;
+  const paths = [...new Set(entries.map((entry) => entry.slice(2)))];
+  for (let start = 0; start < paths.length; start += PATHS_AT_ONCE) {
+    const answer = await git(repository, ["check-attr", "-z", ...CONVERTING_ATTRIBUTES, "--", ...paths.slice(start, start + PATHS_AT_ONCE)]);
+    if (answer === null) return false;
+    const values = answer.split("\0").filter((_part, at) => at % 3 === 2);
+    if (values.some((value) => value !== "unspecified" && value !== "unset")) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether it is certain that nothing in a project's repositories changed since a claim: the claim kept a
+ * tree for each of them, each is the tree of now, and git's trees show every difference there. A
+ * repository nested in one is left out, as the rule leaves it out.
+ */
+export async function unchangedSinceClaim(claimed: ClaimedState | undefined, codebasesDir: string, project: string): Promise<boolean> {
+  if (claimed === undefined || "once" in claimed || claimed.repositories.length === 0) return false;
+  const found = await findRepositories(join(codebasesDir, project)).catch(() => []);
+  const paths = found.map((repository) => relative(codebasesDir, resolve(repository))).sort();
+  if (paths.join("\0") !== claimed.repositories.map((kept) => kept.path).sort().join("\0")) return false;
+  for (const kept of claimed.repositories) {
+    const repository = join(codebasesDir, kept.path);
+    if (!(await treeShowsEveryDifference(repository))) return false;
+    const now = await treeOfFiles(repository);
+    if (now === null || (await git(repository, ["diff-tree", "-r", "--quiet", "--ignore-submodules=all", kept.tree, now])) === null) return false;
+  }
+  return true;
 }
 
 /**

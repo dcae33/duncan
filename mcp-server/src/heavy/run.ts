@@ -136,6 +136,15 @@ export interface ShardResult {
   failingTests: string[];
 }
 
+/** What the heavy-run command did with a run of a package's whole suite. */
+export interface RememberedPass {
+  /** The package's folder below the codebases folder. */
+  package: string;
+  written: boolean;
+  /** Why the pass was not written. */
+  reason?: string;
+}
+
 export interface RunSummary {
   command: string[];
   cwd: string;
@@ -154,6 +163,8 @@ export interface RunSummary {
   waitedMs: number;
   wallMs: number;
   exitCode: number;
+  /** Added by the heavy-run command, and only for the whole suite of a package it knows. */
+  remembered?: RememberedPass;
 }
 
 export interface ShardPlan {

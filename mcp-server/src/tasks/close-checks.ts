@@ -1,9 +1,6 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve } from "node:path";
-import { readCommand, type ProgramRun } from "../rules/command.js";
-import { heavyRunOf } from "../validation/verify-quality.js";
+import { join, relative } from "node:path";
 import { CHECK_KIND, type HeavyJobEntry, listJobsOf, registerJob, removeJob, startHeartbeat, withRegistryLock } from "../heavy/registry.js";
 import { EXIT_WAIT_FAILED, type HeavyRunDeps } from "../heavy/run.js";
 import { parseTestOutput } from "../heavy/results.js";
@@ -12,8 +9,9 @@ import { type JudgeDeps, type Verdict, isOutsideTask, judgeFailures } from "../t
 import type { KnownFailureDoor } from "../tests-for/known-failures.js";
 import { failingTestFiles } from "../tests-for/missed.js";
 import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../tests-for/run.js";
+import { suiteRunOf } from "../tests-for/whole-pass.js";
 import type { TaskBehaviour } from "../design/resolve.js";
-import type { ClaimedState } from "./claimed-state.js";
+import { type ClaimedState, unchangedSinceClaim } from "./claimed-state.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
 import { type ProofOutcome, type ProofRecord, describeProof, proveWithout } from "./proof-without.js";
 import { type WeakerTest, describeWeaker, weakerSinceClaim } from "./weaker-tests.js";
@@ -126,6 +124,9 @@ export interface CloseChecksDeps {
 }
 
 const CANNOT_START = "the heavy-job runner could not start for lack of memory, so nothing was checked";
+
+const UNCHANGED_SINCE_CLAIM = "nothing in the repositories changed since the task was claimed";
+const isUnchanged = (entry: CheckedCommand): boolean => entry.provenBy === UNCHANGED_SINCE_CLAIM;
 
 const emptyChecks = (): ChecksField => ({ ran: [], passed: [], failed: [], outside: [] });
 
@@ -255,74 +256,16 @@ function answer(subject: string, checks: ChecksField): CloseChecked {
     const lines = checks.failed.map((entry) => `${entry.check} failed (exit ${entry.exitCode}${entry.failing.length > 0 ? `: ${entry.failing.join(", ")}` : ""}${entry.missed === undefined ? "" : `; the picks had missed ${entry.missed.join(", ")}`}); run it again with: ${entry.command}`);
     return { closes: false, checks, message: `${subject} stays open: ${lines.join(" | ")}.${describeOutside(checks)}${describeCleared(checks)}` };
   }
-  const what = checks.passed.length === 0 ? "nothing to run" : `${[...new Set(checks.passed.map((entry) => entry.check))].join(" and ")} passed`;
+  const ran = checks.passed.filter((entry) => !isUnchanged(entry));
+  const what = ran.length === 0 ? "nothing to run" : `${[...new Set(ran.map((entry) => entry.check))].join(" and ")} passed`;
   return { closes: true, checks, message: `${subject} closes: ${what}.${describeOutside(checks)}${describeProvenBy(checks)}${describeCleared(checks)}` };
 }
 
 const describeProvenBy = (checks: ChecksField): string =>
   checks.passed
     .filter((entry) => entry.provenBy !== undefined)
-    .map((entry) => ` The ${entry.check} command ${entry.command} was not run again: ${entry.provenBy}.`)
+    .map((entry) => isUnchanged(entry) ? ` The tests were not run: ${UNCHANGED_SINCE_CLAIM}.` : ` The ${entry.check} command ${entry.command} was not run again: ${entry.provenBy}.`)
     .join("");
-
-/** The words jest is given in a package's test script that change neither which tests run nor how they end. */
-const PLAIN_JEST_OPTIONS = /^(--runInBand|-i|--silent|--maxWorkers=\S+)$/;
-const JEST_CONFIG_NAMES = new Set(["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "jest.config.json"]);
-
-/** Whether the package's own test script runs what the suite's `npx jest` runs there, and nothing more. */
-function testScriptIsTheSuite(packageDir: string): boolean {
-  let scripts: Record<string, unknown>;
-  try {
-    scripts = (JSON.parse(readFileSync(join(packageDir, "package.json"), "utf-8")) as { scripts?: Record<string, unknown> }).scripts ?? {};
-  } catch {
-    return false;
-  }
-  if (scripts.pretest !== undefined || scripts.posttest !== undefined || typeof scripts.test !== "string") return false;
-  const [program, ...options] = scripts.test.trim().split(/\s+/);
-  if (program !== "jest") return false;
-  for (let index = 0; index < options.length; index++) {
-    if (PLAIN_JEST_OPTIONS.test(options[index])) continue;
-    const config = options[index] === "--config" || options[index] === "-c" ? options[++index] : /^--config=(.+)$/.exec(options[index])?.[1];
-    // The file jest finds alone in the folder, so that naming it changes nothing.
-    if (config === undefined || !JEST_CONFIG_NAMES.has(basename(config)) || dirname(resolve(packageDir, config)) !== packageDir || !existsSync(resolve(packageDir, config))) return false;
-  }
-  return true;
-}
-
-/** The words a run gives a package's tests, and the folder it gives them in, a heavy-run looked through. */
-function testRunOf(run: ProgramRun, rootDir: string): { words: string[]; folder: string } | null {
-  if (run.through.length > 0 || run.inputs !== undefined) return null;
-  const folder = run.folder ?? rootDir;
-  const heavy = heavyRunOf(run);
-  if (heavy !== null) return { words: [basename(heavy.command[0]), ...heavy.command.slice(1)], folder: resolve(folder, heavy.cwd ?? ".") };
-  return { words: [run.program, ...run.arguments], folder };
-}
-
-/**
- * The package whose whole suite a command runs again, when the suite of the close already ran that package
- * whole and passed on the same work: `npx jest` or the package's own `npm test` in its folder, reached by one
- * `cd` or by `--prefix`, alone or through heavy-run. Undefined whenever the command could run anything more.
- */
-export function suiteRunOf(command: string, rootDir: string, wholePassed: readonly string[]): string | undefined {
-  const reading = readCommand(command.trim(), rootDir);
-  if (reading.unreadable.length > 0 || reading.redirections.length > 0 || Object.keys(reading.values).length > 0) return undefined;
-  const list = reading.list;
-  const last = list[list.length - 1];
-  const leading = list.slice(0, -1);
-  if (last?.run === undefined || last.negated || last.operator !== null || last.keywords !== undefined) return undefined;
-  if (leading.length > 1 || leading.some((part) => part.run?.program !== "cd" || part.operator !== "&&" || part.negated || part.keywords !== undefined)) return undefined;
-  const run = testRunOf(last.run, rootDir);
-  if (run === null) return undefined;
-  const [program, ...words] = run.words;
-  const isSuiteItself = program === "npx" && words.join(" ") === "jest";
-  const prefix = program !== "npm" || words.length !== 3 ? undefined : words[0] === "test" && words[1] === "--prefix" ? words[2] : words[0] === "--prefix" && words[2] === "test" ? words[1] : undefined;
-  const isTestScript = program === "npm" && (words.join(" ") === "test" || prefix !== undefined);
-  if (!isSuiteItself && !isTestScript) return undefined;
-  const folder = prefix === undefined ? run.folder : resolve(run.folder, prefix);
-  const ran = wholePassed.find((packageDir) => resolve(packageDir) === folder);
-  if (ran === undefined) return undefined;
-  return isSuiteItself || testScriptIsTheSuite(ran) ? ran : undefined;
-}
 
 export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDeps): Promise<CloseChecked> {
   const subject = `Task ${request.taskId}`;
@@ -335,7 +278,11 @@ export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDep
     if (result.exitCode !== 0) return answer(subject, { ...checks, failed: [{ ...entry, exitCode: result.exitCode, failing: parseTestOutput(result.output).failingTests }] });
     checks.passed.push(entry);
   }
-  if (await hasCodebase(deps, request.project)) await runTests("tests", { project: request.project }, "task", request.taskId, deps, checks);
+  if (await hasCodebase(deps, request.project)) {
+    const input = { project: request.project };
+    if (await unchangedSinceClaim(request.claimed, deps.context.codebasesDir, request.project)) checks.passed.push({ check: "tests", command: testsForCommand(deps, input), provenBy: UNCHANGED_SINCE_CLAIM });
+    else await runTests("tests", input, "task", request.taskId, deps, checks);
+  }
   const checked = answer(subject, checks);
   if (!checked.closes || request.behaviour === undefined) return checked;
 
