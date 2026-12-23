@@ -1,16 +1,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runAgent, type AgentRun } from "../benchmark/agent.js";
-import { interruption } from "../benchmark/process-group.js";
+import { interruption } from "../utils/process-group.js";
 import { readRecords, type RunRecord } from "../benchmark/records.js";
 import { loadPlan, runRound, type RoundResult } from "../benchmark/runner.js";
 import type { Configuration } from "../benchmark/schema.js";
-import type { UsageReading } from "../benchmark/usage.js";
+import type { UsageReading } from "../utils/claude-output.js";
 import { applyPlan, compactPlanSchema } from "../memory/compact.js";
 import type { ModelInstall, ServiceRefusal, SessionRefusal, SessionResult } from "../models/session.js";
-import type { SignIn } from "../models/setting.js";
-import type { ModelClass } from "../models/setting.js";
-import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
+import type { SignIn } from "../workspaces/model-setting.js";
+import type { ModelClass } from "../utils/model-classes.js";
+import { sumTokens } from "../utils/token-counts.js";
 import {
   COMPACTION_CONFIGURATION,
   COMPACTION_MODEL_CLASS,

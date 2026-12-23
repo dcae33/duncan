@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { LAUNCH_REGISTRY_HOME, launchRegistryPath } from "../annotate/launch.js";
-import { BENCHMARKS_HOME, CHECKS_DIR, CONFIGS_DIR, PLANS_DIR, RUNS_DIR, TASKS_DIR, benchmarkPlaces } from "../benchmark/places.js";
+import { BENCHMARKS_HOME, CHECKS_DIR, CONFIGS_DIR, PLANS_DIR, RUNS_DIR, TASKS_DIR, benchmarkPlaces } from "./benchmark-places.js";
 import type { PathClassifier } from "../product/manifest.js";
 import { HOST_SETTINGS_FILE, generateHostSettings } from "../self-improving/host-settings.js";
 import { parseLearnedConventions } from "../validation/stack-rules.js";
 import type { LoadedInstance } from "./instance.js";
+import { LAUNCH_REGISTRY_HOME, launchRegistryPath } from "./launch-registry.js";
 import { KINDS, layerWriteTarget, layersOf, readEntryFiles, resolveLayers, type Layer, type LayerKind } from "./layers.js";
 import { readClassifier, waitingOfKind, waitingPaths, type Waiting } from "./old-locations.js";
 import { SETTINGS_FILE } from "./settings.js";

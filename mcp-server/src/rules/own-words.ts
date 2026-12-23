@@ -1,4 +1,4 @@
-import { withoutHostBlocks, type PastAct, type PastWords } from "../metrics/hosts/claude-transcripts.js";
+import { withoutHostBlocks, type PastAct, type PastWords } from "../utils/claude-transcripts.js";
 import { withoutBlocks } from "./patterns.js";
 import { countForbidden, forbiddenShown, type Forbidden } from "./text-checks.js";
 

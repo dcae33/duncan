@@ -2,18 +2,15 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
 import { buildDashboardModel, whatChangedFolder, loadKnowledgeIndexView, loadKnowledgePageView, loadKnowledgeSearchView } from "./model.js";
-import { loadBenchmarkIndexView, loadBenchmarkRoundView, renderBenchmarkIndexPage, renderBenchmarkRoundPage } from "./benchmark-view.js";
 import { renderKnowledgeIndexPage, renderKnowledgePage, renderKnowledgeSearchPage } from "./knowledge-view.js";
 import { renderProjectPage, waitingMark, withTop, type WaitingSessions } from "./templates.js";
 import { config } from "../config.js";
 import { projectsDirFor } from "../utils/files.js";
 import { projectsDirs } from "../workspaces/resolve.js";
 import { loadRulesView, renderRulesPage } from "./rules-view.js";
-import { benchmarkPlaces, type BenchmarkPlaces } from "../benchmark/places.js";
-import { legacyInstance } from "../workspaces/instance.js";
 import { engineDirForReading } from "../workspaces/layers.js";
 import { createBroadcaster, createProjectWatcher, type ProjectWatcher } from "./watch.js";
-import { CommandError, claimTaskCore, updateStatusCore, completeCore, answerCardCore } from "../commands/core.js";
+import { CommandError, claimTaskCore, updateStatusCore, completeCore, answerCardCore, type CoreDeps } from "../commands/core.js";
 import { renderCardsPage } from "./cards-view.js";
 import { DEFAULT_SERVE_PORT } from "./port.js";
 import { isNamedLocally, writeRefusal } from "../utils/local-request.js";
@@ -29,8 +26,8 @@ import { SESSION_SCRIPT } from "./session-script.js";
 import { listDeskSessions, readDeskSession } from "../host/desk.js";
 import { deskPageStyleElement, renderDeskPage } from "./desk-view.js";
 import { readCredential } from "../models/credential.js";
-import { DEFAULT_MODEL_CLASS, MODEL_CLASSES } from "../models/classes.js";
-import { readModelSetting, type ModelNames } from "../models/setting.js";
+import { DEFAULT_MODEL_CLASS, MODEL_CLASSES } from "../utils/model-classes.js";
+import { readModelSetting, type ModelNames } from "../workspaces/model-setting.js";
 import { sessionPageHeaders } from "./session-text.js";
 import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, firstPageStyleElement, renderFirstPage, type ClassChoice } from "./sessions-view.js";
 import { installStanding } from "../sandbox/setting.js";
@@ -58,7 +55,7 @@ async function emitCardAnswered(result: any): Promise<void> {
 }
 
 /** The write commands the browser can POST — the same cores the CLI calls. */
-const WRITE_CORES: Record<string, (data: any) => Promise<any>> = {
+const WRITE_CORES: Record<string, (data: any, deps?: CoreDeps) => Promise<any>> = {
   "claim-task": claimTaskCore,
   "update-status": updateStatusCore,
   "complete": completeCore,
@@ -112,10 +109,24 @@ const SESSION_WRITES: Record<string, (runs: HostRuns, body: unknown) => Promise<
   ),
 };
 
+/** A page as its part drew it, or the words for one that is not there. */
+export type DrawnPage = { html: string } | { missing: string };
+
+/** A page a part above the console brings along: shown at its address and at those below it, under the console's own rules. */
+export interface HandedPage {
+  path: string;
+  /** Nothing when the address, though below the page's own, is none of its. */
+  draw: (pathname: string) => Promise<DrawnPage | undefined>;
+}
+
 export interface ServeContext {
   broadcaster?: Broadcaster;
   /** package version, injected by the caller (server stays import.meta-free) — for complete's decay. */
   currentVersion?: string;
+  /** What the cores of the writes ask of a higher layer. */
+  core?: CoreDeps;
+  /** The pages of parts the console does not know. */
+  pages?: readonly HandedPage[];
   /** The host's pass: every write asks for it, and a server without one takes no write. Its link is answered here. */
   pass?: HostPass;
   /** The host's runs, with its approvals: the sessions the addresses of sessions act on. */
@@ -158,9 +169,8 @@ function readJsonBody(req: IncomingMessage): Promise<any> {
  * `/index.html` serve the portfolio, `/{slug}.html` serves a project page —
  * the same URL shape the static M3 links already use, so the templates are
  * reused unchanged. `/knowledge/{slug}`, `/knowledge/{slug}?q=` (search) and
- * `/knowledge/{slug}/{topic}` serve a project's knowledge base. `/benchmarks` lists the benchmark
- * rounds and `/benchmarks/{round}` shows one, from the run records only. `/rules` shows whether the
- * rules hold and are followed.
+ * `/knowledge/{slug}/{topic}` serve a project's knowledge base. `/rules` shows whether the rules
+ * hold and are followed. An address that is none of the console's own is asked of the pages handed in.
  */
 
 /** Default companion port; override via the serve command's `port`. */
@@ -208,9 +218,7 @@ export function routeForPath(pathname: string):
   | { kind: "knowledge-index"; slug: string }
   | { kind: "knowledge-page"; slug: string; topic: string }
   | { kind: "what-changed"; slug: string; name: string }
-  | { kind: "benchmarks" }
   | { kind: "rules" }
-  | { kind: "benchmark-round"; round: string }
   | { kind: "session"; id: string }
   | { kind: "session-items"; id: string }
   | { kind: "desk"; id: string }
@@ -228,10 +236,6 @@ export function routeForPath(pathname: string):
   }
   const whatChangedMatch = pathname.match(/^\/what-changed\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
   if (whatChangedMatch) return { kind: "what-changed", slug: whatChangedMatch[1], name: whatChangedMatch[2] };
-  const benchmarksMatch = pathname.match(/^\/benchmarks(?:\/([A-Za-z0-9._-]+))?$/);
-  if (benchmarksMatch) {
-    return benchmarksMatch[1] === undefined ? { kind: "benchmarks" } : { kind: "benchmark-round", round: benchmarksMatch[1] };
-  }
   if (pathname === "/rules") return { kind: "rules" };
   const cardsMatch = pathname.match(/^\/cards\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
   if (cardsMatch) return { kind: "cards", slug: cardsMatch[1], milestone: cardsMatch[2] };
@@ -241,10 +245,6 @@ export function routeForPath(pathname: string):
   if (match) return { kind: "project", slug: match[1] };
   return { kind: "none" };
 }
-
-/** A mocked configuration of the older tests carries no instance, which is legacy mode. */
-const benchmarksDirectory = (): BenchmarkPlaces =>
-  benchmarkPlaces(config.instance ?? legacyInstance(config.rootDir, config.domain), engineDirForReading(config), config.domain);
 
 /** Render a milestone's decision-timeline page from the event log. */
 async function renderTimeline(slug: string, milestone: string): Promise<string> {
@@ -298,7 +298,7 @@ async function handleWrite(req: IncomingMessage, res: ServerResponse, command: s
   // complete needs the version for its decay step; the server injects it.
   const data = command === "complete" ? { currentVersion: ctx.currentVersion, ...body } : body;
   try {
-    const result = await core(data);
+    const result = await core(data, ctx.core);
     // A served card answer emits card-answered with the v2 meta conventions, so
     // the timeline and posture metrics see browser activity like terminal
     // activity. Best-effort and non-fatal — an emission failure never breaks the
@@ -606,16 +606,6 @@ export async function handleRequest(
       sendPage(res, renderRulesPage(loadRulesView({ rootDir: config.rootDir, engineDir: engineDirForReading(config) })));
       return;
     }
-    if (route.kind === "benchmarks") {
-      sendPage(res, renderBenchmarkIndexPage(await loadBenchmarkIndexView(benchmarksDirectory())));
-      return;
-    }
-    if (route.kind === "benchmark-round") {
-      const view = await loadBenchmarkRoundView(benchmarksDirectory(), config.benchmarkRoundBudgetTokens ?? null, route.round);
-      if (view === null) send(res, 404, "Round not found", "text/plain");
-      else sendPage(res, renderBenchmarkRoundPage(view));
-      return;
-    }
     if (route.kind === "knowledge-index" && url.searchParams.has("q")) {
       const view = await loadKnowledgeSearchView(route.slug, url.searchParams.get("q") ?? "");
       if (view === null) send(res, 404, "Project not found", "text/plain");
@@ -634,7 +624,11 @@ export async function handleRequest(
       else send(res, 404, load.missing === "project" ? "Project not found" : "Topic not found", "text/plain");
       return;
     }
-    send(res, 404, "Not found", "text/plain");
+    const handed = ctx.pages?.find((page) => url.pathname === page.path || url.pathname.startsWith(`${page.path}/`));
+    const drawn = await handed?.draw(url.pathname);
+    if (drawn === undefined) send(res, 404, "Not found", "text/plain");
+    else if ("missing" in drawn) send(res, 404, drawn.missing, "text/plain");
+    else sendPage(res, drawn.html);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     send(res, 500, `Render error: ${detail}`, "text/plain");
@@ -647,12 +641,14 @@ export async function handleRequest(
  */
 export function startServer(
   port: number = DEFAULT_SERVE_PORT,
-  options: { currentVersion?: string; pass?: HostPass; runs?: HostRuns; vendorFolder?: string; now?: () => Date } = {},
+  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; runs?: HostRuns; vendorFolder?: string; now?: () => Date } = {},
 ): Promise<ServeHandle> {
   const broadcaster = createBroadcaster();
   const ctx: ServeContext = {
     broadcaster,
     currentVersion: options.currentVersion,
+    ...(options.core === undefined ? {} : { core: options.core }),
+    ...(options.pages === undefined ? {} : { pages: options.pages }),
     ...(options.pass === undefined ? {} : { pass: options.pass }),
     ...(options.runs === undefined ? {} : { runs: options.runs }),
     ...(options.vendorFolder === undefined ? {} : { vendorFolder: options.vendorFolder }),

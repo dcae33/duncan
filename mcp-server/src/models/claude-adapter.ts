@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import type { HostFiles } from "../sandbox/rules.js";
+import { readDenials } from "../secrets/vendor-files.js";
+import { transcriptFolderName } from "../utils/claude-transcripts.js";
 import type { KeptService, KeyKeeper } from "./key-keeper.js";
-import type { ModelSetting, SignIn } from "./setting.js";
+import type { ModelSetting, SignIn } from "../workspaces/model-setting.js";
 
 /**
  * What is particular to the Claude CLI and the vendor's service: the variables of its environment, its
@@ -141,9 +143,6 @@ function aliasVariables(namesSet: SignInSetting["namesSet"]): Record<string, str
   );
 }
 
-/** The folder the CLI keeps a working folder's transcripts in: the path with every character but a letter or a digit made a dash. */
-export const transcriptFolderName = (workingFolder: string): string => workingFolder.replace(/[^A-Za-z0-9]/g, "-");
-
 /** In its absence the CLI's file of state is .claude.json in the home, beside the folder; with it, inside the folder. */
 const CLAUDE_FILES: HostFiles = {
   program: CLAUDE_PROGRAM,
@@ -198,7 +197,7 @@ export const claudeAdapter: HostAdapter = {
   vendorSettingsVariables: (address) => ({ [ADDRESS_VARIABLE]: address ?? VENDOR_ADDRESS }),
 
   // A Read rule also covers the host's file search; the Bash rule covers a command that names the file.
-  readDenials: (path) => [`Read(/${resolve(path)})`, `Bash(*${resolve(path)}*)`],
+  readDenials,
 
   credentialSourceOf: (line) => {
     if (!line.includes('"init"')) return undefined;

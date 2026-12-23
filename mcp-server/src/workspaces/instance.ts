@@ -24,6 +24,8 @@ import { readSettledClashes, type SettledClash } from "./settings.js";
 
 export const INSTANCE_FILE = "instance.yaml";
 export const WORKSPACE_FILE = "workspace.yaml";
+/** The apply of a migration keeps this file in the new folder while its run is unfinished. */
+export const RECEIPT_FILE = "migration-receipt.yaml";
 /** The one implicit workspace of a root with no instance file. */
 export const LEGACY_WORKSPACE_NAME = "main";
 export const BOUNDARIES = ["never-leaves", "may-sync"] as const;

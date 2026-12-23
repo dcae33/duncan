@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { startServer, type ServeHandle } from "../dashboard/server.js";
+import type { CoreDeps } from "../commands/core.js";
+import { startServer, type HandedPage, type ServeHandle } from "../dashboard/server.js";
 import { currentPidSpace, isPidAlive } from "../heavy/registry.js";
 import { startTimeOf } from "../models/session.js";
 import { makeHostPass } from "./pass.js";
@@ -101,6 +102,10 @@ export type HostStart = { started: true; handle: ServeHandle; record: HostRecord
 
 export interface HostOptions {
   currentVersion?: string;
+  /** What the writes of the console ask of a higher layer. */
+  core?: CoreDeps;
+  /** The pages of parts the console does not know. */
+  pages?: readonly HandedPage[];
   /** What the host's runs are given besides the install's root: its workspaces, the setting of how many at once, and in tests the stand-in. */
   runs?: Omit<HostRunsContext, "install" | "fixedClassOf"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
   /** The class fixed for a project, given in code by a program that starts the host beside the engine; the serve command gives none. */
@@ -125,7 +130,7 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
   const pass = makeHostPass();
   let handle: ServeHandle;
   try {
-    handle = await startServer(port, { ...(options.currentVersion === undefined ? {} : { currentVersion: options.currentVersion }), pass, runs });
+    handle = await startServer(port, { ...(options.currentVersion === undefined ? {} : { currentVersion: options.currentVersion }), ...(options.core === undefined ? {} : { core: options.core }), ...(options.pages === undefined ? {} : { pages: options.pages }), pass, runs });
   } catch (error) {
     releaseHostRecord(rootDir);
     throw error;

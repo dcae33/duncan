@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { git } from "../benchmark/run-dir.js";
+import { git } from "../utils/run-git.js";
 
 /**
  * A before-and-after picture of every repository a night could touch: the config root and each git

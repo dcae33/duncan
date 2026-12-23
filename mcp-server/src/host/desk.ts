@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { listTranscriptFiles, type TranscriptFile } from "../metrics/hosts/claude-transcripts.js";
 import { claudeAdapter } from "../models/claude-adapter.js";
+import { listTranscriptFiles, type TranscriptFile } from "../utils/claude-transcripts.js";
 import type { PlacedEvent } from "./follow.js";
 import { readingOf, type Reading } from "./reading.js";
 

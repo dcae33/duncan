@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { recoverSessions } from "../host/recovery";
 import { createHostRuns, type HostRuns } from "../host/runs";
 import { readEvents, readSession, type SessionEvent } from "../host/sessions";

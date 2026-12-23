@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { contextSizeOf, sumTokens, tokensOf } from "../metrics/hosts/claude-transcripts.js";
+import { tokensOf } from "../utils/claude-transcripts.js";
+import { contextSizeOf, sumTokens } from "../utils/token-counts.js";
 import { type ContextBudgetWarning, decideBudget, warningLine } from "./budget.js";
 
 /**

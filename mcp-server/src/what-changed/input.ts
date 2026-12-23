@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import type { Change, ChangedFile, ChangeLine } from "./change.js";
+import type { Change, ChangedFile, ChangeLine } from "../utils/repository-change.js";
 
 export const MOST_STOPS = 7;
 

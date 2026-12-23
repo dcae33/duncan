@@ -33,7 +33,8 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { Socket } from "node:net";
-import { decodeForInjection, injectInto, isHtmlDocument } from "./inject.js";
+import { decodeForInjection } from "../utils/decode-body.js";
+import { injectInto, isHtmlDocument } from "./inject.js";
 import { rewriteHeaders } from "./headers.js";
 import { MARK_ROUTE, OVERLAY_ROUTE, OVERLAY_SNIPPET, RESERVED_PREFIX, overlayScript } from "./overlay.js";
 import { MARK_CAPTURE_SOURCE, MarkError, parseMark } from "./mark.js";

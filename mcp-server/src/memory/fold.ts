@@ -5,7 +5,7 @@
  */
 import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "../benchmark/run-dir.js";
+import { git } from "../utils/run-git.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
 import { commitPaths, countUses, foldLog, refuseUnsafeRepository, statusOf, withUseCounts } from "./compact.js";
 import { ARCHIVE_DIR, MAP_FILE, memoryFileNames, readArchiveMap, readUseLog } from "./scan.js";

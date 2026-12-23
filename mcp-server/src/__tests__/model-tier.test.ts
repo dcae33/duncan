@@ -16,7 +16,8 @@ import {
   buildSkillsMap,
   renderSkillsMap,
 } from "../self-improving/skills-map";
-import { gateTierChange, playbookPath, setFrontmatterField, tierChangeTarget } from "../evals/routing";
+import { gateTierChange, playbookPath, tierChangeTarget } from "../evals/routing";
+import { setFrontmatterField } from "../utils/frontmatter";
 import { legacyInstance } from "../workspaces/instance";
 
 /**

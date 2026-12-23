@@ -2,11 +2,11 @@ import { existsSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ENGINE_FOLDER, type CommandEngine } from "../config-root.js";
-import type { SandboxStatus } from "../models/status.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
+import { sandboxStatusFrom, type SandboxStatus, type SandboxStatusOf } from "../setup/status.js";
 import { INSTANCE_FILE, loadInstance } from "../workspaces/instance.js";
 import type { LiveMentions } from "../workspaces/mount.js";
-import type { StaleRecords } from "../instance-migration/stale-paths.js";
+import type { StaleRecords } from "../workspaces/moved-mentions.js";
 import { MIGRATIONS } from "./migrations/index.js";
 import {
   compareVersions,
@@ -70,6 +70,8 @@ export interface UpgradeInput {
   rootFiles?: RootFiles;
   /** The environment whose path finds bubblewrap; the process's own when absent. */
   environment?: NodeJS.ProcessEnv;
+  /** Reads whether the install is full or a trial; without it the report says that nobody looked. */
+  sandboxStatus?: SandboxStatusOf;
 }
 
 export type UpgradeStatus =
@@ -134,10 +136,8 @@ export interface UpgradeSandbox extends SandboxStatus {
 
 /** Whether the install is full or a trial, in the words of models-status, with the finding for a trial and the old file left to the person. */
 async function sandboxOf(input: UpgradeInput): Promise<{ sandbox: UpgradeSandbox; toDo: string[] }> {
-  // Loaded here: the status reaches the model setting, which the upgrade itself does not need.
-  const { sandboxStatus } = await import("../models/status.js");
-  const status = sandboxStatus(input.rootDir, input.environment ?? process.env);
-  const finding = status.sessions === "sandboxed" ? undefined : `This install is a ${status.install}`;
+  const status = await sandboxStatusFrom(input.sandboxStatus)(input.rootDir, input.environment ?? process.env);
+  const finding = status.sessions === "sandboxed" || input.sandboxStatus === undefined ? undefined : `This install is a ${status.install}`;
   const toDo = [finding, status.oldSetting].filter((line) => line !== undefined);
   return { sandbox: { ...status, ...(finding === undefined ? {} : { finding }) }, toDo };
 }

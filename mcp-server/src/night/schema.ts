@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 import { z } from "zod";
-import { issueLines } from "../benchmark/pillars.js";
+import { issueLines } from "../utils/errors.js";
 
 /**
  * The night shift's operator-authored files, all strict: a field the schema does not know is refused

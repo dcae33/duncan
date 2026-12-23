@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONVERSATION_LOST, DEFAULT_SESSIONS_AT_ONCE, HOST_RUN_LIMIT_MS, HostSettingError, LEFT_THE_LINE, NOTHING_TO_STOP, STOPPED_SENTENCE, createHostRuns, lastLineOf, resolveSessionsAtOnce, type HostRuns, type HostRunsContext } from "../host/runs";
+import { CONVERSATION_LOST, HOST_RUN_LIMIT_MS, HostSettingError, LEFT_THE_LINE, NOTHING_TO_STOP, STOPPED_SENTENCE, createHostRuns, lastLineOf, type HostRuns, type HostRunsContext } from "../host/runs";
+import { DEFAULT_SESSIONS_AT_ONCE, resolveSessionsAtOnce } from "../workspaces/part-settings";
 import { conversationFolder, readEvents, readSession, updateSession, type HostSessionRecord } from "../host/sessions";
 import type { SessionEnd } from "../models/spending";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { loadSettings } from "../config-root";
 import * as session from "../models/session";
 import * as bubblewrap from "../sandbox/bubblewrap";

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DUE_DAYS, readArchiveMap, scanMemory, type MemoryScan } from "../memory/scan.js";
 import type { Configuration } from "../benchmark/schema.js";
-import type { ModelClass } from "../models/setting.js";
+import type { ModelClass } from "../utils/model-classes.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
 import { readAllRecords, type JobRecord } from "./records.js";
 import type { NightPaths } from "./paths.js";

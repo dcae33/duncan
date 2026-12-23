@@ -1,4 +1,4 @@
-import type { AgentEventTokens } from "../agent-event.js";
+import type { AgentEventTokens } from "../../utils/token-counts.js";
 import type { AttributedEvent } from "../attribution.js";
 import { type ReportRow, type SectionContext, type SectionDraft, tokensOf } from "./index.js";
 

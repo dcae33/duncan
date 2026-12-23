@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePillars, loadPillars } from "../benchmark/pillars";
-import { benchmarkPlaces } from "../benchmark/places";
+import { benchmarkPlaces } from "../workspaces/benchmark-places";
 import { loadConfigurations, loadTasks, parseConfiguration, parseTask } from "../benchmark/schema";
 
 const TASK = [

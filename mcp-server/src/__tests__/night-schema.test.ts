@@ -2,14 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import {
-  NightError,
-  assertWorkRootIsolated,
-  nightPaths,
-  resolveNightShiftDir,
-  resolveNightWorkDir,
-} from "../night/paths";
+import { NightError, assertWorkRootIsolated, nightPaths } from "../night/paths";
 import { parseOverride, parseQueueEntry, parseSkip, parseStanding } from "../night/schema";
+import { resolveNightShiftDir, resolveNightWorkDir } from "../workspaces/part-settings";
 
 const entry = (overrides: Record<string, unknown> = {}) =>
   stringify({ id: "round-1", kind: "benchmark", planId: "round-20261027-abc", queuedAt: "2026-10-26T20:00:00Z", ...overrides });

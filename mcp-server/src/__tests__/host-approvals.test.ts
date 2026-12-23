@@ -2,12 +2,12 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APPROVAL_SERVER, NOT_A_QUESTION, NOT_A_STEP, NOT_QUESTIONS_OF_THE_FORM, TOO_LONG_TO_SHOW, notOfTheForm, runEndedFirst, type StepWord } from "../host/approvals";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { LONGEST_SHOWN_BYTES, askingFoldersOf, readAnswer, writeAnswer, writeRequest } from "../host/asking";
 import { HOST_RUN_LIMIT_MS, STOPPED_SENTENCE, createHostRuns, type HostRuns } from "../host/runs";
 import { readEvents, readSession, sessionFolder, type HostSessionRecord } from "../host/sessions";
 import * as session from "../models/session";
-import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "../tools/approve";
+import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "../host/approve-tool";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
 import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 

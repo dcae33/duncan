@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 import type { BenchmarkRunContext } from "../benchmark/runner.js";
 import { loadPlan } from "../benchmark/runner.js";
-import { issueLines } from "../benchmark/pillars.js";
+import { issueLines } from "../utils/errors.js";
 import { localDateOf, minutesOfDay } from "./clock.js";
 import { NightError, type NightPaths } from "./paths.js";
 import { TERMINAL_OUTCOMES, latestReading, readAllRecords, type JobOutcome, type NightRecord } from "./records.js";

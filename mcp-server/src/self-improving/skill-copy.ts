@@ -1,7 +1,7 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setFrontmatterField } from "../evals/routing.js";
 import { fileExists } from "../utils/files.js";
+import { setFrontmatterField } from "../utils/frontmatter.js";
 import { contentHash } from "../utils/hash.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import { SKILL_FILE, checkNameFree, layerWriteTarget, type LayerClash } from "../workspaces/layers.js";

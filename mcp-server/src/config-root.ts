@@ -24,6 +24,9 @@ export const ROOT_MARKERS = ["CLAUDE.md", ".ai", "domains", INSTANCE_FILE];
 /** The folder under an install's root that holds one folder per engine version. */
 export const ENGINE_FOLDER = "engine";
 
+/** The folder at the root that holds the cloned codebases. */
+export const CODEBASES_FOLDER = "codebases";
+
 /** The engine folder a command file sits in: dist/cli.js lies two folders below it. */
 export function commandEngineDir(commandPath: string): string {
   return resolve(dirname(commandPath), "..", "..");
@@ -127,7 +130,7 @@ export function loadSettings(rootDir: string): Record<string, unknown> {
 export function rootDirs(rootDir: string, domain: string): { projectsDir: string; codebasesDir: string } {
   return {
     projectsDir: join(rootDir, "domains", domain, "projects"),
-    codebasesDir: join(rootDir, "codebases"),
+    codebasesDir: join(rootDir, CODEBASES_FOLDER),
   };
 }
 

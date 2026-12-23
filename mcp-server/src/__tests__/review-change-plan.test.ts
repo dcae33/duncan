@@ -5,8 +5,8 @@ import { join } from "node:path";
 // The plan reuses milestoneNameFromPlan and parseSpecRef, whose modules reach config.ts: mock it before the imports.
 jest.mock("../config.js", () => ({ config: { rootDir: "/nonexistent", domain: "it", projectsDir: "/nonexistent/projects", codebasesDir: "/nonexistent/codebases" } }));
 
-import { readChanges } from "../what-changed/change";
-import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
+import { readChanges } from "../utils/repository-change";
 import { changeText, planReviewChange, ReviewChangeError, type ReviewChangeContext, type ReviewChangePlan } from "../review/plan";
 
 let root: string;

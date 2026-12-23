@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { runProcess, type OutputFollower, type ProcessResult } from "../benchmark/run-process.js";
+import { runProcess, type OutputFollower, type ProcessResult } from "../utils/run-program.js";
 import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap.js";
 import { sandboxEnvironment } from "../sandbox/environment.js";
 import { withHidden } from "../sandbox/hidden.js";
@@ -14,12 +14,13 @@ import { startVendorDoor, type VendorDoor } from "../sandbox/vendor-door.js";
 import { adapterFor, type HostAdapter, type SessionPass, type SignInFinding } from "./claude-adapter.js";
 import { CredentialError, hideCredential, readCredential, type Credential } from "./credential.js";
 import { holdReason, writeHold } from "./hold.js";
-import { parseAgentOutput } from "../benchmark/usage.js";
+import { parseAgentOutput } from "../utils/claude-output.js";
 import { secretListDenials } from "../secrets/list.js";
 import { STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE } from "../tests-for/send-back.js";
 import { KEEPER_DOOR_PORT, startKeyKeeper, type KeyKeeper } from "./key-keeper.js";
 import { SPENDING_RULE, createSpendingChecker, type SessionEnd, type SpendingAnswer } from "./spending.js";
-import { joinModelSetting, readModelSetting, type ModelClass, type ModelSetting, type SignIn, type WorkspaceFolder } from "./setting.js";
+import type { ModelClass } from "../utils/model-classes.js";
+import { joinModelSetting, readModelSetting, type ModelSetting, type SignIn, type WorkspaceFolder } from "../workspaces/model-setting.js";
 
 /**
  * The one place a model session starts. It applies the install's sign-in, model names and check on

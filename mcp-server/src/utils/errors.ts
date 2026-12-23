@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 /**
  * Structured error responses for MCP tools.
  * Every error includes a suggestion string telling the AI how to fix the issue.
@@ -61,4 +63,12 @@ export function formatToolSuccess<T extends Record<string, unknown>>(
   data: T
 ): { success: true } & T {
   return { success: true, ...data };
+}
+
+/** Flatten a Zod error into `path: message` lines so a refusal names the field. */
+export function issueLines(error: z.ZodError): string[] {
+  return error.issues.map((issue) => {
+    const path = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+    return `${path}${issue.message}`;
+  });
 }

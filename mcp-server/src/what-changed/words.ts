@@ -1,4 +1,4 @@
-import type { ChangeLine } from "./change.js";
+import type { ChangeLine } from "../utils/repository-change.js";
 
 /** A stretch of a line, as start and end offsets in its text. */
 export type Stretch = [start: number, end: number];

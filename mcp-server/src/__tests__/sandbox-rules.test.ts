@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
+import { claudeAdapter } from "../models/claude-adapter";
 import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, accessOf, describeSandbox, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
+import { transcriptFolderName } from "../utils/claude-transcripts";
 
 let root: string;
 let home: string;

@@ -8,7 +8,7 @@ jest.mock("../config.js", () => ({ config: {} }));
 import { sandboxStatus } from "../models/status";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
 import { SETUP_STATE_PATH } from "../setup/state";
-import { setupStatus } from "../setup/status";
+import { setupStatus } from "./helpers/handed-in";
 import { machineCheck } from "./helpers/sandbox-fixture";
 import { treeRoot } from "./helpers/install-fixture";
 

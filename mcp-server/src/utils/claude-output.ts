@@ -1,3 +1,5 @@
+import { asObject, type Json } from "./claude-transcripts.js";
+
 /**
  * What an agent run prints, read as data. Claude Code's stream-json output holds one JSON object per
  * line: a `result` line with the run's figures and `rate_limit_event` lines with the subscription's
@@ -23,11 +25,6 @@ export interface UsageReading {
   /** ISO time the reading was taken. */
   takenAt: string;
 }
-
-type Json = Record<string, unknown>;
-
-const asObject = (value: unknown): Json | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : null;
 
 const LIMIT_STATUSES: readonly string[] = ["allowed", "allowed_warning", "rejected"];
 

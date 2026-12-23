@@ -1,4 +1,4 @@
-import { isGroupAlive, killGroup } from "../benchmark/process-group.js";
+import { isGroupAlive, killGroup } from "../utils/process-group.js";
 import { currentPidSpace } from "../heavy/registry.js";
 import { startTimeOf } from "../models/session.js";
 import { appendEvent, listSessions, updateSession, type HostSessionRecord, type RunningRun, type SessionEvent } from "./sessions.js";

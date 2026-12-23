@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { createClock } from "../../night/clock";
+import { createClock } from "../../utils/clock";
 import { nightPaths, type NightPaths } from "../../night/paths";
 import type { NightContext } from "../../night/runner";
 import { readNightRecords, type JobRecord } from "../../night/records";

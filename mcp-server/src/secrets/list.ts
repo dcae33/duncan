@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { claudeAdapter } from "../models/claude-adapter.js";
-import { readModelSetting, type WorkspaceFolder } from "../models/setting.js";
 import { loadInstance } from "../workspaces/instance.js";
+import { readModelSetting, type WorkspaceFolder } from "../workspaces/model-setting.js";
+import { readDenials } from "./vendor-files.js";
 
 /**
  * The list of files that hold secrets, in one place. Each entry is written once here and turned into
@@ -78,7 +78,7 @@ function workspacesOf(rootDir: string): WorkspaceFolder[] {
 export function credentialFileDenials(rootDir: string, workspaces: readonly WorkspaceFolder[] = workspacesOf(rootDir)): string[] {
   const file = readModelSetting(rootDir, workspaces).setting?.credentialFile;
   if (file === undefined) return [];
-  return [...new Set([resolve(file), realPathOf(file)])].flatMap(claudeAdapter.readDenials);
+  return [...new Set([resolve(file), realPathOf(file)])].flatMap(readDenials);
 }
 
 /** Every denial the install's generated settings and the sessions Duncan starts carry for the list. */

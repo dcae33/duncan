@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { MODEL_CLASSES, type ModelClass } from "../models/classes.js";
+import { MODEL_CLASSES, type ModelClass } from "../utils/model-classes.js";
 import { questionSchema } from "./asking.js";
 
 /**

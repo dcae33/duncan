@@ -2,7 +2,7 @@ import type { DeskSession } from "../host/desk.js";
 import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
 import { whatOf } from "../host/recovery.js";
 import type { HostSessionRecord, SessionList } from "../host/sessions.js";
-import { MODEL_CLASSES, type ModelClass } from "../models/classes.js";
+import { MODEL_CLASSES, type ModelClass } from "../utils/model-classes.js";
 import { becomingFull, type TrialStanding } from "../sandbox/setting.js";
 import type { DashboardModel } from "./model.js";
 import { INLINE, SESSION_TEXT_STYLE, textLine } from "./session-text.js";

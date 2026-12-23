@@ -2,6 +2,7 @@ import { open, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { issueLines } from "../utils/errors.js";
 
 /**
  * The personal-data scan: before anything ships, check a tree for the operator's names, addresses,
@@ -45,10 +46,6 @@ const denyListSchema = z.strictObject({
     }),
   ),
 });
-
-function issueLines(error: z.ZodError): string[] {
-  return error.issues.map((issue) => `${issue.path.length > 0 ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
-}
 
 /** Parse and validate deny-list text. Pattern names are unique, since findings are reported by name. */
 export function parseDenyList(text: string, source: string = DENY_LIST_FILE): DenyList {

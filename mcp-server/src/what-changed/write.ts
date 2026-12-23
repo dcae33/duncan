@@ -1,6 +1,6 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { ChangeRefusal, readChanges, type Change } from "./change.js";
+import { ChangeRefusal, readChanges, type Change } from "../utils/repository-change.js";
 import { editorLinks } from "./editor-link.js";
 import { checkGiven, parseGiven, pieceView, type Given } from "./input.js";
 import { notDrawnReason, renderChangePage, totalsOf } from "./page.js";

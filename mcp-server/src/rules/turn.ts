@@ -1,4 +1,4 @@
-import { readTurnMessages } from "../metrics/hosts/claude-transcripts.js";
+import { readTurnMessages } from "../utils/claude-transcripts.js";
 import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
 import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
 import { listenerOf } from "./moments.js";

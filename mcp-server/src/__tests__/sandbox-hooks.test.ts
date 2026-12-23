@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
+import { claudeAdapter } from "../models/claude-adapter";
 import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap";
 import { sandboxEnvironment } from "../sandbox/environment";
 import { findHidden } from "../sandbox/hidden";
 import { describeSandbox, machineFacts, makeSandboxFolders, removePlacedFolders, type PlacedFolder, type SandboxDescription } from "../sandbox/rules";
 import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back";
+import { transcriptFolderName } from "../utils/claude-transcripts";
 import { builtCommand } from "./helpers/built-command";
 import { at, message, prompt, text, usage, writeLines } from "./helpers/claude-transcript";
 import { installEngineFolder } from "./helpers/hook-fixture";

@@ -12,12 +12,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { parseAgentOutput } from "../benchmark/usage.js";
-import { claudeTranscriptRoot } from "../metrics/hosts/claude-transcripts.js";
+import { apiKeyVariablesSet } from "../secrets/key-variables.js";
+import { parseAgentOutput } from "../utils/claude-output.js";
 import { CLAUDE_PROGRAM } from "../models/claude-adapter.js";
 import { startSession, type ModelInstall, type SessionResult } from "../models/session.js";
-import { joinModelSetting, readModelSetting, type ModelSetting } from "../models/setting.js";
-import { apiKeyVariablesSet } from "../night/gate.js";
+import { joinModelSetting, readModelSetting, type ModelSetting } from "../workspaces/model-setting.js";
+import { claudeTranscriptRoot } from "../utils/claude-transcripts.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
 
 const ASK_PREAMBLE =

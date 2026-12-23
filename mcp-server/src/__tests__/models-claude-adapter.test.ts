@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adapterFor, claudeAdapter, transcriptFolderName, type SignInFinding, type SignInSetting } from "../models/claude-adapter";
+import { adapterFor, claudeAdapter, type SignInFinding, type SignInSetting } from "../models/claude-adapter";
 import { describeSandbox, machineFacts } from "../sandbox/rules";
+import { transcriptFolderName } from "../utils/claude-transcripts";
 
 const NAMES = { light: "small", standard: "medium", frontier: "large" };
 const ADDRESS = "https://gateway.example.com";

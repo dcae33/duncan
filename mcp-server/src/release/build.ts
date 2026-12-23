@@ -44,8 +44,8 @@ export interface ReleaseBuildOptions {
   workDir?: string;
   /** The command line entry that runs the suite as a heavy job; needed unless the suite step is replaced. */
   cliPath?: string;
-  /** Reads the last review of the project whose codebase holds the tree; none when there is no such project or no review. The build knows nothing of projects. */
-  lastReview?: () => Promise<ReviewOnRecord | null>;
+  /** Reads the last review of the project whose codebase holds the tree; none when there is no such project or no review, and why when nobody could look. The build knows nothing of projects. */
+  lastReview?: () => Promise<ReviewOnRecord | { notLookedAt: string } | null>;
   /** Reads the plans of that project whose looks wait for the person; none when there is no such project. */
   waitingLooks?: () => Promise<WaitingPlan[]>;
 }
@@ -159,7 +159,7 @@ const NAMES_SHOWN = 5;
 /** Whether the files of the tree are the ones the last review read; a tree with no project, or a project with no review, has none on record. */
 async function reviewField(tree: string, lastReview: ReleaseBuildOptions["lastReview"]): Promise<ReviewField> {
   const none: ReviewField = { onRecord: false, says: "No review is on record." };
-  let review: ReviewOnRecord | null = null;
+  let review: Awaited<ReturnType<NonNullable<ReleaseBuildOptions["lastReview"]>>> = null;
   try {
     review = (await lastReview?.()) ?? null;
   } catch {
@@ -167,6 +167,7 @@ async function reviewField(tree: string, lastReview: ReleaseBuildOptions["lastRe
     return none;
   }
   if (review === null) return none;
+  if ("notLookedAt" in review) return { onRecord: false, says: `The last review was not looked at: ${review.notLookedAt}.` };
   const description = `The last review ran at ${review.at} with ${review.model}`;
   const found =
     review.outcome === "read"

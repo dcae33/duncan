@@ -10,9 +10,9 @@ import type { KnownFailureDoor } from "../tests-for/known-failures.js";
 import { failingTestFiles } from "../tests-for/missed.js";
 import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../tests-for/run.js";
 import { suiteRunOf } from "../tests-for/whole-pass.js";
-import type { TaskBehaviour } from "../design/resolve.js";
 import { type ClaimedState, unchangedSinceClaim } from "./claimed-state.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
+import type { TaskBehaviour } from "./plan-fields.js";
 import { type ProofOutcome, type ProofRecord, describeProof, proveWithout } from "./proof-without.js";
 import { type WeakerTest, describeWeaker, weakerSinceClaim } from "./weaker-tests.js";
 

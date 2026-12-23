@@ -1,8 +1,6 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
-import { LARGEST_FILE, TEXT_FILE, findMovedMentions, recordFolder, type RecordKinds, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
-import { RECEIPT_FILE } from "../instance-migration/plan.js";
 import { SUPPORTED_TOOLS } from "../self-improving/init-files.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
 import { WRAPPER_TARGETS, reconcileWrappers } from "../self-improving/skill-wrappers.js";
@@ -18,8 +16,10 @@ import {
   type InstanceFile,
   type LoadedInstance,
   type LoadedWorkspace,
+  RECEIPT_FILE,
 } from "./instance.js";
 import { resolveNamedItems } from "./layers.js";
+import { LARGEST_FILE, TEXT_FILE, findMovedMentions, recordFolder, type RecordKinds, type StaleMention, type StaleRecords } from "./moved-mentions.js";
 import { listProjects } from "./resolve.js";
 import { SETTINGS_FILE } from "./settings.js";
 

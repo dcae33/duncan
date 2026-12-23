@@ -1,9 +1,9 @@
 import { existsSync, statSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
-import type { StaleRecords } from "../instance-migration/stale-paths.js";
 import { WorkspaceRefusal, filesUnder, memoryAndTopFiles, rootOwnFiles, scanForMovedPaths, type LiveMentions } from "./mount.js";
 import { loadInstance, type LoadedWorkspace } from "./instance.js";
+import type { StaleRecords } from "./moved-mentions.js";
 import { isProjectName } from "./resolve.js";
 
 /**

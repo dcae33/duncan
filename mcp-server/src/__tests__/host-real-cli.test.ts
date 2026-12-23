@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { CLAUDE_PROGRAM, transcriptFolderName } from "../models/claude-adapter";
+import { CLAUDE_PROGRAM } from "../models/claude-adapter";
 import * as keyKeeper from "../models/key-keeper";
 import { startSession, type SessionResult } from "../models/session";
+import { transcriptFolderName } from "../utils/claude-transcripts";
 import { STUB_TOOL_NAME, makeApprovalStub, type ApprovalStub, type StubAnswer } from "./helpers/approval-stub";
 import { makeInstallFixture, mcpRoot, type InstallFixture } from "./helpers/install-fixture";
 import { startModelStandIn, type ModelStandIn, type StandInReply } from "./helpers/model-stand-in";

@@ -2,8 +2,8 @@ import { toKebabCase } from "../utils/naming.js";
 import { parseDoneWhen, renderDoneWhenChecklist, type DoneWhenEntry } from "../templates/plan.js";
 import type { PlanTask } from "../tools/get-next-tasks.js";
 import type { CloseChecks, PlanProofs } from "../tasks/close-checks.js";
-import type { Built, LooksInput } from "../tasks/waiting.js";
-import type { ReaderComparison } from "../metrics/capture.js";
+import { NO_RECORD, notCompared, type Built, type LooksInput, type ReaderComparison, type ReaderComparisonOptions } from "../tasks/waiting.js";
+import { partNotUsed } from "../layers.js";
 
 /**
  * Callable command core — the write-command logic (claim-task, update-status,
@@ -257,7 +257,7 @@ function refuseClaim(msState: any, taskId: string, task: PlanTask | undefined): 
 }
 
 /** Claim an unblocked task (→ in_progress). Returns the result or throws CommandError. */
-export async function claimTaskCore(data: any): Promise<any> {
+export async function claimTaskCore(data: any, deps: CoreDeps = {}): Promise<any> {
   const { project, taskId } = data;
   if (!project || !data.milestone || !taskId) {
     throw new CommandError("Missing required: project, milestone, taskId");
@@ -293,7 +293,7 @@ export async function claimTaskCore(data: any): Promise<any> {
     planContent = await readMarkdown(planFile);
     planInvariants = parsePlanInvariants(planContent);
     doneWhen = parseDoneWhen(planContent);
-    const { resolveUiWork, resolveTextWork, resolveDesignSystemOverride } = await import("../design/resolve.js");
+    const { resolveUiWork, resolveTextWork, resolveDesignSystemOverride } = await import("../tasks/plan-fields.js");
     uiWork = resolveUiWork(planContent, taskId);
     isTextWork = resolveTextWork(planContent, taskId) === "text";
     designSystemOverride = resolveDesignSystemOverride(planContent, taskId);
@@ -342,13 +342,16 @@ export async function claimTaskCore(data: any): Promise<any> {
   // what it is departing from, and it is still held to the fundamentals. Withholding them there would
   // make the level indistinguishable from `none` at the moment it matters most.
   if (uiWork === "ui" || uiWork === "mixed" || uiWork === "explore") {
-    const designSystem = await loadDesignSystemForClaim(project, designSystemOverride);
+    const designSystem = deps.designSystemForClaim === undefined ? DESIGN_NOT_LOOKED_AT : await deps.designSystemForClaim(project, designSystemOverride);
     if (designSystem) result.designSystem = designSystem;
   }
   if (posture && posture.level !== "standard") result.postureGuide = { ...posture, ...(await guideForClaim(POSTURE_GUIDE, "The guide on posture")) };
   if (isTextWork) result.writingGuide = await guideForClaim(WRITING_GUIDE, "The guide on writing");
   return result;
 }
+
+/** Said to the claim of a UI task, in the form of a design system that was not found, since nothing would read as a project that declares none. */
+const DESIGN_NOT_LOOKED_AT = { status: "not-looked-at", message: `The design system of this task was not looked at: ${partNotUsed("design")}.` };
 
 /** The product's guides that come with a claim, from the engine's folder. */
 const WRITING_GUIDE = "domains/it/writing.md";
@@ -369,88 +372,19 @@ async function guideForClaim(guide: string, name: string): Promise<{ path: strin
 }
 
 /**
- * Binding rules and a token index for the design system a task is working to.
- *
- * Deliberately not the whole design system: this payload is paid on every claim of a UI task and
- * grows as the design system matures. Binding rules are the part an agent must not violate, and a
- * token index is enough to reach for the right name — the full values are one file read away.
- *
- * Failure modes split on whether anyone asked for a specific system. A project that declares none, or
- * whose design system has no snapshot, stays quiet: a project without UI must never be made to care,
- * and an incomplete design system is the contract check's business. An `override` that resolves to
- * nothing is the opposite case — someone named a system and it was not found, so falling back to the
- * project's own would check the work against the wrong thing while appearing to succeed.
+ * What the commands pass to a core: the checks of a close, which a call without them skips, and what
+ * only a higher layer can answer. An answer that is absent means that the engine lacks its part.
  */
-async function loadDesignSystemForClaim(
-  project: string,
-  override?: string | null,
-): Promise<any | null> {
-  const { config } = await import("../config.js");
-  const { join } = await import("node:path");
-  const { readFile } = await import("node:fs/promises");
-  const { projectPath, fileExists, readMarkdown } = await import("../utils/files.js");
-  const { parseDesignSystemDeclaration, checkPin } = await import("../design/resolve.js");
-  const { locateDesignSystem } = await import("../design/locate.js");
-
-  const declaration = parseDesignSystemDeclaration(
-    await readMarkdown(projectPath(project, "project.md")).catch(() => ""),
-  );
-  const name = override ?? declaration?.designSystem;
-  if (!name) return null;
-
-  const { dir: systemDir, searched } = locateDesignSystem(config, name);
-  if (!systemDir || !(await fileExists(join(systemDir, "tokens.json")))) {
-    // Reported in the pin report's shape rather than a new one, so a reader meets one failure form.
-    if (override) {
-      return {
-        name: override,
-        status: "unresolved",
-        message:
-          `This task names design system "${override}", which has no tokens.json under ` +
-          `${searched.map((folder) => `${folder}/`).join(", ")}. Nothing was checked against it. Fix the name, or ` +
-          `remove the override to fall back to the project's own design system.`,
-      };
-    }
-    return null;
-  }
-
-  try {
-    const snapshot = JSON.parse(await readFile(join(systemDir, "tokens.json"), "utf8"));
-    const rulesPath = join(systemDir, "rules.md");
-    const bindingRules = (await fileExists(rulesPath)) ? await readMarkdown(rulesPath) : undefined;
-
-    return {
-      name,
-      version: snapshot.designSystem?.version,
-      // A pin belongs to the project's declaration, so it is only meaningful for the project's own
-      // system. An overridden one is not the thing the project pinned.
-      ...(override && override !== declaration?.designSystem
-        ? { overridesProject: declaration?.designSystem ?? null }
-        : { pin: declaration ? checkPin(declaration, snapshot) : undefined }),
-      tokenIndex: buildTokenIndex(snapshot.tokens ?? []),
-      ...(bindingRules ? { bindingRules } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Token names grouped by family, so the payload names what exists without carrying every value. */
-function buildTokenIndex(tokens: { name: string; scope: string }[]): Record<string, string[]> {
-  const index: Record<string, string[]> = {};
-  for (const token of tokens) {
-    if (token.scope !== "root") continue;
-    const family = token.name.replace(/^--/, "").split("-")[0] ?? "other";
-    (index[family] ??= []).push(token.name);
-  }
-  return index;
-}
-
-/** What the commands pass to a core: the checks of a close, which a call without them skips. */
 export interface CoreDeps {
   checks?: CloseChecks;
   /** The root of the host's records, which a close given a reader compares it against; without it there is no record. */
   transcriptRoot?: string;
+  /** The design system a UI task works to, of the project or the one the task names; null when none is declared. */
+  designSystemForClaim?: (project: string, override: string | null) => Promise<any | null>;
+  /** Compares the session that names a plan's reader with those that built the plan. */
+  compareReader?: (request: ReaderComparisonOptions) => Promise<ReaderComparison>;
+  /** Takes the figures a completed plan is a moment for. */
+  snapshotMetrics?: () => Promise<unknown>;
 }
 
 /** The tasks of a milestone's plan, or none when it has no plan file. */
@@ -476,9 +410,9 @@ async function planContentOf(project: string, milestone: string, planRef: string
 }
 
 /** What the task does to behaviour: the plan's word, or the builder's at the close with a reason where the plan said nothing. */
-async function behaviourAtClose(project: string, milestone: string, planRef: string | undefined, taskId: string, data: any): Promise<{ behaviour: import("../design/resolve.js").TaskBehaviour; saidAtClose?: string }> {
+async function behaviourAtClose(project: string, milestone: string, planRef: string | undefined, taskId: string, data: any): Promise<{ behaviour: import("../tasks/plan-fields.js").TaskBehaviour; saidAtClose?: string }> {
   const planFile = await resolvePlanFile(project, milestone, planRef);
-  const { resolveBehaviour } = await import("../design/resolve.js");
+  const { resolveBehaviour } = await import("../tasks/plan-fields.js");
   const { BEHAVIOUR_KINDS, SECOND_READER } = await import("../validation/schemas.js");
   const planned = planFile ? resolveBehaviour(await (await import("../utils/files.js")).readMarkdown(planFile), taskId) : { kind: "new" as const, declared: false };
   if (data.kind === undefined) return { behaviour: planned };
@@ -777,13 +711,16 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   let readerComparison: ReaderComparison | undefined = given === undefined ? msState.built?.readerComparison : undefined;
   const compareGiven = async (): Promise<void> => {
     if (given === undefined) return;
-    const { compareReaderWithBuilders } = await import("../metrics/capture.js");
-    readerComparison = await compareReaderWithBuilders({ transcriptRoot: deps.transcriptRoot, project, milestone, tasks: Object.keys(tasks).length, ...(msState.started === undefined ? {} : { started: msState.started }) });
+    const { transcriptRoot } = deps;
+    readerComparison =
+      deps.compareReader === undefined
+        ? notCompared(transcriptRoot === undefined ? NO_RECORD : partNotUsed("metrics"))
+        : await deps.compareReader({ transcriptRoot, project, milestone, tasks: Object.keys(tasks).length, ...(msState.started === undefined ? {} : { started: msState.started }) });
   };
   const proofsOf = async (): Promise<PlanProofs | undefined> => {
     if (!saysHowSeen && !Object.values(tasks).some((entry: any) => entry.proof !== undefined || entry.weakened !== undefined)) return undefined;
     const { planProofs } = await import("../tasks/close-checks.js");
-    const { resolveBehaviour } = await import("../design/resolve.js");
+    const { resolveBehaviour } = await import("../tasks/plan-fields.js");
     const aims = Object.fromEntries(Object.keys(tasks).map((id) => [id, planned === null ? undefined : resolveBehaviour(planned, id).aim]));
     return planProofs(doneWhenAtClose, tasks as Record<string, any>, aims, settledOn);
   };
@@ -928,8 +865,7 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   // The approved metrics cadence: a completion is a capture moment. Same never-block posture as
   // the emit above and the summary trim — a metrics problem is not allowed to matter here.
   try {
-    const { snapshotOnComplete } = await import("../metrics/capture.js");
-    await snapshotOnComplete();
+    await deps.snapshotMetrics?.();
   } catch {
     // never block completion on a metrics problem
   }
@@ -989,7 +925,7 @@ async function builtAnswer(
 }
 
 /** The person's yes to the looks of a plan as it was built, kept by keep: the plan is done that day. Refused when the plan changed since it was shown. */
-export async function settleLooksCore(input: LooksInput): Promise<any> {
+export async function settleLooksCore(input: LooksInput, deps: CoreDeps = {}): Promise<any> {
   const { projectPath, fileExists } = await import("../utils/files.js");
   const { isSameBuild } = await import("../tasks/waiting.js");
   const { todayDate } = await import("../utils/history.js");
@@ -1009,5 +945,5 @@ export async function settleLooksCore(input: LooksInput): Promise<any> {
     msState.built.settledOn = todayDate();
     return msState.built;
   });
-  return completeCore({ project: input.project, milestone: input.milestone, summaryNotes: built.summaryNotes });
+  return completeCore({ project: input.project, milestone: input.milestone, summaryNotes: built.summaryNotes }, deps);
 }

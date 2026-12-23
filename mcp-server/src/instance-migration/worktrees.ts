@@ -1,13 +1,12 @@
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { CODEBASES_FOLDER } from "../config-root.js";
 
 /**
  * The git worktrees under the codebases of an old root. A worktree holds two pointer files with
  * absolute paths: the file named .git at its top, and the file gitdir in the repository's folder
  * for that worktree. Reading them runs no git and writes nothing.
  */
-
-export const CODEBASES_FOLDER = "codebases";
 
 const GIT_ENTRY = ".git";
 const POINTER_FILE = "gitdir";

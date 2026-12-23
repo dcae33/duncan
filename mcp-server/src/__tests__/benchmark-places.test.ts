@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BENCHMARKS_HOME, benchmarkPlaces, placesOf } from "../benchmark/places";
+import { BENCHMARKS_HOME, benchmarkPlaces, placesOf } from "../workspaces/benchmark-places";
 import { legacyInstance, type LoadedInstance } from "../workspaces/instance";
 
 let base: string;

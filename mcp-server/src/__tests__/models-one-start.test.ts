@@ -42,7 +42,7 @@ describe("the one place a session starts", () => {
 
   it("is the starter, which alone runs an agent's process beside the night's free jobs", () => {
     expect(filesCalling("runProcess")).toEqual(["models/session.ts", "night/runner.ts"]);
-    expect(filesCalling("startSession")).toEqual(["benchmark/agent.ts", "host/runs.ts", "memory/recall-eval.ts"]);
+    expect(filesCalling("startSession")).toEqual(["benchmark/agent.ts", "evals/recall-eval.ts", "host/runs.ts"]);
   });
 
   it("names the CLI's program in its adapter, and elsewhere only to refuse it or as a host's key", () => {
@@ -54,6 +54,6 @@ describe("the one place a session starts", () => {
   });
 
   it("names a model only in the defaults", () => {
-    expect(filesWhere((file) => file.strings.some((text) => /^(haiku|sonnet|opus|fable)$|\bclaude-(haiku|sonnet|opus|fable|\d)/i.test(text)))).toEqual(["models/setting.ts"]);
+    expect(filesWhere((file) => file.strings.some((text) => /^(haiku|sonnet|opus|fable)$|\bclaude-(haiku|sonnet|opus|fable|\d)/i.test(text)))).toEqual(["workspaces/model-setting.ts"]);
   });
 });

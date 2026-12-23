@@ -19,7 +19,7 @@ jest.mock("../config.js", () => ({
 }));
 
 import { existsSync, readFileSync } from "node:fs";
-import { claimTaskCore } from "../commands/core";
+import { claimTaskCore } from "./helpers/handed-in";
 import { makeInstallFixture } from "./helpers/install-fixture";
 import { scanDeclaredDesignSystem } from "../design/scan";
 

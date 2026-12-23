@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  EVALS_HOME,
   MAX_ASSERTION_LENGTH,
   ROWS_HOME,
   checkProperty,
@@ -17,6 +16,7 @@ import {
   validateRow,
   type EvalRow,
 } from "../evals/rows";
+import { EVALS_HOME } from "../workspaces/evals-dirs";
 import { legacyInstance, type LoadedInstance } from "../workspaces/instance";
 
 /**

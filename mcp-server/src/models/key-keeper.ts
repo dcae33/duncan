@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream";
 import zlib from "node:zlib";
-import { decodeForInjection } from "../annotate/inject.js";
+import { decodeForInjection } from "../utils/decode-body.js";
 import { hideCredential } from "./credential.js";
 
 /**

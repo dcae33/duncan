@@ -23,20 +23,10 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { launchRegistryPath, LAUNCH_REGISTRY_HOME } from "../workspaces/launch-registry.js";
 
 /** A registry that cannot answer. Carries what to do about it, since that is the useful half. */
 export class LaunchError extends Error {}
-
-/** Where the registry lived, relative to a domain's directory: inside the engine tree, so it is only read while the new home is absent. */
-export const LAUNCH_REGISTRY_FILE = join(".personal", "launch-registry.yaml");
-
-/** The registry's old home. */
-export function launchRegistryPath(rootDir: string, domain: string): string {
-  return join(rootDir, "domains", domain, LAUNCH_REGISTRY_FILE);
-}
-
-/** The registry's home: machine data under assistant/ at the root. */
-export const LAUNCH_REGISTRY_HOME = join("assistant", "launch-registry.yaml");
 
 /** The registry to read: the new home, else the old file while only it exists; the new home when neither does. */
 export function findLaunchRegistry(rootDir: string, domain: string): string {

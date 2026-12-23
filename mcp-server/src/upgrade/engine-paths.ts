@@ -2,9 +2,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { ENGINE_FOLDER } from "../config-root.js";
-import { LARGEST_FILE, PATH_START, TEXT_FILE, recordFolder, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
 import { engineMentions, replaceEngineMentions } from "../workspaces/engine-mentions.js";
 import { loadInstance } from "../workspaces/instance.js";
+import { LARGEST_FILE, PATH_START, TEXT_FILE, recordFolder, type StaleMention, type StaleRecords } from "../workspaces/moved-mentions.js";
 import { compareVersions, isVersion } from "./registry.js";
 import { readEngineState } from "./state.js";
 

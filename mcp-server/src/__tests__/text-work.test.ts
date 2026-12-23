@@ -10,7 +10,7 @@ jest.mock("../config.js", () => ({
 }));
 
 import { claimTaskCore } from "../commands/core";
-import { resolveTextWork } from "../design/resolve";
+import { resolveTextWork } from "../tasks/plan-fields";
 import { renderPlan } from "../templates/plan";
 import { reviewPlanContent, textFilesForPeople } from "../validation/plan-review";
 import { TEXT_WORK_LEVELS, validatePlan } from "../validation/schemas";

@@ -21,7 +21,7 @@ import { HOST_FOLDER, endHost, hostRecordPath, readHostRecord, releaseHostRecord
 import { INTERRUPTED_AT_START } from "../host/recovery";
 import { INTERRUPTED_BY_HOST_END } from "../host/runs";
 import { createSession, readEvents, readSession, updateSession } from "../host/sessions";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { makeFakeClaude } from "./helpers/fake-claude";
 import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 import * as registryModule from "../heavy/registry";

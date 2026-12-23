@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { buildRunSettings, moneyDenials } from "../benchmark/run-dir";
 import { buildCompactionSettings, buildNightSettings } from "../night/settings";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
-import { SANDBOX_SETTING_FILE, becomingFull, installStanding, trialSentence, type TrialStanding } from "../sandbox/setting";
+import { becomingFull, installStanding, trialSentence, type TrialStanding } from "../sandbox/setting";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 import { machineCheck } from "./helpers/sandbox-fixture";
 
 let root: string;
@@ -79,14 +80,15 @@ describe("the source", () => {
   const naming = (word: string): string[] => sources.filter((path) => readFileSync(join(sourceRoot, path), "utf-8").includes(word)).sort();
 
   it("has no reader of the old file: only the status names it, to say it is no longer read", () => {
-    expect(naming(SANDBOX_SETTING_FILE)).toEqual([join("sandbox", "setting.ts")]);
-    const users = naming("SANDBOX_SETTING_FILE").filter((path) => path !== join("sandbox", "setting.ts"));
+    expect(naming(SANDBOX_SETTING_FILE)).toEqual([join("secrets", "vendor-files.ts")]);
+    const users = naming("SANDBOX_SETTING_FILE").filter((path) => path !== join("secrets", "vendor-files.ts"));
     expect(users).toEqual([join("models", "status.ts")]);
     for (const path of users) {
       const lines = readFileSync(join(sourceRoot, path), "utf-8").split("\n").filter((line) => line.includes("SANDBOX_SETTING_FILE") && !line.startsWith("import"));
       expect(lines.join("\n")).not.toMatch(/read|parse|open/i);
     }
     expect(readFileSync(join(sourceRoot, "sandbox", "setting.ts"), "utf-8")).not.toContain("node:fs");
+    expect(readFileSync(join(sourceRoot, "secrets", "vendor-files.ts"), "utf-8")).not.toContain("node:fs");
   });
 
   it("hands the value that runs a session outside the sandbox only in code: the starter alone names it, and the built command never passes it", () => {

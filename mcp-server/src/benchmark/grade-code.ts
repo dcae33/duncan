@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { git } from "../utils/run-git.js";
 import type { CodeTask } from "./grade.js";
-import { interruption, killGroup, trackGroup, untrackGroup } from "./process-group.js";
-import { BenchmarkError, git } from "./run-dir.js";
+import { interruption, killGroup, trackGroup, untrackGroup } from "../utils/process-group.js";
+import { BenchmarkError } from "./run-dir.js";
 
 /**
  * Running a code task's grader command. It is shared by the task check, which runs it at the base and

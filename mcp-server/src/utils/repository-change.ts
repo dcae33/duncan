@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { isRepositoryTopLevel, resolveCommit } from "../knowledge/git.js";
+import { childEnv, isRepositoryTopLevel, resolveCommit } from "../knowledge/git.js";
 
 /**
  * Reads what changed in a repository from a starting commit: up to an ending commit, or up to the
@@ -64,11 +64,6 @@ export class ChangeRefusal extends Error {
 const LARGEST_NEW_FILE_BYTES = 8 * 1024 * 1024;
 const BINARY_SNIFF_BYTES = 8000;
 const WHOLE_FILE_CONTEXT = "-U999999";
-
-function childEnv(): NodeJS.ProcessEnv {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...rest } = process.env;
-  return { ...rest, GIT_OPTIONAL_LOCKS: "0", GIT_PAGER: "cat" };
-}
 
 async function git(folder: string, args: string[]): Promise<string> {
   const { stdout } = await run("git", ["-c", "core.quotepath=off", ...args], {

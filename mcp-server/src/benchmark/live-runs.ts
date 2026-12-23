@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, readdir, readlink, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { AGENT_PID_FILE } from "./grade-code.js";
-import { isGroupAlive, killGroup } from "./process-group.js";
+import { isGroupAlive, killGroup } from "../utils/process-group.js";
 
 /**
  * The runs that are live now, found from the pid file each one keeps in its run directory while its

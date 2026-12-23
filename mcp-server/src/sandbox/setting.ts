@@ -5,12 +5,6 @@ import { INSTALL_LINE, checkSandbox } from "./bubblewrap.js";
  * a trial where it cannot. Nothing a person or an agent writes changes the answer.
  */
 
-/** The file that, until 1.0.14, let a person run sessions outside the sandbox; it is no longer read, only named to the person who still has it. */
-export const SANDBOX_SETTING_FILE = "session-sandbox.yaml";
-
-/** The permission rules that guarded the old file until 1.0.14, which the generated settings of an install now lose. */
-export const SANDBOX_SETTING_DENIALS: readonly string[] = [`Edit(**/${SANDBOX_SETTING_FILE})`, `Write(**/${SANDBOX_SETTING_FILE})`, `Bash(*${SANDBOX_SETTING_FILE}*)`];
-
 /** A trial's line is the one that makes the install full, where the machine's check has one. */
 export type InstallStanding = { kind: "full"; program?: string; version?: string } | { kind: "trial"; reason: string; fullLine?: string; found?: string; versionNeeded?: string };
 

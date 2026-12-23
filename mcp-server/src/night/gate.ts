@@ -1,6 +1,7 @@
-import type { UsageReading } from "../benchmark/usage.js";
+import { apiKeyVariablesSet } from "../secrets/key-variables.js";
+import type { UsageReading } from "../utils/claude-output.js";
 import { MIN_CAP_USD } from "../models/spending.js";
-import type { SignIn } from "../models/setting.js";
+import type { SignIn } from "../workspaces/model-setting.js";
 import { atClock, clockMinutes, minutesOfDay } from "./clock.js";
 import type { JobKind, JobRecord } from "./records.js";
 
@@ -13,8 +14,6 @@ import type { JobKind, JobRecord } from "./records.js";
  */
 
 export type GateRule = "api-key" | "cutoff" | "limit-status" | "near-limit" | "morning-free" | "weekly" | "spending-limit" | "gateway-budget" | "no-budget";
-
-export const API_KEY_VARIABLES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] as const;
 
 /** No job starts at or after 07:30. */
 export const CUTOFF_MINUTES = clockMinutes(7, 30);
@@ -68,11 +67,6 @@ export type GateDecision =
   | { decision: "skip"; rule: GateRule; figures: GateFigures };
 
 const round = (value: number): number => Math.round(value * 1000) / 1000;
-
-/** The environment variables that would turn the night's usage into money, set to something. */
-export function apiKeyVariablesSet(environment: NodeJS.ProcessEnv): string[] {
-  return API_KEY_VARIABLES.filter((name) => (environment[name] ?? "") !== "");
-}
 
 /** The window a model job would run in: the reading's while it is open, else a fresh one at nothing that resets in five hours. */
 export function windowFor(now: Date, reading: UsageReading | undefined): { utilization: number; resetsAt: Date; isFresh: boolean } {

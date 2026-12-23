@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import type { UsageReading } from "../benchmark/usage";
+import type { UsageReading } from "../utils/claude-output";
 import { UNKNOWN_ESTIMATE, decideGate, estimateFor, windowFor, type GateDecision, type GateRequest } from "../night/gate";
 import { nightPaths } from "../night/paths";
 import type { JobRecord } from "../night/records";

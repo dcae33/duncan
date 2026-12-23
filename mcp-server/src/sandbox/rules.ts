@@ -2,10 +2,9 @@ import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync
 import { mkdir, open, readdir, rmdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { ENGINE_FOLDER, loadSettings } from "../config-root.js";
+import { ENGINE_FOLDER, loadSettings, CODEBASES_FOLDER } from "../config-root.js";
 import { HEAVY_JOBS_DIR_ENV, resolveHeavyJobsDir } from "../heavy/settings.js";
-import { CODEBASES_FOLDER } from "../instance-migration/worktrees.js";
-import type { SignIn, WorkspaceFolder } from "../models/setting.js";
+import type { SignIn, WorkspaceFolder } from "../workspaces/model-setting.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME } from "../self-improving/host-folders.js";
 import { AFTER_FOLDER } from "../rules/after.js";
 import { RULES_EVENTS_FILE } from "../rules/events.js";

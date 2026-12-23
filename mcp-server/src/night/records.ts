@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { UsageReading } from "../benchmark/usage.js";
-import type { SignIn } from "../models/setting.js";
+import type { UsageReading } from "../utils/claude-output.js";
+import type { SignIn } from "../workspaces/model-setting.js";
 import { NightError, type NightPaths } from "./paths.js";
 
 /**

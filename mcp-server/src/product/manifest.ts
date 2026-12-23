@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { issueLines } from "../utils/errors.js";
 
 /**
  * The engine manifest: which paths of the repository are engine (they ship in the product and are
@@ -99,14 +100,6 @@ const manifestSchema = z.strictObject({
   neutralized: z.array(neutralizedSchema),
   shipsEmpty: z.array(literalPathSchema).optional(),
 });
-
-/** One line per issue, with the field path, so an error names the field it is about. */
-function issueLines(error: z.ZodError): string[] {
-  return error.issues.map((issue) => {
-    const where = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-    return `${where}${issue.message}`;
-  });
-}
 
 /** Parse and validate manifest text. Unknown fields are refused by name; a pattern in two classes is refused. */
 export function parseManifest(text: string, source: string = MANIFEST_FILE): Manifest {

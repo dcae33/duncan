@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { askingFoldersOf, readRequest, requestNames, writeAnswer, type AskedQuestion } from "../host/asking";
-import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE, REFUSED_WITHOUT_WORDS } from "../tools/approve";
+import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE, REFUSED_WITHOUT_WORDS } from "../host/approve-tool";
 import { builtCommand } from "./helpers/built-command";
 
 /**

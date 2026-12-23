@@ -1,15 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseAgentOutput } from "../benchmark/usage.js";
+import { parseAgentOutput } from "../utils/claude-output.js";
 import { currentPidSpace } from "../heavy/registry.js";
 import { adapterFor, claudeAdapter, CLAUDE_PROGRAM } from "../models/claude-adapter.js";
-import { isModelClass, MODEL_CLASSES, type ModelClass } from "../models/classes.js";
+import { isModelClass, MODEL_CLASSES, type ModelClass } from "../utils/model-classes.js";
 import { startSession, startTimeOf, type ModelInstall, type SessionResult } from "../models/session.js";
+import { DEFAULT_SESSIONS_AT_ONCE, type SessionClassesSetting, type SessionsAtOnce } from "../workspaces/part-settings.js";
 import { approvalServerOf, createHostApprovals, engineApprovalProgram, makeAskingFolders, type HostApprovals } from "./approvals.js";
 import { goOnMessage } from "./recovery.js";
 import { appendEvent, appendSent, conversationFolder, createSession, readEvents, readSession, sessionFolder, updateSession, type HostSessionRecord, type RunEnd, type SessionTokens, type WaitingMessage } from "./sessions.js";
-import { DEFAULT_SESSIONS_AT_ONCE, decideSessionClass, type SessionClassesSetting, type SessionsAtOnce } from "./setting.js";
+import { decideSessionClass } from "./setting.js";
 
 /**
  * The host starts a session and runs it: one message, one run of the CLI, at the install's root as the
@@ -20,8 +21,6 @@ import { DEFAULT_SESSIONS_AT_ONCE, decideSessionClass, type SessionClassesSettin
 
 /** A run may wait a night for the person, so it is given a day before it is cut. */
 export const HOST_RUN_LIMIT_MS = 24 * 60 * 60 * 1000;
-
-export { DEFAULT_SESSIONS_AT_ONCE, SESSIONS_AT_ONCE_KEY, resolveSessionsAtOnce, resolveSessionClasses, type SessionsAtOnce } from "./setting.js";
 
 export class HostSettingError extends Error {}
 

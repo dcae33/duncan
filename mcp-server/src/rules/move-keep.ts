@@ -1,8 +1,8 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { git } from "../benchmark/run-dir.js";
 import { commitPaths, refuseUnsafeRepository } from "../memory/compact.js";
+import { git } from "../utils/run-git.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import type { RulesPlaces } from "./load.js";
 import { changesOf, isRecordFile, MoveFault, readOrNone, textMark, underwayMove, UNDERWAY_FILE, type FileChange, type Underway } from "./move-changes.js";

@@ -5,8 +5,8 @@ import { isMap, isSeq, parseDocument } from "yaml";
 import { parseStanding } from "../night/schema.js";
 import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, entriesOf, ownEntries, renderHostSettings, type SettingsEntry } from "../self-improving/host-settings.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
+import { findMovedMentions, type LivedRoot } from "../workspaces/moved-mentions.js";
 import { LOCAL_SETTINGS_FILE } from "./inventory.js";
-import { findMovedMentions, type LivedRoot } from "./stale-paths.js";
 
 /**
  * The host settings and the night's standing jobs name the engine by paths an install does not have.

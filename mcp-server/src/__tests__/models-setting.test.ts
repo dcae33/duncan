@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { DEFAULT_MODEL_NAMES, readModelSetting, type WorkspaceFolder } from "../models/setting";
+import { DEFAULT_MODEL_NAMES, readModelSetting, type WorkspaceFolder } from "../workspaces/model-setting";
 
 let root: string;
 let workspaces: WorkspaceFolder[];

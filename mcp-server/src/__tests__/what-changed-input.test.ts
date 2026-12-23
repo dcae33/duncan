@@ -1,4 +1,4 @@
-import type { Change, ChangedFile, ChangeLine } from "../what-changed/change";
+import type { Change, ChangedFile, ChangeLine } from "../utils/repository-change";
 import { checkGiven, identifiersIn, parseGiven, pieceView } from "../what-changed/input";
 
 function file(path: string, rows: string[], status: ChangedFile["status"] = "modified"): ChangedFile {

@@ -2,12 +2,12 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { benchmarkPlaces } from "../benchmark/places";
+import { benchmarkPlaces } from "../workspaces/benchmark-places";
 import { nightPaths } from "../night/paths";
 import { nightQueue, nightSkip, nightWeeklyOverride, tonightDate, type QueueContext } from "../night/queue";
 import { writeJobRecord, type JobRecord } from "../night/records";
 import { makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
-import type { UsageReading } from "../benchmark/usage";
+import type { UsageReading } from "../utils/claude-output";
 
 let fx: BenchmarkFixture;
 let benchmarksDir: string;

@@ -1,13 +1,16 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { SANDBOX_SETTING_FILE, TRIAL_HAS, TRIAL_LACKS, becomingFull, installStanding, trialSentence } from "../sandbox/setting.js";
+import { TRIAL_HAS, TRIAL_LACKS, becomingFull, installStanding, trialSentence } from "../sandbox/setting.js";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files.js";
 import { claudeAdapter } from "./claude-adapter.js";
 import { CredentialError, readCredential } from "./credential.js";
 import { readBudgetOfSetting } from "./gateway-budget.js";
 import { holdReason } from "./hold.js";
 import { firstLimitLineFor, limitPath, readSpendingLimit } from "./limit.js";
 import { readStanding, warningOfStanding } from "./spending.js";
-import { MODEL_CLASSES, readModelSetting, type ModelSetting, type WorkspaceFolder } from "./setting.js";
+import type { SandboxStatus } from "../setup/status.js";
+import { MODEL_CLASSES } from "../utils/model-classes.js";
+import { readModelSetting, type ModelSetting, type WorkspaceFolder } from "../workspaces/model-setting.js";
 
 /** What the next model session of an install would use, one line for each thing. It writes, starts and sends nothing. */
 export interface ModelsStatus {
@@ -23,18 +26,6 @@ export interface ModelsStatus {
   /** Whether this install is full or a trial, and whether its sessions would be sandboxed or refused. */
   sandbox: SandboxStatus;
   problems: string[];
-}
-
-/** What the next session would be, in the words the starter refuses a session in. */
-export interface SandboxStatus {
-  /** Full, or a trial with why, what it has and lacks, and what makes it full. */
-  install: string;
-  /** Whether this machine can build the sandbox: bubblewrap's version, or the reason it cannot with the line that installs it. */
-  machine: string;
-  /** What the next session would be. */
-  sessions: string;
-  /** Only where the file that ran sessions open until 1.0.14 is still there. */
-  oldSetting?: string;
 }
 
 export interface SpendingStatus {

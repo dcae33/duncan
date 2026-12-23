@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { holdPath, writeHold } from "../models/hold";
-import { readModelSetting } from "../models/setting";
+import { readModelSetting } from "../workspaces/model-setting";
 import { setUpModels, type SetupContext } from "../models/setup";
 import { startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
 

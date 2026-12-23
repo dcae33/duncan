@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { currentPidSpace } from "../heavy/registry";
 import { askingFoldersOf, writeRequest } from "../host/asking";
 import { ASKED_LOST_AT_START, INTERRUPTED_AT_START, LINE_LOST_AT_START, goOnMessage, openStepOf, recoverSessions } from "../host/recovery";

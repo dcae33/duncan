@@ -4,6 +4,8 @@ This guide explains the Duncan MCP server from the ground up: protocols, librari
 
 > **Heads up — example tools have moved.** This guide uses `create_spec`, `list_projects`, etc. as walk-through examples for the JSON-RPC + Zod machinery. In current `main`, only **`get_next_tasks`** and **`sync_conventions`** are registered as MCP tools — the others are now CLI commands (`create-spec`, `create-plan`, `claim-task`, ...). The transport, validation, and tool-call mechanics described here are unchanged; the same Zod schemas now run over a CLI argv path instead of MCP stdio for those operations. Treat the examples as pedagogical. The current authoritative tool/command list is in [`../../mcp-server/TOOLS.md`](../../mcp-server/TOOLS.md).
 
+Which folder of the source is in which layer, and what it may import, is in [`layers.md`](layers.md).
+
 ---
 
 ## Table of Contents
@@ -160,7 +162,7 @@ if (!result.success) {
 
 ### Current state
 
-All schemas are in one file: `mcp-server/src/validation/schemas.ts`. This file contains spec schemas, plan schemas, and state schemas — about 220 lines.
+The schemas of specs, plans and state are in one file: `mcp-server/src/validation/schemas.ts`, about 400 lines. The other files of that folder hold checks that go beyond a schema.
 
 ### Why it's in one file (for now)
 
@@ -169,7 +171,7 @@ This is a valid concern. The current approach has trade-offs:
 **Pros of single file:**
 - All schemas are visible together — easy to see cross-references (e.g., `frIdPattern` is used in both spec and plan schemas)
 - Shared patterns (like `frIdPattern = /^FR-\d{3}$/`) are defined once
-- Small enough right now (~220 lines) that it's navigable
+- One file of about 400 lines is still navigable
 
 **Cons (your concern):**
 - As schemas grow, it becomes harder to find what you're looking for
@@ -192,7 +194,7 @@ validation/
 
 Each file imports `frIdPattern` from `shared.ts`. The barrel `index.ts` re-exports everything. The consuming code doesn't change — it still does `import { validateSpec } from "../validation/index.js"`.
 
-This split makes sense once the file crosses ~300 lines or when multiple schemas need independent iteration.
+This split makes sense when multiple schemas need independent iteration.
 
 ---
 

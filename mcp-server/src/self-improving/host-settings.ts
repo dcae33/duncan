@@ -1,8 +1,8 @@
 import { dirname, join } from "node:path";
 import { loadSettings } from "../config-root.js";
+import { SANDBOX_SETTING_DENIALS } from "../secrets/vendor-files.js";
 import { ensureDir, fileExists, readMarkdown, writeMarkdown } from "../utils/files.js";
 import { secretDenials } from "../secrets/list.js";
-import { SANDBOX_SETTING_DENIALS } from "../sandbox/setting.js";
 import { HOST_SETTINGS_FILE } from "./host-folders.js";
 import { enginePathFromRoot } from "./paths.js";
 

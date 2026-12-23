@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { LoadedInstance } from "../workspaces/instance.js";
+import type { LoadedInstance } from "./instance.js";
 
 /**
  * Where each kind of benchmark data sits, decided in one place.

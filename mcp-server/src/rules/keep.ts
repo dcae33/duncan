@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import type { CoreDeps } from "../commands/core.js";
 import { ENGINE_FOLDER } from "../config-root.js";
 import { checkApply, patchedBody } from "../self-improving/apply.js";
 import { readMetadata } from "../self-improving/metadata.js";
@@ -132,7 +133,7 @@ export function keepRule(input: RuleInput, places: KeepPlaces): unknown {
 /** The same places with the engine folder a rule is read from. */
 export const movePlaces = (places: KeepPlaces): KeepPlaces => ({ rootDir: places.rootDir, engineDir: engineDirForReading(places), instance: places.instance });
 
-function keepContent(content: ProposalContent, places: KeepPlaces): unknown {
+function keepContent(content: ProposalContent, places: KeepPlaces, deps: CoreDeps): unknown {
   switch (content.kind) {
     case "learned":
       return keepLearned(content.input, places);
@@ -151,7 +152,7 @@ function keepContent(content: ProposalContent, places: KeepPlaces): unknown {
     case "repository-hook":
       return changeRepositoryHook(content.input, places.rootDir);
     case "plan-looks":
-      return import("../commands/core.js").then(({ settleLooksCore }) => settleLooksCore(content.input));
+      return import("../commands/core.js").then(({ settleLooksCore }) => settleLooksCore(content.input, deps));
   }
 }
 
@@ -224,12 +225,12 @@ export function savedAnswer(content: ProposalContent, places: KeepPlaces): Saved
   return { name, mark, text, keep: `./duncan keep '${JSON.stringify({ name, mark, approved: true })}'` };
 }
 
-/** Keep the proposal a name and a mark speak of, as it was shown, and close it. */
-export async function keep(data: unknown, places: KeepPlaces): Promise<unknown> {
+/** Keep the proposal a name and a mark speak of, as it was shown, and close it. The deps are for the close of a plan, which a yes to its looks makes. */
+export async function keep(data: unknown, places: KeepPlaces, deps: CoreDeps = {}): Promise<unknown> {
   if (!isFields(data) || Object.keys(data).some((field) => !["name", "mark", "approved"].includes(field)) || typeof data.name !== "string" || typeof data.mark !== "string") throw new ProposalFault("keep takes name, mark and approved:true, and nothing else.");
   if (data.approved !== true) throw new ProposalFault("keep needs approved:true, which stands for the person's own yes to the text they were shown.");
   const saved = openProposal(places.rootDir, data.name, data.mark);
-  const kept = await keepContent(saved.content, places);
+  const kept = await keepContent(saved.content, places, deps);
   closeProposal(places.rootDir, saved);
   return { kept: saved.name, kind: saved.content.kind, result: kept };
 }

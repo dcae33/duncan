@@ -93,7 +93,7 @@ duncan/
 │   ├── README.md
 │   ├── TOOLS.md                       # full command/tool reference
 │   ├── configs/                       # client config templates
-│   └── src/
+│   └── src/                           # the source, in three layers (see §5)
 │
 ├── shared/
 │   ├── formats/code-style.md          # cross-domain coding standards
@@ -187,6 +187,8 @@ The work happens through `mcp-server/`. Two surfaces share the same Zod validato
 **Why the split?** MCP tools cost tokens — the schema lives in every session even when unused. CRUD-style operations are cheap as CLI invocations. The two MCP tools are the ones whose response an AI client actually reasons over (parallel-group hints; convention diff). Full reference: [`../mcp-server/TOOLS.md`](../mcp-server/TOOLS.md).
 
 **State** lives in YAML: `meta.yaml` (active milestone list) and `milestones/{m}.yaml` (per-task status). The CLI commands (`update-status`, `claim-task`, `complete`) write these files; agents can also edit them by hand.
+
+**Layers of the source.** The source of the server has three layers of its own, apart from the three of the repository in §1: a core that works alone, a runner that starts agent sessions, and add-ons an engine can lack. Which folder is where and what it may import: [`guides/layers.md`](guides/layers.md).
 
 **Tool-call flow** (deep dive in [`guides/mcp-server-architecture.md`](guides/mcp-server-architecture.md)):
 
@@ -332,6 +334,7 @@ Two kinds of repository meet here: the **instance** repository (this one) and on
 |---|---|
 | Set up a fresh clone | [`getting-started.md`](getting-started.md) |
 | Understand the MCP layer end to end | [`guides/mcp-server-architecture.md`](guides/mcp-server-architecture.md) |
+| Find the place of a change in the source | [`guides/layers.md`](guides/layers.md) |
 | Author a persona | [`guides/creating-personas.md`](guides/creating-personas.md) |
 | Author a Claude Code agent | [`guides/creating-claude-agents.md`](guides/creating-claude-agents.md) |
 | Author a Gemini agent | [`guides/creating-gemini-agents.md`](guides/creating-gemini-agents.md) |

@@ -500,7 +500,7 @@ const reviewPlanCommand: ReadOnlyCommand = {
       if (typeof fixture !== "string" || fixture === "" || args.project !== undefined || args.plan !== undefined) {
         throw new CommandError("review-plan takes either fixture, or project and plan, not both");
       }
-      const { EVALS_HOME, describeEvalsDirs, findInEvalsDirs } = await import("../evals/rows.js");
+      const { EVALS_HOME, describeEvalsDirs, findInEvalsDirs } = await import("../workspaces/evals-dirs.js");
       const evalsDirs = repo.evalsDirs ?? [join(repo.rootDir, EVALS_HOME)];
       const path = findInEvalsDirs(evalsDirs, fixture);
       if (path === undefined) {

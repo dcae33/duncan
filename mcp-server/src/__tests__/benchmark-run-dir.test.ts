@@ -9,7 +9,6 @@ import {
   ensureHarnessBuild,
   globToRegExp,
   isMediaPath,
-  resolveBenchmarkRunsDir,
   type KeepMedia,
 } from "../benchmark/run-dir";
 import type { PillarId } from "../benchmark/pillars";
@@ -17,6 +16,7 @@ import { LIMIT_DENIALS } from "../models/limit";
 import { secretDenials } from "../secrets/list";
 import { parseTask, type TaskSource } from "../benchmark/schema";
 import { stringify } from "yaml";
+import { resolveBenchmarkRunsDir } from "../workspaces/part-settings";
 import {
   FIXTURE_PILLARS,
   configurationOf,

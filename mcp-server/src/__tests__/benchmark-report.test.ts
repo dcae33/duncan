@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { generatePillarConfiguration } from "../benchmark/pillar-round";
 import type { PillarId } from "../benchmark/pillars";
 import type { RunRecord } from "../benchmark/records";
-import { benchmarkPlaces } from "../benchmark/places";
-import { buildRoundReport, renderRoundReportText, resolveBenchmarkRoundBudget, summarizeRounds } from "../benchmark/report";
+import { benchmarkPlaces } from "../workspaces/benchmark-places";
+import { buildRoundReport, renderRoundReportText, summarizeRounds } from "../benchmark/report";
 import type { Configuration } from "../benchmark/schema";
+import { resolveBenchmarkRoundBudget } from "../workspaces/part-settings";
 import { FULL, baseFigures, writeSpec, type Spec } from "./helpers/benchmark-records";
 
 const off = (pillar: PillarId): Configuration => generatePillarConfiguration(FULL, pillar);

@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readGatewayBudget } from "../models/gateway-budget";
-import { joinModelSetting, type ModelSetting } from "../models/setting";
+import { joinModelSetting, type ModelSetting } from "../workspaces/model-setting";
 import { startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
 
 const KEY = "invented-budget-key";

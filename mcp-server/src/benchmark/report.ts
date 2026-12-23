@@ -1,9 +1,9 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
+import { sumTokens } from "../utils/token-counts.js";
 import { FULL_CONFIGURATION, pillarOfConfigurationName } from "./pillar-round.js";
 import { PILLAR_IDS, type PillarId } from "./pillars.js";
-import { placesOf, type BenchmarkLocation } from "./places.js";
+import { placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { readRecords, type RunRecord } from "./records.js";
 import { BenchmarkError } from "./run-dir.js";
 
@@ -13,18 +13,6 @@ import { BenchmarkError } from "./run-dir.js";
  * only as notional, since a subscription run has no price. The same figures feed the text, the JSON and
  * the serve view, so a number cannot differ between the places it is read.
  */
-
-export const BENCHMARK_ROUND_BUDGET_ENV = "AI_BENCHMARK_ROUND_BUDGET_TOKENS";
-
-const usableBudget = (value: unknown): number | null => {
-  const parsed = typeof value === "string" ? Number(value.trim()) : value;
-  return typeof parsed === "number" && Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-};
-
-/** The round's token budget: the environment value when usable, else the file's, else none. An unusable value is skipped. */
-export function resolveBenchmarkRoundBudget(fileValue: unknown, envValue: string | undefined): number | null {
-  return usableBudget(envValue) ?? usableBudget(fileValue);
-}
 
 export interface ConfigurationFigures {
   configuration: string;

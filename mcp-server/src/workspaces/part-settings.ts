@@ -1,0 +1,96 @@
+import { join, resolve } from "node:path";
+import { DEFAULT_MODEL_CLASS, isModelClass, MODEL_CLASSES, type ModelClass } from "../utils/model-classes.js";
+
+/**
+ * The settings of the benchmark, the night shift and the console's sessions, as the configuration
+ * reads them for every command. They lie here so that reading them needs none of those parts.
+ */
+
+const usable = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? resolve(value.trim()) : null);
+
+export const BENCHMARK_RUNS_DIR_ENV = "AI_BENCHMARK_RUNS_DIR";
+
+/**
+ * The runs root: the environment override when set, else the file's value, else the user cache
+ * directory. An empty value at either layer is skipped.
+ */
+export function resolveBenchmarkRunsDir(
+  fileValue: unknown,
+  envValue: string | undefined,
+  cacheBase: string,
+): string {
+  return usable(envValue) ?? usable(fileValue) ?? join(cacheBase, "duncan", "benchmark-runs");
+}
+
+export const BENCHMARK_ROUND_BUDGET_ENV = "AI_BENCHMARK_ROUND_BUDGET_TOKENS";
+
+const usableBudget = (value: unknown): number | null => {
+  const parsed = typeof value === "string" ? Number(value.trim()) : value;
+  return typeof parsed === "number" && Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+/** The round's token budget: the environment value when usable, else the file's, else none. An unusable value is skipped. */
+export function resolveBenchmarkRoundBudget(fileValue: unknown, envValue: string | undefined): number | null {
+  return usableBudget(envValue) ?? usableBudget(fileValue);
+}
+
+export const NIGHT_SHIFT_DIR_ENV = "AI_NIGHT_SHIFT_DIR";
+export const NIGHT_WORK_DIR_ENV = "AI_NIGHT_WORK_DIR";
+
+/** The folder of every night's records under the records root, which the memory looks into for a night that ran. */
+export const NIGHTS_DIR = "nights";
+
+/** The records root: the environment override when set, else the file's value, else assistant/night-shift/ under the root. */
+export function resolveNightShiftDir(fileValue: unknown, envValue: string | undefined, rootDir: string): string {
+  return usable(envValue) ?? usable(fileValue) ?? join(rootDir, "assistant", "night-shift");
+}
+
+/** The work root: the environment override when set, else the file's value, else the user cache directory. */
+export function resolveNightWorkDir(fileValue: unknown, envValue: string | undefined, cacheBase: string): string {
+  return usable(envValue) ?? usable(fileValue) ?? join(cacheBase, "duncan", "night-shift");
+}
+
+/** The install's setting of how many sessions run at once, in config.json at the root. */
+export const SESSIONS_AT_ONCE_KEY = "hostSessionsAtOnce";
+export const DEFAULT_SESSIONS_AT_ONCE = 3;
+
+/** The setting as read: a count, or what is wrong with it, which the host refuses to start on. */
+export type SessionsAtOnce = { count: number } | { problem: string };
+
+export function resolveSessionsAtOnce(fileValue: unknown): SessionsAtOnce {
+  if (fileValue === undefined || fileValue === null) return { count: DEFAULT_SESSIONS_AT_ONCE };
+  if (typeof fileValue === "number" && Number.isInteger(fileValue) && fileValue >= 1) return { count: fileValue };
+  return { problem: `${SESSIONS_AT_ONCE_KEY} in config.json is ${JSON.stringify(fileValue)}: it must be a whole number of at least 1, the most sessions the host runs at once (${DEFAULT_SESSIONS_AT_ONCE} when it is not set).` };
+}
+
+/** The install's default class for the console's sessions of all projects, and the defaults of single projects, in config.json at the root. */
+export const SESSION_CLASS_KEY = "hostSessionClass";
+export const PROJECT_CLASSES_KEY = "hostProjectClasses";
+
+/** The defaults as read; a project named that the install does not hold is kept, since its workspace may be mounted again. */
+export interface SessionClasses {
+  install?: ModelClass;
+  projects: Record<string, ModelClass>;
+}
+
+/** The defaults as read, or what is wrong with them, which the host refuses to start on. */
+export type SessionClassesSetting = { classes: SessionClasses } | { problem: string };
+
+const CLASSES_IN_WORDS = MODEL_CLASSES.join(", ");
+
+export function resolveSessionClasses(installValue: unknown, projectValues: unknown): SessionClassesSetting {
+  if (installValue !== undefined && installValue !== null && !isModelClass(installValue)) {
+    return { problem: `${SESSION_CLASS_KEY} in config.json is ${JSON.stringify(installValue)}: it must be one of ${CLASSES_IN_WORDS}, the class of the console's sessions of every project (${DEFAULT_MODEL_CLASS} when it is not set).` };
+  }
+  const install = isModelClass(installValue) ? { install: installValue } : {};
+  if (projectValues === undefined || projectValues === null) return { classes: { ...install, projects: {} } };
+  if (typeof projectValues !== "object" || Array.isArray(projectValues)) {
+    return { problem: `${PROJECT_CLASSES_KEY} in config.json is ${JSON.stringify(projectValues)}: it must name, for each project, one of ${CLASSES_IN_WORDS}.` };
+  }
+  const projects: Record<string, ModelClass> = {};
+  for (const [project, value] of Object.entries(projectValues)) {
+    if (!isModelClass(value)) return { problem: `${PROJECT_CLASSES_KEY} in config.json gives the project ${project} ${JSON.stringify(value)}: it must be one of ${CLASSES_IN_WORDS}.` };
+    projects[project] = value;
+  }
+  return { classes: { ...install, projects } };
+}

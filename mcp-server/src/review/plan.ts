@@ -5,14 +5,14 @@ import { z } from "zod";
 import { shellQuote } from "../heavy/shell.js";
 import { git, resolveCommit } from "../knowledge/git.js";
 import { type ModelInstall } from "../models/session.js";
-import { readModelSetting, type ModelSetting, type SignIn } from "../models/setting.js";
+import { readModelSetting, type ModelSetting, type SignIn } from "../workspaces/model-setting.js";
 import { installStanding, trialSentence, type InstallStanding } from "../sandbox/setting.js";
 import { findRepositories } from "../tests-for/command.js";
 import { readState } from "../tests-for/change.js";
 import type { FileState } from "../tests-for/passed.js";
 import { parseSpecRef } from "../validation/invariants.js";
 import { milestoneNameFromPlan } from "../utils/history.js";
-import { type ChangedFile, type ChangeLine, ChangeRefusal, readChanges } from "../what-changed/change.js";
+import { type ChangedFile, type ChangeLine, ChangeRefusal, readChanges } from "../utils/repository-change.js";
 
 /**
  * The plan of a review of a change: what would be reviewed, as measured, and the confirm value that

@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { commandTarget } from "../metrics/agent-event.js";
-import { claudeTranscriptRoot, readPastActs, type PastAct, type PastRead, type PastUnseen } from "../metrics/hosts/claude-transcripts.js";
+import { claudeTranscriptRoot, readPastActs, type PastAct, type PastRead, type PastUnseen } from "../utils/claude-transcripts.js";
+import { commandTarget } from "../utils/command-target.js";
 import { actOf, spokenBy } from "./decide.js";
 import type { LoadedRule, RulesPlaces } from "./load.js";
 import { momentCalls } from "./moments.js";

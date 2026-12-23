@@ -1,6 +1,6 @@
 jest.mock("../config.js", () => ({ config: { rootDir: "/nonexistent", domain: "it", projectsDir: "/nonexistent/projects", codebasesDir: "/nonexistent/codebases" } }));
 
-import { resolveDesignSystemOverride, resolveTextWork, resolveUiWork } from "../design/resolve";
+import { resolveDesignSystemOverride, resolveTextWork, resolveUiWork } from "../tasks/plan-fields";
 import { renderPlan, type PlanData } from "../templates/plan";
 import { parsePlanPosture, parsePlanPostureReason } from "../tools/get-next-tasks";
 import { parsePlanUiWork } from "../validation/plan-review";

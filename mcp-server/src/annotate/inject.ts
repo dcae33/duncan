@@ -9,7 +9,7 @@
  * with no html element at all — are testable without a socket, which is where they would otherwise
  * only be discovered.
  *
- * Compression is handled here rather than assumed absent, because a dev server that gzips its HTML
+ * Compression is handled (utils/decode-body.ts) rather than assumed absent, because a dev server that gzips its HTML
  * defeats naive injection silently: the proxy would search compressed bytes for `</head>`, find
  * nothing, and hand the page back looking untouched. Decoding is deliberately all-or-nothing — an
  * encoding this module cannot decode means the response passes through byte-identical rather than
@@ -22,7 +22,6 @@
  * design is shaped to avoid. The limitation is real and stated rather than hidden.
  */
 
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
 /** Content types that are documents. Anything else passes through untouched. */
 const HTML_TYPES = ["text/html", "application/xhtml+xml"];
@@ -38,29 +37,6 @@ export function isHtmlDocument(contentType: string | string[] | undefined): bool
   const declared = Array.isArray(contentType) ? contentType[0] : contentType;
   const mediaType = declared.split(";")[0].trim().toLowerCase();
   return HTML_TYPES.includes(mediaType);
-}
-
-/**
- * Decode a body far enough to inject into it, or refuse.
- *
- * `null` means "this response cannot be injected into safely" and is the caller's cue to forward the
- * original bytes unchanged. Refusing is the right failure: an unknown encoding passed through is an
- * app that works without an overlay, while an unknown encoding guessed at is an app that is broken.
- */
-export function decodeForInjection(body: Buffer, contentEncoding: string | string[] | undefined): string | null {
-  const declared = Array.isArray(contentEncoding) ? contentEncoding.join(",") : contentEncoding ?? "";
-  const encoding = declared.trim().toLowerCase();
-
-  try {
-    if (encoding === "" || encoding === "identity") return body.toString("utf-8");
-    if (encoding === "gzip" || encoding === "x-gzip") return gunzipSync(body).toString("utf-8");
-    if (encoding === "deflate") return inflateSync(body).toString("utf-8");
-    if (encoding === "br") return brotliDecompressSync(body).toString("utf-8");
-  } catch {
-    // A body that claims an encoding and is not in it is the upstream's problem, not ours to repair.
-    return null;
-  }
-  return null;
 }
 
 /** Insertion points, in the order they are tried. Each entry says where the snippet goes relative to its match. */

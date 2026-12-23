@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { scaffoldTask, type ScaffoldContext } from "../benchmark/scaffold";
 import { checkRecordPath, checkRefusal, checkTask, hashTaskText, readCheckRecord, type CheckContext } from "../benchmark/task-check";
-import { benchmarkPlaces } from "../benchmark/places";
+import { benchmarkPlaces } from "../workspaces/benchmark-places";
 import { parseTask } from "../benchmark/schema";
 import { git, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
 

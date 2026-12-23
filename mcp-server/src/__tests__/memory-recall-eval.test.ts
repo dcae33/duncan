@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { planRecallEval, runRecallEval, type RecallEvalContext } from "../memory/recall-eval";
+import { planRecallEval, runRecallEval, type RecallEvalContext } from "../evals/recall-eval";
 import type { ModelInstall } from "../models/session";
 import { parseStanding } from "../night/schema";
 import { buildCompactionSettings, buildNightSettings } from "../night/settings";

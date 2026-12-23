@@ -7,8 +7,8 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { LIMIT_DENIALS } from "../models/limit";
-import { SANDBOX_SETTING_DENIALS, SANDBOX_SETTING_FILE } from "../sandbox/setting";
 import { secretListDenials } from "../secrets/list";
+import { SANDBOX_SETTING_DENIALS, SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 import { hasBuiltCommand } from "./helpers/built-command";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, generateHostSettings, settingsNotes } from "../self-improving/host-settings";

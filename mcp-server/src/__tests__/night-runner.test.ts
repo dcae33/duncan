@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { NightError } from "../night/paths";
-import { benchmarkPlaces } from "../benchmark/places";
+import { benchmarkPlaces } from "../workspaces/benchmark-places";
 import { freeJobCommand, freeJobTimeoutMs, runNight, writtenDirectories } from "../night/runner";
 import { NIGHT_DATE, STUB_AGENT, makeNightFixture, nodeJob, queuePlan, readText, seedBenchmarks, type NightFixture } from "./helpers/night-fixture";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";

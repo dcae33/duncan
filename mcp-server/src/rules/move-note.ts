@@ -1,7 +1,7 @@
 import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git } from "../benchmark/run-dir.js";
+import { git } from "../utils/run-git.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import { RULES_FOLDER } from "./load.js";
 import { CONVENTIONS, MEMORY, noteRefusal, type MoveFault, type Underway } from "./move-changes.js";

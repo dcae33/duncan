@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import { benchmarkRun, runRound, type PlanResult, type RoundResult, type BenchmarkRunContext } from "../benchmark/runner";
 import type { Grade } from "../benchmark/grade";
-import { benchmarkPlaces } from "../benchmark/places";
+import { benchmarkPlaces } from "../workspaces/benchmark-places";
 import { readRecords, writeRecord } from "../benchmark/records";
 import { builtCommand } from "./helpers/built-command";
 import { makeInstallFixture } from "./helpers/install-fixture";

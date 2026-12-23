@@ -2,8 +2,8 @@ import { execFile, spawn } from "node:child_process";
 import { totalmem } from "node:os";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { issueLines } from "../benchmark/pillars.js";
-import { killGroup } from "../benchmark/process-group.js";
+import { issueLines } from "../utils/errors.js";
+import { killGroup } from "../utils/process-group.js";
 import { type CapacityReading, type MemoryReader, readCapacity } from "./capacity.js";
 import {
   type HeavyJobShape,

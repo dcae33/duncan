@@ -5,11 +5,12 @@ import { join } from "node:path";
 // run -> mount -> skill-wrappers -> metadata/files -> config (import.meta).
 jest.mock("../config.js", () => ({ config: {} }));
 
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 import { readEngineState } from "../upgrade/state";
-import { upgrade, type UpgradeReport } from "../upgrade/run";
+import type { UpgradeReport } from "../upgrade/run";
+import { upgrade } from "./helpers/handed-in";
 import type { Migration } from "../upgrade/registry";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
-import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
 import { sandboxStatus } from "../models/status";
 import { machineCheck } from "./helpers/sandbox-fixture";
 

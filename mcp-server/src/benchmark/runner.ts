@@ -6,11 +6,11 @@ import { runAgent } from "./agent.js";
 import { deriveFigures } from "./figures.js";
 import { gradeQuestion, type CodeTask } from "./grade.js";
 import { AGENT_PID_FILE, InterruptedError, gradeCode } from "./grade-code.js";
-import { installInterruptHandlers, interruption } from "./process-group.js";
+import { installInterruptHandlers, interruption } from "../utils/process-group.js";
 import type { ModelInstall } from "../models/session.js";
 import { checkRefusal } from "./task-check.js";
 import { PILLAR_IDS, loadPillars, type PillarId } from "./pillars.js";
-import { PLANS_DIR, placesOf, type BenchmarkLocation } from "./places.js";
+import { PLANS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import {
   FULL_CONFIGURATION,
   PILLARS_TOKEN,

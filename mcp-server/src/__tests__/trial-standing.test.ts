@@ -17,9 +17,10 @@ jest.mock("../sandbox/bubblewrap", () => ({
   checkSandbox: () => ({ available: false, reason: "bubblewrap is not installed: there is no bwrap on the path", installLine: "sudo apt install bubblewrap" }),
 }));
 
-import { startServer, type ServeHandle } from "../dashboard/server";
+import type { ServeHandle } from "../dashboard/server";
 import { makeHostPass } from "../host/pass";
 import { installStanding } from "../sandbox/setting";
+import { startServer } from "./helpers/handed-in";
 import { makeInstallFixture, mcpRoot, type InstallFixture } from "./helpers/install-fixture";
 
 /** On a trial the workflow is whole: what follows starts no model session, and none of it is refused. */

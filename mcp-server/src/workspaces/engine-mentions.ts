@@ -1,6 +1,6 @@
 import { ENGINE_FOLDER } from "../config-root.js";
-import { PATH_START, type StaleMention } from "../instance-migration/stale-paths.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
+import { PATH_START, type StaleMention } from "./moved-mentions.js";
 
 /**
  * How a note names a file of the engine: engine/ and the path inside the engine folder, with no version

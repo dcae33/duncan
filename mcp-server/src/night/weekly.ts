@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { UsageReading } from "../benchmark/usage.js";
+import type { UsageReading } from "../utils/claude-output.js";
 import type { NightPaths } from "./paths.js";
 import type { JobRecord } from "./records.js";
 import { parseOverride } from "./schema.js";

@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { ReaderComparison } from "../metrics/capture.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
 
 /** What only the person can judge waits to the end of a plan: built, a plan's looks are shown in one round, and the person's yes to all makes it done. */
@@ -101,3 +100,33 @@ export function waitingLines(plans: readonly WaitingPlan[], limit: number): stri
   }
   return [head, ...kept, ...(kept.length < lines.length ? [tail(lines.length - kept.length)] : [])].join("\n");
 }
+
+/** What the close found when it compared the session that names the reader with the sessions that built the plan. */
+export interface ReaderComparison {
+  /** builder: that session claimed tasks of the plan; other: it claimed none; not-compared: with the reason. */
+  finding: "builder" | "other" | "not-compared";
+  sentence: string;
+  /** builder and other: how many of the plan's tasks that session claimed, and of how many. */
+  claimed?: number;
+  tasks?: number;
+  reason?: string;
+}
+
+export interface ReaderComparisonOptions {
+  /** The host's transcript root; without it there is no record to compare with. */
+  transcriptRoot?: string;
+  project: string;
+  milestone: string;
+  /** How many tasks the plan has. */
+  tasks: number;
+  /** The day the plan was started, so the events read begin there; all events without it. */
+  started?: string;
+}
+
+export const NO_RECORD = "there is no record of this host's sessions";
+
+export const notCompared = (reason: string): ReaderComparison => ({
+  finding: "not-compared",
+  reason,
+  sentence: `The reader was not compared with the builders: ${reason}.`,
+});

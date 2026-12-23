@@ -1,6 +1,5 @@
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import type { TaskBehaviour } from "../design/resolve.js";
 import { EXIT_WAIT_FAILED } from "../heavy/run.js";
 import { git } from "../knowledge/git.js";
 import { readCommand } from "../rules/command.js";
@@ -12,6 +11,7 @@ import type { JobRunner, RunnerResult } from "../tests-for/run.js";
 import { heavyRunOf } from "../validation/verify-quality.js";
 import { SECOND_READER } from "../validation/schemas.js";
 import { type ClaimedState, type KeptRepository, treeOfFiles } from "./claimed-state.js";
+import type { TaskBehaviour } from "./plan-fields.js";
 
 /**
  * Whether a task's proof notices its work. New behaviour, or the mending of a fault: the verify runs a

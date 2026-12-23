@@ -8,10 +8,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { git } from "../benchmark/run-dir.js";
 import { placesOf } from "../config-root.js";
 import { SHEET_FILE, writeSheet } from "../rules/sheet.js";
 import { scanTree } from "../product/scan.js";
+import { git } from "../utils/run-git.js";
 import { boundaryPatterns } from "../workspaces/boundary.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
 import { MAX_REMINDER_CHARS, REMINDER_USE_LOG, parseReminder } from "./reminder.js";

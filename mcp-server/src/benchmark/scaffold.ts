@@ -3,8 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stringify } from "yaml";
 import { parsePlanTasks } from "../tools/get-next-tasks.js";
-import { BenchmarkError, git, headCommit } from "./run-dir.js";
-import { TASKS_DIR, placesOf, type BenchmarkLocation } from "./places.js";
+import { git } from "../utils/run-git.js";
+import { BenchmarkError, headCommit } from "./run-dir.js";
+import { TASKS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { HEAD_COMMIT, parseTask } from "./schema.js";
 
 /**

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { GUARDED_MARKERS } from "../benchmark/run-dir.js";
+import { NIGHT_WORK_DIR_ENV, NIGHTS_DIR } from "../workspaces/part-settings.js";
 
 /**
  * Where the night shift keeps things. The records root holds the operator's queue, standing jobs and
@@ -11,32 +12,15 @@ import { GUARDED_MARKERS } from "../benchmark/run-dir.js";
 
 export class NightError extends Error {}
 
-export const NIGHT_SHIFT_DIR_ENV = "AI_NIGHT_SHIFT_DIR";
-export const NIGHT_WORK_DIR_ENV = "AI_NIGHT_WORK_DIR";
-export const NIGHT_CLOCK_ENV = "AI_NIGHT_CLOCK";
-
 export const QUEUE_DIR = "queue";
 export const STANDING_FILE = "standing.yaml";
 export const SKIP_DIR = "skip";
 export const OVERRIDES_DIR = "overrides";
-export const NIGHTS_DIR = "nights";
 export const JOBS_DIR = "jobs";
 
 /** The runner's own file in its night directory while it runs, and the current job's process group id. */
 export const RUNNER_PID_FILE = "runner.pid";
 export const CURRENT_GROUP_FILE = "current-job.pid";
-
-const usable = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? resolve(value.trim()) : null);
-
-/** The records root: the environment override when set, else the file's value, else assistant/night-shift/ under the root. */
-export function resolveNightShiftDir(fileValue: unknown, envValue: string | undefined, rootDir: string): string {
-  return usable(envValue) ?? usable(fileValue) ?? join(rootDir, "assistant", "night-shift");
-}
-
-/** The work root: the environment override when set, else the file's value, else the user cache directory. */
-export function resolveNightWorkDir(fileValue: unknown, envValue: string | undefined, cacheBase: string): string {
-  return usable(envValue) ?? usable(fileValue) ?? join(cacheBase, "duncan", "night-shift");
-}
 
 /** Refuse a work root with an ancestor (or itself) that a host agent would read instructions or a repository from. */
 export function assertWorkRootIsolated(workRoot: string): void {

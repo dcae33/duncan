@@ -1,13 +1,17 @@
-import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
-import { buildRoundReport, listRounds, summarizeRounds, type ConfigurationFigures, type DeltaFigure, type RoundReport, type RoundSummary } from "../benchmark/report.js";
-import type { BenchmarkLocation } from "../benchmark/places.js";
-import { readRecords } from "../benchmark/records.js";
-import { esc, page } from "./templates.js";
+import { config } from "../config.js";
+import type { DrawnPage } from "../dashboard/server.js";
+import { esc, page } from "../dashboard/templates.js";
+import { sumTokens } from "../utils/token-counts.js";
+import { benchmarkPlaces, type BenchmarkLocation, type BenchmarkPlaces } from "../workspaces/benchmark-places.js";
+import { legacyInstance } from "../workspaces/instance.js";
+import { engineDirForReading } from "../workspaces/layers.js";
+import { readRecords } from "./records.js";
+import { buildRoundReport, listRounds, summarizeRounds, type ConfigurationFigures, type DeltaFigure, type RoundReport, type RoundSummary } from "./report.js";
 
 /**
- * Benchmark views for the companion server: the list of rounds and one round's page. Pure, in the
- * manner of the knowledge view: a plain view model in, HTML out, on the console's page shell and
- * token theme with no new colours and no external requests. Every figure comes from the report
+ * The benchmark's page in the console, handed to it when it starts: the list of rounds and one
+ * round's page. The views are pure, in the manner of the knowledge view: a plain view model in,
+ * HTML out, on the console's page shell and token theme with no new colours and no external requests. Every figure comes from the report
  * module, so the page cannot disagree with the CLI's report, and every string read from a record
  * is escaped before it is marked up.
  */
@@ -318,4 +322,24 @@ export function renderBenchmarkRoundPage(view: BenchmarkRoundView): string {
     ${report.configurations.map((entry) => runList(entry.configuration, view.runs[entry.configuration] ?? [])).join("")}
   </div>`;
   return page(`${report.round} · Benchmarks`, body, STYLE);
+}
+
+/** Which of the benchmark's pages an address names, if any. */
+export function benchmarkRoute(pathname: string): { kind: "benchmarks" } | { kind: "benchmark-round"; round: string } | undefined {
+  const match = pathname.match(/^\/benchmarks(?:\/([A-Za-z0-9._-]+))?$/);
+  if (match === null) return undefined;
+  return match[1] === undefined ? { kind: "benchmarks" } : { kind: "benchmark-round", round: match[1] };
+}
+
+/** A mocked configuration of the older tests carries no instance, which is legacy mode. */
+const benchmarksDirectory = (): BenchmarkPlaces =>
+  benchmarkPlaces(config.instance ?? legacyInstance(config.rootDir, config.domain), engineDirForReading(config), config.domain);
+
+/** What the console asks for an address at or below /benchmarks. */
+export async function drawBenchmarkPage(pathname: string): Promise<DrawnPage | undefined> {
+  const route = benchmarkRoute(pathname);
+  if (route === undefined) return undefined;
+  if (route.kind === "benchmarks") return { html: renderBenchmarkIndexPage(await loadBenchmarkIndexView(benchmarksDirectory())) };
+  const view = await loadBenchmarkRoundView(benchmarksDirectory(), config.benchmarkRoundBudgetTokens ?? null, route.round);
+  return view === null ? { missing: "Round not found" } : { html: renderBenchmarkRoundPage(view) };
 }

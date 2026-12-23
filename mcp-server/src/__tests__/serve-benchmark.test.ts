@@ -20,8 +20,8 @@ jest.mock("../config.js", () => ({
   },
 }));
 
-import { frontierOf } from "../dashboard/benchmark-view";
-import { handleRequest, routeForPath } from "../dashboard/server";
+import { frontierOf } from "../benchmark/console-view";
+import { handleRequest, routeForPath } from "./helpers/handed-in";
 import { generatePillarConfiguration } from "../benchmark/pillar-round";
 import type { Configuration } from "../benchmark/schema";
 import { FULL, baseFigures, writeSpec } from "./helpers/benchmark-records";

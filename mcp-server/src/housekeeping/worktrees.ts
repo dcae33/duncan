@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { git } from "../benchmark/run-dir.js";
+import { git } from "../utils/run-git.js";
 
 /**
  * The worktree and branch half of the housekeeping inventory: every worktree of every repository under

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readChanges, type Change } from "../what-changed/change";
+import { readChanges, type Change } from "../utils/repository-change";
 import { parseGiven, checkGiven } from "../what-changed/input";
 import { notDrawnReason, renderChangePage } from "../what-changed/page";
 

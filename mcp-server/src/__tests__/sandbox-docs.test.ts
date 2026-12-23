@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 
 const repoRoot = join(__dirname, "..", "..", "..");
 const read = (...parts: string[]): string => readFileSync(join(repoRoot, ...parts), "utf-8");

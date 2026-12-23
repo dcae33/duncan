@@ -1,4 +1,4 @@
-import type { ChangeLine } from "./change.js";
+import type { ChangeLine } from "../utils/repository-change.js";
 
 export type PieceKind = "comment" | "string" | "keyword" | "number" | "plain";
 

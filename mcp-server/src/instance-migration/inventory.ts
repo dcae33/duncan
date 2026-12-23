@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { lstat, readdir, readlink, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { launchRegistryPath } from "../annotate/launch.js";
-import { CHECKS_DIR } from "../benchmark/places.js";
+import { CHECKS_DIR } from "../workspaces/benchmark-places.js";
 import { MANIFEST_FILE, compileManifest, loadManifest, type Classification, type PathClassifier } from "../product/manifest.js";
 import { isLeftOut } from "../release/stage.js";
 import { readRecord, type ReleaseFileEntry } from "../release/record.js";
@@ -11,6 +10,7 @@ import { HOST_SETTINGS_FILE } from "../self-improving/host-settings.js";
 import { SUPPORTED_TOOLS } from "../self-improving/init-files.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, SKILLS_WRAPPER_HOME } from "../self-improving/skill-wrappers.js";
 import { INSTANCE_FILE, loadInstance, type Boundary, type LoadedInstance } from "../workspaces/instance.js";
+import { launchRegistryPath } from "../workspaces/launch-registry.js";
 
 /**
  * What every file of an old instance is. The old root is read file by file, tracked or not, without

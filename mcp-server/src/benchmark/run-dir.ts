@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
 import { secretDenials } from "../secrets/list.js";
+import { git } from "../utils/run-git.js";
+import { BENCHMARK_RUNS_DIR_ENV } from "../workspaces/part-settings.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import type { Configuration, TaskSource } from "./schema.js";
 import type { PillarId, Pillars, StripLines } from "./pillars.js";
@@ -21,8 +23,6 @@ const run = promisify(execFile);
 
 export class BenchmarkError extends Error {}
 
-export const BENCHMARK_RUNS_DIR_ENV = "AI_BENCHMARK_RUNS_DIR";
-
 /** Markers by which a host agent would pick up a parent's instructions or a repository around the run. */
 export const GUARDED_MARKERS = ["CLAUDE.md", "AGENTS.md", ".ai", ".git"];
 
@@ -37,20 +37,6 @@ const ALWAYS_OMITTED = [
 ];
 
 const BASELINE_DATE = "2000-01-01T00:00:00Z";
-
-/**
- * The runs root: the environment override when set, else the file's value, else the user cache
- * directory. An empty value at either layer is skipped.
- */
-export function resolveBenchmarkRunsDir(
-  fileValue: unknown,
-  envValue: string | undefined,
-  cacheBase: string,
-): string {
-  const usable = (value: unknown): string | null =>
-    typeof value === "string" && value.trim() !== "" ? resolve(value.trim()) : null;
-  return usable(envValue) ?? usable(fileValue) ?? join(cacheBase, "duncan", "benchmark-runs");
-}
 
 /** Refuse a runs root with an ancestor (or itself) that a host agent would read instructions or a repository from. */
 export function assertRunsRootIsolated(runsRoot: string): void {
@@ -78,16 +64,6 @@ export function globToRegExp(pattern: string): RegExp {
     .replace(/\?/g, "[^/]")
     .replace(/\u0000/g, ".*");
   return new RegExp(`^${body}$`);
-}
-
-function gitEnvironment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...rest } = process.env;
-  return { ...rest, GIT_OPTIONAL_LOCKS: "0", ...extra };
-}
-
-export async function git(dir: string, args: string[], extra: NodeJS.ProcessEnv = {}): Promise<string> {
-  const { stdout } = await run("git", args, { cwd: dir, env: gitEnvironment(extra), maxBuffer: 16 * 1024 * 1024 });
-  return stdout;
 }
 
 /**

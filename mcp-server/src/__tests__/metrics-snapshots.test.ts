@@ -399,7 +399,7 @@ describe("the completion hook", () => {
     await fixtureMilestone();
     TEST_ROOT = home;
 
-    const { completeCore } = await import("../commands/core");
+    const { completeCore } = await import("./helpers/handed-in");
     const result = await completeCore({ project: "demo", milestone: "m1" });
     expect(result.outcome).toBe("completed");
 
@@ -416,7 +416,7 @@ describe("the completion hook", () => {
     await writeFile(join(home, "assistant", "metrics"), "occupied", "utf-8");
     TEST_ROOT = home;
 
-    const { completeCore } = await import("../commands/core");
+    const { completeCore } = await import("./helpers/handed-in");
     const result = await completeCore({ project: "demo", milestone: "m1" });
     expect(result.outcome).toBe("completed");
     expect(result.ledger).toMatchObject({ added: true });

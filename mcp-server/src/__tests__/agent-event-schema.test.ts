@@ -3,7 +3,6 @@ import {
   AGENT_EVENT_KINDS,
   AGENT_EVENT_SCHEMA_VERSION,
   type AgentEvent,
-  commandTarget,
   dedupKeyOf,
   isAgentEvent,
   validateAgentEvent,
@@ -11,6 +10,7 @@ import {
 } from "../metrics/agent-event";
 import { DATA_POINTS, REVIEW_AFTER_DAYS, reviewDateOf } from "../metrics/data-points";
 import { REPORT_SECTIONS } from "../metrics/report/index";
+import { commandTarget } from "../utils/command-target";
 
 const toolCall: AgentEvent = {
   v: AGENT_EVENT_SCHEMA_VERSION,

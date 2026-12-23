@@ -13,12 +13,13 @@ jest.mock("../sandbox/bubblewrap", () => ({
 import { runAgent } from "../benchmark/agent";
 import { createHostRuns } from "../host/runs";
 import { readEvents, readSession } from "../host/sessions";
-import { planRecallEval, runRecallEval } from "../memory/recall-eval";
+import { planRecallEval, runRecallEval } from "../evals/recall-eval";
 import { runNight } from "../night/runner";
 import { renderNightReportText, buildNightReport } from "../night/report";
 import { planReviewChange } from "../review/plan";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
-import { SANDBOX_SETTING_FILE, installStanding, trialSentence } from "../sandbox/setting";
+import { installStanding, trialSentence } from "../sandbox/setting";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 import type { LoadedWorkspace } from "../workspaces/instance";
 import { configurationOf } from "./helpers/benchmark-fixture";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";

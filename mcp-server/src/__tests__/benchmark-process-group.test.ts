@@ -8,7 +8,7 @@ import { stringify } from "yaml";
 import { runAgent } from "../benchmark/agent";
 import { runGraderCommand } from "../benchmark/grade-code";
 import { listLiveRuns, stopLiveRuns } from "../benchmark/live-runs";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { readRecords } from "../benchmark/records";
 import { benchmarkRun, type PlanResult } from "../benchmark/runner";
 import { FIXTURE_PILLARS, makeBenchmarkFixture, configurationOf, type BenchmarkFixture } from "./helpers/benchmark-fixture";

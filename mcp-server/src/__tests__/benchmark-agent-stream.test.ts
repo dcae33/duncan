@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgent, type AgentRunRequest } from "../benchmark/agent";
-import { isGroupAlive } from "../benchmark/process-group";
-import { runProcess, type OutputFollower } from "../benchmark/run-process";
-import { parseAgentOutput, readingOfEvent } from "../benchmark/usage";
+import { isGroupAlive } from "../utils/process-group";
+import { runProcess, type OutputFollower } from "../utils/run-program";
+import { parseAgentOutput, readingOfEvent } from "../utils/claude-output";
 import { configurationOf } from "./helpers/benchmark-fixture";
 import { openInstall } from "./helpers/open-sessions";
 

@@ -1,8 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { UsageReading } from "../benchmark/usage.js";
+import type { UsageReading } from "../utils/claude-output.js";
 import { consoleAddress } from "../dashboard/port.js";
-import type { SignIn } from "../models/setting.js";
+import type { SignIn } from "../workspaces/model-setting.js";
 import { type JobFindings, nightFindings, recordPath, renderFindings } from "./findings.js";
 import { MONEY_FILE, type NightMoney } from "./gating.js";
 import { NightError, type NightPaths } from "./paths.js";

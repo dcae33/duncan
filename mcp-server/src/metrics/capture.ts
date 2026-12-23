@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { type ReaderComparison, type ReaderComparisonOptions, notCompared, NO_RECORD } from "../tasks/waiting.js";
 import {
   METRICS_PATH,
   METRICS_SCHEMA_VERSION,
@@ -455,36 +456,6 @@ export async function snapshotOnComplete(): Promise<boolean> {
 // ---------------------------------------------------------------------------
 // The reader of a plan's proofs against its builders
 // ---------------------------------------------------------------------------
-
-/** What the close found when it compared the session that names the reader with the sessions that built the plan. */
-export interface ReaderComparison {
-  /** builder: that session claimed tasks of the plan; other: it claimed none; not-compared: with the reason. */
-  finding: "builder" | "other" | "not-compared";
-  sentence: string;
-  /** builder and other: how many of the plan's tasks that session claimed, and of how many. */
-  claimed?: number;
-  tasks?: number;
-  reason?: string;
-}
-
-export interface ReaderComparisonOptions {
-  /** The host's transcript root; without it there is no record to compare with. */
-  transcriptRoot?: string;
-  project: string;
-  milestone: string;
-  /** How many tasks the plan has. */
-  tasks: number;
-  /** The day the plan was started, so the events read begin there; all events without it. */
-  started?: string;
-}
-
-const NO_RECORD = "there is no record of this host's sessions";
-
-const notCompared = (reason: string): ReaderComparison => ({
-  finding: "not-compared",
-  reason,
-  sentence: `The reader was not compared with the builders: ${reason}.`,
-});
 
 /**
  * Import what the host wrote since the last import, then compare the session whose running call is

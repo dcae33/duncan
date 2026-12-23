@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { isGroupAlive, killGroup } from "../benchmark/process-group";
+import { isGroupAlive, killGroup } from "../utils/process-group";
 
 /** A group of a leader and one member it starts; both report ready once their handlers stand. */
 interface Group {

@@ -149,7 +149,7 @@ The table in [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) under "Rules by host" 
 | Theme | Where |
 |---|---|
 | First run and the first full cycle | [`docs/getting-started.md`](docs/getting-started.md), [`docs/guides/setup.md`](docs/guides/setup.md), [`docs/guides/installing.md`](docs/guides/installing.md) |
-| Architecture and the mental map | [`docs/repo-mental-map.md`](docs/repo-mental-map.md), [`docs/guides/mcp-server-architecture.md`](docs/guides/mcp-server-architecture.md), [`docs/guides/surface-matrix.md`](docs/guides/surface-matrix.md) |
+| Architecture and the mental map | [`docs/repo-mental-map.md`](docs/repo-mental-map.md), [`docs/guides/mcp-server-architecture.md`](docs/guides/mcp-server-architecture.md), [`docs/guides/layers.md`](docs/guides/layers.md), [`docs/guides/surface-matrix.md`](docs/guides/surface-matrix.md) |
 | Command and tool reference | [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) |
 | Rules, sandbox, secrets and models | [`docs/guides/rules.md`](docs/guides/rules.md), [`docs/guides/sandbox.md`](docs/guides/sandbox.md), [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md), [`docs/guides/model-setting.md`](docs/guides/model-setting.md) |
 | Sessions, tests and review | [`docs/guides/host-sessions.md`](docs/guides/host-sessions.md), [`docs/guides/targeted-tests.md`](docs/guides/targeted-tests.md), [`docs/guides/review.md`](docs/guides/review.md) |

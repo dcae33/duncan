@@ -8,9 +8,6 @@ import {
   resolveContextBudgetWarning,
   resolveContextSoftCap,
 } from "./governor/budget.js";
-import { BENCHMARK_ROUND_BUDGET_ENV, resolveBenchmarkRoundBudget } from "./benchmark/report.js";
-import { BENCHMARK_RUNS_DIR_ENV, resolveBenchmarkRunsDir } from "./benchmark/run-dir.js";
-import { NIGHT_SHIFT_DIR_ENV, NIGHT_WORK_DIR_ENV, resolveNightShiftDir, resolveNightWorkDir } from "./night/paths.js";
 import {
   ROOT_OVERRIDE_ENV,
   detectRootDir,
@@ -20,8 +17,21 @@ import {
   resolveRootDir,
   rootDirs,
 } from "./config-root.js";
-import { resolveSessionClasses, resolveSessionsAtOnce, type SessionClassesSetting, type SessionsAtOnce } from "./host/setting.js";
 import { loadInstance, type LoadedInstance } from "./workspaces/instance.js";
+import {
+  BENCHMARK_RUNS_DIR_ENV,
+  resolveBenchmarkRunsDir,
+  BENCHMARK_ROUND_BUDGET_ENV,
+  resolveBenchmarkRoundBudget,
+  NIGHT_SHIFT_DIR_ENV,
+  NIGHT_WORK_DIR_ENV,
+  resolveNightShiftDir,
+  resolveNightWorkDir,
+  resolveSessionClasses,
+  resolveSessionsAtOnce,
+  type SessionClassesSetting,
+  type SessionsAtOnce,
+} from "./workspaces/part-settings.js";
 import { SETTINGS_FILE, readSettingsFile } from "./workspaces/settings.js";
 import type { MountedWorkspace } from "./workspaces/resolve.js";
 import {
@@ -59,13 +69,13 @@ interface Config {
   contextSoftCap: number;
   /** Who sees the context-budget warning: off (default), subagents or on (see governor/budget.ts) */
   contextBudgetWarning: ContextBudgetWarning;
-  /** Where benchmark run directories are built: outside every repository (see benchmark/run-dir.ts) */
+  /** Where benchmark run directories are built: outside every repository (see workspaces/part-settings.ts) */
   benchmarkRunsDir: string;
-  /** The tokens one benchmark round is expected to stay within, or null when no budget is set (see benchmark/report.ts) */
+  /** The tokens one benchmark round is expected to stay within, or null when no budget is set (see workspaces/part-settings.ts) */
   benchmarkRoundBudgetTokens: number | null;
-  /** Where the night shift keeps its queue, standing jobs and records (see night/paths.ts) */
+  /** Where the night shift keeps its queue, standing jobs and records (see workspaces/part-settings.ts) */
   nightShiftDir: string;
-  /** Where night job working directories are built: outside every repository (see night/paths.ts) */
+  /** Where night job working directories are built: outside every repository (see workspaces/part-settings.ts) */
   nightShiftWorkDir: string;
   /** The machine-wide registry of running heavy jobs: outside every repository (see heavy/settings.ts) */
   heavyJobsDir: string;
@@ -73,9 +83,9 @@ interface Config {
   heavyHeadroomMb: number;
   /** The estimated peak of each kind of heavy job, in MB (see heavy/settings.ts) */
   heavyJobEstimates: HeavyJobEstimates;
-  /** How many sessions the host runs at once, or what is wrong with the setting, which the host refuses to start on (see host/setting.ts) */
+  /** How many sessions the host runs at once, or what is wrong with the setting, which the host refuses to start on (see workspaces/part-settings.ts) */
   hostSessionsAtOnce: SessionsAtOnce;
-  /** The default class of the console's sessions, for the install and for single projects, or what is wrong with them, which the host refuses to start on (see host/setting.ts) */
+  /** The default class of the console's sessions, for the install and for single projects, or what is wrong with them, which the host refuses to start on (see workspaces/part-settings.ts) */
   hostSessionClasses: SessionClassesSetting;
 }
 

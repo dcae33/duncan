@@ -1,7 +1,7 @@
-import type { UsageReading } from "../benchmark/usage.js";
+import type { UsageReading } from "../utils/claude-output.js";
 import { readBudgetOfSetting } from "../models/gateway-budget.js";
 import { readSpendingLimit } from "../models/limit.js";
-import { readModelSetting, type ModelSetting, type SignIn } from "../models/setting.js";
+import { readModelSetting, type ModelSetting, type SignIn } from "../workspaces/model-setting.js";
 import { readStanding, warningOfStanding, type Standing } from "../models/spending.js";
 import { decideGate, type BudgetFigures, type GateDecision, type GateRequest, type SpendingFigures } from "./gate.js";
 import { readAllRecords, latestReading, type JobKind } from "./records.js";

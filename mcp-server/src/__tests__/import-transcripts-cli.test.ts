@@ -24,7 +24,7 @@ describe("import-transcripts in the CLI", () => {
     const head = cli.slice(0, cli.indexOf("function parseArgs"));
     expect(head).not.toMatch(/metrics\/(import|hosts)/);
     expect(handler).toContain('await import("./metrics/import.js")');
-    expect(handler).toContain('await import("./metrics/hosts/claude-transcripts.js")');
+    expect(handler).toContain('await import("./utils/claude-transcripts.js")');
   });
 
   it("passes the contract's options and reports its own duration", () => {

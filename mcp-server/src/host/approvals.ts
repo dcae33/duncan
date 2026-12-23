@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ApprovalServer } from "../models/claude-adapter.js";
 import { engineFolder } from "../models/session.js";
-import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "../tools/approve.js";
+import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "./approve-tool.js";
 import { CHOICES_JOINER, QUESTION_TOOL, askingFoldersOf, questionsOf, isStepId, isTooLongToShow, readAnswer, readRequest, requestNames, writeAnswer, type AskedQuestion, type Decision, type StepAnswer } from "./asking.js";
 import { whatOf } from "./recovery.js";
 import { appendEvent, readSession, sessionFolder, updateSession, type HeldStep } from "./sessions.js";

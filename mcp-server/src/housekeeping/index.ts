@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
-import { issueLines } from "../benchmark/pillars.js";
-import { git } from "../benchmark/run-dir.js";
+import { issueLines } from "../utils/errors.js";
+import { git } from "../utils/run-git.js";
 import { listContainers, listServers, processesUnder, runDocker, type ContainerReport, type DockerRunner, type ServerReport } from "./processes.js";
 import { listTestData, type TestDataReport } from "./test-data.js";
 import { findProjectRepositories, inventoryWorktrees, type BranchReport, type EmptyFolderReport, type WorktreeReport } from "./worktrees.js";

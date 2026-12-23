@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChangeRefusal, readChanges, type Change } from "../what-changed/change";
+import { ChangeRefusal, readChanges, type Change } from "../utils/repository-change";
 
 const roots: string[] = [];
 

@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 // engine-paths -> mount -> skill-wrappers -> metadata/files -> config (import.meta).
 jest.mock("../config.js", () => ({ config: {} }));
 
-import { recordFolder } from "../instance-migration/stale-paths";
 import { correctEnginePaths } from "../upgrade/engine-paths";
+import { recordFolder } from "../workspaces/moved-mentions";
 
 /** A file in a research folder and a file with a date in its name state what was read once, so engine-paths counts them as records and never rewrites them. */
 

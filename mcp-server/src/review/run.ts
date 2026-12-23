@@ -1,12 +1,12 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { parseAgentOutput } from "../benchmark/usage.js";
-import { claudeTranscriptRoot } from "../metrics/hosts/claude-transcripts.js";
-import { adapterFor, claudeAdapter, CLAUDE_PROGRAM, transcriptFolderName } from "../models/claude-adapter.js";
+import { apiKeyVariablesSet } from "../secrets/key-variables.js";
+import { parseAgentOutput } from "../utils/claude-output.js";
+import { adapterFor, claudeAdapter, CLAUDE_PROGRAM } from "../models/claude-adapter.js";
 import { type SessionRequest, type SessionResult, startSession } from "../models/session.js";
-import { apiKeyVariablesSet } from "../night/gate.js";
 import { WRITES_NOTHING_VARIABLE } from "../tests-for/send-back.js";
+import { transcriptFolderName, claudeTranscriptRoot } from "../utils/claude-transcripts.js";
 import { buildReviewRequest, readBrief } from "./brief.js";
 import { keepWrittenAndClear, makeReviewerCopy, type ReviewerCopy } from "./copy.js";
 import { modelSettingOf, prepareReview, ReviewChangeError, type PreparedReview, type ReviewChangeContext } from "./plan.js";

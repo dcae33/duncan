@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findTranscript } from "../benchmark/agent";
-import { killGroup } from "../benchmark/process-group";
-import { claudeAdapter, transcriptFolderName } from "../models/claude-adapter";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
+import { transcriptFolderName } from "../utils/claude-transcripts";
+import { killGroup } from "../utils/process-group";
+import { claudeAdapter } from "../models/claude-adapter";
 import { removeLeftSessionFolders, startSession, type ModelInstall, type SessionRequest, type SessionResult } from "../models/session";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
-import { SANDBOX_SETTING_FILE } from "../sandbox/setting";
 import { assertBuildFresh } from "./helpers/built-command";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
 import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";

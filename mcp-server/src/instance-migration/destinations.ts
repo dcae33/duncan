@@ -1,6 +1,6 @@
 import { join, relative, resolve, sep } from "node:path";
-import { LAUNCH_REGISTRY_HOME } from "../annotate/launch.js";
-import { BENCHMARKS_HOME, CHECKS_DIR, CONFIGS_DIR, MACHINE_BENCHMARKS_HOME, PLANS_DIR, RUNS_DIR, TASKS_DIR, benchmarkPlaces } from "../benchmark/places.js";
+import { BENCHMARKS_HOME, CHECKS_DIR, CONFIGS_DIR, MACHINE_BENCHMARKS_HOME, PLANS_DIR, RUNS_DIR, TASKS_DIR, benchmarkPlaces } from "../workspaces/benchmark-places.js";
+import { LAUNCH_REGISTRY_HOME } from "../workspaces/launch-registry.js";
 import { KINDS, layersOf, type LayerKind } from "../workspaces/layers.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import { workspaceByName } from "../workspaces/resolve.js";

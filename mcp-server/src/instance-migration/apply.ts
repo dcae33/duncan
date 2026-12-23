@@ -6,8 +6,9 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { stringify as stringifyYaml } from "yaml";
 import { layInstall } from "../workspaces/install-init.js";
+import { RECEIPT_FILE } from "../workspaces/instance.js";
 import { hashFile } from "./inventory.js";
-import { MigrationRefusal, RECEIPT_FILE, type MigrationPlan } from "./plan.js";
+import { MigrationRefusal, type MigrationPlan } from "./plan.js";
 import { pointerRewrites } from "./worktrees.js";
 
 /**

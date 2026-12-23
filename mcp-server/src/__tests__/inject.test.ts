@@ -11,8 +11,9 @@
 
 import { get, type IncomingMessage } from "node:http";
 import { gzipSync, brotliCompressSync, deflateSync } from "node:zlib";
-import { decodeForInjection, injectInto, isHtmlDocument } from "../annotate/inject";
+import { injectInto, isHtmlDocument } from "../annotate/inject";
 import { startProxy, type ProxyHandle } from "../annotate/proxy";
+import { decodeForInjection } from "../utils/decode-body";
 import {
   startFakeUpstream,
   HTML_WITH_HEAD,

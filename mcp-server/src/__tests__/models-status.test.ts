@@ -6,11 +6,12 @@ import { writeHold } from "../models/hold";
 import { writeSpendingLimit } from "../models/limit";
 import { createSpendingChecker, spendingFile } from "../models/spending";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
-import { SANDBOX_SETTING_FILE, TRIAL_HAS, TRIAL_LACKS } from "../sandbox/setting";
+import { TRIAL_HAS, TRIAL_LACKS } from "../sandbox/setting";
+import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 import { machineCheck } from "./helpers/sandbox-fixture";
 import { modelsStatus, modelsStatusChecked, type ModelsStatus, type SpendingStatus } from "../models/status";
 import { startModelStandIn, type ModelStandIn, type StandInOptions } from "./helpers/model-stand-in";
-import type { WorkspaceFolder } from "../models/setting";
+import type { WorkspaceFolder } from "../workspaces/model-setting";
 
 const SECRET = "invented-credential";
 const ADDRESS = "https://gateway.example.com";

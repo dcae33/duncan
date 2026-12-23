@@ -3,8 +3,9 @@ import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { loadSettings } from "../config-root.js";
-import type { LoadedWorkspace } from "../workspaces/instance.js";
-import { SETTINGS_FILE } from "../workspaces/settings.js";
+import type { ModelClass } from "../utils/model-classes.js";
+import type { LoadedWorkspace } from "./instance.js";
+import { SETTINGS_FILE } from "./settings.js";
 
 /**
  * Where an install's models come from: the machine's part in the install's settings file, joined with
@@ -22,9 +23,6 @@ export type SignIn = (typeof SIGN_INS)[number];
 export const CREDENTIAL_KINDS = ["bearer", "api-key"] as const;
 export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
 
-import type { ModelClass } from "./classes.js";
-
-export { MODEL_CLASSES, type ModelClass } from "./classes.js";
 export type ModelNames = Record<ModelClass, string>;
 
 export const DEFAULT_MODEL_NAMES: ModelNames = { light: "haiku", standard: "sonnet", frontier: "opus" };

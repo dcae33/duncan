@@ -6,10 +6,10 @@ import {
   CLAUDE_CODE_HOST,
   FIXED_IMAGE_TOKENS,
   estimateImageTokens,
-  listTranscriptFiles,
   readClaudeSession,
   readTranscriptFile,
 } from "../metrics/hosts/claude-transcripts";
+import { listTranscriptFiles } from "../utils/claude-transcripts";
 import {
   appendLines,
   at,

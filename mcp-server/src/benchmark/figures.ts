@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
-import { listTranscriptFiles } from "../metrics/hosts/claude-transcripts.js";
+import { listTranscriptFiles } from "../utils/claude-transcripts.js";
 
 /**
  * The figures read from a run's transcript, each with its basis. The metrics reader supplies the

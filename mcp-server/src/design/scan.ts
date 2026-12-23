@@ -51,8 +51,8 @@ export async function scanDeclaredDesignSystem(
   const { config } = await import("../config.js");
   const { join } = await import("node:path");
   const { readFile } = await import("node:fs/promises");
-  const { parseDesignSystemDeclaration, checkPin, resolveUiWork, resolveDesignSystemOverride } =
-    await import("./resolve.js");
+  const { parseDesignSystemDeclaration, checkPin } = await import("./resolve.js");
+  const { resolveUiWork, resolveDesignSystemOverride } = await import("../tasks/plan-fields.js");
   const { scanTokenAdherence } = await import("./adherence.js");
   const { locateDesignSystem } = await import("./locate.js");
   const { parse } = await import("yaml");

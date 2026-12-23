@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { runProcess } from "../benchmark/run-process";
+import { runProcess } from "../utils/run-program";
 import { claudeAdapter } from "../models/claude-adapter";
 import { KEEPER_DOOR_PORT } from "../models/key-keeper";
 import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap";

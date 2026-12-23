@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
-import { readModelSetting } from "../models/setting.js";
+import { readModelSetting } from "../workspaces/model-setting.js";
 import { isSecretFileName } from "../secrets/list.js";
 import { accessOf, realPathOf, type SandboxDescription, type SandboxInstall } from "./rules.js";
 

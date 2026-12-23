@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { groupWorksIn } from "../benchmark/live-runs.js";
-import { isGroupAlive, killGroup } from "../benchmark/process-group.js";
+import { isGroupAlive, killGroup } from "../utils/process-group.js";
 import { CURRENT_GROUP_FILE, RUNNER_PID_FILE, type NightPaths } from "./paths.js";
 import { nightDates } from "./records.js";
 

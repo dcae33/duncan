@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import { propertySchema } from "../evals/rows.js";
-import { CONFIGS_DIR, TASKS_DIR, placesOf, type BenchmarkFolder, type BenchmarkLocation } from "./places.js";
-import { PILLAR_IDS, issueLines } from "./pillars.js";
+import { issueLines } from "../utils/errors.js";
+import { CONFIGS_DIR, TASKS_DIR, placesOf, type BenchmarkFolder, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
+import { PILLAR_IDS } from "./pillars.js";
 
 /**
  * The benchmark's two operator-authored file kinds, a task and a configuration. Both are strict:

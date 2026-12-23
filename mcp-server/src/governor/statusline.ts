@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { contextSizeOf, tokensOf } from "../metrics/hosts/claude-transcripts.js";
+import { tokensOf } from "../utils/claude-transcripts.js";
+import { contextSizeOf } from "../utils/token-counts.js";
 
 /**
  * The context governor's status line: the governor's main surface (operator decision 2026-10-19).

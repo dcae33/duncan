@@ -17,6 +17,7 @@
  */
 
 import { readFileSync, readSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commandEngine, commandEngineDir } from "./config-root.js";
 import { workspaceContext } from "./workspaces/commands.js";
@@ -29,12 +30,26 @@ import {
   completeCore,
   resolveMilestoneName,
 } from "./commands/core.js";
+import { handedIn } from "./handed-in.js";
+import { LAYERS, missingFrom, missingPart, partNotUsed, partOf } from "./layers.js";
 import type { CloseChecks } from "./tasks/close-checks.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** What a part needs and the engine this command runs from does not hold. */
+const missingHere = (part: string): string | undefined => missingFrom(dirname(fileURLToPath(import.meta.url)), part);
+
+const hasPart = (part: string): boolean => missingHere(part) === undefined;
+
+/** Why a command cannot run in this engine, in one sentence, or undefined when it can. */
+function leftOut(command: string): string | undefined {
+  const part = partOf(command);
+  const missing = part === undefined ? undefined : missingHere(part);
+  if (part === undefined || missing === undefined) return undefined;
+  return `The command ${command} cannot run: ${missingPart(missing)}${missing === part ? "" : `, which ${LAYERS[part].name} needs`}.`;
+}
 
 /** Standard input read to its end. A pipe from another process can be non-blocking, where a read before the writer has caught up fails with EAGAIN instead of waiting. */
 function readStandardInput(): string {
@@ -101,7 +116,7 @@ function parseArgs(): { command: string; data: unknown } {
 }
 
 function printUsage(): void {
-  console.log(`Duncan CLI — Zod-validated workflow tools
+  console.log(ownCommands(`Duncan CLI — Zod-validated workflow tools
 
 Usage: node dist/cli.js <command> '<json>'
        echo '<json>' | node dist/cli.js <command>
@@ -233,7 +248,21 @@ Commands:
   correct         Append a validated, append-only correction to a derived figure (requires: project, targetKind window|task, target, action discard|set, reason; optional value for set, milestone, task) — never edits the log
   setup           Inspect/advance the mandatory setup gate (action: status|stamp {act}|complete|skip {approved,reason}); an absent state file is grandfathered (complete); status also says in install whether the install is full or a trial
 
-All args as JSON. Exit 0 = success (JSON on stdout), Exit 1 = error (JSON on stderr).`);
+All args as JSON. Exit 0 = success (JSON on stdout), Exit 1 = error (JSON on stderr).`));
+}
+
+/** The list of commands without those whose part this engine does not hold; a line that is indented further goes with the command above it. */
+function ownCommands(usage: string): string {
+  let shown = true;
+  return usage
+    .split("\n")
+    .filter((line) => {
+      const command = /^ {2}([a-z][a-z-]*) /.exec(line)?.[1];
+      if (command !== undefined) shown = leftOut(command) === undefined;
+      else if (!line.startsWith("   ")) shown = true;
+      return shown;
+    })
+    .join("\n");
 }
 
 /** A pipe takes writes asynchronously and process.exit drops what is still queued, so an answer over the 64 KB pipe buffer was cut; blocking writes finish before every exit of the entry. */
@@ -263,7 +292,7 @@ function fail(message: string, details?: unknown): never {
 async function readOnly(name: string, data: unknown): Promise<unknown> {
   const { config } = await import("./config.js");
   const { runReadOnly } = await import("./commands/read-only.js");
-  const { fixtureDirs } = await import("./evals/rows.js");
+  const { fixtureDirs } = await import("./workspaces/evals-dirs.js");
   try {
     return await runReadOnly(
       name,
@@ -481,7 +510,8 @@ async function cmdEvalRun(data: any): Promise<void> {
 async function runEvalCorpus(data: any): Promise<{ record: any; invalidRows: string[] }> {
   const { join } = await import("node:path");
   const { config } = await import("./config.js");
-  const { EVALS_HOME, loadLayeredRows } = await import("./evals/rows.js");
+  const { loadLayeredRows } = await import("./evals/rows.js");
+  const { EVALS_HOME } = await import("./workspaces/evals-dirs.js");
   const { defaultSurfaces, runEvals } = await import("./evals/run.js");
   const { todayDate } = await import("./utils/history.js");
 
@@ -638,7 +668,8 @@ async function cmdSetModelTier(data: any): Promise<void> {
   const { copyEngineSkill } = await import("./self-improving/skill-copy.js");
   const { resolveNamedItems } = await import("./workspaces/layers.js");
   const { loadLayeredRows, rowsForSkill } = await import("./evals/rows.js");
-  const { TIER_CHANGE_KIND, gateTierChange, setFrontmatterField, tierChangeTarget } = await import("./evals/routing.js");
+  const { TIER_CHANGE_KIND, gateTierChange, tierChangeTarget } = await import("./evals/routing.js");
+  const { setFrontmatterField } = await import("./utils/frontmatter.js");
 
   if (!(MODEL_TIERS as readonly string[]).includes(String(tier))) {
     fail(`tier "${tier}" is not one of ${MODEL_TIERS.join(", ")}`);
@@ -964,7 +995,7 @@ async function runCore(core: (data: any) => Promise<any>, data: any): Promise<vo
 }
 
 async function cmdClaimTask(data: any): Promise<void> {
-  await runCore(claimTaskCore, data);
+  await runCore((input) => claimTaskCore(input, handedIn(hasPart).core), data);
 }
 
 /** The checks of a close, with the runners' own output on stderr so that stdout stays the answer. */
@@ -1001,10 +1032,10 @@ function packageVersion(): string {
 
 async function cmdComplete(data: any): Promise<void> {
   const { homedir } = await import("node:os");
-  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  const { claudeTranscriptRoot } = await import("./utils/claude-transcripts.js");
   // The host's records, which a close given a reader compares it against.
   const transcriptRoot = claudeTranscriptRoot(homedir());
-  await runCore(async (input) => completeCore(input, { checks: await closeChecks(), transcriptRoot }), { currentVersion: packageVersion(), ...data });
+  await runCore(async (input) => completeCore(input, { ...handedIn(hasPart).core, checks: await closeChecks(), transcriptRoot }), { currentVersion: packageVersion(), ...data });
 }
 
 async function cmdFoundLater(data: unknown): Promise<void> {
@@ -1229,8 +1260,8 @@ async function cmdQualityGate(data: any): Promise<void> {
   // Design-token adherence, alongside the other two scanners rather than in a separate command: a
   // hardcoded value a token already holds is the same kind of finding as an anti-pattern, and belongs
   // in the same report. A project declaring no design system contributes nothing and costs nothing.
-  const { scanDeclaredDesignSystem } = await import("./design/scan.js");
-  const adherence = await scanDeclaredDesignSystem(project, fileContents, { milestone, task });
+  const { scanDesignSystem } = handedIn(hasPart);
+  const adherence = scanDesignSystem === undefined ? { findings: [] } : await scanDesignSystem(project, fileContents, { milestone, task });
 
   await recordViolationsBestEffort(project, [
     ...projectFindings.map((finding) => ({ rule: finding.token, target: finding.file, source: "project" as const })),
@@ -1245,6 +1276,7 @@ async function cmdQualityGate(data: any): Promise<void> {
     ...(adherence.designSystem ? { designSystem: adherence.designSystem } : {}),
     ...(adherence.pin ? { pin: adherence.pin } : {}),
     ...(adherence.uiWork ? { uiWork: adherence.uiWork } : {}),
+    ...(scanDesignSystem === undefined ? { notLookedAt: `The design system was not looked at: ${partNotUsed("design")}.` } : {}),
   });
 }
 
@@ -1281,7 +1313,7 @@ async function instanceSkills(config: { instance: import("./workspaces/instance.
 
 /** Where each kind of benchmark data sits for the configured instance. */
 async function benchmarkPlacesOf(config: { instance: import("./workspaces/instance.js").LoadedInstance; rootDir: string; engineDir: string; domain: string }) {
-  const { benchmarkPlaces } = await import("./benchmark/places.js");
+  const { benchmarkPlaces } = await import("./workspaces/benchmark-places.js");
   return benchmarkPlaces(config.instance, engineDirForReading(config), config.domain);
 }
 
@@ -1389,7 +1421,7 @@ async function cmdSnapshotMetrics(data: any): Promise<void> {
   }
 
   const { homedir } = await import("node:os");
-  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  const { claudeTranscriptRoot } = await import("./utils/claude-transcripts.js");
   // Imports what is new first, as usage-report does, so the usage block covers the latest work.
   const record = await captureSnapshot({
     rootDir: config.rootDir,
@@ -1422,7 +1454,7 @@ async function cmdImportTranscripts(data: any): Promise<void> {
   const { join } = await import("node:path");
   const { homedir } = await import("node:os");
   const { AGENT_EVENTS_DIR } = await import("./metrics/agent-event-store.js");
-  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  const { claudeTranscriptRoot } = await import("./utils/claude-transcripts.js");
   const { importTranscripts } = await import("./metrics/import.js");
   const { DATA_POINT_REVIEWS_PATH } = await import("./metrics/data-point-reviews.js");
 
@@ -1458,7 +1490,7 @@ async function cmdUsageReport(data: any): Promise<void> {
   const { join } = await import("node:path");
   const { homedir } = await import("node:os");
   const { AGENT_EVENTS_DIR } = await import("./metrics/agent-event-store.js");
-  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  const { claudeTranscriptRoot } = await import("./utils/claude-transcripts.js");
   const { buildUsageReport, parseUsageReportRequest, renderUsageReportText } = await import("./metrics/report/index.js");
 
   const parsed = parseUsageReportRequest(data ?? {});
@@ -1641,7 +1673,7 @@ async function cmdBenchmarkRun(data: any): Promise<void> {
   const { homedir } = await import("node:os");
   const { join } = await import("node:path");
   const { benchmarkRun } = await import("./benchmark/runner.js");
-  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  const { claudeTranscriptRoot } = await import("./utils/claude-transcripts.js");
   try {
     succeed(
       await benchmarkRun(data, {
@@ -1741,7 +1773,7 @@ async function cmdBenchmarkReport(data: any): Promise<void> {
 async function nightFilesContext() {
   const { config } = await import("./config.js");
   const { nightPaths } = await import("./night/paths.js");
-  const { createClock } = await import("./night/clock.js");
+  const { createClock } = await import("./utils/clock.js");
   return { config, paths: nightPaths(config.nightShiftDir), now: createClock() };
 }
 
@@ -1791,7 +1823,7 @@ async function cmdNightShiftRun(data: unknown): Promise<void> {
   const { join } = await import("node:path");
   const { homedir } = await import("node:os");
   const { runNight } = await import("./night/runner.js");
-  const { claudeTranscriptRoot } = await import("./metrics/hosts/claude-transcripts.js");
+  const { claudeTranscriptRoot } = await import("./utils/claude-transcripts.js");
   const { playbooksHome } = await import("./self-improving/paths.js");
   const { config, paths, now } = await nightFilesContext();
   try {
@@ -2031,7 +2063,7 @@ async function cmdKeep(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
   const { keep } = await import("./rules/keep.js");
   try {
-    succeed(await keep(data, config));
+    succeed(await keep(data, config, handedIn(hasPart).core));
   } catch (error: any) {
     fail(error?.message ?? String(error));
   }
@@ -2215,8 +2247,9 @@ async function cmdReleaseBuild(data: unknown): Promise<void> {
   const lastReview = async () => {
     const project = await projectOfTree();
     if (project === null) return null;
-    const { readLastReviewRecord } = await import("./review/record.js");
-    const last = await readLastReviewRecord(config.rootDir, project);
+    const { lastReview: read } = handedIn(hasPart);
+    if (read === undefined) return { notLookedAt: partNotUsed("review") };
+    const last = await read(config.rootDir, project);
     // A review of another repository of the project says nothing of this tree.
     if (last === null || resolve(config.codebasesDir, last.record.repository) !== tree) return null;
     const { record } = last;
@@ -2634,6 +2667,7 @@ async function cmdUpgrade(data: unknown): Promise<void> {
       domain: config.domain,
       engineVersion: packageVersion(),
       dryRun: (input.dryRun as boolean | undefined) ?? true,
+      sandboxStatus: handedIn(hasPart).sandboxStatus,
     });
     const failed = report.status === "refused" || report.status === "failed";
     if (failed) return finishWith(1, "stderr", JSON.stringify({ error: report.message, details: report }, null, 2) + "\n");
@@ -3031,7 +3065,7 @@ async function cmdSetup(data: any): Promise<void> {
 
   if (action === "status") {
     const { setupStatus } = await import("./setup/status.js");
-    succeed(await setupStatus(config.rootDir, process.env));
+    succeed(await setupStatus(config.rootDir, process.env, handedIn(hasPart).sandboxStatus));
   } else if (action === "stamp") {
     if (!data?.act) fail("Missing required for stamp: act");
     succeed(await stampAct(statePath, String(data.act), now));
@@ -3060,7 +3094,8 @@ async function cmdServe(data: any): Promise<void> {
   const { startHost, endHost } = await import("./host/instance.js");
   const { config } = await import("./config.js");
   const port = typeof data?.port === "number" ? data.port : DEFAULT_SERVE_PORT;
-  const start = await startHost(config.rootDir, port, { currentVersion: packageVersion(), runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses } });
+  const { core, pages } = handedIn(hasPart);
+  const start = await startHost(config.rootDir, port, { currentVersion: packageVersion(), core, pages, runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses } });
   if (!start.started) fail(start.sentence);
   const { handle } = start;
   // An interrupt from the terminal too ends the runs first, so none outlives its host.
@@ -3348,11 +3383,12 @@ async function cmdMemoryScan(data: unknown): Promise<void> {
   const input = onlyFields(data, "memory-scan", ["workspace", "dueLine"]);
   const config = await workspaceConfig();
   const { compactionDueLine, scanMemory } = await import("./memory/scan.js");
-  const { createClock } = await import("./night/clock.js");
+  const { createClock } = await import("./utils/clock.js");
   const now = createClock()();
   if (input.dueLine === true) {
-    const { nightPaths } = await import("./night/paths.js");
-    const line = compactionDueLine(config.instance, nightPaths(config.nightShiftDir).nightsDir, now);
+    const { join } = await import("node:path");
+    const { NIGHTS_DIR } = await import("./workspaces/part-settings.js");
+    const line = compactionDueLine(config.instance, join(config.nightShiftDir, NIGHTS_DIR), now);
     return finishWith(0, "stdout", line === "" ? "" : `${line}\n`);
   }
   if (input.workspace !== undefined) {
@@ -3396,7 +3432,7 @@ async function cmdMemoryCompactApply(data: unknown): Promise<void> {
   const { config, workspace } = await memoryWorkspace(input.workspace, "memory-compact-apply");
   const plan = await compactPlanFrom(input.plan, "memory-compact-apply");
   const { applyPlan, CompactRefused } = await import("./memory/compact.js");
-  const { createClock } = await import("./night/clock.js");
+  const { createClock } = await import("./utils/clock.js");
   try {
     succeed(await applyPlan(plan, config.instance, workspace, { now: createClock()(), firstPass: input.firstPass === true }));
   } catch (error) {
@@ -3410,7 +3446,7 @@ async function cmdMemoryFold(data: unknown): Promise<void> {
   const { config, workspace } = await memoryWorkspace(input.workspace, "memory-fold");
   const { foldUses } = await import("./memory/fold.js");
   const { CompactRefused } = await import("./memory/compact.js");
-  const { createClock } = await import("./night/clock.js");
+  const { createClock } = await import("./utils/clock.js");
   try {
     succeed(await foldUses(config.instance, workspace, createClock()()));
   } catch (error) {
@@ -3425,8 +3461,8 @@ async function cmdMemoryRecallEval(data: unknown): Promise<void> {
   if (input.model !== undefined && typeof input.model !== "string") fail("Invalid memory-recall-eval input: model must be a string");
   if (input.repeat !== undefined && typeof input.repeat !== "number") fail("Invalid memory-recall-eval input: repeat must be a number");
   const options = { ...(input.model === undefined ? {} : { model: input.model as string }), ...(input.repeat === undefined ? {} : { repeat: input.repeat as number }) };
-  const { planRecallEval, runRecallEval } = await import("./memory/recall-eval.js");
-  const { createClock } = await import("./night/clock.js");
+  const { planRecallEval, runRecallEval } = await import("./evals/recall-eval.js");
+  const { createClock } = await import("./utils/clock.js");
   try {
     if (input.confirm === undefined) succeed(planRecallEval(workspace, options, config.instance));
     const result = await runRecallEval(config.instance, workspace, options, String(input.confirm), {
@@ -3464,7 +3500,7 @@ async function cmdReviewChange(data: unknown): Promise<void> {
     const { planReviewChange, ReviewChangeError } = await import("./review/plan.js");
     const { runReviewChange } = await import("./review/run.js");
     const { ReviewCopyError } = await import("./review/copy.js");
-    const { createClock } = await import("./night/clock.js");
+    const { createClock } = await import("./utils/clock.js");
     const context = {
       codebasesDir: config.codebasesDir,
       projectDir: (project: string) => findProject(config.instance, project)?.dir ?? null,
@@ -3795,6 +3831,9 @@ async function main(): Promise<void> {
     printUsage();
     process.exit(1);
   }
+
+  const refusal = leftOut(command);
+  if (refusal !== undefined) fail(refusal);
 
   // Mandatory setup gate: refuse the project-workflow commands while setup
   // is incomplete. Grandfathering-aware (absent state file → not gated), so a

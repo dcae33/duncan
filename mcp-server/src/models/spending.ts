@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { firstLimitLineFor, limitPath, raiseLineFor, readSpendingLimit, type SpendingAmounts } from "./limit.js";
-import type { SignIn } from "./setting.js";
+import type { SignIn } from "../workspaces/model-setting.js";
 
 /**
  * The count of what sessions cost and the check made before each one. Money is kept in millionths of a

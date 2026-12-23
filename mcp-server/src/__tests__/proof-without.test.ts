@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TaskBehaviour } from "../design/resolve";
 import { type ClaimedState, keepClaimedState } from "../tasks/claimed-state";
+import type { TaskBehaviour } from "../tasks/plan-fields";
 import { type ProofOutcome, type ProofRequest, describeProof, proveWithout } from "../tasks/proof-without";
 import type { JobRunner } from "../tests-for/run";
 

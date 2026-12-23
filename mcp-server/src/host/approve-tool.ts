@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { isStepId, readAnswer, writeRequest, type StepAnswer } from "../host/asking.js";
+import { isStepId, readAnswer, writeRequest, type StepAnswer } from "./asking.js";
 
 /**
  * The tool the command line asks before a step its settings do not allow outright, and with which it

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type ActivityEvent, ACTIVITY_SCHEMA_VERSION } from "../activity/store";
 import { entityId } from "../graph/model";
 import { TRACE_SURFACE, defaultSurfaces, renderTrace, runEvals, type Surface, type SurfaceRegistry } from "../evals/run";
-import { EVALS_HOME, loadRows, rowsHome } from "../evals/rows";
+import { loadRows, rowsHome } from "../evals/rows";
 import type { EvalRow } from "../evals/rows";
 import {
   CLAIM_BEFORE_STATUS,
@@ -17,6 +17,7 @@ import {
   tracePropertyId,
   type TraceProperty,
 } from "../evals/trace";
+import { EVALS_HOME } from "../workspaces/evals-dirs";
 
 const PROJECT = "ai-integrations";
 

@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
-import { BENCHMARKS_HOME, PILLARS_FILE, placesOf, type BenchmarkLocation } from "./places.js";
+import { issueLines } from "../utils/errors.js";
+import { BENCHMARKS_HOME, PILLARS_FILE, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 
 /**
  * The harness's pillars: the named parts of the harness a benchmark configuration can switch off.
@@ -63,14 +64,6 @@ export interface PillarsLoad {
   pillars: Pillars | null;
   /** Every problem, file-qualified. */
   problems: string[];
-}
-
-/** Flatten a Zod error into `path: message` lines so a refusal names the field. */
-export function issueLines(error: z.ZodError): string[] {
-  return error.issues.map((issue) => {
-    const path = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-    return `${path}${issue.message}`;
-  });
 }
 
 /** Parse and validate pillars.yaml text. The record is exhaustive, so all six pillars must be present. */

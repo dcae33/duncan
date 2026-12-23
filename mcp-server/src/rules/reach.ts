@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { CODEBASES_FOLDER } from "../config-root.js";
 import { shellQuote } from "../heavy/shell.js";
-import { CODEBASES_FOLDER } from "../instance-migration/worktrees.js";
 import { HOST_SETTINGS_FILE } from "../self-improving/host-folders.js";
 import { askGit, isThere, realOf, textAt } from "./repository.js";
 import { SHEET_FILE } from "./sheet.js";

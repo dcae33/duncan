@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { planRecallEval, runRecallEval } from "../memory/recall-eval";
-import { transcriptFolderName } from "../models/claude-adapter";
+import { planRecallEval, runRecallEval } from "../evals/recall-eval";
+import { transcriptFolderName } from "../utils/claude-transcripts";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance";
 import { assertBuildFresh } from "./helpers/built-command";
 import { itInSandbox, machineCheck, sandboxTestRoot } from "./helpers/sandbox-fixture";

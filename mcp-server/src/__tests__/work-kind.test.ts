@@ -4,7 +4,7 @@ jest.mock("../config.js", () => ({
   },
 }));
 
-import { resolveBehaviour } from "../design/resolve";
+import { resolveBehaviour } from "../tasks/plan-fields";
 import { renderPlan, type PlanData } from "../templates/plan";
 import { BEHAVIOUR_KINDS, SECOND_READER, validatePlan } from "../validation/schemas";
 

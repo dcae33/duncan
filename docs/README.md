@@ -47,6 +47,7 @@ docs/
 │   └── duncan.html            # interactive feature map (open in a browser)
 ├── guides/
 │   ├── mcp-server-architecture.md      # JSON-RPC, Zod, MCP transport, end-to-end flow
+│   ├── layers.md                       # the three layers of the source: what a folder may import, where a new command goes
 │   ├── surface-matrix.md               # run the workflow from any tool (terminal/IDE/Desktop/web)
 │   ├── creating-personas.md
 │   ├── creating-claude-agents.md

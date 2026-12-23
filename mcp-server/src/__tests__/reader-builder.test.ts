@@ -11,7 +11,7 @@ jest.mock("../config.js", () => ({
   },
 }));
 
-import { completeCore } from "../commands/core";
+import { completeCore } from "./helpers/handed-in";
 import { AGENT_EVENTS_DIR } from "../metrics/agent-event-store";
 import { keep } from "../rules/keep";
 import type { CloseChecked, CloseChecks } from "../tasks/close-checks";

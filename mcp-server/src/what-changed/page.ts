@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { esc, page, THEME } from "../dashboard/templates.js";
-import type { Change, ChangedFile, ChangeLine } from "./change.js";
+import type { Change, ChangedFile, ChangeLine } from "../utils/repository-change.js";
 import type { Given, GivenPiece } from "./input.js";
 import { pieceView } from "./input.js";
 import { pageScript } from "./page-script.js";

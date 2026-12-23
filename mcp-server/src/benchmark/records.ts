@@ -1,15 +1,14 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentEventTokens } from "../metrics/agent-event.js";
-import { sumTokens } from "../metrics/hosts/claude-transcripts.js";
+import { sumTokens, type AgentEventTokens } from "../utils/token-counts.js";
 import { BenchmarkError, type MediaLeftOut } from "./run-dir.js";
 import type { Figures } from "./figures.js";
 import type { Grade } from "./grade.js";
 import type { CodeGrade } from "./grade-code.js";
-import { RUNS_DIR, placesOf, type BenchmarkLocation } from "./places.js";
+import { RUNS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import type { Configuration } from "./schema.js";
-import type { UsageReading } from "./usage.js";
+import type { UsageReading } from "../utils/claude-output.js";
 
 /**
  * The run records. A record is the permanent result of one run, so it is written once with exclusive

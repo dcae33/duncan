@@ -5,7 +5,7 @@ import { parse as parseYaml } from "yaml";
 import { ENGINE_FOLDER } from "../config-root.js";
 import { readRecord } from "../release/record.js";
 import { installIgnoreText } from "../workspaces/install-init.js";
-import { INSTANCE_FILE } from "../workspaces/instance.js";
+import { INSTANCE_FILE, RECEIPT_FILE } from "../workspaces/instance.js";
 import { carryConventions, carrySettings, type ConventionsCarry, type SettingsCarry } from "./carry.js";
 import { destinationTable, homeRules, type Destination } from "./destinations.js";
 import { OLD_IGNORE_FILE, carryHostSettings, carryStandingJobs, flagSettingsEntries, ownIgnoreLines, readIfPresent, type FlaggedEntry, type HostSettingsCarry, type StandingJobsCarry } from "./host-files.js";
@@ -26,9 +26,6 @@ export class MigrationRefusal extends Error {
     this.name = "MigrationRefusal";
   }
 }
-
-/** The apply keeps this file in the new folder while its run is unfinished. */
-export const RECEIPT_FILE = "migration-receipt.yaml";
 
 export interface Receipt {
   status: "unfinished" | "finished";

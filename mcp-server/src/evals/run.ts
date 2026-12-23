@@ -1,7 +1,8 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
+import { EVALS_HOME, describeEvalsDirs, findInEvalsDirs } from "../workspaces/evals-dirs.js";
 import type { WorkspaceFolder } from "../workspaces/resolve.js";
-import { EVALS_HOME, checkRow, describeEvalsDirs, findInEvalsDirs, type EvalRow, type PropertyVerdict } from "./rows.js";
+import { checkRow, type EvalRow, type PropertyVerdict } from "./rows.js";
 import { CLAIM_BEFORE_STATUS, evaluateTrace, readTrace, type TraceResult } from "./trace.js";
 
 /**

@@ -1,19 +1,18 @@
 import { open, readFile, readdir, stat } from "node:fs/promises";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { type Json, type TranscriptFile, asNumber, asObject, byName, listSubagentFiles, listTranscriptFiles, tokensOf } from "../../utils/claude-transcripts.js";
+import { commandTarget } from "../../utils/command-target.js";
+import { type AgentEventTokens, contextSizeOf, sumTokens } from "../../utils/token-counts.js";
 import {
   AGENT_EVENT_SCHEMA_VERSION,
   type AgentEvent,
   type AgentEventImages,
-  type AgentEventTokens,
-  commandTarget,
   workflowCallsOf,
 } from "../agent-event.js";
-import { transcriptFolderName } from "../../models/claude-adapter.js";
-import { STARTED_SESSION_VARIABLE } from "../../tests-for/send-back.js";
 
 /**
- * The Claude Code adapter: the only module that knows the shape of Claude Code's transcripts, and
- * turns them into neutral agent events.
+ * The Claude Code adapter: turns Claude Code's transcripts into neutral agent events. Finding the
+ * files and reading what a person said and a session did is in utils/claude-transcripts.ts.
  *
  * The host keeps one JSONL file per session under ~/.claude/projects/<dir>/<session>.jsonl, and one
  * per subagent under <dir>/<session>/subagents/agent-<id>.jsonl with a meta file beside it. Four
@@ -35,11 +34,6 @@ import { STARTED_SESSION_VARIABLE } from "../../tests-for/send-back.js";
  */
 
 export const CLAUDE_CODE_HOST = "claude-code";
-
-/** The host's transcript root. */
-export function claudeTranscriptRoot(home: string): string {
-  return join(home, ".claude", "projects");
-}
 
 /**
  * Per-image token estimate when the dimensions are unknown: the ceiling the API resizes any image
@@ -72,14 +66,6 @@ const TARGET_FIELDS = [
   "path",
 ];
 
-export interface TranscriptFile {
-  path: string;
-  /** The session this file records: the session id, or a subagent's agent id. */
-  sessionId: string;
-  /** Subagent files only: the session that spawned it. */
-  parentSessionId?: string;
-}
-
 export interface TranscriptReadOptions {
   /** Byte offset to start from; 0 (the default) reads the whole file and states its start. */
   offset?: number;
@@ -100,37 +86,6 @@ export interface TranscriptRead {
   running?: AgentEvent[];
 }
 
-/** Session files of one transcript directory, each followed by its subagent files. */
-export async function listTranscriptFiles(dir: string): Promise<TranscriptFile[]> {
-  const entries = await readdir(dir, { withFileTypes: true });
-  const files: TranscriptFile[] = [];
-  for (const entry of entries.filter((e) => e.isFile() && e.name.endsWith(".jsonl")).sort(byName)) {
-    const sessionId = entry.name.slice(0, -".jsonl".length);
-    files.push({ path: join(dir, entry.name), sessionId });
-    files.push(...(await listSubagentFiles(join(dir, sessionId, "subagents"), sessionId)));
-  }
-  return files;
-}
-
-const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name);
-
-async function listSubagentFiles(subagentsDir: string, parentSessionId: string): Promise<TranscriptFile[]> {
-  try {
-    const entries = await readdir(subagentsDir, { withFileTypes: true });
-    return entries
-      .filter((entry) => entry.isFile() && /^agent-.+\.jsonl$/.test(entry.name))
-      .sort(byName)
-      .map((entry) => ({
-        path: join(subagentsDir, entry.name),
-        sessionId: entry.name.slice("agent-".length, -".jsonl".length),
-        parentSessionId,
-      }));
-  } catch {
-    // A session that never spawned a subagent has no subagents directory.
-    return [];
-  }
-}
-
 /** The spawning call's id, from the meta file the host writes beside a subagent's transcript. */
 async function spawningToolUseId(file: TranscriptFile): Promise<string | undefined> {
   const metaPath = join(dirname(file.path), `${basename(file.path, ".jsonl")}.meta.json`);
@@ -142,14 +97,6 @@ async function spawningToolUseId(file: TranscriptFile): Promise<string | undefin
     return undefined;
   }
 }
-
-type Json = Record<string, unknown>;
-
-const asObject = (value: unknown): Json | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : null;
-
-const asNumber = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) ? value : 0;
 
 interface MessageState {
   id: string;
@@ -179,22 +126,6 @@ async function readTail(path: string, offset: number): Promise<{ text: Buffer; s
     await handle.close();
   }
 }
-
-/** An API message's usage block as neutral token counts; anything missing or malformed counts zero. */
-export function tokensOf(usage: unknown): AgentEventTokens {
-  const u = asObject(usage) ?? {};
-  return {
-    input: asNumber(u.input_tokens),
-    cacheRead: asNumber(u.cache_read_input_tokens),
-    cacheCreation: asNumber(u.cache_creation_input_tokens),
-    output: asNumber(u.output_tokens),
-  };
-}
-
-export const sumTokens = (t: AgentEventTokens): number => t.input + t.cacheRead + t.cacheCreation + t.output;
-
-/** The context a message was sent with: its input plus cache read plus cache creation. */
-export const contextSizeOf = (t: AgentEventTokens): number => t.input + t.cacheRead + t.cacheCreation;
 
 /** Image blocks in a tool result, estimated from the record's dimensions when there is one image. */
 function imagesOf(content: unknown, toolUseResult: unknown): AgentEventImages | undefined {
@@ -479,252 +410,3 @@ export async function readClaudeSession(sessionPath: string): Promise<Transcript
   return total;
 }
 
-/** The fields common to all that a past session did, as its record holds them. */
-interface PastBase {
-  ts: string;
-  /** The session, also for what a subagent of it did. */
-  sessionId: string;
-  /** The subagent that did it. */
-  agent?: string;
-  cwd: string;
-}
-
-/** A step a session took, whole; a file that was read is a step of the tool that reads. */
-export interface PastStep extends PastBase {
-  kind: "step";
-  tool: string;
-  input: Json;
-}
-
-/** A prompt the person wrote, or a message the agent wrote to the person. */
-export interface PastWords extends PastBase {
-  kind: "prompt" | "message";
-  text: string;
-  /** Where it stands in its session's record, the first line being 1. */
-  line: number;
-  /** Set for a prompt that a person typed and no program wrote. */
-  isTyped?: true;
-}
-
-export type PastAct = PastStep | PastWords;
-
-export interface PastOptions {
-  /** Only sessions started in this folder or below it. */
-  rootDir: string;
-  /** Only what happened from this time on. */
-  since: Date;
-  /** Sessions are read, the most recently changed first, until this much time has passed. */
-  limitMs: number;
-  clock?: () => number;
-  environment?: NodeJS.ProcessEnv;
-}
-
-export interface PastRead {
-  /** In the order they happened. */
-  acts: PastAct[];
-  /** The sessions read, those of another folder left out. */
-  sessions: number;
-  /** Lines that did not parse as a record. */
-  skipped: number;
-  /** Files that could not be read. */
-  unreadable: number;
-  /** When the time was up before every session was read: from here on everything was read. */
-  readBackTo?: string;
-}
-
-/** Why the records cannot be seen from here, which is not the same as none being there. */
-export interface PastUnseen {
-  unseen: string;
-}
-
-/** What the host writes as a prompt of the person's and no person wrote: the report of a subagent, the output of a command, an interruption. */
-const HOST_PROMPT = /^\s*(?:<(?:task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder)>|\[Request interrupted by user)/;
-
-/** What the host puts around a text pasted into a prompt, and around the state of a page it adds to one. */
-const HOST_BLOCK = /<(pasted_content|artifact-view-context)\b[^>]*>[\s\S]*?(?:<\/\1\b[^>]*>|$)/g;
-
-/** A prompt without the blocks in which the host marks words as not typed there; each leaves an empty line. */
-export const withoutHostBlocks = (prompt: string): string => prompt.replace(HOST_BLOCK, "\n\n");
-
-/**
- * Whether a person typed a prompt, by what the host wrote beside it. A record of an older host says only
- * which program the session ran in, and a name that begins with sdk is one a program started; a record
- * that says nothing is not taken for a person's.
- */
-function isTypedByPerson(record: Json): boolean {
-  const origin = asObject(record.origin)?.kind ?? record.turnOrigin;
-  if (origin !== undefined) return origin === "human";
-  return typeof record.entrypoint === "string" && !record.entrypoint.startsWith("sdk");
-}
-
-/** The words of a prompt a person wrote, or undefined; a command of the host is given as it was typed. */
-function personsPrompt(record: Json): string | undefined {
-  if (record.isMeta === true || record.isCompactSummary === true) return undefined;
-  const content = asObject(record.message)?.content;
-  let text = typeof content === "string" ? content : "";
-  if (Array.isArray(content)) {
-    if (content.some((block) => asObject(block)?.type === "tool_result")) return undefined;
-    text = content.map((block) => textOf(block) ?? "").join("\n");
-  }
-  if (text.trim() === "" || HOST_PROMPT.test(text)) return undefined;
-  const command = /<command-name>([^<]*)<\/command-name>/.exec(text)?.[1];
-  if (command === undefined) return text;
-  return `${command} ${/<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1] ?? ""}`.trim();
-}
-
-function textOf(block: unknown): string | undefined {
-  const value = asObject(block);
-  return value?.type === "text" && typeof value.text === "string" ? value.text : undefined;
-}
-
-/** How much of a record's end is read at first, and the most of it: a turn is found at the end, whatever came before. */
-const TURN_FIRST_BYTES = 1024 * 1024;
-const TURN_MOST_BYTES = 64 * TURN_FIRST_BYTES;
-
-/** Whether a record begins a turn: a prompt, the person's or the host's, and no result, note or summary. */
-function beginsTurn(record: Json): boolean {
-  if (record.type !== "user" || record.isMeta === true || record.isCompactSummary === true) return false;
-  const content = asObject(record.message)?.content;
-  return !Array.isArray(content) || !content.some((block) => asObject(block)?.type === "tool_result");
-}
-
-/** The messages the agent wrote to the person in the last turn of a session's record, in order; it throws when the record cannot be read. */
-export async function readTurnMessages(path: string): Promise<{ ts: string; text: string }[]> {
-  const file = await open(path, "r");
-  try {
-    const { size } = await file.stat();
-    for (let length = Math.min(size, TURN_FIRST_BYTES); ; length = Math.min(size, length * 2)) {
-      const { buffer } = await file.read(Buffer.alloc(length), 0, length, size - length);
-      const lines = buffer.toString("utf-8").split("\n");
-      const messages: { ts: string; text: string }[] = [];
-      let hasStart = false;
-      for (let index = lines.length - 1; index >= 0 && !hasStart; index--) {
-        let record: Json | null = null;
-        try {
-          record = asObject(JSON.parse(lines[index]));
-        } catch {
-          // An empty line, or the first one cut in its middle.
-        }
-        if (record === null || record.isSidechain === true) continue;
-        hasStart = beginsTurn(record);
-        const content = record.type === "assistant" ? asObject(record.message)?.content : undefined;
-        for (const block of Array.isArray(content) ? [...content].reverse() : []) {
-          const text = textOf(block);
-          if (text !== undefined && text.trim() !== "") messages.unshift({ ts: String(record.timestamp), text });
-        }
-      }
-      if (hasStart || length === size || length >= TURN_MOST_BYTES) return messages;
-    }
-  } finally {
-    await file.close();
-  }
-}
-
-/** What one file holds, each with the key that names it in every copy a resumed session makes of its record. */
-async function actsOf(file: TranscriptFile): Promise<{ acts: { key: string; act: PastAct }[]; skipped: number; folder?: string }> {
-  const found: { acts: { key: string; act: PastAct }[]; skipped: number; folder?: string } = { acts: [], skipped: 0 };
-  for (const [index, line] of (await readFile(file.path, "utf-8")).split("\n").entries()) {
-    if (line.trim() === "") continue;
-    let record: Json | null;
-    try {
-      record = asObject(JSON.parse(line));
-    } catch {
-      record = null;
-    }
-    if (record === null) {
-      found.skipped++;
-      continue;
-    }
-    if (typeof record.cwd === "string") found.folder ??= record.cwd;
-    const ts = record.timestamp;
-    if (typeof ts !== "string" || Number.isNaN(Date.parse(ts))) continue;
-    const isSubagent = file.parentSessionId !== undefined;
-    const base = { ts, sessionId: file.parentSessionId ?? file.sessionId, ...(isSubagent ? { agent: file.sessionId } : {}), cwd: typeof record.cwd === "string" ? record.cwd : "" };
-    if (record.type === "user" && !isSubagent) {
-      const text = personsPrompt(record);
-      if (text !== undefined) found.acts.push({ key: `prompt ${ts} ${text}`, act: { kind: "prompt", ...base, text, line: index + 1, ...(isTypedByPerson(record) ? { isTyped: true } : {}) } });
-    }
-    if (record.type !== "assistant") continue;
-    const content = asObject(record.message)?.content;
-    for (const block of Array.isArray(content) ? content : []) {
-      const use = asObject(block);
-      const text = textOf(block);
-      // What a subagent writes goes to its session and not to the person.
-      if (text !== undefined && text.trim() !== "" && !isSubagent) found.acts.push({ key: `message ${ts} ${text}`, act: { kind: "message", ...base, text, line: index + 1 } });
-      if (use?.type !== "tool_use" || typeof use.name !== "string") continue;
-      found.acts.push({ key: `step ${String(use.id)}`, act: { kind: "step", ...base, tool: use.name, input: asObject(use.input) ?? {} } });
-    }
-  }
-  return found;
-}
-
-/**
- * What the sessions of a folder did, whole: each step with its input, each prompt of the person's and
- * each message to the person. The store of events keeps none of it, since a command may carry a secret;
- * so this is for a question asked on this machine, and nothing here writes or keeps anything.
- */
-export async function readPastActs(transcriptRoot: string, options: PastOptions): Promise<PastRead | PastUnseen> {
-  if ((options.environment ?? process.env)[STARTED_SESSION_VARIABLE] === "1") return { unseen: "this session was started by Duncan, whose sandbox does not show it the records of other sessions" };
-  const clock = options.clock ?? Date.now;
-  const start = clock();
-  const read: PastRead = { acts: [], sessions: 0, skipped: 0, unreadable: 0 };
-  const name = transcriptFolderName(options.rootDir);
-  let folders: string[];
-  try {
-    folders = (await readdir(transcriptRoot)).filter((folder) => folder === name || folder.startsWith(`${name}-`));
-  } catch (error) {
-    return { unseen: `the host's records of sessions cannot be read from here (${(error as NodeJS.ErrnoException).code ?? "unknown error"})` };
-  }
-
-  const sessions = new Map<string, { files: TranscriptFile[]; changed: number }>();
-  for (const folder of folders) {
-    let files: TranscriptFile[];
-    try {
-      files = await listTranscriptFiles(join(transcriptRoot, folder));
-    } catch {
-      read.unreadable++;
-      continue;
-    }
-    for (const file of files) {
-      const key = join(folder, file.parentSessionId ?? file.sessionId);
-      const session = sessions.get(key) ?? { files: [], changed: 0 };
-      const { mtimeMs } = await stat(file.path).catch(() => ({ mtimeMs: 0 }));
-      session.files.push(file);
-      session.changed = Math.max(session.changed, mtimeMs);
-      sessions.set(key, session);
-    }
-  }
-
-  const since = options.since.getTime();
-  const seen = new Set<string>();
-  const recent = [...sessions.values()].filter((session) => session.changed >= since).sort((first, second) => second.changed - first.changed);
-  for (const session of recent) {
-    if (clock() - start >= options.limitMs) {
-      read.readBackTo = new Date(session.changed).toISOString();
-      break;
-    }
-    // The session's own file comes first and says in which folder it was started.
-    for (const file of session.files) {
-      let found: Awaited<ReturnType<typeof actsOf>>;
-      try {
-        found = await actsOf(file);
-      } catch {
-        read.unreadable++;
-        if (file.parentSessionId === undefined) break;
-        continue;
-      }
-      if (file.parentSessionId === undefined) {
-        if (found.folder !== options.rootDir && found.folder?.startsWith(`${options.rootDir}${sep}`) !== true) break;
-        read.sessions++;
-      }
-      read.skipped += found.skipped;
-      for (const { key, act } of found.acts) {
-        if (Date.parse(act.ts) < since || seen.has(key)) continue;
-        seen.add(key);
-        read.acts.push(act);
-      }
-    }
-  }
-  read.acts.sort((first, second) => Date.parse(first.ts) - Date.parse(second.ts));
-  return read;
-}

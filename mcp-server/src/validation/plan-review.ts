@@ -14,6 +14,7 @@
  * across all of a spec's plans is a project-level concern, not a draft review.
  */
 
+import { resolveTextWork } from "../tasks/plan-fields.js";
 import { projectPath, readMarkdown, fileExists } from "../utils/files.js";
 import {
   parsePlanTasks,
@@ -28,7 +29,6 @@ import {
 import { assessProof, assessInvariants } from "./verify-quality.js";
 import { tasksSharingOneProof } from "./decomposition.js";
 import { parseStackRules, suggestVerify } from "./stack-rules.js";
-import { resolveTextWork } from "../design/resolve.js";
 import { parseDoneWhen, type DoneWhenEntry } from "../templates/plan.js";
 
 export interface ReviewFinding {

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSettings } from "../config-root";
 import { createHostRuns, HostSettingError, type HostRuns, type HostRunsContext } from "../host/runs";
-import { decideSessionClass, resolveSessionClasses } from "../host/setting";
+import { decideSessionClass } from "../host/setting";
+import { resolveSessionClasses } from "../workspaces/part-settings";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
 import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
 

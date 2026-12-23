@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgent, type AgentRunRequest } from "../benchmark/agent";
-import { isGroupAlive } from "../benchmark/process-group";
+import { isGroupAlive } from "../utils/process-group";
 import { holdPath } from "../models/hold";
 import * as keyKeeper from "../models/key-keeper";
 import { startSession, type ModelInstall, type SessionRequest } from "../models/session";

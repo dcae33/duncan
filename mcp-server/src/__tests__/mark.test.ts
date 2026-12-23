@@ -20,8 +20,15 @@ import { join } from "node:path";
 
 import { MARK_CAPTURE_SOURCE, parseMark, describeMark, MarkError, type Mark, type MarkPayload } from "../annotate/mark";
 import { ProjectError, projectAliases, resolveProject } from "../annotate/projects";
-import { LaunchError, findLaunchRegistry, launchRegistryPath, planLaunch,
-  resolveAliasStart, readLaunchRegistry, type LaunchPlan } from "../annotate/launch";
+import {
+  LaunchError,
+  findLaunchRegistry,
+  planLaunch,
+  resolveAliasStart,
+  readLaunchRegistry,
+  type LaunchPlan,
+} from "../annotate/launch";
+import { launchRegistryPath } from "../workspaces/launch-registry";
 
 // ---------------------------------------------------------------------------
 // A stub page, and a resolver for the grammar the capture emits

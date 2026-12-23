@@ -5,8 +5,9 @@ import { join } from "node:path";
 // plan -> host-files -> host-settings -> utils/files -> config (import.meta).
 jest.mock("../config.js", () => ({ config: {} }));
 
-import { findMovedMentions, findStalePaths } from "../instance-migration/stale-paths";
+import { findStalePaths } from "../instance-migration/stale-paths";
 import { planMigration, summarizePlan, type MigrationPlan } from "../instance-migration/plan";
+import { findMovedMentions } from "../workspaces/moved-mentions";
 import { fingerprint } from "./helpers/install-fixture";
 import { OLD_COMMAND, makeOldInstance, type OldInstanceFixture } from "./helpers/old-instance-fixture";
 

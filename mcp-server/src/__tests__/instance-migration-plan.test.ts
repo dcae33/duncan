@@ -6,7 +6,8 @@ import { stringify } from "yaml";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { listTree } from "../instance-migration/inventory";
-import { MigrationRefusal, RECEIPT_FILE, assertReportOutside, fullReport, planMigration, reportNote, summarizePlan } from "../instance-migration/plan";
+import { MigrationRefusal, assertReportOutside, fullReport, planMigration, reportNote, summarizePlan } from "../instance-migration/plan";
+import { RECEIPT_FILE } from "../workspaces/instance";
 import { fingerprint } from "./helpers/install-fixture";
 import { makeOldInstance, type OldInstanceFixture } from "./helpers/old-instance-fixture";
 

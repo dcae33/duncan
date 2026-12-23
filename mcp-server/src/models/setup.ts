@@ -5,7 +5,7 @@ import { SETTINGS_FILE } from "../workspaces/settings.js";
 import { claudeAdapter } from "./claude-adapter.js";
 import { readCredential } from "./credential.js";
 import { liftHold } from "./hold.js";
-import { MODELS_KEY, joinModelSetting, type ModelSetting, type SignIn, type WorkspaceFolder } from "./setting.js";
+import { MODELS_KEY, joinModelSetting, type ModelSetting, type SignIn, type WorkspaceFolder } from "../workspaces/model-setting.js";
 
 /**
  * Setting up where an install's models come from: the machine's part is checked and its credential

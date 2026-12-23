@@ -24,7 +24,7 @@ export interface PathCommit {
   files: string[];
 }
 
-function childEnv(): NodeJS.ProcessEnv {
+export function childEnv(): NodeJS.ProcessEnv {
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...rest } = process.env;
   return { ...rest, GIT_OPTIONAL_LOCKS: "0", GIT_PAGER: "cat" };
 }

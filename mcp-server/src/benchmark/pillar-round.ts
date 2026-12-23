@@ -1,6 +1,7 @@
+import { git } from "../utils/run-git.js";
 import { PILLAR_IDS, type PillarId, type Pillars } from "./pillars.js";
 import type { RunRecord } from "./records.js";
-import { git, globToRegExp } from "./run-dir.js";
+import { globToRegExp } from "./run-dir.js";
 import type { Configuration } from "./schema.js";
 
 /**

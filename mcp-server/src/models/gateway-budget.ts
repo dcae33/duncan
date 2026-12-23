@@ -1,6 +1,6 @@
 import { claudeAdapter } from "./claude-adapter.js";
 import { CredentialError, readCredential } from "./credential.js";
-import type { ModelSetting } from "./setting.js";
+import type { ModelSetting } from "../workspaces/model-setting.js";
 
 /**
  * What a key has spent and may spend at a gateway, asked of the gateway with the key itself. A gateway

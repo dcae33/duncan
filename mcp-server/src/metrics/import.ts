@@ -1,9 +1,10 @@
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { type TranscriptFile, listTranscriptFiles } from "../utils/claude-transcripts.js";
 import { type AgentEvent, dedupKeyOf } from "./agent-event.js";
 import { appendAgentEvents, monthOf, readAgentEvents } from "./agent-event-store.js";
 import { readDroppedDataPoints } from "./data-point-reviews.js";
-import { type TranscriptFile, listTranscriptFiles, readTranscriptFile } from "./hosts/claude-transcripts.js";
+import { readTranscriptFile } from "./hosts/claude-transcripts.js";
 
 /**
  * The transcript import: walk the host's transcript root, read what is new, append it to the

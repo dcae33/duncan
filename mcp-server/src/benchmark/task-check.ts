@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { CodeTask } from "./grade.js";
 import { runGraderCommand, writeHiddenTests, type CommandResult } from "./grade-code.js";
 import { BenchmarkError, assertRunsRootIsolated, exportSource, headCommit, linkDependencyPaths } from "./run-dir.js";
-import { CHECKS_DIR, placesOf, type BenchmarkLocation } from "./places.js";
+import { CHECKS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { HEAD_COMMIT, loadTasks } from "./schema.js";
 
 /**

@@ -4,10 +4,9 @@ import {
   parseDesignSystemDeclaration,
   renderDesignSystemDeclaration,
   resolveDesignSystem,
-  resolveUiWork,
-  resolveDesignSystemOverride,
 } from "../design/resolve";
 import type { TokenSnapshot } from "../design/tokens";
+import { resolveUiWork, resolveDesignSystemOverride } from "../tasks/plan-fields";
 
 function snapshot(overrides: Partial<TokenSnapshot> = {}): TokenSnapshot {
   return {
