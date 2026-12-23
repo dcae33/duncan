@@ -21,6 +21,7 @@ It is built for one person running several projects at once. It is under the Apa
 - [Documentation by theme](#documentation-by-theme)
 - [Supported LLMs](#supported-llms)
 - [Hard rules](#hard-rules)
+- [Contributing](#contributing)
 - [Extending the repo](#extending-the-repo)
 - [Version](#version)
 - [Licence and author](#licence-and-author)
@@ -150,6 +151,7 @@ The table in [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) under "Rules by host" 
 |---|---|
 | First run and the first full cycle | [`docs/getting-started.md`](docs/getting-started.md), [`docs/guides/setup.md`](docs/guides/setup.md), [`docs/guides/installing.md`](docs/guides/installing.md) |
 | Architecture and the mental map | [`docs/repo-mental-map.md`](docs/repo-mental-map.md), [`docs/guides/mcp-server-architecture.md`](docs/guides/mcp-server-architecture.md), [`docs/guides/layers.md`](docs/guides/layers.md), [`docs/guides/surface-matrix.md`](docs/guides/surface-matrix.md) |
+| The commands used most, on one page | [`docs/quick-reference.md`](docs/quick-reference.md) |
 | Command and tool reference | [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) |
 | Rules, sandbox, secrets and models | [`docs/guides/rules.md`](docs/guides/rules.md), [`docs/guides/sandbox.md`](docs/guides/sandbox.md), [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md), [`docs/guides/model-setting.md`](docs/guides/model-setting.md) |
 | Sessions, tests and review | [`docs/guides/host-sessions.md`](docs/guides/host-sessions.md), [`docs/guides/targeted-tests.md`](docs/guides/targeted-tests.md), [`docs/guides/review.md`](docs/guides/review.md) |
@@ -185,6 +187,10 @@ Read before letting an agent loose. They are stated in every init file, and on C
 - **Heavy jobs** (a test suite, a build, a type-check, lint) run only through `heavy-run`, never bare.
 
 On a host that runs no hooks these rules are words the agent reads, and nothing checks a step. [`docs/guides/rules.md`](docs/guides/rules.md) says what is held and what is not. [`SECURITY.md`](SECURITY.md) says what Duncan protects, what is yours to look after and how to report a flaw.
+
+## Contributing
+
+Faults, ideas and pull requests are welcome. [`CONTRIBUTING.md`](CONTRIBUTING.md) says how to set the product up, what a change needs and where it goes. Duncan is the work of one person, so an answer can take a while.
 
 ## Extending the repo
 
