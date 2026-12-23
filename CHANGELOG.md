@@ -2,6 +2,26 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.21 (2026-12-23)
+
+A benchmark round can compare two prepared folders and say which did better.
+
+### New
+- **Two folders compared on the same tasks.** A configuration of a benchmark round names a folder with `start`, for example an install of Duncan on one side and a plain folder of notes on the other. It works on an install whose engine is no git repository. The plan keeps a fingerprint of each folder and goes stale when one changes.
+- **A verdict by a rule set before the round.** `compare` in the plan says which side has to win, against which, and by how many tasks. `benchmark-report` and the round's page in the console say in one sentence whether it did. With `figuresOnly` the report holds no word of the tasks. A stopped round gets no verdict.
+- **Tasks closer to real work.** A task can have a second session that starts fresh (`then`), one or two corrections after a fail (`corrections`), and can say that nothing is to be committed (`noCommits`). A code task can be graded in several repositories (`also` in its grader).
+- **An engine can lack a part.** The source is divided into a core, a runner and add-ons. An engine without a part says so in one sentence when a command needs it, and goes on with the rest.
+- **For contributors:** `CONTRIBUTING.md`, checks that run on a pull request, and a quick reference of the commands.
+
+### Changes
+- **A benchmark run sees only what it was given.** It is no longer shown the install, its workspaces, the shared registry of heavy jobs or your own settings of the command line. Before, a run could read the tasks with their answers and the records of earlier runs.
+- **Hidden tests never lie in the folder the agent works in.** The work is graded on a copy, which is removed afterwards.
+- **Notes name an engine file without its version,** as `engine/{path}`, so a release leaves them right. `engine-paths` takes the version out of the notes you have.
+- **A linked package folder with a link to source outside it is refused** when the round is planned.
+
+### Guides and reference
+- The benchmarks readme shows a comparison from the start, `docs/guides/layers.md` the division of the source, `docs/guides/sandbox.md` what a benchmark run sees. `mcp-server/TOOLS.md` names the new fields.
+
 ## 1.0.20 (2026-12-23)
 
 The console shows an agent at work, and a whole test run that passed counts once.

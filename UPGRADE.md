@@ -2,6 +2,24 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.21 (2026-12-23)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.21 and has nothing else to apply. Benchmark tasks, plans and records from before are read as they are.
+- **A benchmark run no longer sees the install.** A configuration whose command runs a script from the install has to name the program itself, or have the script in the run's folder.
+- **A command of your own for the agent** needs an argument with `{conversation}` when a task has corrections.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade. Its init files explain the new form of a path into the engine.
+- **Run `engine-paths` once** to take the version out of the engine paths in your notes. It shows each change before it writes.
+
+### Good to know
+
+- **A heavy job started inside a benchmark run** is not counted with your other heavy jobs, nor they with it. Run no other heavy job beside a round.
+- **Going back to 1.0.20:** its init files do not explain paths without a version, and it does not know the new fields of a benchmark round.
+
 ## 1.0.20 (2026-12-23)
 
 ### What changed
