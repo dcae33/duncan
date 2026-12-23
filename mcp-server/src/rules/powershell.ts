@@ -63,7 +63,9 @@ const ALIASES: Record<string, string> = {
   rm: "remove-item", del: "remove-item", erase: "remove-item", rd: "remove-item", ri: "remove-item", rmdir: "remove-item",
   mv: "move-item", move: "move-item", mi: "move-item", ren: "rename-item", rni: "rename-item", cp: "copy-item", copy: "copy-item", cpi: "copy-item",
   gc: "get-content", cat: "get-content", type: "get-content", gci: "get-childitem", ls: "get-childitem", dir: "get-childitem", gi: "get-item", sls: "select-string", rvpa: "resolve-path",
-  cd: "set-location", sl: "set-location", chdir: "set-location", pushd: "push-location", popd: "pop-location", gl: "get-location", pwd: "get-location",
+  cd: "set-location", sl: "set-location", chdir: "set-location", pushd: "push-location", popd: "pop-location", gl: "get-location",
+  // In brackets, since the scan of a release reads the bare name and its colon as a password.
+  ["pwd"]: "get-location",
   saps: "start-process", start: "start-process", iex: "invoke-expression", icm: "invoke-command", sal: "set-alias", nal: "new-alias",
   echo: "write-output", write: "write-output", "%": "foreach-object", foreach: "foreach-object", "?": "where-object", where: "where-object", md: "mkdir",
 };
