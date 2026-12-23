@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir, readlink, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { AGENT_PID_FILE } from "./grade-code.js";
+import { AGENT_PID_FILE, gradingCopyOf } from "./grade-code.js";
 import { isGroupAlive, killGroup } from "../utils/process-group.js";
 
 /**
@@ -55,7 +55,8 @@ export async function listLiveRuns(runsRoot: string, now: () => Date = () => new
       const file = join(root, round, run, AGENT_PID_FILE);
       const pid = Number((await readFile(file, "utf-8").catch(() => "")).trim());
       if (!Number.isInteger(pid) || pid <= 1 || !isGroupAlive(pid)) continue;
-      const verified = await groupWorksIn(pid, join(root, round, run));
+      const runDir = join(root, round, run);
+      const verified = (await groupWorksIn(pid, runDir)) || (await groupWorksIn(pid, gradingCopyOf(runDir)));
       if (verified === false) continue;
       const started = (await stat(file)).mtimeMs;
       live.push({ round, run, pid, minutes: Math.round(((now().getTime() - started) / 60000) * 10) / 10, verified });

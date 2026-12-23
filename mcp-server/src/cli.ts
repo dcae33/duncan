@@ -158,10 +158,10 @@ Commands:
   knowledge-scaffold Scaffold a project's knowledge base: knowledge/INDEX.md and _template.md when absent, plus a page and an index bullet per named topic (requires: project; optional topics[] of kebab-case names) — additive only, never overwrites a file; returns created, kept and updated
   knowledge-search Search knowledge pages by text and alias, ranked: hits with topic, title, page path, verified date and up to three matching Current truth or Common confusions lines (requires: query; optional project, absent searches every project with knowledge/, limit default 3, budget default 1500 characters) — read-only, no model, compact JSON within the budget
   knowledge-drift Report which knowledge pages are stale against their repositories' git history since each page's verified commit: per page fresh, stale, untracked or unverifiable, per repository the commits and files that touched the page's paths (capped at 10, with a count), a missing repository or unknown commit as a status (requires: project) — read-only, git read commands only, no model; exit 1 only for a missing project
-  benchmark-run   Plan, then run, a harness benchmark round (tasks[] of ids or a set name such as smoke, configs[], optional repeats default 3) — without planId it validates, writes the round plan with a token estimate (unknown until records exist) and the confirm line, and starts no agent; with the planId from that plan it runs every run in order against its configuration and writes one immutable record per run under assistant/benchmarks/runs/ with an instance file (domains/it/benchmarks/runs/ without one), the plan going to the benchmarks folder of the workspace holding its tasks, spending model tokens (requires: tasks, configs for a plan, or planId for a run); exit 1 on a missing or stale plan, unknown tasks or configurations, or a runs root under a repository — start only on the operator's explicit request
+  benchmark-run   Plan, then run, a harness benchmark round (tasks[] of ids or a set name such as smoke, configs[], optional repeats default 3) — without planId it validates, writes the round plan with a token estimate (unknown until records exist) and the confirm line, and starts no agent; with the planId from that plan it runs every run in order against its configuration and writes one immutable record per run under assistant/benchmarks/runs/ with an instance file (domains/it/benchmarks/runs/ without one), the plan going to the benchmarks folder of the workspace holding its tasks, spending model tokens (requires: tasks, configs for a plan, or planId for a run); a configuration may start from a prepared folder (start), and compare {side, against, margin} writes into the plan which side has to win and by how many tasks; exit 1 on a missing or stale plan, unknown tasks or configurations, or a runs root under a repository — start only on the operator's explicit request
   benchmark-status List the benchmark runs that are live now (no input) — round, run, process group id and minutes elapsed, found from the agent.pid file each run keeps in its run directory; read-only
   benchmark-stop  Stop the live benchmark runs (optional run id to stop one) — ends each run's whole process group, SIGTERM then SIGKILL, so nothing the agent started survives; the interrupted run is recorded as interrupted and its round stops
-  benchmark-report Report a benchmark round (optional round, default the latest; format text|json, default text) — per configuration the success rate, median tokens per success, median time and turns and error ratio; per pillar the delta against full as min, median and max with a not-separable mark where the per-repeat ranges overlap, a reused pillar naming its round; the claimed-success failures; and the round's tokens against benchmarkRoundBudgetTokens (AI_BENCHMARK_ROUND_BUDGET_TOKENS) or "no budget set"; read-only, exit 1 only for an unknown round
+  benchmark-report Report a benchmark round (optional round, default the latest; format text|json, default text; figuresOnly true for the figures without a word of the tasks) — for a round planned with compare the verdict, the winner of each task and the figures of both sides; per configuration the success rate, median tokens per success, median time and turns and error ratio; per pillar the delta against full as min, median and max with a not-separable mark where the per-repeat ranges overlap, a reused pillar naming its round; the claimed-success failures; and the round's tokens against benchmarkRoundBudgetTokens (AI_BENCHMARK_ROUND_BUDGET_TOKENS) or "no budget set"; read-only, exit 1 only for an unknown round
   benchmark-task-scaffold Write a code task from a closed plan task (requires: project, plan file name, task id, shippedCommit, base; optional repo, default duncan) — the instruction from the task's name and action, the hidden tests from the test files its verify names that exist at the shipped commit, the command from its verify, the harness at head and the codebase at the base; written into the benchmarks folder of the project's workspace, refuses to overwrite a task; starts no agent
   benchmark-task-check Check a code task measures something (requires: task) — runs its hidden tests at the base and at the shipped commit and writes assistant/benchmarks/checks/<task>.json with an instance file (domains/it/benchmarks/checks/ without one); verdict measures only when red at the base and green when shipped; exit 0 with the verdict whatever it is; starts no agent
   night-queue     Manage the night shift's queue (action add|list|remove) — add takes kind (benchmark is the only kind) and planId from a benchmark plan, optional note, refuses an unknown or stale plan and any other kind, and writes assistant/night-shift/queue/<id>.yaml; list prints pending and done entries; remove takes id; starts nothing
@@ -1679,6 +1679,7 @@ async function cmdBenchmarkRun(data: any): Promise<void> {
       await benchmarkRun(data, {
         benchmarksDir: await benchmarkPlacesOf(config),
         harnessDir: config.rootDir,
+        engineVersion: packageVersion(),
         codebasesDir: config.codebasesDir,
         runsRoot: config.benchmarkRunsDir,
         transcriptRoot: claudeTranscriptRoot(homedir()),
@@ -1751,18 +1752,20 @@ async function cmdBenchmarkStop(data: any): Promise<void> {
 async function cmdBenchmarkReport(data: any): Promise<void> {
   const { config } = await import("./config.js");
   const { join } = await import("node:path");
-  const { buildRoundReport, renderRoundReportText } = await import("./benchmark/report.js");
+  const { buildRoundReport, renderRoundFiguresText, renderRoundReportText, roundFigures } = await import("./benchmark/report.js");
   const request = data ?? {};
   if (request.format !== undefined && request.format !== "text" && request.format !== "json") {
     fail("Invalid format: expected text or json");
   }
+  if (request.figuresOnly !== undefined && typeof request.figuresOnly !== "boolean") fail("Invalid figuresOnly: expected true or false");
   try {
     const report = await buildRoundReport(request, {
       benchmarksDir: await benchmarkPlacesOf(config),
       budgetTokens: config.benchmarkRoundBudgetTokens,
     });
-    if (request.format === "json") succeed(report);
-    process.stdout.write(renderRoundReportText(report));
+    const figures = request.figuresOnly === true ? roundFigures(report) : undefined;
+    if (request.format === "json") succeed(figures ?? report);
+    process.stdout.write(figures === undefined ? renderRoundReportText(report) : renderRoundFiguresText(figures));
     process.exit(0);
   } catch (error) {
     fail((error as Error).message);
@@ -1789,6 +1792,7 @@ async function cmdNightQueue(data: unknown): Promise<void> {
         now,
         benchmarksDir: await benchmarkPlacesOf(config),
         harnessDir: config.rootDir,
+        engineVersion: packageVersion(),
       }),
     );
   } catch (error) {
@@ -1837,6 +1841,7 @@ async function cmdNightShiftRun(data: unknown): Promise<void> {
       environment: process.env,
       benchmarksDir: await benchmarkPlacesOf(config),
       harnessDir: config.rootDir,
+      engineVersion: packageVersion(),
       codebasesDir: config.codebasesDir,
       runsRoot: config.benchmarkRunsDir,
       transcriptRoot: claudeTranscriptRoot(homedir()),

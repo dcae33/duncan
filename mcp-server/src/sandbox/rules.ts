@@ -122,6 +122,10 @@ export interface SandboxRequest {
   transcriptsFolder?: string;
   /** The folders the job writes besides its working folder. */
   writable?: readonly string[];
+  /** The folders the job reads besides what every session of its kind sees. */
+  readable?: readonly string[];
+  /** True for a session that is given the install's sign-in, limit and denials and sees nothing of the install, its workspaces, the machine's registry of heavy jobs or the person's own settings of the host. */
+  withoutInstall?: boolean;
   /** The session's own settings file, whose folder it reads and cannot change. */
   settingsFile?: string;
   /** A folder of the session's own outside, on disk, made by the starter: it holds the temporary folder and the CLI's records. */
@@ -145,6 +149,8 @@ export const SESSION_PROGRAMS = ["node", "git"] as const;
 const SYSTEM_FOLDERS = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"];
 
 const TEMPORARY_FOLDER = "/tmp";
+
+const OWN_HEAVY_JOBS_FOLDER = "heavy-jobs";
 
 /**
  * What the hooks of an install write, and the commands an agent runs on the rules, which a session run in the install must be able to write: the log
@@ -275,7 +281,7 @@ export function isPersonsFolder(install: SandboxInstall | undefined, workingFold
 }
 
 /** The CLI's own files: its folder one of the session's own, so its records and its file of state are its alone and the person's are not seen; laid over it, what is kept read-only, the transcripts of the working folder, and on the subscription the sign-in. */
-function hostCandidates(host: NonNullable<MachineFacts["host"]>, workingFolder: string, ownFolder: string, signIn: SignIn, isPersonsFolder: boolean, conversationFolder: string | undefined): Candidate[] {
+function hostCandidates(host: NonNullable<MachineFacts["host"]>, workingFolder: string, ownFolder: string, signIn: SignIn, isPersonsFolder: boolean, conversationFolder: string | undefined, showsKept: boolean): Candidate[] {
   const { files, folder } = host;
   const transcripts = join(folder, files.transcriptsOf(workingFolder));
   // Where a person also works, the real folder holds their own conversations: the session's go to the folder it names, or to its own folder and are dropped with it.
@@ -284,7 +290,7 @@ function hostCandidates(host: NonNullable<MachineFacts["host"]>, workingFolder: 
   const signInFile = join(folder, files.signIn);
   return [
     { path: folder, access: "writable", from: ownFolder, made: true, rank: RANK.own },
-    ...files.kept
+    ...(showsKept ? files.kept : [])
       .map((name) => join(folder, name))
       .filter((path) => existsSync(path))
       .map((path): Candidate => ({ path, access: "read-only", from: realPathOf(path), rank: RANK.kept })),
@@ -366,25 +372,29 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
   const workingFolder = realPathOf(request.workingFolder);
   const isHostSession = request.isHostSession === true && install !== undefined;
   const writesWorkingFolder = request.writesWorkingFolder !== false && !isHostSession;
+  const seenInstall = request.withoutInstall === true ? undefined : install;
   // The registry of heavy jobs is the machine's, shared by every session and the night: where the install's settings and the environment put it.
-  const heavyJobsFolder = realPathOf(resolveHeavyJobsDir(install === undefined ? undefined : loadSettings(install.rootDir).heavyJobsDir, facts.heavyJobs?.fromEnvironment, facts.heavyJobs?.cacheBase ?? join(facts.home, ".cache")));
+  const sharedHeavyJobsFolder = realPathOf(resolveHeavyJobsDir(install === undefined ? undefined : loadSettings(install.rootDir).heavyJobsDir, facts.heavyJobs?.fromEnvironment, facts.heavyJobs?.cacheBase ?? join(facts.home, ".cache")));
+  // Its entries name the folders and commands of other jobs, so a session that is not shown the install keeps one of its own.
+  const heavyJobsFolder = request.withoutInstall === true ? join(TEMPORARY_FOLDER, OWN_HEAVY_JOBS_FOLDER) : sharedHeavyJobsFolder;
   const ownCliFolder = join(request.sessionFolder, "cli");
   const ownTemporary = join(request.sessionFolder, "tmp");
 
   const candidates: Candidate[] = [
     ...facts.systemFolders.map(readOnly),
     ...facts.programs.map((program) => readOnly(programFolder(program.realPath))),
-    ...(install === undefined ? [] : [readOnly(install.rootDir), ...install.workspaces.map((workspace) => readOnly(workspace.dir))]),
+    ...(seenInstall === undefined ? [] : [readOnly(seenInstall.rootDir), ...seenInstall.workspaces.map((workspace) => readOnly(workspace.dir))]),
     ...(request.starterFiles ?? []).map(readOnly),
+    ...(request.readable ?? []).map(readOnly),
     ...(request.settingsFile === undefined ? [] : [readOnly(dirname(request.settingsFile))]),
     writesWorkingFolder ? writable(workingFolder) : readOnly(workingFolder),
     ...(writesWorkingFolder ? STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => existsSync(path)).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })) : []),
     ...(isHostSession ? hostSessionCandidates(install, request.sessionFolder) : []),
-    ...hookRecords(install, workingFolder),
-    { path: heavyJobsFolder, access: "writable", made: true, rank: RANK.writable },
+    ...hookRecords(seenInstall, workingFolder),
+    ...(request.withoutInstall === true ? [] : [{ path: heavyJobsFolder, access: "writable" as const, made: true as const, rank: RANK.writable }]),
     ...(request.writable ?? []).map(writable),
     { path: TEMPORARY_FOLDER, access: "writable", from: ownTemporary, made: true, rank: RANK.own },
-    ...(facts.host === undefined ? [] : hostCandidates(facts.host, workingFolder, ownCliFolder, request.signIn, isPersonsFolder(install, workingFolder), request.transcriptsFolder === undefined ? undefined : realPathOf(request.transcriptsFolder))),
+    ...(facts.host === undefined ? [] : hostCandidates(facts.host, workingFolder, ownCliFolder, request.signIn, isPersonsFolder(install, workingFolder), request.transcriptsFolder === undefined ? undefined : realPathOf(request.transcriptsFolder), request.withoutInstall !== true)),
   ];
   const paths = ordered(candidates);
 

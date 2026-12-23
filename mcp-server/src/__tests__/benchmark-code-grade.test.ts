@@ -105,7 +105,7 @@ describe("a checked code task", () => {
     const diff = readFileSync(join(record.runDir, "agent.diff"), "utf-8");
     expect(diff).toContain("codebases/app/src/math.js");
     expect(diff).not.toContain("math.test.js");
-    expect(existsSync(join(record.runDir, "codebases/app/test/math.test.js"))).toBe(true);
+    expect(existsSync(join(record.runDir, "codebases/app/test/math.test.js"))).toBe(false);
   });
 
   it("is graded fail when the stub writes nothing, with the hidden test named and the failure in the output", async () => {

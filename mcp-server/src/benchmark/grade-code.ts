@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { cp, mkdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { git } from "../utils/run-git.js";
-import type { CodeTask } from "./grade.js";
+import { gradedParts, type CodeTask } from "./grade.js";
 import { interruption, killGroup, trackGroup, untrackGroup } from "../utils/process-group.js";
 import { BenchmarkError } from "./run-dir.js";
 
@@ -82,36 +82,60 @@ export const AGENT_PID_FILE = "agent.pid";
 /** The runner was interrupted while grading: the run is recorded as interrupted, not graded. */
 export class InterruptedError extends Error {}
 
-/** What the grader command made of the agent's work. */
+/** What the grader commands made of the agent's work: of the first repository that failed, or of the first. */
 export interface CodeGrade extends CommandResult {
   kind: "code";
   pass: boolean;
   hiddenTests: string[];
+  /** Each repository's own result, for a task graded in several. */
+  parts?: (CommandResult & { repo: string; pass: boolean; hiddenTests: string[] })[];
 }
 
 export interface CodeGradeRequest {
   task: CodeTask;
-  /** The run directory, with its own baseline commit. */
+  /** The run directory, with its own baseline commit. It is read and never written. */
   runDir: string;
   baselineCommit: string;
-  /** The graded source inside the run directory. */
-  sourceDir: string;
+  /** Where a graded repository's source lies in the run directory. */
+  placeOf: (repo: string) => string;
   /** The repository the hidden tests are read from at the shipped commit. */
-  repositoryDir: string;
+  repositoryFor: (repo: string) => string;
 }
 
-/**
- * Grade the agent's change by tests it never saw. The change is stored as agent.diff first, so it can
- * be read on its own once the hidden tests are in the tree; then the hidden tests are written, over
- * any file of the same name, and the task's command is run with its timeout.
- */
-export async function gradeCode(request: CodeGradeRequest): Promise<CodeGrade> {
-  const { task } = request;
-  await git(request.runDir, ["add", "-A"]);
-  await writeFile(join(request.runDir, AGENT_DIFF_FILE), await git(request.runDir, ["diff", "--cached", "--binary", request.baselineCommit]));
+const GRADING_DIR = ".grading";
 
-  await writeHiddenTests(request.repositoryDir, task.grader.shippedCommit, request.sourceDir, task.grader.hiddenTests);
-  const result = await runGraderCommand(task.grader.command, request.sourceDir, task.grader.timeoutMinutes * 60 * 1000, {}, join(request.runDir, AGENT_PID_FILE));
-  if (interruption.requested) throw new InterruptedError();
-  return { kind: "code", pass: result.exitCode === 0, ...result, hiddenTests: task.grader.hiddenTests };
+/** Where a run is graded: beside the rounds, outside every run directory, so no agent is shown it. */
+export const gradingCopyOf = (runDir: string): string => {
+  const round = dirname(runDir);
+  return join(dirname(round), GRADING_DIR, basename(round), basename(runDir));
+};
+
+/**
+ * Grade the agent's change by tests it never saw, in a copy of its run directory, so that an agent
+ * that goes on working there finds no trace of them. The change is read first; then each repository's
+ * hidden tests are written into the copy, over any file of the same name, and its command is run.
+ */
+export async function gradeCode(request: CodeGradeRequest): Promise<{ grade: CodeGrade; diff: string }> {
+  const { task } = request;
+  const copy = gradingCopyOf(request.runDir);
+  try {
+    await cp(request.runDir, copy, { recursive: true, verbatimSymlinks: true });
+    await git(copy, ["add", "-A"]);
+    const diff = await git(copy, ["diff", "--cached", "--binary", request.baselineCommit]);
+
+    const parts: NonNullable<CodeGrade["parts"]> = [];
+    for (const part of gradedParts(task)) {
+      const directory = join(copy, request.placeOf(part.repo));
+      await writeHiddenTests(request.repositoryFor(part.repo), part.shippedCommit, directory, part.hiddenTests);
+      const result = await runGraderCommand(part.command, directory, task.grader.timeoutMinutes * 60 * 1000, {}, join(request.runDir, AGENT_PID_FILE));
+      if (interruption.requested) throw new InterruptedError();
+      parts.push({ repo: part.repo, pass: result.exitCode === 0, ...result, hiddenTests: part.hiddenTests });
+    }
+    const { repo: _repo, ...told } = parts.find((part) => !part.pass) ?? parts[0];
+    return { grade: { kind: "code", ...told, ...(parts.length === 1 ? {} : { parts }) }, diff };
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+    // Taken away while empty: another round may be grading beside this one.
+    for (const folder of [dirname(copy), dirname(dirname(copy))]) await rmdir(folder).catch(() => undefined);
+  }
 }

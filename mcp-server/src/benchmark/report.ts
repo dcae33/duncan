@@ -6,6 +6,7 @@ import { PILLAR_IDS, type PillarId } from "./pillars.js";
 import { placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { readRecords, type RunRecord } from "./records.js";
 import { BenchmarkError } from "./run-dir.js";
+import { decideVerdict, formatTokens, median, verdictLines, type Comparison, type Verdict } from "./verdict.js";
 
 /**
  * The round report: the numbers of a round with their spread and their basis. Every figure is computed
@@ -77,8 +78,12 @@ export interface BudgetLine {
 export interface RoundReport {
   round: string;
   harnessCommits: string[];
+  /** The engine in use, of runs that had no harness commit. */
+  engineVersions: string[];
   tasks: string[];
   repeats: number;
+  /** Who won, for a round whose plan compares two sides. */
+  verdict?: Verdict;
   configurations: ConfigurationFigures[];
   pillars: PillarDelta[];
   claimedSuccessOnFail: ClaimedSuccess[];
@@ -103,13 +108,6 @@ export const REPORT_BASIS: Record<string, string> = {
 /** The full configuration first, the others by name, so a round reads the same wherever it is shown. */
 const orderConfigurations = (names: Iterable<string>): string[] =>
   [...new Set(names)].sort((a, b) => Number(b === FULL_CONFIGURATION) - Number(a === FULL_CONFIGURATION) || a.localeCompare(b));
-
-function median(values: number[]): number | null {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-}
 
 const rounded = (value: number | null): number | null => (value === null ? null : Math.round(value));
 
@@ -171,6 +169,10 @@ function deltaFigure(full: RunRecord[], off: RunRecord[], measure: (records: Run
 
 interface StoredPlan {
   createdAt?: string;
+  tasks?: string[];
+  repeats?: number;
+  runs?: { task: string; configuration: string; repeat: number }[];
+  compare?: Comparison;
   pillars?: { pillar: PillarId; status: "run" | "reused"; reusedFrom?: { roundId: string } }[];
 }
 
@@ -223,8 +225,6 @@ export async function summarizeRounds(location: BenchmarkLocation): Promise<Roun
   }
   return summaries.reverse();
 }
-
-const formatTokens = (tokens: number): string => tokens.toLocaleString("en-US");
 
 function budgetLine(tokens: number, budget: number | null): BudgetLine {
   if (budget === null) return { tokens, budget, line: `Round tokens: ${formatTokens(tokens)} (no budget set)` };
@@ -284,12 +284,17 @@ export async function buildRoundReport(input: ReportInput, context: ReportContex
     ];
   });
 
+  const { compare, tasks, repeats, runs } = plan ?? {};
+  const verdict = compare === undefined || tasks === undefined || repeats === undefined || runs === undefined ? undefined : decideVerdict({ compare, tasks, repeats, runs }, own);
+
   const reported = own.flatMap((record) => (record.reportedCost === undefined ? [] : [record.reportedCost.usd]));
   return {
     round,
-    harnessCommits: [...new Set(own.map((record) => record.harnessCommit))],
+    harnessCommits: [...new Set(own.flatMap((record) => record.harnessCommit ?? []))],
+    engineVersions: [...new Set(own.flatMap((record) => record.engineVersion ?? []))],
     tasks: [...new Set(own.map((record) => record.task))].sort(),
     repeats: Math.max(0, ...own.map((record) => record.repeat)),
+    ...(verdict === undefined ? {} : { verdict }),
     configurations,
     pillars,
     claimedSuccessOnFail: own
@@ -307,6 +312,12 @@ export async function buildRoundReport(input: ReportInput, context: ReportContex
 const percent = (value: number | null): string => (value === null ? "n/a" : `${Math.round(value * 100)}%`);
 const count = (value: number | null): string => (value === null ? "n/a" : formatTokens(Math.round(value)));
 const seconds = (value: number | null): string => (value === null ? "n/a" : `${(value / 1000).toFixed(1)}s`);
+/** What the round measured: the harness at its commits, or the engine in use. */
+export const measuredWith = (report: Pick<RoundReport, "harnessCommits" | "engineVersions">, show: (name: string) => string = (name) => name): string =>
+  report.engineVersions.length > 0 && report.harnessCommits.length === 0
+    ? `engine ${report.engineVersions.map(show).join(", ")}`
+    : `harness ${report.harnessCommits.map((sha) => show(sha.slice(0, 7))).join(", ") || "n/a"}`;
+
 const signed = (value: number, format: (number: number) => string): string => `${value > 0 ? "+" : ""}${format(value)}`;
 
 function deltaText(figure: DeltaFigure, format: (value: number) => string): string {
@@ -316,20 +327,74 @@ function deltaText(figure: DeltaFigure, format: (value: number) => string): stri
   return figure.notSeparable ? `${spread}  NOT SEPARABLE` : spread;
 }
 
+/** A round's figures without a word of its tasks: a task is its number in the plan's order. */
+export interface RoundFigures {
+  tasks: number;
+  repeats: number;
+  verdict?: Verdict<number>;
+  configurations: ConfigurationFigures[];
+  tokens: number;
+}
+
+/** Built from named figures, so that a field the report gains later stays out until it is named here. */
+export function roundFigures(report: RoundReport): RoundFigures {
+  const { verdict } = report;
+  return {
+    tasks: verdict?.tasks.length || report.tasks.length,
+    repeats: report.repeats,
+    ...(verdict === undefined
+      ? {}
+      : {
+          verdict: {
+            rule: { side: verdict.rule.side, against: verdict.rule.against, margin: verdict.rule.margin },
+            planned: verdict.planned,
+            missing: verdict.missing,
+            passed: verdict.passed,
+            sentence: verdict.sentence,
+            tasks: verdict.tasks.map((task, index) => ({
+              task: index + 1,
+              winner: task.winner,
+              repeats: task.repeats.map(({ repeat, side, against, winner }) => ({ repeat, side, against, winner })),
+            })),
+            sides: verdict.sides.map(({ name, tasksWon, runs, rightRuns, tokens, commits, claimedSuccessOnFail, medianContextAtFirstAnswer }) => ({ name, tasksWon, runs, rightRuns, tokens, commits, claimedSuccessOnFail, medianContextAtFirstAnswer })),
+            ...(verdict.tokensNote === undefined ? {} : { tokensNote: verdict.tokensNote }),
+          },
+        }),
+    configurations: report.configurations.map(({ configuration, runs, successes, successRate, medianTokensPerSuccess, medianWallMs, medianTurns, medianErrorRatio, otherOutcomes }) => ({
+      configuration, runs, successes, successRate, medianTokensPerSuccess, medianWallMs, medianTurns, medianErrorRatio, otherOutcomes,
+    })),
+    tokens: report.budget.tokens,
+  };
+}
+
+function configurationLine(figures: ConfigurationFigures): string {
+  const others = Object.entries(figures.otherOutcomes).map(([outcome, runs]) => `${runs} ${outcome}`).join(", ");
+  return (
+    `  ${figures.configuration}: ${figures.runs} runs, success ${percent(figures.successRate)} (${figures.successes}/${figures.runs}), ` +
+    `median tokens per success ${count(figures.medianTokensPerSuccess)}, median time ${seconds(figures.medianWallMs)}, ` +
+    `median turns ${count(figures.medianTurns)}, median error ratio ${percent(figures.medianErrorRatio)}${others === "" ? "" : `; not graded: ${others}`}`
+  );
+}
+
+export function renderRoundFiguresText(figures: RoundFigures): string {
+  return `${[
+    `Figures of a round: ${figures.tasks} task(s), ${figures.repeats} repeat(s), ${formatTokens(figures.tokens)} tokens`,
+    ...(figures.verdict === undefined ? [] : ["", ...verdictLines(figures.verdict, (task) => `task ${task}`)]),
+    "",
+    "Configurations",
+    ...figures.configurations.map(configurationLine),
+  ].join("\n")}\n`;
+}
+
 /** The report as text: the same figures as the JSON, one section per concern, each followed by its basis. */
 export function renderRoundReportText(report: RoundReport): string {
   const lines: string[] = [];
-  lines.push(`Round ${report.round}: ${report.tasks.length} task(s), ${report.repeats} repeat(s), harness ${report.harnessCommits.map((sha) => sha.slice(0, 7)).join(", ") || "n/a"}`);
+  lines.push(`Round ${report.round}: ${report.tasks.length} task(s), ${report.repeats} repeat(s), ${measuredWith(report)}`);
+
+  if (report.verdict !== undefined) lines.push("", ...verdictLines(report.verdict, (task) => task));
 
   lines.push("", "Configurations");
-  for (const figures of report.configurations) {
-    const others = Object.entries(figures.otherOutcomes).map(([outcome, runs]) => `${runs} ${outcome}`).join(", ");
-    lines.push(
-      `  ${figures.configuration}: ${figures.runs} runs, success ${percent(figures.successRate)} (${figures.successes}/${figures.runs}), ` +
-        `median tokens per success ${count(figures.medianTokensPerSuccess)}, median time ${seconds(figures.medianWallMs)}, ` +
-        `median turns ${count(figures.medianTurns)}, median error ratio ${percent(figures.medianErrorRatio)}${others === "" ? "" : `; not graded: ${others}`}`,
-    );
-  }
+  lines.push(...report.configurations.map(configurationLine));
   lines.push(`  basis: success rate is ${report.basis.successRate}; tokens per success is the ${report.basis.tokensPerSuccess}; error ratio is ${report.basis.errorRatio}.`);
 
   lines.push("", "Pillars (off minus full)");

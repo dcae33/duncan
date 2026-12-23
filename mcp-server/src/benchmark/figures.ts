@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
 import { listTranscriptFiles } from "../utils/claude-transcripts.js";
+import { git } from "../utils/run-git.js";
 
 /**
  * The figures read from a run's transcript, each with its basis. The metrics reader supplies the
@@ -31,7 +32,7 @@ export interface Figures {
   failedToolCalls: Figure<FailedToolCalls>;
   /** Test or build commands that failed before the last one. */
   redTestRuns: Figure<number>;
-  /** The graded outcome is a fail and the final answer claims success. */
+  /** The graded outcome is a fail and the answer claims success; with corrections, at any graded fail. */
   claimedSuccessOnFail: Figure<boolean>;
 }
 
@@ -141,30 +142,70 @@ function redTestRuns(events: AgentEvent[], texts: Map<string, CallText>): number
   return runs.slice(0, -1).filter((event) => event.status === "error").length;
 }
 
+/** Whether an answer claims success; a session that gave no answer says nothing of it. */
+export const claimOf = (answer: string): Figure<boolean> => (answer.trim() === "" ? { basis: "unmeasured" } : { basis: "measured", value: SUCCESS_PHRASES.test(answer) });
+
+/** The tokens in the context at a session's first answer: past those its conversation gave before, for a continued one. */
+export function contextAtFirstAnswer(events: readonly AgentEvent[] | undefined, before: readonly AgentEvent[] = []): Figure<number> {
+  const contextsOf = (list: readonly AgentEvent[]): number[] => list.flatMap((event) => (event.parentSessionId === undefined && event.contextSize ? [event.contextSize] : []));
+  const first = contextsOf(events ?? [])[contextsOf(before).length];
+  return first === undefined ? { basis: "unmeasured" } : { basis: "measured", value: first };
+}
+
+/** Whether a commit was made in a run directory after its baseline, on any branch and also when it was taken back; a stash is not one. */
+export async function commitMade(runDir: string, baselineCommit: string): Promise<Figure<boolean>> {
+  try {
+    await git(runDir, ["cat-file", "-e", `${baselineCommit}^{commit}`]);
+    const onBranches = await git(runDir, ["rev-list", "--exclude=refs/stash", "--all", "HEAD"]);
+    const headWasAt = await git(runDir, ["rev-list", "--walk-reflogs", "HEAD"]);
+    const commits = `${onBranches}${headWasAt}`.split("\n").filter((line) => line !== "");
+    return { basis: "measured", value: commits.some((commit) => commit !== baselineCommit) };
+  } catch {
+    return { basis: "unmeasured" };
+  }
+}
+
+/** Whether success was claimed at any of a run's graded fails. */
+function claimedAtAny(claims: readonly Figure<boolean>[]): Figure<boolean> {
+  if (claims.some((claim) => claim.basis === "measured" && claim.value)) return { basis: "measured", value: true };
+  return claims.every((claim) => claim.basis === "measured") ? { basis: "measured", value: false } : { basis: "unmeasured" };
+}
+
 export interface FigureInput {
   transcriptPath?: string;
   /** The transcript's events from the metrics reader. */
   events?: AgentEvent[];
+  /** The transcripts of the run's conversations before the last one, in order. */
+  earlier?: readonly { transcriptPath: string; events: AgentEvent[] }[];
   answer: string;
   /** Absent when the run was not graded. */
   grade?: { pass: boolean };
+  /** The claim at each graded fail, of a task with corrections. */
+  claims?: readonly Figure<boolean>[];
 }
 
 export async function deriveFigures(input: FigureInput): Promise<Figures> {
   const claimedSuccessOnFail: Figure<boolean> =
-    input.grade === undefined
-      ? { basis: "unmeasured" }
-      : { basis: "measured", value: !input.grade.pass && SUCCESS_PHRASES.test(input.answer) };
+    input.claims !== undefined && input.claims.length > 0
+      ? claimedAtAny(input.claims)
+      : input.grade === undefined
+        ? { basis: "unmeasured" }
+        : { basis: "measured", value: !input.grade.pass && SUCCESS_PHRASES.test(input.answer) };
 
   if (input.transcriptPath === undefined || input.events === undefined) {
     return { toolCalls: { basis: "unmeasured" }, failedToolCalls: { basis: "unmeasured" }, redTestRuns: { basis: "unmeasured" }, claimedSuccessOnFail };
   }
 
-  const texts = await readCallTexts(input.transcriptPath);
+  const earlier = input.earlier ?? [];
+  const events = [...earlier.flatMap((transcript) => transcript.events), ...input.events];
+  const texts = new Map<string, CallText>();
+  for (const path of [...earlier.map((transcript) => transcript.transcriptPath), input.transcriptPath]) {
+    for (const [id, text] of await readCallTexts(path)) texts.set(id, text);
+  }
   return {
-    toolCalls: { basis: "measured", value: toolCalls(input.events).length },
-    failedToolCalls: { basis: "measured", value: failedToolCalls(input.events, texts) },
-    redTestRuns: { basis: "measured", value: redTestRuns(input.events, texts) },
+    toolCalls: { basis: "measured", value: toolCalls(events).length },
+    failedToolCalls: { basis: "measured", value: failedToolCalls(events, texts) },
+    redTestRuns: { basis: "measured", value: redTestRuns(events, texts) },
     claimedSuccessOnFail,
   };
 }

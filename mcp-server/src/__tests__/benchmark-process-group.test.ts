@@ -14,6 +14,7 @@ import { benchmarkRun, type PlanResult } from "../benchmark/runner";
 import { FIXTURE_PILLARS, makeBenchmarkFixture, configurationOf, type BenchmarkFixture } from "./helpers/benchmark-fixture";
 import { builtCommand } from "./helpers/built-command";
 import { openInstall } from "./helpers/open-sessions";
+import { commitAll } from "./helpers/comparison-fixture";
 import { itInSandbox } from "./helpers/sandbox-fixture";
 
 const STUB = join(__dirname, "fixtures", "benchmark", "stub-agent.mjs");
@@ -213,21 +214,22 @@ describe("an interrupted round", () => {
   }, 90000);
 
   itInSandbox("ends the built command's own round inside the sandbox on SIGINT, records the run as interrupted and leaves nothing running", async () => {
-    // The stand-in lives in the install, which the run sees read-only; the environment does not reach inside, so the hanging one is its own file.
+    // The stand-in comes with the harness into the run directory, since a run is not shown the install; the environment does not reach inside, so the hanging one is its own file.
     const agentBin = join(fx.harnessDir, "agent-bin");
     await mkdir(agentBin, { recursive: true });
     await copyFile(STUB, join(agentBin, "stub-agent.mjs"));
     await writeFile(join(agentBin, "hang.mjs"), 'import { join } from "node:path";\nprocess.env.STUB_MODE = "spawn-child";\nprocess.env.STUB_CHILD_PID = join(process.cwd(), "child.pid");\nawait import("./stub-agent.mjs");\n');
+    const harnessCommit = commitAll(fx.harnessDir, "the stand-in");
     const benchmarksDir = join(fx.harnessDir, "domains", "it", "benchmarks");
     const files: Record<string, unknown> = {
       "pillars.yaml": { pillars: FIXTURE_PILLARS },
-      "configs/stub.yaml": { name: "stub", description: "stub", off: [], agentCommand: ["node", join(agentBin, "hang.mjs"), "{instruction}"] },
+      "configs/stub.yaml": { name: "stub", description: "stub", off: [], agentCommand: ["node", "{runDir}/agent-bin/hang.mjs", "{instruction}"] },
       "tasks/find-port.yaml": {
         id: "find-port",
         kind: "question",
         description: "d",
         instruction: "Where?",
-        sources: [{ repo: "harness", commit: fx.harnessCommit, at: "." }],
+        sources: [{ repo: "harness", commit: harnessCommit, at: "." }],
         tags: ["smoke"],
         grader: { properties: [{ kind: "contains", text: "8080" }] },
       },

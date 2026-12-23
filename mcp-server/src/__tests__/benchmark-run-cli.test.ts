@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "yaml";
 import { benchmarkRun, runRound, type PlanResult, type RoundResult, type BenchmarkRunContext } from "../benchmark/runner";
@@ -254,12 +254,13 @@ describe("the benchmark-run command", () => {
     });
   }
 
-  /** The stand-in program inside the install, which the run sees read-only: nothing outside it is reachable in the sandbox. */
+  /** The stand-in program inside the install, of which the run sees the program its configuration names and nothing else. */
   async function standInInInstall(): Promise<void> {
     const program = join(fx.harnessDir, "agent-bin", "stub-agent.mjs");
     await mkdir(join(program, ".."), { recursive: true });
     await copyFile(STUB, program);
-    await writeFile(join(benchmarksDir, "configs", "stub.yaml"), stringify({ name: "stub", description: "stub", off: [], agentCommand: ["node", program, "{instruction}"] }));
+    await chmod(program, 0o755);
+    await writeFile(join(benchmarksDir, "configs", "stub.yaml"), stringify({ name: "stub", description: "stub", off: [], agentCommand: [program, "{instruction}"] }));
   }
 
   it("plans without an agent, then runs the plan it printed inside the sandbox, which nothing given to the command opens, and grades it, or stops on a trial with the trial's sentence", async () => {

@@ -36,6 +36,7 @@ If nothing answers, say so and offer to start it: `node mcp-server/dist/cli.js s
 - **Tasks**: task ids from `domains/it/benchmarks/tasks/`, or a set name (`smoke`, `full`). No tasks named means the `smoke` set.
 - **Configurations**: a bare request means the pillar round over the `smoke` set: the `full` configuration plus one generated configuration per pillar with only that pillar off (`off-knowledge`, `off-memory`, and so on), written `"configs":["pillars"]` or left out. Any other configuration name is one from `domains/it/benchmarks/configs/`.
 - **A named pillar** ("what does memory do for us"): narrow the round to `full` against that pillar off, `"configs":["full","off-memory"]`. The pillars are listed in `domains/it/benchmarks/pillars.yaml`; if the operator names something that is not one, say so and do not guess.
+- **A comparison of two sides** ("Duncan against a plain folder"): both are configurations with a `start`, a folder the operator prepared. Pass them as `configs` and the rule as `compare`: `"compare":{"side":"with-duncan","against":"plain","margin":1}`, the side that has to win, the side it is held against, and by how many tasks. Ask the operator for the margin when they gave none: it is their rule and is fixed in the plan. How to prepare the sides and the tasks is in `domains/it/benchmarks/README.md`, "A comparison from the start".
 - **Run everything again** ("redo all of it", "ignore the earlier rounds"): add `"force":true`. Without it the plan reuses a pillar's matched pair from an earlier round when nothing that pillar rests on has changed since.
 - **Repeats**: the operator's number, else the command's default of 3.
 
@@ -49,7 +50,7 @@ Read the task and configuration files before mapping, and tell the operator how 
    node mcp-server/dist/cli.js benchmark-run '{"tasks":["smoke"],"configs":["full"],"repeats":3}'
    ```
 
-2. **Show the plan.** Report the runs (tasks, configurations, repeats, the count), the plan id, and for a pillar round each pillar's line from the plan, either `run` with the reason or `reused from <round>` with the harness commit and how many commits ago, so the operator sees what is being re-measured and what is standing on an earlier round. Give the token estimate and its notional cost from past records (the cost the same tokens would have at API prices; on the subscription nothing is billed, so call it notional), and the usage figures, the share of the five-hour and weekly limits past runs of the same task and configuration used, where the records have them. The estimate is `unknown` until past records exist for a task and configuration; say so rather than inventing a figure. The configuration's guard cap (`guardUsd`) is a runaway stop per run, a worst case: name it as that if you mention it, and never present it as the cost. A plan with no runs means every pair is reused: say so, and do not ask to run it.
+2. **Show the plan.** Report the runs (tasks, configurations, repeats, the count), the plan id, and for a pillar round each pillar's line from the plan, either `run` with the reason or `reused from <round>` with the harness commit and how many commits ago, so the operator sees what is being re-measured and what is standing on an earlier round. Give the token estimate and its notional cost from past records (the cost the same tokens would have at API prices; on the subscription nothing is billed, so call it notional), and the usage figures, the share of the five-hour and weekly limits past runs of the same task and configuration used, where the records have them. For a comparison say the rule in words, name each side with its folder, and say that a task with a second session or corrections starts up to four sessions in one run. The estimate is `unknown` until past records exist for a task and configuration; say so rather than inventing a figure. The configuration's guard cap (`guardUsd`) is a runaway stop per run, a worst case: name it as that if you mention it, and never present it as the cost. A plan with no runs means every pair is reused: say so, and do not ask to run it.
 
 3. **Wait for confirmation.** Ask the operator whether to run it now, queue it for tonight, or neither, and stop. A request to plan is not a request to run. Only an explicit yes in the conversation, after the plan was shown, counts. If the operator changes anything, plan again.
 
@@ -67,13 +68,15 @@ Read the task and configuration files before mapping, and tell the operator how 
    node mcp-server/dist/cli.js benchmark-run '{"planId":"<the plan id>"}'
    ```
 
-   A plan older than a day, or planned before the harness commit moved, is refused: plan again and ask again.
+   A plan older than a day, or planned before the harness commit, the engine in use or a file of a side changed, is refused: plan again and ask again.
 
 6. **Report.** Give the summary per run (task, configuration, repeat, outcome, pass, tokens) and the records directory, `domains/it/benchmarks/runs/<plan id>/`. Then read the round:
 
    ```
    node mcp-server/dist/cli.js benchmark-report '{"round":"<the plan id>"}'
    ```
+
+   For a comparison give the sentence of the verdict first, as it is printed, then the winner of each task, and the note on tokens when there is one. A stopped round has no verdict: say how many runs are missing and name no winner. When the result is to leave the machine, give the answer with `"figuresOnly":true`, which holds no word of the tasks.
 
    Pass on what it prints without rounding away the spread: a pillar marked not separable has no measured effect yet, whatever its median says. Point the operator at the round page in `serve`, `http://localhost:7317/benchmarks/<the plan id>`, checked as the report section above says. Records are immutable: never edit or delete one.
 

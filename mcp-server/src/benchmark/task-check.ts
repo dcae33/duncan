@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { CodeTask } from "./grade.js";
+import { gradedParts, type CodeTask, type GradedPart } from "./grade.js";
 import { runGraderCommand, writeHiddenTests, type CommandResult } from "./grade-code.js";
 import { BenchmarkError, assertRunsRootIsolated, exportSource, headCommit, linkDependencyPaths } from "./run-dir.js";
 import { CHECKS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
@@ -15,12 +15,16 @@ import { HEAD_COMMIT, loadTasks } from "./schema.js";
 
 export { CHECKS_DIR };
 
+type PartResults = Record<"base" | "shipped", CommandResult>;
+
 export interface TaskCheckRecord {
   taskId: string;
   /** Of the task file's content, so an edited task is no longer the one that was checked. */
   taskHash: string;
   base: CommandResult;
   shipped: CommandResult;
+  /** Each repository's own two results, for a task graded in several; base and shipped are then the first one's. */
+  parts?: ({ repo: string } & PartResults)[];
   verdict: "measures" | "refused";
   /** Why a refused task was refused. */
   reason?: string;
@@ -81,6 +85,28 @@ export interface CheckContext {
 
 const CHECKS_SCRATCH = ".task-checks";
 
+/** Run one repository's hidden tests at its base and at its shipped commit. */
+async function checkPart(task: CodeTask, part: GradedPart, scratch: string, context: CheckContext): Promise<PartResults> {
+  const source = task.sources.find((entry) => entry.repo === part.repo)!;
+  const repositoryDir = part.repo === "harness" ? context.harnessDir : join(context.codebasesDir, part.repo);
+  const baseCommit = source.commit === HEAD_COMMIT ? await headCommit(context.harnessDir) : source.commit;
+  const results = {} as PartResults;
+  for (const [label, commit] of [["base", baseCommit], ["shipped", part.shippedCommit]] as const) {
+    const directory = join(scratch, label);
+    await exportSource(repositoryDir, { repo: part.repo, commit, at: "." }, directory);
+    await linkDependencyPaths(directory, repositoryDir, part.linkDependencies);
+    await writeHiddenTests(repositoryDir, part.shippedCommit, directory, part.hiddenTests);
+    results[label] = await runGraderCommand(part.command, directory, task.grader.timeoutMinutes * 60 * 1000);
+  }
+  return results;
+}
+
+/** Why a repository's hidden tests measure nothing, or undefined when they do. */
+function partRefusal(results: PartResults): string | undefined {
+  if (results.base.exitCode === 0) return "the hidden tests already pass at the base, so the task measures nothing";
+  return results.shipped.exitCode === 0 ? undefined : "the hidden tests do not pass at the shipped commit, so the task cannot be solved as graded";
+}
+
 /** Check a code task: red at its base and green when shipped, both with the hidden tests written in. */
 export async function checkTask(input: { task?: unknown }, context: CheckContext): Promise<TaskCheckRecord> {
   if (typeof input.task !== "string" || input.task.trim() === "") throw new BenchmarkError("Missing required: task");
@@ -94,35 +120,25 @@ export async function checkTask(input: { task?: unknown }, context: CheckContext
   }
   if (task.kind !== "code") throw new BenchmarkError(`Task "${taskId}" is a ${task.kind} task; only code tasks are checked.`);
 
-  const source = task.sources.find((entry) => entry.repo === task.grader.repo)!;
-  const repositoryDir = task.grader.repo === "harness" ? context.harnessDir : join(context.codebasesDir, task.grader.repo);
-  const baseCommit = source.commit === HEAD_COMMIT ? await headCommit(context.harnessDir) : source.commit;
-  const timeoutMs = task.grader.timeoutMinutes * 60 * 1000;
-
   const scratchRoot = join(resolve(context.runsRoot), CHECKS_SCRATCH);
   await mkdir(scratchRoot, { recursive: true });
   const scratch = await mkdtemp(join(scratchRoot, `${taskId}-`));
   try {
-    const results: Record<"base" | "shipped", CommandResult> = {} as Record<"base" | "shipped", CommandResult>;
-    for (const [label, commit] of [["base", baseCommit], ["shipped", task.grader.shippedCommit]] as const) {
-      const directory = join(scratch, label);
-      await exportSource(repositoryDir, { repo: task.grader.repo, commit, at: "." }, directory);
-      await linkDependencyPaths(directory, repositoryDir, task.linkDependencies);
-      await writeHiddenTests(repositoryDir, task.grader.shippedCommit, directory, task.grader.hiddenTests);
-      results[label] = await runGraderCommand(task.grader.command, directory, timeoutMs);
+    const parts: NonNullable<TaskCheckRecord["parts"]> = [];
+    for (const [index, part] of gradedParts(task).entries()) {
+      parts.push({ repo: part.repo, ...(await checkPart(task, part, join(scratch, String(index)), context)) });
     }
-
-    const refusal =
-      results.base.exitCode === 0
-        ? "the hidden tests already pass at the base, so the task measures nothing"
-        : results.shipped.exitCode !== 0
-          ? "the hidden tests do not pass at the shipped commit, so the task cannot be solved as graded"
-          : undefined;
+    const refusals = parts.flatMap((part) => {
+      const refusal = partRefusal(part);
+      return refusal === undefined ? [] : [parts.length === 1 ? refusal : `in ${part.repo}, ${refusal}`];
+    });
+    const refusal = refusals.length === 0 ? undefined : refusals.join("; ");
     const record: TaskCheckRecord = {
       taskId,
       taskHash: (await readTaskFile(context.benchmarksDir, taskId)).hash,
-      base: results.base,
-      shipped: results.shipped,
+      base: parts[0].base,
+      shipped: parts[0].shipped,
+      ...(parts.length === 1 ? {} : { parts }),
       verdict: refusal === undefined ? "measures" : "refused",
       ...(refusal === undefined ? {} : { reason: refusal }),
       checkedAt: (context.now ?? (() => new Date()))().toISOString(),

@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { runAgent } from "./agent.js";
-import { deriveFigures } from "./figures.js";
-import { gradeQuestion, type CodeTask } from "./grade.js";
-import { AGENT_PID_FILE, InterruptedError, gradeCode } from "./grade-code.js";
+import { dirname, join, resolve } from "node:path";
+import { CONVERSATION_PLACEHOLDER, totalTokens } from "./agent.js";
+import { commitMade, deriveFigures } from "./figures.js";
+import { gradeQuestion, gradedParts, type CodeTask, type Grade } from "./grade.js";
+import { AGENT_DIFF_FILE, AGENT_PID_FILE, gradeCode, type CodeGrade } from "./grade-code.js";
 import { installInterruptHandlers, interruption } from "../utils/process-group.js";
 import type { ModelInstall } from "../models/session.js";
 import { checkRefusal } from "./task-check.js";
@@ -29,7 +29,10 @@ import {
   writeRecord,
   type RunRecord,
 } from "./records.js";
-import { BenchmarkError, assertRunsRootIsolated, buildRunDirectory, ensureHarnessBuild, headCommit } from "./run-dir.js";
+import { BenchmarkError, assertRunsRootIsolated, buildRunDirectory, dependencyFolders, ensureHarnessBuild, headCommit, linkedPaths, type LinkedDependencies } from "./run-dir.js";
+import { workThrough, type Work } from "./sessions.js";
+import { readComparison, type Comparison } from "./verdict.js";
+import { fingerprintSide, type PlannedSide } from "./side.js";
 import { HEAD_COMMIT, loadConfigurations, loadTasks, type Configuration, type Task, type TaskSource } from "./schema.js";
 
 /**
@@ -54,12 +57,19 @@ export interface PlannedRun {
 export interface RoundPlan {
   planId: string;
   createdAt: string;
-  harnessCommit: string;
+  /** Set when a task has a harness source or a pillar round is planned. */
+  harnessCommit?: string;
+  /** The version of the engine in use, where there is no harness commit. */
+  engineVersion?: string;
   tasks: string[];
   configurations: string[];
   repeats: number;
   /** For a pillar round: each pillar as run or reused from an earlier round, and why. */
   pillars?: PillarLine[];
+  /** Each configuration that starts from a prepared folder, with that folder as it was. */
+  sides?: PlannedSide[];
+  /** The rule by which the round's verdict is given, fixed before it runs. */
+  compare?: Comparison;
   runs: PlannedRun[];
   estimate: {
     perRun: { task: string; configuration: string; tokens: number | "unknown" }[];
@@ -78,6 +88,8 @@ export interface BenchmarkRunInput {
   repeats?: unknown;
   /** Plan every pillar of a pillar round instead of reusing matched pairs. */
   force?: unknown;
+  /** The side that has to win, the side it is held against, and by how many tasks. */
+  compare?: unknown;
   planId?: unknown;
 }
 
@@ -85,6 +97,8 @@ export interface BenchmarkRunContext {
   benchmarksDir: BenchmarkLocation;
   /** The harness repository; the source named `harness` is exported from it. */
   harnessDir: string;
+  /** The version of the engine in use, which stands for the harness in a round that exports none. */
+  engineVersion?: string;
   codebasesDir: string;
   runsRoot: string;
   transcriptRoot: string;
@@ -156,7 +170,78 @@ async function resolveSources(task: Task, context: BenchmarkRunContext): Promise
   );
 }
 
-const harnessCommitOf = (run: PlannedRun, plan: RoundPlan): string =>
+const repositoryOf = (repo: string, context: Pick<BenchmarkRunContext, "harnessDir" | "codebasesDir">): string => (repo === "harness" ? context.harnessDir : join(context.codebasesDir, repo));
+
+/** What no run may see: the root with its codebases and workspaces, and every folder of the benchmark's own. */
+function unseenBy(context: BenchmarkRunContext): string[] {
+  const places = placesOf(context.benchmarksDir);
+  return [
+    context.harnessDir,
+    context.codebasesDir,
+    context.runsRoot,
+    ...(context.install === undefined ? [] : [context.install.rootDir, ...context.install.workspaces.map((workspace) => workspace.dir)]),
+    ...[...places.tasks, ...places.plans].map((folder) => folder.dir),
+    ...places.runs,
+    ...places.checks,
+  ];
+}
+
+/** What a code task links, for each repository it is graded in. */
+const linksOf = (task: CodeTask): LinkedDependencies[] =>
+  gradedParts(task).flatMap((part) => (part.linkDependencies.length === 0 ? [] : [{ repo: part.repo, paths: part.linkDependencies }]));
+
+/** Refuse a code task whose dependencies cannot be shown to a run without more, before anything is planned on them. */
+async function refuseUnshowable(tasks: Task[], context: BenchmarkRunContext): Promise<void> {
+  for (const task of tasks) {
+    if (task.kind !== "code") continue;
+    const repositoryFor = (repo: string): string => repositoryOf(repo, context);
+    await dependencyFolders(linkedPaths(linksOf(task), repositoryFor), [...gradedParts(task).map((part) => repositoryFor(part.repo)), ...unseenBy(context)]);
+  }
+}
+
+/** The folder a configuration starts from: absolute, or relative to the root. */
+const startOf = (configuration: Configuration, context: Pick<BenchmarkRunContext, "harnessDir">): string | undefined =>
+  configuration.start === undefined ? undefined : resolve(context.harnessDir, configuration.start);
+
+/** What a configuration's runs export: a start stands in place of a harness at the top of the run directory. */
+const sourcesFor = (configuration: Configuration, sources: TaskSource[]): TaskSource[] =>
+  configuration.start === undefined ? sources : sources.filter((source) => source.repo !== "harness" || source.at !== ".");
+
+/** Refuse a configuration and a task that do not fit: one side of the two must give the run what it works in. */
+function refuseUnfitting(tasks: Task[], configurations: Configuration[], isPillarRound: boolean): void {
+  const withStart = configurations.filter((configuration) => configuration.start !== undefined);
+  const pillarNamed = withStart.find((configuration) => isPillarRound || configuration.name === FULL_CONFIGURATION || pillarOfConfigurationName(configuration.name) !== null);
+  if (pillarNamed !== undefined) {
+    throw new BenchmarkError(`Configuration "${pillarNamed.name}" has a start, so it joins no pillar round and cannot carry the name of one of its configurations.`);
+  }
+  for (const task of tasks) {
+    const withoutStart = configurations.find((configuration) => configuration.start === undefined);
+    if (task.sources.length === 0 && withoutStart !== undefined) {
+      throw new BenchmarkError(`Task "${task.id}" has no sources, so configuration "${withoutStart.name}", which has no start, would give its run nothing to read.`);
+    }
+    const [first] = withStart;
+    if (first !== undefined && task.kind === "code" && gradedParts(task).some((part) => !sourcesFor(first, task.sources).some((source) => source.repo === part.repo))) {
+      throw new BenchmarkError(`Task "${task.id}" grades the harness at the top of the run directory, where configuration "${first.name}" puts its start.`);
+    }
+  }
+}
+
+/** Refuse a configuration whose own command cannot continue a conversation, for a task that corrects one. */
+function refuseUncontinuable(tasks: Task[], configurations: Configuration[]): void {
+  const corrected = tasks.find((task) => task.corrections !== undefined);
+  const unable = configurations.find((configuration) => configuration.agentCommand?.some((argument) => argument.includes(CONVERSATION_PLACEHOLDER)) === false);
+  if (corrected === undefined || unable === undefined) return;
+  throw new BenchmarkError(
+    `Task "${corrected.id}" has corrections, which continue a conversation, and the agentCommand of configuration "${unable.name}" does not say where the conversation goes: give it an argument with ${CONVERSATION_PLACEHOLDER}.`,
+  );
+}
+
+function engineVersionOf(context: Pick<BenchmarkRunContext, "engineVersion">): string {
+  if (!context.engineVersion) throw new BenchmarkError("The version of the engine in use is not known, and this round has no harness commit to record instead.");
+  return context.engineVersion;
+}
+
+const harnessCommitOf = (run: PlannedRun, plan: RoundPlan): string | undefined =>
   run.sources.find((source) => source.repo === "harness")?.commit ?? plan.harnessCommit;
 
 const runIdOf = (run: PlannedRun): string => `${run.task}--${run.configuration}--r${run.repeat}`;
@@ -231,9 +316,11 @@ async function refuseUncheckedTasks(tasks: Task[], context: BenchmarkRunContext)
  * agent the answer.
  */
 function hiddenTestOmissions(task: CodeTask, sources: TaskSource[]): string[] {
-  return sources
-    .filter((source) => source.repo !== task.grader.repo)
-    .flatMap((source) => task.grader.hiddenTests.map((path) => (source.at === "." ? path : `${source.at}/${path}`)));
+  return gradedParts(task).flatMap((part) =>
+    sources
+      .filter((source) => source.repo !== part.repo)
+      .flatMap((source) => part.hiddenTests.map((path) => (source.at === "." ? path : `${source.at}/${path}`))),
+  );
 }
 
 /** Plan a round: validate, estimate, write the plan and start no agent. */
@@ -251,6 +338,7 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
     );
   }
   await refuseUncheckedTasks(tasks, context);
+  await refuseUnshowable(tasks, context);
   if (input.force !== undefined && typeof input.force !== "boolean") throw new BenchmarkError("Invalid force: expected true or false");
   const requested = expandConfigurationNames(names(input.configs ?? PILLARS_TOKEN, "configs")).map((name) =>
     configurationNamed(name, loaded.configurations),
@@ -262,16 +350,20 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
   }
 
   const records = await readRecords(context.benchmarksDir);
-  const harnessCommit = await headCommit(context.harnessDir);
-
   // A configuration generated for a pillar is part of a pillar round: it runs unless its matched pair stands.
   const generatedPillars = requested.flatMap((configuration) => {
     const pillar = pillarOfConfigurationName(configuration.name);
     return pillar !== null && !loaded.configurations.some((entry) => entry.name === configuration.name) ? [pillar] : [];
   });
+  const isPillarRound = generatedPillars.length > 0;
+  refuseUnfitting(tasks, isPillarRound ? [configurationNamed(FULL_CONFIGURATION, loaded.configurations), ...requested] : requested, isPillarRound);
+  refuseUncontinuable(tasks, requested);
+  const needsHarness = isPillarRound || tasks.some((task) => task.sources.some((source) => source.repo === "harness"));
+  const harnessCommit = needsHarness ? await headCommit(context.harnessDir) : undefined;
+  const engineVersion = harnessCommit === undefined ? engineVersionOf(context) : undefined;
   let pillarLines: PillarLine[] | undefined;
   let configurations = requested;
-  if (generatedPillars.length > 0) {
+  if (isPillarRound && harnessCommit !== undefined) {
     const full = configurationNamed(FULL_CONFIGURATION, loaded.configurations);
     pillarLines = await decidePillarRound({
       pillars: generatedPillars,
@@ -295,6 +387,8 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
     ];
   }
 
+  const compare = input.compare === undefined ? undefined : readComparison(input.compare, configurations.map((configuration) => configuration.name));
+
   const resolvedSources = new Map<string, TaskSource[]>();
   for (const task of tasks) resolvedSources.set(task.id, await resolveSources(task, context));
   const runs: PlannedRun[] = tasks.flatMap((task) =>
@@ -303,10 +397,16 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
         task: task.id,
         configuration: configuration.name,
         repeat: index + 1,
-        sources: resolvedSources.get(task.id) ?? [],
+        sources: sourcesFor(configuration, resolvedSources.get(task.id) ?? []),
       })),
     ),
   );
+
+  const sides: PlannedSide[] = [];
+  for (const configuration of configurations) {
+    const start = startOf(configuration, context);
+    if (start !== undefined) sides.push({ configuration: configuration.name, start, fingerprint: await fingerprintSide(configuration.name, start) });
+  }
 
   const perRun = runs.map((run) => ({
     task: run.task,
@@ -319,11 +419,14 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
   const plan: RoundPlan = {
     planId: `round-${now.toISOString().replace(/[-:]/g, "").slice(0, 15)}-${randomBytes(3).toString("hex")}`,
     createdAt: now.toISOString(),
-    harnessCommit,
+    ...(harnessCommit === undefined ? {} : { harnessCommit }),
+    ...(engineVersion === undefined ? {} : { engineVersion }),
     tasks: tasks.map((task) => task.id),
     configurations: configurations.map((configuration) => configuration.name),
     repeats,
     ...(pillarLines === undefined ? {} : { pillars: pillarLines }),
+    ...(sides.length === 0 ? {} : { sides }),
+    ...(compare === undefined ? {} : { compare }),
     runs,
     estimate: { perRun, totalTokens: unknownRuns === 0 ? knownTokens : "unknown", knownTokens, unknownRuns },
   };
@@ -339,8 +442,11 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
   };
 }
 
-/** A plan by id, refused when it is unknown, older than a day or planned against a harness commit that has moved. */
-export async function loadPlan(planId: string, context: Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "now">): Promise<RoundPlan> {
+/** What reading a plan needs: where the plans are, and what tells whether one still holds. */
+export type PlanContext = Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "engineVersion" | "now">;
+
+/** A plan by id, refused when it is unknown, older than a day, or planned against a harness, an engine or a side that is another now. */
+export async function loadPlan(planId: string, context: PlanContext): Promise<RoundPlan> {
   if (!/^[\w-]+$/.test(planId)) throw new BenchmarkError(`Invalid planId "${planId}".`);
   const folders = placesOf(context.benchmarksDir).plans.map((folder) => folder.dir);
   const file = folders.map((folder) => join(folder, `${planId}.json`)).find((candidate) => existsSync(candidate));
@@ -354,11 +460,38 @@ export async function loadPlan(planId: string, context: Pick<BenchmarkRunContext
   if (!(age <= PLAN_MAX_AGE_MS)) {
     throw new BenchmarkError(`Plan ${planId} is stale: it is older than 24 hours. Plan again.`);
   }
-  const head = await headCommit(context.harnessDir);
-  if (head !== plan.harnessCommit) {
-    throw new BenchmarkError(`Plan ${planId} is stale: the harness commit moved from ${plan.harnessCommit} to ${head}. Plan again.`);
+  if (plan.harnessCommit !== undefined) {
+    const head = await headCommit(context.harnessDir);
+    if (head !== plan.harnessCommit) {
+      throw new BenchmarkError(`Plan ${planId} is stale: the harness commit moved from ${plan.harnessCommit} to ${head}. Plan again.`);
+    }
+  } else if (engineVersionOf(context) !== plan.engineVersion) {
+    throw new BenchmarkError(`Plan ${planId} is stale: the engine in use changed from ${plan.engineVersion} to ${context.engineVersion}. Plan again.`);
+  }
+  for (const side of plan.sides ?? []) {
+    if ((await fingerprintSide(side.configuration, side.start)) !== side.fingerprint) {
+      throw new BenchmarkError(`Plan ${planId} is stale: ${side.start}, the start of configuration "${side.configuration}", changed since. Plan again.`);
+    }
   }
   return plan;
+}
+
+const CONVERSATIONS_DIR = ".conversations";
+
+/** Where a run's conversations are kept: beside the rounds, outside every run directory. */
+const conversationsOf = (runsRoot: string, roundId: string, runId: string): string => join(resolve(runsRoot), CONVERSATIONS_DIR, roundId, runId);
+
+/** The sum of a figure over a run's sessions, or nothing when one of them did not report it. */
+function summed<Field>(runs: Work["runs"], figure: "reportedCost" | "turns", field: (total: number) => Field): Field | Record<string, never> {
+  const values = runs.flatMap((run) => run[figure] ?? []);
+  return values.length < runs.length ? {} : field(values.reduce((total, value) => total + value, 0));
+}
+
+/** What a record says of the corrections; a run that was interrupted never came to say how many it took. */
+function correctionsOf(task: Task, work: Work): Pick<RunRecord, "attempts" | "corrections"> {
+  if (task.corrections === undefined) return {};
+  const corrections = work.grade?.pass === true ? work.attempts.length - 1 : ("never" as const);
+  return { attempts: work.attempts, ...(work.outcome === "interrupted" ? {} : { corrections }) };
 }
 
 /** Run a confirmed plan: every run in order, each recorded once. */
@@ -378,7 +511,10 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
   } catch {
     throw new BenchmarkError(`Plan ${planId} names a configuration that no longer exists. Plan again.`);
   }
+  const moved = configurations.find((configuration) => startOf(configuration, context) !== plan.sides?.find((side) => side.configuration === configuration.name)?.start);
+  if (moved !== undefined) throw new BenchmarkError(`Plan ${planId} is stale: the start of configuration "${moved.name}" is another folder now. Plan again.`);
   await refuseUncheckedTasks(tasks as Task[], context);
+  refuseUncontinuable(tasks as Task[], configurations);
 
   // Checked before the first run so a repeated plan id fails without spending anything.
   const taken = plan.runs.find((run) => recordExists(context.benchmarksDir, plan.planId, runIdOf(run)));
@@ -394,7 +530,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
     }
   }
 
-  const repositoryFor = (repo: string): string => (repo === "harness" ? context.harnessDir : join(context.codebasesDir, repo));
+  const repositoryFor = (repo: string): string => repositoryOf(repo, context);
 
   const summaries: RunSummary[] = [];
   const modes = new Set<"sandboxed" | "open">();
@@ -418,6 +554,8 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
         }
         const task = loaded.tasks.find((entry) => entry.id === run.task)!;
         const configuration = configurations.find((entry) => entry.name === run.configuration)!;
+        const start = startOf(configuration, context);
+        const harnessCommit = harnessCommitOf(run, plan);
         const runId = runIdOf(run);
         if (interruption.requested) throw new BenchmarkError("the round was interrupted before this run started.");
         const startedAt = now();
@@ -428,74 +566,81 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           roundId: plan.planId,
           runId,
           sources: run.sources,
+          ...(start === undefined ? {} : { side: { start, task: task.id } }),
           repositoryFor,
           configuration,
           pillars: loaded.pillars,
           harnessDist,
+          unseen: unseenBy(context),
           ...(context.install === undefined ? {} : { installRoot: context.install.rootDir }),
           omit: task.kind === "code" ? [...task.omit, ...hiddenTestOmissions(task, run.sources)] : task.omit,
           ...(task.keepMedia === undefined ? {} : { keepMedia: task.keepMedia }),
           ...(task.kind === "code"
             ? {
                 allowCommands: task.allowCommands,
-                ...(task.linkDependencies.length === 0 ? {} : { linkDependencies: { repo: task.grader.repo, paths: task.linkDependencies } }),
+                linkDependencies: linksOf(task),
               }
             : {}),
         });
 
-        // Made before the session starts, so that the sandbox can show it read-only: a session cannot put another number in it.
         const pidFile = join(directory.runDir, AGENT_PID_FILE);
-        await writeFile(pidFile, "");
-        const agent = await runAgent({
-          instruction: task.instruction,
-          runDir: directory.runDir,
-          settingsPath: directory.settingsPath,
-          pidFile,
-          now,
-          configuration,
-          purpose: `benchmark run ${runId}`,
-          transcriptRoot: context.transcriptRoot,
-          ...(context.timeoutMs === undefined ? {} : { timeoutMs: context.timeoutMs }),
-          ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
-          ...(context.install === undefined ? {} : { install: context.install }),
+        const conversationsDir = conversationsOf(context.runsRoot, plan.planId, runId);
+        let diff: string | undefined;
+        const work = await workThrough({
+          task,
+          conversationsDir,
+          // Made before the session starts, so that the sandbox can show it read-only: a session cannot put another number in it.
+          prepare: () => writeFile(pidFile, ""),
+          finish: () => rm(pidFile, { force: true }),
+          session: {
+            runDir: directory.runDir,
+            settingsPath: directory.settingsPath,
+            pidFile,
+            readable: directory.dependencies,
+            withoutInstall: true,
+            now,
+            configuration,
+            purpose: `benchmark run ${runId}`,
+            transcriptRoot: context.transcriptRoot,
+            ...(context.timeoutMs === undefined ? {} : { timeoutMs: context.timeoutMs }),
+            ...(context.agentEnvironment === undefined ? {} : { environment: context.agentEnvironment }),
+            ...(context.install === undefined ? {} : { install: context.install }),
+          },
+          grade: async (answer): Promise<Grade | CodeGrade> => {
+            if (task.kind === "question") return gradeQuestion(task, answer);
+            const graded = await gradeCode({
+              task,
+              runDir: directory.runDir,
+              baselineCommit: directory.baselineCommit,
+              placeOf: (repo) => run.sources.find((source) => source.repo === repo)!.at,
+              repositoryFor,
+            });
+            diff = graded.diff;
+            return graded.grade;
+          },
         });
-        await rm(pidFile, { force: true });
+        // Written when no session is left to find it.
+        if (diff !== undefined) await writeFile(join(directory.runDir, AGENT_DIFF_FILE), diff);
 
-        if (agent.outcome === "not-started") {
+        if (work.refused !== undefined && work.runs.length === 0) {
           // Nothing ran here, so nothing is left in the way of running the plan later.
-          await rm(directory.runDir, { recursive: true, force: true });
-          await rmdir(dirname(directory.runDir)).catch(() => undefined);
-          const { rule, reason } = agent.notStarted ?? {};
-          stopped = { reason: reason ?? "the session was refused", ...(rule === undefined ? {} : { rule }), notStarted: plan.runs.slice(index).map(runIdOf) };
+          for (const folder of [directory.runDir, conversationsDir]) {
+            await rm(folder, { recursive: true, force: true });
+            await rmdir(dirname(folder)).catch(() => undefined);
+          }
+          stopped = { ...work.refused, notStarted: plan.runs.slice(index).map(runIdOf) };
           context.progress?.(`[${summaries.length + 1}/${plan.runs.length}] ${runId} not started: ${stopped.reason}`);
           break;
         }
 
-        let grade: RunRecord["grade"];
-        let interrupted = agent.outcome === "interrupted";
-        if (agent.outcome === "completed") {
-          if (task.kind === "question") grade = gradeQuestion(task, agent.answer);
-          else {
-            const graded = run.sources.find((source) => source.repo === task.grader.repo)!;
-            try {
-              grade = await gradeCode({
-                task,
-                runDir: directory.runDir,
-                baselineCommit: directory.baselineCommit,
-                sourceDir: join(directory.runDir, graded.at),
-                repositoryDir: repositoryFor(graded.repo),
-              });
-            } catch (error) {
-              if (!(error instanceof InterruptedError)) throw error;
-              interrupted = true;
-            }
-          }
-        }
+        const { grade, sessions } = work;
+        const agent = work.runs[work.runs.length - 1];
+        const transcript = work.transcripts?.at(-1);
         const figures = await deriveFigures({
-          ...(agent.transcriptPath === undefined ? {} : { transcriptPath: agent.transcriptPath }),
-          ...(agent.events === undefined ? {} : { events: agent.events }),
+          ...(transcript === undefined ? {} : { ...transcript, earlier: work.transcripts?.slice(0, -1) }),
           answer: agent.answer,
           ...(grade === undefined ? {} : { grade }),
+          claims: work.attempts.flatMap((attempt) => attempt.claimedSuccess ?? []),
         });
 
         const record: RunRecord = {
@@ -507,19 +652,23 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           configuration: run.configuration,
           configurationResolved: configuration,
           repeat: run.repeat,
-          harnessCommit: harnessCommitOf(run, plan),
+          ...(harnessCommit === undefined ? { engineVersion: plan.engineVersion } : { harnessCommit }),
           startedAt: startedAt.toISOString(),
           endedAt: now().toISOString(),
-          outcome: interrupted ? "interrupted" : agent.outcome === "completed" ? "graded" : agent.outcome,
+          outcome: work.outcome,
+          ...(work.failure === undefined ? {} : { failure: work.failure }),
+          sessions,
+          ...correctionsOf(task, work),
+          ...(task.noCommits === true ? { committed: await commitMade(directory.runDir, directory.baselineCommit) } : {}),
           ...(grade === undefined ? {} : { grade }),
           answer: agent.answer.slice(0, ANSWER_CAP_CHARS),
-          tokens: agent.tokens,
-          ...(agent.reportedCost === undefined ? {} : { reportedCost: { usd: agent.reportedCost, basis: "notional" as const } }),
-          ...(agent.turns === undefined ? {} : { turns: agent.turns }),
+          tokens: totalTokens(sessions.map((session) => session.tokens)),
+          ...summed(work.runs, "reportedCost", (usd) => ({ reportedCost: { usd, basis: "notional" as const } })),
+          ...summed(work.runs, "turns", (turns) => ({ turns })),
           ...(agent.usage === undefined ? {} : { usage: agent.usage }),
-          wallMs: agent.wallMs,
+          wallMs: sessions.reduce((total, session) => total + session.wallMs, 0),
           ...(agent.sandbox === undefined ? {} : { sandbox: agent.sandbox }),
-          ...(agent.refusedHosts === undefined ? {} : { refusedHosts: agent.refusedHosts }),
+          ...(work.runs.every((entry) => entry.refusedHosts === undefined) ? {} : { refusedHosts: [...new Set(work.runs.flatMap((entry) => entry.refusedHosts ?? []))] }),
           ...(agent.sessionId === undefined ? {} : { sessionId: agent.sessionId }),
           ...(agent.transcriptPath === undefined ? {} : { transcriptPath: agent.transcriptPath }),
           runDir: directory.runDir,
@@ -531,7 +680,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
         context.progress?.(
           `[${summaries.length + 1}/${plan.runs.length}] ${runId} ${record.outcome}${grade === undefined ? "" : grade.pass ? " pass" : " fail"}`,
         );
-        if (interrupted) throw new BenchmarkError("the run was interrupted and recorded as interrupted; the round stops here.");
+        if (work.outcome === "interrupted" && work.refused === undefined) throw new BenchmarkError("the run was interrupted and recorded as interrupted; the round stops here.");
 
         summaries.push({
           task: run.task,
@@ -542,6 +691,10 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           tokens: record.tokens.input + record.tokens.output + record.tokens.cacheRead + record.tokens.cacheCreation,
         });
         if (record.sandbox !== undefined) modes.add(record.sandbox);
+        if (work.refused !== undefined) {
+          stopped = { ...work.refused, notStarted: plan.runs.slice(index + 1).map(runIdOf) };
+          break;
+        }
       } catch (error) {
         throw new BenchmarkError(
           `Round stopped at ${runIdOf(run)}: ${(error as Error).message} ${summaries.length} earlier run(s) are recorded in ${recordsDir}.`,
@@ -561,6 +714,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
 export async function benchmarkRun(input: BenchmarkRunInput, context: BenchmarkRunContext): Promise<PlanResult | RoundResult> {
   if (input.planId !== undefined) {
     if (typeof input.planId !== "string") throw new BenchmarkError("Invalid planId: expected a string");
+    if (input.compare !== undefined) throw new BenchmarkError("The rule of a comparison stands in its plan and cannot be changed when the plan is run. Leave compare out, or plan again.");
     return runRound(input.planId, context);
   }
   return planRound(input, context);

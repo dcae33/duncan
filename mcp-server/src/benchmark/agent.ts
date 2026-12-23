@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
 import { readClaudeSession } from "../metrics/hosts/claude-transcripts.js";
-import { CLAUDE_PROGRAM } from "../models/claude-adapter.js";
+import { CLAUDE_PROGRAM, continueArguments } from "../models/claude-adapter.js";
 import { startSession, type ModelInstall, type SessionRefusal, type SessionResult } from "../models/session.js";
 import type { ModelClass } from "../utils/model-classes.js";
 import { tokensOf } from "../utils/claude-transcripts.js";
@@ -30,6 +31,8 @@ export interface AgentCommandValues {
   model?: string;
   effort?: string;
   guardUsd: number;
+  /** The conversation to continue; absent for a session that starts one. */
+  conversation?: string;
 }
 
 /**
@@ -54,8 +57,12 @@ export function defaultAgentArgv(values: AgentCommandValues): string[] {
     String(values.guardUsd),
     ...(values.model === undefined ? [] : ["--model", values.model]),
     ...(values.effort === undefined ? [] : ["--effort", values.effort]),
+    ...continueArguments(values.conversation),
   ];
 }
+
+/** Where an agent command says which conversation to continue. */
+export const CONVERSATION_PLACEHOLDER = "{conversation}";
 
 const PLACEHOLDERS: Record<string, (values: AgentCommandValues) => string> = {
   "{instruction}": (values) => values.instruction,
@@ -64,12 +71,14 @@ const PLACEHOLDERS: Record<string, (values: AgentCommandValues) => string> = {
   "{model}": (values) => values.model ?? "",
   "{effort}": (values) => values.effort ?? "",
   "{guardUsd}": (values) => String(values.guardUsd),
+  [CONVERSATION_PLACEHOLDER]: (values) => values.conversation ?? "",
 };
 
-/** A configuration's argv template with every placeholder replaced. Values are never re-expanded. */
+/** A configuration's argv template with every placeholder replaced. Values are never re-expanded. An argument that names the conversation is left out of a session that starts one. */
 export function expandAgentCommand(template: readonly string[], values: AgentCommandValues): string[] {
   const pattern = new RegExp(Object.keys(PLACEHOLDERS).map((name) => name.replace(/[{}]/g, "\\$&")).join("|"), "g");
-  return template.map((argument) => argument.replace(pattern, (name) => PLACEHOLDERS[name](values)));
+  const given = values.conversation === undefined ? template.filter((argument) => !argument.includes(CONVERSATION_PLACEHOLDER)) : template;
+  return given.map((argument) => argument.replace(pattern, (name) => PLACEHOLDERS[name](values)));
 }
 
 export function agentArgvFor(configuration: Configuration, values: AgentCommandValues): string[] {
@@ -78,11 +87,25 @@ export function agentArgvFor(configuration: Configuration, values: AgentCommandV
     : expandAgentCommand(configuration.agentCommand, values);
 }
 
+/** A conversation an earlier session of the run began. */
+export interface ContinuedConversation {
+  id: string;
+  /** What it reported it cost so far. */
+  costUsd: number;
+  /** Its transcript's events so far. */
+  events?: AgentEvent[];
+}
+
 export interface AgentRunRequest {
   instruction: string;
   runDir: string;
   settingsPath: string;
   configuration: Configuration;
+  /** What this session may spend, where it is less than the configuration's cap. */
+  capUsd?: number;
+  /** The folder that keeps the session's conversation, so that a later session can continue it. */
+  conversationFolder?: string;
+  continues?: ContinuedConversation;
   /** The class of model for a configuration that names none. */
   modelClass?: ModelClass;
   /** The install whose setting says where its models come from; without one, the subscription. */
@@ -98,6 +121,10 @@ export interface AgentRunRequest {
   pidFile?: string;
   /** The folders the agent writes beside its run directory; in the sandbox it writes nowhere else. */
   writable?: readonly string[];
+  /** The folders the agent reads beside its run directory. */
+  readable?: readonly string[];
+  /** True for an agent that is not shown the install or its workspaces. */
+  withoutInstall?: boolean;
   /** False for an agent that writes nothing in its run directory. */
   writesRunDir?: boolean;
   /** The clock a usage reading is stamped with; the night runner passes its own. */
@@ -120,6 +147,7 @@ export interface AgentRun {
   sessionId?: string;
   answer: string;
   tokens: AgentEventTokens;
+  /** Of this session alone: the host reports a continued conversation's whole cost. */
   reportedCost?: number;
   turns?: number;
   durationMs?: number;
@@ -150,13 +178,39 @@ export async function findTranscript(transcriptRoot: string, sessionId: string):
 
 const ZERO_TOKENS: AgentEventTokens = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
 
+/** The sum of several counts of tokens, kind by kind. */
+export const totalTokens = (counts: readonly AgentEventTokens[]): AgentEventTokens =>
+  counts.reduce<AgentEventTokens>(
+    (total, count) => ({
+      input: total.input + count.input,
+      output: total.output + count.output,
+      cacheRead: total.cacheRead + count.cacheRead,
+      cacheCreation: total.cacheCreation + count.cacheCreation,
+    }),
+    { ...ZERO_TOKENS },
+  );
+
+const countsIn = (events: readonly AgentEvent[]): AgentEventTokens[] => events.flatMap((event) => event.tokens ?? []);
+
+/** What the transcript counts beyond what its conversation had counted before. */
+function transcriptTokens(events: readonly AgentEvent[], before: readonly AgentEvent[]): AgentEventTokens {
+  const [now, then] = [totalTokens(countsIn(events)), totalTokens(countsIn(before))];
+  return { input: now.input - then.input, output: now.output - then.output, cacheRead: now.cacheRead - then.cacheRead, cacheCreation: now.cacheCreation - then.cacheCreation };
+}
+
+async function transcriptOf(request: AgentRunRequest, sessionId: string): Promise<string | undefined> {
+  const kept = request.conversationFolder === undefined ? undefined : join(request.conversationFolder, `${sessionId}.jsonl`);
+  return kept !== undefined && existsSync(kept) ? kept : findTranscript(request.transcriptRoot, sessionId);
+}
+
 function isBudgetStop(result: Json): boolean {
   return typeof result.subtype === "string" && /budget/i.test(result.subtype);
 }
 
 /** Run the agent for one task in its run directory and capture its figures. Never throws for an agent's failure. */
 export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
-  const { configuration } = request;
+  const { configuration, continues } = request;
+  const capUsd = request.capUsd ?? configuration.guardUsd;
   const argvWith = (values: { settingsPath?: string; model?: string; capUsd?: number }): string[] =>
     agentArgvFor(configuration, {
       instruction: request.instruction,
@@ -164,7 +218,8 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
       settingsPath: values.settingsPath ?? request.settingsPath,
       model: values.model,
       effort: configuration.effort,
-      guardUsd: values.capUsd ?? configuration.guardUsd,
+      guardUsd: values.capUsd ?? capUsd,
+      ...(continues === undefined ? {} : { conversation: continues.id }),
     });
 
   const started = Date.now();
@@ -173,13 +228,17 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     cwd: request.runDir,
     timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     settingsPath: request.settingsPath,
-    capUsd: configuration.guardUsd,
+    capUsd,
+    ...(request.conversationFolder === undefined ? {} : { conversationFolder: request.conversationFolder }),
+    ...(continues === undefined ? {} : { conversationCostUsd: continues.costUsd }),
     ...(request.purpose === undefined ? {} : { purpose: request.purpose }),
     ...(configuration.model === undefined ? {} : { model: configuration.model }),
     ...(request.modelClass === undefined ? {} : { modelClass: request.modelClass }),
     ...(request.environment === undefined ? {} : { environment: request.environment }),
     ...(request.pidFile === undefined ? {} : { pidFile: request.pidFile }),
     ...(request.writable === undefined ? {} : { writable: request.writable }),
+    ...(request.readable === undefined ? {} : { readable: request.readable }),
+    ...(request.withoutInstall === undefined ? {} : { withoutInstall: request.withoutInstall }),
     ...(request.writesRunDir === undefined ? {} : { writesWorkingFolder: request.writesRunDir }),
     ...(request.install === undefined ? {} : { install: request.install }),
     ...(request.now === undefined ? {} : { now: request.now }),
@@ -220,40 +279,31 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
   }
 
   const sessionId = typeof result.session_id === "string" ? result.session_id : undefined;
-  const transcriptPath = sessionId === undefined ? undefined : await findTranscript(request.transcriptRoot, sessionId);
+  const transcriptPath = sessionId === undefined ? undefined : await transcriptOf(request, sessionId);
   const read = transcriptPath === undefined ? undefined : await readClaudeSession(transcriptPath);
 
   const reportedTokens = result.usage === undefined ? undefined : tokensOf(result.usage);
   const tokens =
     reportedTokens !== undefined && sumTokens(reportedTokens) > 0
       ? reportedTokens
-      : (read?.events.reduce<AgentEventTokens>(
-          (total, event) =>
-            event.tokens === undefined
-              ? total
-              : {
-                  input: total.input + event.tokens.input,
-                  output: total.output + event.tokens.output,
-                  cacheRead: total.cacheRead + event.tokens.cacheRead,
-                  cacheCreation: total.cacheCreation + event.tokens.cacheCreation,
-                },
-          { ...ZERO_TOKENS },
-        ) ?? { ...ZERO_TOKENS });
+      : transcriptTokens(read?.events ?? [], continues?.events ?? []);
 
+  const isElsewhere = continues !== undefined && sessionId !== undefined && sessionId !== continues.id;
   const outcome: AgentOutcome = isBudgetStop(result)
     ? "capped"
-    : result.is_error === true || execution.exitCode !== 0
+    : result.is_error === true || execution.exitCode !== 0 || isElsewhere
       ? "agent-failed"
       : "completed";
+  const whyNot = isElsewhere ? "the session answered in another conversation than the one it was to continue" : failure(`exit ${execution.exitCode}, result subtype ${String(result.subtype)}`);
 
   return {
     outcome,
     exitCode: execution.exitCode,
-    ...(outcome === "completed" ? {} : { failure: failure(`exit ${execution.exitCode}, result subtype ${String(result.subtype)}`) }),
+    ...(outcome === "completed" ? {} : { failure: whyNot }),
     ...(sessionId === undefined ? {} : { sessionId }),
     answer: typeof result.result === "string" ? result.result : "",
     tokens,
-    ...(typeof result.total_cost_usd === "number" ? { reportedCost: result.total_cost_usd } : {}),
+    ...(typeof result.total_cost_usd === "number" ? { reportedCost: Math.max(0, result.total_cost_usd - (continues?.costUsd ?? 0)) } : {}),
     ...(typeof result.num_turns === "number" ? { turns: result.num_turns } : {}),
     ...(typeof result.duration_ms === "number" ? { durationMs: result.duration_ms } : {}),
     wallMs,

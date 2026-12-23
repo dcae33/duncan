@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sumTokens, type AgentEventTokens } from "../utils/token-counts.js";
 import { BenchmarkError, type MediaLeftOut } from "./run-dir.js";
-import type { Figures } from "./figures.js";
+import type { Figure, Figures } from "./figures.js";
 import type { Grade } from "./grade.js";
 import type { CodeGrade } from "./grade-code.js";
 import { RUNS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
@@ -23,6 +23,24 @@ export const ANSWER_CAP_CHARS = 4000;
 
 export type RecordOutcome = "graded" | "agent-failed" | "timed-out" | "capped" | "interrupted";
 
+/** One start of the agent: a session of its own, or a conversation continued with a correction. */
+export interface SessionRecord {
+  sessionId?: string;
+  isContinued?: true;
+  tokens: AgentEventTokens;
+  wallMs: number;
+  /** The tokens in the context at the session's first answer. */
+  contextAtFirstAnswer?: Figure<number>;
+  transcriptPath?: string;
+}
+
+/** One grading of a run whose task has corrections. */
+export interface AttemptRecord {
+  grade: Grade | CodeGrade;
+  /** Of a graded fail: whether the answer claimed success. */
+  claimedSuccess?: Figure<boolean>;
+}
+
 export interface RunRecord {
   schemaVersion: typeof RECORD_SCHEMA_VERSION;
   roundId: string;
@@ -32,10 +50,21 @@ export interface RunRecord {
   configuration: string;
   configurationResolved: Configuration;
   repeat: number;
-  harnessCommit: string;
+  harnessCommit?: string;
+  /** The version of the engine in use, where the round had no harness commit. */
+  engineVersion?: string;
   startedAt: string;
   endedAt: string;
   outcome: RecordOutcome;
+  /** Why a run ended after its first session, when it did not come to its last grade. */
+  failure?: string;
+  /** Each start of the agent in order; the run's tokens, time and cost are those of all of them. */
+  sessions?: SessionRecord[];
+  /** For a task with corrections: each grading in order, and how many corrections a pass took. */
+  attempts?: AttemptRecord[];
+  corrections?: number | "never";
+  /** For a task that says not to commit: whether a commit was made in the run directory. */
+  committed?: Figure<boolean>;
   /** A task that completed: a question's property verdicts, or a code task's hidden-test result. */
   grade?: Grade | CodeGrade;
   answer: string;
@@ -49,6 +78,7 @@ export interface RunRecord {
   sandbox?: "sandboxed" | "open";
   /** Each host the door of the sandbox refused the session, once. */
   refusedHosts?: string[];
+  /** Of the last session. */
   sessionId?: string;
   transcriptPath?: string;
   runDir: string;

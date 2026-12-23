@@ -150,7 +150,7 @@ async function decidePillar(request: PillarRoundRequest, pillar: PillarId): Prom
   if (candidate === undefined) return run("no earlier round has both configurations for every task and repeat");
 
   const patterns = [...pillarPaths(request.definitions, pillar), ...SHARED_PATHS];
-  const oldCommits = [...new Set(candidate.records.map((record) => record.harnessCommit))];
+  const oldCommits = [...new Set(candidate.records.flatMap((record) => record.harnessCommit ?? []))];
   for (const oldCommit of oldCommits) {
     const files = await changedFiles(request.harnessDir, oldCommit, request.harnessCommit);
     if (files === null) return run(`harness commit ${shortSha(oldCommit)} of ${candidate.roundId} is not in the history`);

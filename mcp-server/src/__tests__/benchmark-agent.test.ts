@@ -90,6 +90,14 @@ describe("the agent command", () => {
     expect(agentArgvFor(configurationOf("c"), values)[0]).toBe("claude");
   });
 
+  it("names the conversation to continue, and leaves that argument out of a session that starts one", () => {
+    const template = ["agent", "{instruction}", "--resume={conversation}"];
+    expect(expandAgentCommand(template, values)).toEqual(["agent", "Where is the port set?"]);
+    expect(expandAgentCommand(template, { ...values, conversation: "c-1" })).toEqual(["agent", "Where is the port set?", "--resume=c-1"]);
+    expect(defaultAgentArgv(values)).not.toContain("--resume");
+    expect(defaultAgentArgv({ ...values, conversation: "c-1" }).slice(-2)).toEqual(["--resume", "c-1"]);
+  });
+
   it("does not expand a placeholder that an instruction itself contains", () => {
     const argv = expandAgentCommand(["{instruction}", "{runDir}"], { ...values, instruction: "mentions {runDir}" });
     expect(argv).toEqual(["mentions {runDir}", "/runs/r1"]);

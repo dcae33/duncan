@@ -44,7 +44,7 @@ export const WINDOW_CLOSES_MINUTES = clockMinutes(7, 30);
 export const FREE_JOB_DEADLINE = { hours: 7, minutes: 55 };
 
 export interface NightContext
-  extends Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "codebasesDir" | "runsRoot" | "transcriptRoot" | "install"> {
+  extends Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "engineVersion" | "codebasesDir" | "runsRoot" | "transcriptRoot" | "install"> {
   /** The config root: standing jobs' directories are relative to it, and it is the first repository snapshotted. */
   rootDir: string;
   /** The engine folder, whose built command wraps a heavy free job; the root when absent. */

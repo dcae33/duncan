@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { runProcess, type OutputFollower, type ProcessResult } from "../utils/run-program.js";
 import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap.js";
 import { sandboxEnvironment } from "../sandbox/environment.js";
@@ -83,6 +83,10 @@ export interface SessionRequest {
   install?: ModelInstall;
   /** The folders the session writes beside its working folder; in the sandbox it writes nowhere else. */
   writable?: readonly string[];
+  /** The folders the session reads besides what every session of its kind sees. */
+  readable?: readonly string[];
+  /** True for a session that is given the install's sign-in, limit and denials and is not shown the install or its workspaces. */
+  withoutInstall?: boolean;
   /** False for a session that writes nothing in its working folder. */
   writesWorkingFolder?: boolean;
   /** A session of the host at the install's root, which writes what a person working there writes and nothing that guards it. */
@@ -387,6 +391,8 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
       workingFolder: request.cwd,
       ...(request.writesWorkingFolder === undefined ? {} : { writesWorkingFolder: request.writesWorkingFolder }),
       ...(request.writable === undefined ? {} : { writable: request.writable }),
+      ...(request.readable === undefined ? {} : { readable: request.readable }),
+      ...(request.withoutInstall === true ? { withoutInstall: true } : {}),
       ...(request.isHostSession === true ? { isHostSession: true } : {}),
       ...(request.conversationFolder === undefined ? {} : { transcriptsFolder: request.conversationFolder }),
       ...(run.settingsPath === undefined || !run.settingsPath.startsWith(`${sessionFolder}/`) ? {} : { settingsFile: run.settingsPath }),
@@ -394,8 +400,8 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
       signIn: run.signIn,
       doors: run.doors,
       environment,
-      // The program inside and node, wherever they are: an install shows them already, a checkout's tests do not.
-      starterFiles: [insideProgram, join(dirname(dirname(dirname(insideProgram))), "package.json"), process.execPath],
+      // The program inside and node, wherever they are: an install shows them already, a checkout's tests do not. A session without the install is shown the program its command names too.
+      starterFiles: [insideProgram, join(dirname(dirname(dirname(insideProgram))), "package.json"), process.execPath, ...(request.withoutInstall === true && isAbsolute(run.argv[0]) ? [run.argv[0]] : [])],
     },
     facts,
   );

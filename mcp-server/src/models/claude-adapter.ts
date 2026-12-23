@@ -87,6 +87,9 @@ export interface HostAdapter {
 
 export const CLAUDE_PROGRAM = "claude";
 
+/** The options that continue a conversation, none for a session that starts one. */
+export const continueArguments = (conversation: string | undefined): string[] => (conversation === undefined ? [] : ["--resume", conversation]);
+
 const VENDOR_ADDRESS = "https://api.anthropic.com";
 const VENDOR_API_VERSION = "2023-06-01";
 
@@ -270,7 +273,7 @@ export const claudeAdapter: HostAdapter = {
         // Only the approval server starts: the install's own servers are not the run's.
         "--strict-mcp-config",
         ...asking,
-        ...(request.conversation === undefined ? [] : ["--resume", request.conversation]),
+        ...continueArguments(request.conversation),
       ],
       settings: { permissions: { defaultMode: "default", allow: [...(request.allow ?? [])] } },
     };

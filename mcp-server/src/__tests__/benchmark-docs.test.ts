@@ -106,3 +106,30 @@ describe("agent-rules", () => {
     );
   });
 });
+
+describe("the documentation of a comparison", () => {
+  const readme = read("domains", "it", "benchmarks", "README.md");
+  const tools = read("mcp-server", "TOOLS.md");
+  const cli = read("mcp-server", "src", "cli.ts");
+  const playbook = read("domains", "it", "playbooks", "benchmark", "SKILL.md");
+  const sectionOf = (name: string): string => tools.slice(tools.indexOf(`## ${name}`), tools.indexOf("\n## ", tools.indexOf(`## ${name}`) + 1));
+
+  it("names every new field in the readme and in the reference", () => {
+    for (const text of [readme, sectionOf("benchmark-run")]) {
+      for (const field of ["`start`", "`then`", "`corrections`", "`noCommits", "`also`", "`compare`"]) expect([field, text.includes(field)]).toEqual([field, true]);
+    }
+    expect(readme).toContain("{conversation}");
+    for (const text of [readme, sectionOf("benchmark-report")]) expect(text).toContain("`figuresOnly`");
+  });
+
+  it("is in the commands' help and in the playbook", () => {
+    expect(cli.match(/^ {2}benchmark-run .*$/m)?.[0]).toContain("compare {side, against, margin}");
+    expect(cli.match(/^ {2}benchmark-report .*$/m)?.[0]).toContain("figuresOnly");
+    for (const words of ['"compare":{', '"figuresOnly":true', "A comparison from the start"]) expect(playbook).toContain(words);
+  });
+
+  it("says that the hidden tests are written into a copy", () => {
+    expect(readme).toContain("The work is graded in a copy of the run directory");
+    expect(sectionOf("benchmark-run")).toContain("in a copy of the run directory write the hidden tests");
+  });
+});

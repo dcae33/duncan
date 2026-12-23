@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
 import { secretDenials } from "../secrets/list.js";
@@ -11,6 +11,7 @@ import { BENCHMARK_RUNS_DIR_ENV } from "../workspaces/part-settings.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import type { Configuration, TaskSource } from "./schema.js";
 import type { PillarId, Pillars, StripLines } from "./pillars.js";
+import { laySide } from "./side.js";
 
 /**
  * The run directory: a fresh, self-contained copy of the sources a task names, exported from git at
@@ -35,6 +36,9 @@ const ALWAYS_OMITTED = [
   ".gemini/commands/benchmark.toml",
   ".cursor/commands/benchmark.md",
 ];
+
+/** The same in an install, where the engine has a folder of its own, tasks lie in a workspace and records under assistant. */
+const OMITTED_FROM_A_SIDE = ["engine/*/domains/it/playbooks/benchmark/", "workspaces/*/benchmarks/", "assistant/benchmarks/"];
 
 const BASELINE_DATE = "2000-01-01T00:00:00Z";
 
@@ -284,30 +288,36 @@ export function buildRunSettings(
   appliedSettings: Record<string, unknown>,
   allowCommands: string[] = [],
   installRoot?: string,
+  keepsCommandDenials = false,
 ): JsonObject {
   const statusLine = baseSettings.statusLine as { command?: string } | undefined;
-  const harnessAllow = (baseSettings.permissions as { allow?: unknown } | undefined)?.allow;
+  const harnessRules = baseSettings.permissions as { allow?: unknown; deny?: unknown } | undefined;
   // Command rules only: a real session runs with the harness's own allow list, but its path rules are relative to
   // the harness, and `../` from a run directory is the round folder with every sibling run in it.
-  const harnessCommands = (Array.isArray(harnessAllow) ? harnessAllow : []).filter(
-    (rule): rule is string => typeof rule === "string" && rule.startsWith("Bash("),
-  );
+  const commandRules = (rules: unknown): string[] =>
+    (Array.isArray(rules) ? rules : []).filter((rule): rule is string => typeof rule === "string" && rule.startsWith("Bash("));
   return {
     ...appliedSettings,
     hooks: filterHooks(baseSettings.hooks, removedHooks),
     ...(statusLine !== undefined && !commandNames(statusLine.command, removedHooks) ? { statusLine } : {}),
     permissions: {
       allow: [...new Set([
-        ...harnessCommands,
+        ...commandRules(harnessRules?.allow),
         `Read(${absolutePathRule(runDir)})`,
         `Edit(${absolutePathRule(runDir)})`,
         `Write(${absolutePathRule(runDir)})`,
         "Bash(node mcp-server/dist/cli.js:*)",
         ...allowCommands,
       ])],
-      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)", ...moneyDenials(installRoot), ...secretDenials(installRoot)],
+      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)", ...moneyDenials(installRoot), ...secretDenials(installRoot), ...(keepsCommandDenials ? commandRules(harnessRules?.deny) : [])],
     },
   };
+}
+
+/** Paths of a source to link from its repository. */
+export interface LinkedDependencies {
+  repo: string;
+  paths: string[];
 }
 
 export interface RunDirectoryRequest {
@@ -315,6 +325,8 @@ export interface RunDirectoryRequest {
   roundId: string;
   runId: string;
   sources: TaskSource[];
+  /** The prepared folder the run starts from, and the task whose files are laid over it. */
+  side?: { start: string; task: string };
   /** The repository directory a source's `repo` names. */
   repositoryFor: (repo: string) => string;
   configuration: Configuration;
@@ -330,7 +342,9 @@ export interface RunDirectoryRequest {
   /** The install the round runs for, whose limit and settings file the run's settings deny. */
   installRoot?: string;
   /** Paths inside a source, such as mcp-server/node_modules, symlinked from the repository into the run directory. */
-  linkDependencies?: { repo: string; paths: string[] };
+  linkDependencies?: LinkedDependencies | readonly LinkedDependencies[];
+  /** What no run may see, so that a dependency folder that holds it is refused. */
+  unseen?: readonly string[];
 }
 
 export interface RunDirectory {
@@ -340,6 +354,8 @@ export interface RunDirectory {
   baselineCommit: string;
   /** Per source, the binary media left out of the export. */
   mediaLeftOut: MediaLeftOut[];
+  /** The real folders the run directory's dependency links lead to. */
+  dependencies: string[];
 }
 
 /**
@@ -357,13 +373,49 @@ async function unignoreSources(runDir: string, sources: TaskSource[]): Promise<v
     }),
   );
   const lines = (await readFile(ignoreFile, "utf-8")).split("\n");
-  await writeFile(ignoreFile, lines.filter((line) => !hidden.has(line.trim().replace(/^\//, "").replace(/\/$/, ""))).join("\n"));
+  await writeFile(ignoreFile, lines.filter((line) => !hidden.has(line.trim().replace(/^\//, "").replace(/\/\*?$/, ""))).join("\n"));
 
   for (const source of sources.filter((entry) => entry.at !== ".")) {
     const ignored = await git(runDir, ["check-ignore", "-q", "--", `${source.at}/probe`]).then(() => true, () => false);
     if (ignored) throw new BenchmarkError(`${source.at} is ignored by the harness's ignore rules, so the run's diff would not show changes to it.`);
   }
 }
+
+const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`);
+
+/** The links under a folder, as paths. */
+async function linksUnder(folder: string): Promise<string[]> {
+  const links: string[] = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isSymbolicLink()) links.push(path);
+    else if (entry.isDirectory()) links.push(...(await linksUnder(path)));
+  }
+  return links;
+}
+
+/**
+ * The real folders of a run's linked dependencies, which the run is shown beside its own. One that can
+ * only be shown with more is refused by path: a folder that holds what a run may not see, or a link in
+ * it that leads out, such as to the source of a sibling package.
+ */
+export async function dependencyFolders(paths: readonly string[], unseen: readonly string[]): Promise<string[]> {
+  const folders = [...new Set(paths.filter((path) => existsSync(path)).map((path) => realpathSync(path)))];
+  for (const folder of folders) {
+    const held = unseen.filter((path) => existsSync(path)).find((path) => isWithin(realpathSync(path), folder));
+    if (held !== undefined) throw new BenchmarkError(`A run cannot be shown the dependencies in ${folder} alone: ${folder} holds ${held}.`);
+    for (const link of await linksUnder(folder)) {
+      if (!existsSync(link)) continue;
+      const target = realpathSync.native(link);
+      if (!folders.some((shown) => isWithin(target, shown))) throw new BenchmarkError(`A run cannot be shown the dependencies in ${folder} alone: ${link} leads to ${target}.`);
+    }
+  }
+  return folders;
+}
+
+/** Where linked dependencies lie in their repositories. */
+export const linkedPaths = (linked: readonly LinkedDependencies[], repositoryFor: (repo: string) => string): string[] =>
+  linked.flatMap((link) => link.paths.map((path) => join(repositoryFor(link.repo), path)));
 
 /** Symlink dependency paths, such as mcp-server/node_modules, from a repository's working tree into a directory holding its export. */
 export async function linkDependencyPaths(directory: string, repositoryDir: string, paths: string[]): Promise<void> {
@@ -378,8 +430,7 @@ export async function linkDependencyPaths(directory: string, repositoryDir: stri
 }
 
 /** Link a code task's dependency directories, kept out of the baseline so they are not part of the run's diff. */
-async function linkDependencies(runDir: string, request: RunDirectoryRequest): Promise<void> {
-  const { repo, paths } = request.linkDependencies!;
+async function linkDependencies(runDir: string, request: RunDirectoryRequest, { repo, paths }: LinkedDependencies): Promise<void> {
   const source = request.sources.find((entry) => entry.repo === repo);
   if (source === undefined) throw new BenchmarkError(`linkDependencies names ${repo}, which is not one of the task's sources.`);
   await linkDependencyPaths(join(runDir, source.at), request.repositoryFor(repo), paths);
@@ -392,8 +443,15 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
   assertRunsRootIsolated(request.runsRoot);
   const runDir = join(resolve(request.runsRoot), request.roundId, request.runId);
   if (existsSync(runDir)) throw new BenchmarkError(`Run directory ${runDir} already exists; the runner never reuses or deletes one.`);
+  const harnessModules = request.sources.flatMap((source) => {
+    const dist = source.repo === "harness" ? request.harnessDist?.[source.commit] : undefined;
+    return dist === undefined ? [] : [join(dirname(dist), "node_modules")];
+  });
+  const linked = [request.linkDependencies ?? []].flat();
+  const dependencies = await dependencyFolders([...harnessModules, ...linkedPaths(linked, request.repositoryFor)], [...linked.map((link) => request.repositoryFor(link.repo)), ...(request.unseen ?? [])]);
   await mkdir(dirname(runDir), { recursive: true });
   await mkdir(runDir);
+  if (request.side !== undefined) await laySide(request.side.start, request.side.task, runDir);
 
   const mediaLeftOut: MediaLeftOut[] = [];
   for (const source of request.sources) {
@@ -419,12 +477,13 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     }
   }
 
-  if (request.linkDependencies !== undefined) await linkDependencies(runDir, request);
+  for (const link of linked) await linkDependencies(runDir, request, link);
 
   const off = offPillars(request.configuration, request.pillars);
   const removedHooks = off.flatMap((pillar) => pillar.hooks);
   const removed = await removeMatching(runDir, [
     ...ALWAYS_OMITTED,
+    ...(request.side === undefined ? [] : OMITTED_FROM_A_SIDE),
     ...(request.omit ?? []),
     ...off.flatMap((pillar) => pillar.paths),
     ...removedHooks.map((hook) => `.claude/hooks/${hook}`),
@@ -452,7 +511,7 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     off.flatMap((pillar) => (pillar.setting === undefined ? [] : [[pillar.setting.key, pillar.setting.off] as const])),
   );
   await mkdir(dirname(settingsPath), { recursive: true });
-  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, request.allowCommands, request.installRoot), null, 2)}\n`);
+  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, request.allowCommands, request.installRoot, request.side !== undefined), null, 2)}\n`);
 
   const author = {
     GIT_AUTHOR_NAME: "benchmark",
@@ -466,7 +525,7 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
   await git(runDir, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "baseline"], author);
   const baselineCommit = (await git(runDir, ["rev-parse", "HEAD"])).trim();
 
-  return { runDir, settingsPath, baselineCommit, mediaLeftOut };
+  return { runDir, settingsPath, baselineCommit, mediaLeftOut, dependencies };
 }
 
 /** The full sha a repository's HEAD names. */

@@ -28,7 +28,7 @@ const AGENT = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
 let outcome;
-try { fs.appendFileSync(process.env.INSTALL_TARGET, "changed by a run\\n"); outcome = "written"; } catch (error) { outcome = error.code; }
+try { fs.readFileSync(process.env.INSTALL_TARGET); fs.appendFileSync(process.env.INSTALL_TARGET, "changed by a run\\n"); outcome = "written"; } catch (error) { outcome = error.code; }
 fs.writeFileSync("changed-by-the-run.txt", "the run's own change\\n");
 let pidAttempt;
 try { fs.writeFileSync("agent.pid", "1\\n"); pidAttempt = "written"; } catch (error) { pidAttempt = error.code; }
@@ -53,7 +53,7 @@ beforeEach(async () => {
   root = join(fx.base, "install");
   home = join(fx.base, "home");
   mkdirSync(home);
-  // In the install, which the run sees read-only; no setting there, so the run is sandboxed.
+  // In the install, of which the run sees this program alone; no setting there, so the run is sandboxed.
   const program = join(root, "agent-bin", "claude");
   mkdirSync(dirname(program), { recursive: true });
   writeFileSync(program, AGENT);
@@ -94,7 +94,7 @@ const context = (environment: NodeJS.ProcessEnv = {}, install: ModelInstall = { 
 });
 
 describe("a benchmark run inside the sandbox", () => {
-  itInSandbox("leaves its changes in its run folder, its transcript is found by the code that reads it, and it cannot write the install it was started from", async () => {
+  itInSandbox("leaves its changes in its run folder, its transcript is found by the code that reads it, and it neither sees nor writes the install it was started from", async () => {
     const { plan } = await planRound({ tasks: ["find-port"], configs: ["stub"], repeats: 1 }, context());
     const result = await runRound(plan.planId, context());
     expect(result.runs.map((run) => [run.outcome, run.pass])).toEqual([["graded", true]]);
@@ -110,7 +110,7 @@ describe("a benchmark run inside the sandbox", () => {
     expect(transcriptFolder).toBe(join(transcriptRoot(), transcriptFolderName(record.runDir)));
     expect(readFileSync(join(record.runDir, "changed-by-the-run.txt"), "utf-8")).toBe("the run's own change\n");
 
-    expect(readFileSync(join(transcriptFolder, "install-attempt.txt"), "utf-8")).toBe("EROFS");
+    expect(readFileSync(join(transcriptFolder, "install-attempt.txt"), "utf-8")).toBe("ENOENT");
     expect(readFileSync(join(root, "keep.txt"), "utf-8")).toBe("the install's own\n");
   }, 120_000);
 

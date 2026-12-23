@@ -20,7 +20,7 @@ export interface NightFilesContext {
   now: () => Date;
 }
 
-export interface QueueContext extends NightFilesContext, Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir"> {}
+export interface QueueContext extends NightFilesContext, Pick<BenchmarkRunContext, "benchmarksDir" | "harnessDir" | "engineVersion"> {}
 
 /** A night starts after midnight: tonight is today until 00:50, and tomorrow from then on. */
 export const NIGHT_START_MINUTES = 50;

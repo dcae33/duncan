@@ -6,7 +6,8 @@ import { benchmarkPlaces, type BenchmarkLocation, type BenchmarkPlaces } from ".
 import { legacyInstance } from "../workspaces/instance.js";
 import { engineDirForReading } from "../workspaces/layers.js";
 import { readRecords } from "./records.js";
-import { buildRoundReport, listRounds, summarizeRounds, type ConfigurationFigures, type DeltaFigure, type RoundReport, type RoundSummary } from "./report.js";
+import { buildRoundReport, listRounds, measuredWith, summarizeRounds, type ConfigurationFigures, type DeltaFigure, type RoundReport, type RoundSummary } from "./report.js";
+import { VERDICT_BASIS, repeatsText, sideText } from "./verdict.js";
 
 /**
  * The benchmark's page in the console, handed to it when it starts: the list of rounds and one
@@ -278,6 +279,21 @@ function runList(configuration: string, rows: RunRow[]): string {
     </table></div>`;
 }
 
+/** Which side did better, for a round whose plan compares two. */
+function verdictSection({ verdict }: RoundReport): string {
+  if (verdict === undefined) return "";
+  const pill = verdict.passed === null ? '<span class="pill pend">No verdict</span>' : verdict.passed ? '<span class="pill done">Passed</span>' : '<span class="pill block">Not passed</span>';
+  const rows = verdict.tasks.map((task) => `<tr><td>${esc(task.task)}</td><td>${esc(task.winner ?? "neither")}</td><td>${esc(repeatsText(task))}</td></tr>`).join("");
+  return `<h2>Which side did better</h2>
+    <div class="card"><p>${pill} ${esc(verdict.sentence)}</p>
+    ${verdict.tokensNote === undefined ? "" : `<p>${esc(verdict.tokensNote)}</p>`}
+    ${verdict.sides.length === 0 ? "" : `<ul class="plain">${verdict.sides.map((side) => `<li>${esc(sideText(side))}</li>`).join("")}</ul>`}</div>
+    ${rows === "" ? "" : `<div class="card scroll"><table><thead><tr><th>Task</th><th>Won by</th><th>Repeats</th></tr></thead><tbody>${rows}</tbody></table></div>`}
+    <p class="muted">Basis: ${esc(VERDICT_BASIS)}.</p>
+
+    `;
+}
+
 /** One round: the plot, the pillar deltas with their spread, the configurations and every run. Pure. */
 export function renderBenchmarkRoundPage(view: BenchmarkRoundView): string {
   const { report } = view;
@@ -290,10 +306,10 @@ export function renderBenchmarkRoundPage(view: BenchmarkRoundView): string {
   const body = `<div class="benchmarks">
     <p class="muted"><a href="/benchmarks">← benchmarks</a></p>
     <h1>${esc(report.round)}</h1>
-    <p class="muted">${report.tasks.length} task${report.tasks.length === 1 ? "" : "s"} (${report.tasks.map(esc).join(", ") || "none"}), ${report.repeats} repeat${report.repeats === 1 ? "" : "s"}, harness ${report.harnessCommits.map((sha) => `<code>${esc(sha.slice(0, 7))}</code>`).join(", ") || "n/a"}</p>
+    <p class="muted">${report.tasks.length} task${report.tasks.length === 1 ? "" : "s"} (${report.tasks.map(esc).join(", ") || "none"}), ${report.repeats} repeat${report.repeats === 1 ? "" : "s"}, ${measuredWith(report, (name) => `<code>${esc(name)}</code>`)}</p>
     <p>${esc(report.budget.line)}${report.notionalUsd === null ? "" : ` <span class="muted">Reported dollars ${report.notionalUsd.toFixed(2)}, notional.</span>`}</p>
 
-    <h2>Success against cost</h2>
+    ${verdictSection(report)}<h2>Success against cost</h2>
     <div class="card">${renderPlot(report.configurations)}
       <p class="muted">The green line joins the configurations no other one beats on both success rate and tokens.</p></div>
 

@@ -248,7 +248,7 @@ export interface EntryDescription {
 /** What a queued plan would do tonight, for the plan and the dry run. */
 export async function describeEntry(context: NightContext, entry: QueueEntry): Promise<EntryDescription> {
   try {
-    const plan = await loadPlan(entry.planId, { benchmarksDir: context.benchmarksDir, harnessDir: context.harnessDir, now: context.now });
+    const plan = await loadPlan(entry.planId, context);
     const history = await pastRecords(context);
     const first = plan.runs[0];
     const estimate = first === undefined ? undefined : estimateFor(history, { kind: "benchmark", task: first.task, configuration: first.configuration });
@@ -266,7 +266,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
 
   let plan: Awaited<ReturnType<typeof loadPlan>>;
   try {
-    plan = await loadPlan(entry.planId, { benchmarksDir: context.benchmarksDir, harnessDir: context.harnessDir, now: context.now });
+    plan = await loadPlan(entry.planId, context);
   } catch (error) {
     const why = (error as Error).message;
     const at = context.now().toISOString();
@@ -332,6 +332,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
       {
         benchmarksDir: context.benchmarksDir,
         harnessDir: context.harnessDir,
+        ...(context.engineVersion === undefined ? {} : { engineVersion: context.engineVersion }),
         codebasesDir: context.codebasesDir,
         runsRoot: context.runsRoot,
         transcriptRoot: context.transcriptRoot,

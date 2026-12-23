@@ -48,7 +48,14 @@ const taskBase = {
   id: slug,
   description: z.string().min(1),
   instruction: z.string().min(1),
-  sources: z.array(sourceSchema).min(1, "a task with no sources gives the run nothing to read"),
+  /** Given to a second session, which knows nothing of the first and starts in the run directory as the first left it. */
+  then: z.string().min(1).optional(),
+  /** Given one after the other, in the last session's conversation, after each grade that is a fail. */
+  corrections: z.array(z.string().min(1)).min(1, "a list of corrections holds one or two texts").max(2, "a list of corrections holds one or two texts").optional(),
+  /** Set where the instruction says not to commit: the record then says whether a commit was made. */
+  noCommits: z.boolean().optional(),
+  /** Left out by a task whose configurations all have a start; the plan refuses it for any other. */
+  sources: z.array(sourceSchema).min(1, "a task with no sources gives the run nothing to read").default([]),
   /** Sets such as smoke and full. */
   tags: z.array(slug).default([]),
   /**
@@ -69,7 +76,7 @@ export const DEFAULT_ALLOW_COMMANDS = ["Bash(npm test:*)", "Bash(npx jest:*)", "
 
 export const DEFAULT_GRADER_TIMEOUT_MINUTES = 10;
 
-const codeGraderSchema = z.strictObject({
+const gradedPart = {
   /** The source whose code is graded: its `repo`. */
   repo: repositoryKey,
   shippedCommit: z.string().regex(/^[0-9a-f]{7,40}$/i, "must be a 7 to 40 character sha"),
@@ -77,8 +84,18 @@ const codeGraderSchema = z.strictObject({
   hiddenTests: z.array(destination).min(1, "a grader with no hidden tests asserts nothing"),
   /** Run from the graded source's directory in the run directory. */
   command: z.string().min(1),
+};
+
+const codeGraderSchema = z.strictObject({
+  ...gradedPart,
+  /** For each command. */
   timeoutMinutes: z.number().int().positive().default(DEFAULT_GRADER_TIMEOUT_MINUTES),
+  /** Further repositories the change is graded in; the task passes when each does. */
+  also: z.array(z.strictObject({ ...gradedPart, linkDependencies: z.array(destination).default([]) })).default([]),
 });
+
+/** The repositories a grader names, the first one first. */
+const gradedRepositories = (grader: z.infer<typeof codeGraderSchema>): string[] => [grader.repo, ...grader.also.map((part) => part.repo)];
 
 const taskSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -98,31 +115,42 @@ const taskSchema = z.discriminatedUnion("kind", [
       /** Paths relative to the graded source, such as mcp-server/node_modules, linked from the source repository into the run directory. */
       linkDependencies: z.array(destination).default([]),
     })
-    .refine((task) => task.sources.some((source) => source.repo === task.grader.repo), {
+    .refine((task) => gradedRepositories(task.grader).every((repo) => task.sources.some((source) => source.repo === repo)), {
       path: ["grader", "repo"],
       message: "must name one of the task's sources",
     })
     // A source at head already holds whatever has shipped, hidden tests included.
-    .refine((task) => task.sources.every((source) => source.repo !== task.grader.repo || source.commit !== HEAD_COMMIT), {
+    .refine((task) => task.sources.every((source) => !gradedRepositories(task.grader).includes(source.repo) || source.commit !== HEAD_COMMIT), {
       path: ["grader", "repo"],
       message: "must be a source at a sha, since a source at head already holds the shipped change",
+    })
+    .refine((task) => new Set(gradedRepositories(task.grader)).size === gradedRepositories(task.grader).length, {
+      path: ["grader", "also"],
+      message: "each graded repository is named once",
     }),
 ]);
 
 export type Task = z.infer<typeof taskSchema>;
 
-const configurationSchema = z.strictObject({
-  name: slug,
-  description: z.string().min(1),
-  /** Pillars switched off; empty for the everything-on configuration. */
-  off: z.array(z.enum(PILLAR_IDS)),
-  model: z.string().min(1).optional(),
-  effort: z.string().min(1).optional(),
-  /** A runaway cap in dollars, passed to the agent. */
-  guardUsd: z.number().positive().default(2),
-  /** An argv template replacing the default claude command. */
-  agentCommand: z.array(z.string()).min(1).optional(),
-});
+const configurationSchema = z
+  .strictObject({
+    name: slug,
+    description: z.string().min(1),
+    /** Pillars switched off; empty for the everything-on configuration. */
+    off: z.array(z.enum(PILLAR_IDS)),
+    model: z.string().min(1).optional(),
+    effort: z.string().min(1).optional(),
+    /** A runaway cap in dollars, passed to the agent. */
+    guardUsd: z.number().positive().default(2),
+    /** An argv template replacing the default claude command. */
+    agentCommand: z.array(z.string()).min(1).optional(),
+    /** The folder every run of this configuration starts from, instead of an exported harness: absolute, or relative to the root. */
+    start: z.string().min(1).optional(),
+  })
+  .refine((configuration) => configuration.start === undefined || configuration.off.length === 0, {
+    path: ["off"],
+    message: "a configuration with a start switches no pillar off",
+  });
 
 export type Configuration = z.infer<typeof configurationSchema>;
 
