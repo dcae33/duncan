@@ -62,9 +62,8 @@ describe("engine-paths and the records that state what was read", () => {
     const dry = await run(true);
     expect(dry.files.map((live) => live.file).sort()).toEqual([AGENT, MEMORY]);
     await run(false);
-    const now = MENTION.replace("engine/1.0.0", "engine/1.1.0");
-    expect(await read(MEMORY)).toBe(now);
-    expect(await read(AGENT)).toBe(now);
+    expect(await read(MEMORY)).toBe(MENTION.replace("engine/1.0.0", "engine"));
+    expect(await read(AGENT)).toBe(MENTION.replace("engine/1.0.0", "engine/1.1.0"));
   });
 
   it("does not count a mention in a record as naming the engine folder", async () => {

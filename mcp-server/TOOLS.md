@@ -1980,7 +1980,11 @@ node mcp-server/dist/cli.js upgrade '{"dryRun":false}'
 
 ## engine-paths
 
-In an install, show or correct the pointers that the live files hold into an engine folder other than the one `instance.yaml` records. It reads every file of each mounted workspace and the agent files of your own under `.claude/agents` and `.gemini/agents` (not the readme and the examples the product ships there), the same files the upgrade lists, for every engine folder other than the one in use. A path a host imports behind an at sign (`@engine/{version}/...`) is read and corrected with its sign kept. The upgrade lists the pointers and writes none; this command is what corrects them, on your word.
+In an install, show or correct the pointers that the live files hold into an engine folder other than the one `instance.yaml` records. It reads every file of each mounted workspace and the agent files of your own under `.claude/agents` and `.gemini/agents` (not the readme and the examples the product ships there), the same files the upgrade lists, for every engine folder other than the one in use. A path a host imports behind an at sign (`@engine/{version}/...`) is read and corrected with its sign kept.
+
+**A note names no version.** `engine/{path}` with no version between, such as `engine/domains/it/agent-rules.md`, means that file in the engine folder in use, and the init files say so to every agent. In a note, which is any markdown file of a workspace that is no record, the command takes the version out, also of a path into the folder in use, so a later release leaves the note right; `node engine/{version}/mcp-server/dist/cli.js` becomes `./duncan`. A path that a program or a host has to find keeps a version and gets the one in use: behind an at sign, as the target of a link, after a program such as `bash`, inside a code block, written from the machine's root, and in every agent file and every file that is not markdown. A new memory fact, line of the profile, convention or rule has the version in use taken out before the person is shown its text; a path into another version stays, since a note may speak of that version.
+
+The upgrade lists the pointers and writes none; this command is what corrects them, on your word.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

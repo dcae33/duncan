@@ -59,7 +59,7 @@ export function commandAt(rootDir: string): string {
 
 /** How a playbook's lines are read in an install, where neither its command line nor its paths exist at the root. */
 export function installReading(engineFolder: string): string {
-  return `In this install the command line \`node mcp-server/dist/cli.js\` that a playbook gives is the launcher \`./${LAUNCHER_FILE}\`, and its paths into the engine's shipped folders (\`mcp-server/\`, \`domains/\`, \`docs/\`, \`scripts/\`) lie under \`${engineFolder}/\`.`;
+  return `In this install the command line \`node mcp-server/dist/cli.js\` that a playbook gives is the launcher \`./${LAUNCHER_FILE}\`, and its paths into the engine's shipped folders (\`mcp-server/\`, \`domains/\`, \`docs/\`, \`scripts/\`) lie under \`${engineFolder}/\`. A path \`engine/...\` with no version, as notes give it, lies there too.`;
 }
 
 /** Why a command that would write into an engine folder of its own is refused. */

@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { ENGINE_FOLDER } from "../config-root.js";
 import { checkApply, patchedBody } from "../self-improving/apply.js";
 import { readMetadata } from "../self-improving/metadata.js";
+import type { ProposalType } from "../self-improving/proposal.js";
 import { retireSkill, retireSkillInInstance } from "../self-improving/retire.js";
 import { removeWrapper } from "../self-improving/skill-wrappers.js";
 import { syncSkillsMap } from "../self-improving/skills-map.js";
@@ -9,6 +11,7 @@ import { openTelemetryDb, TELEMETRY_DB_PATH } from "../self-improving/telemetry.
 import { promote } from "../self-improving/usage.js";
 import { applyInInstance } from "../self-improving/workspace-apply.js";
 import { ensureDir } from "../utils/files.js";
+import { withoutVersionInUse } from "../workspaces/engine-mentions.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import { checkNameFree, engineDirForReading, layerWriteTarget, resolveNamedItems } from "../workspaces/layers.js";
 import { writeTarget } from "../workspaces/personal.js";
@@ -33,8 +36,26 @@ export interface KeepPlaces {
   instance: LoadedInstance;
 }
 
+/** A note's text as it is kept: a file of the engine folder in use is named without its version, so a release leaves the note right. Where the engine is the root it stays. */
+export function noteText(text: string, places: Pick<KeepPlaces, "rootDir" | "engineDir">): string {
+  // A root may name no engine at all, and its folder is then no answer but an error.
+  const [rootDir, engineDir] = [places.rootDir, engineDirForReading(places)];
+  if (dirname(engineDir) !== join(resolve(rootDir), ENGINE_FOLDER)) return text;
+  return withoutVersionInUse(text, basename(engineDir), (inside) => existsSync(join(engineDir, inside)));
+}
+
+const NOTE_TYPES: readonly ProposalType[] = ["memory-fact", "profile-fact", "convention-rule"];
+
+/** What the loop learned, with its text as a note is kept; a skill is no note and stays as it is. */
+function learnedAsNote(input: LearnedInput, places: KeepPlaces): LearnedInput {
+  const { proposal } = input;
+  if (!NOTE_TYPES.includes(proposal.type)) return input;
+  return { ...input, proposal: { ...proposal, change: noteText(proposal.change, places), ...(proposal.description === undefined ? {} : { description: noteText(proposal.description, places) }) } };
+}
+
 /** Keep one thing the loop learned: in workspace mode where its project or the named workspace puts it, else as the proposal says. */
-export async function keepLearned({ proposal, date, source, project, workspace, replace }: LearnedInput, places: KeepPlaces): Promise<unknown> {
+export async function keepLearned(input: LearnedInput, places: KeepPlaces): Promise<unknown> {
+  const { proposal, date, source, project, workspace, replace } = learnedAsNote(input, places);
   const result = await applyInInstance(
     places.instance,
     { ...proposal, target: resolve(places.rootDir, proposal.target) },
@@ -190,7 +211,8 @@ export async function proposalSave(data: unknown, places: KeepPlaces): Promise<S
   if (data.kind === "rule") throw new ProposalFault("A rule is proposed with rules-propose, which makes its record, tries it on past sessions and saves it.");
   if (MADE_KINDS.includes(String(data.kind))) throw new ProposalFault("A group of a move is saved with rules-move-save, which checks its plan first, and its taking back with rules-move-back.");
   if (data.kind === "plan-looks") throw new ProposalFault("The looks of a plan are saved by complete, from the plan as it was built, so that no agent writes what the person says yes to.");
-  const content = contentOf(data.kind, data.input);
+  const given = contentOf(data.kind, data.input);
+  const content = given.kind === "learned" ? { ...given, input: learnedAsNote(given.input, places) } : given;
   await checkContent(content, places);
   return savedAnswer(content, places);
 }

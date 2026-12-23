@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 
 /** engine-paths through its command: each mention with the line it stands on, a bare folder name left, and the files the person leaves. */
@@ -33,7 +33,6 @@ beforeEach(async () => {
 });
 afterEach(() => install.cleanup());
 
-const inUse = (): string => `engine/${basename(install.engineDir)}`;
 
 describe("engine-paths, the line of each mention, a bare folder name and the files left", () => {
   it("gives every mention of a dry run the text of its line, and cuts a long line around the mention", () => {
@@ -65,7 +64,7 @@ describe("engine-paths, the line of each mention, a bare folder name and the fil
   it("holds the bytes of a file named in leave after an applied run, rewrites another, and names the left mentions", async () => {
     const report = install.run("engine-paths", { dryRun: false, leave: [OTHER] });
     expect(await read(OTHER)).toBe(OTHER_TEXT);
-    expect(await read(RULE)).toBe(RULE_TEXT.replace("engine/1.0.0", inUse()));
+    expect(await read(RULE)).toBe(RULE_TEXT.replace("engine/1.0.0", "engine"));
     expect(report.left).toContainEqual({ file: OTHER, line: 1, mention: "engine/1.0.0/domains/it/conventions.md", text: OTHER_TEXT.trimEnd(), reason: "the person left it" });
   });
 
@@ -81,9 +80,9 @@ describe("engine-paths, the line of each mention, a bare folder name and the fil
 
   it("writes without leave what it writes today, apart from the bare folder names", async () => {
     install.run("engine-paths", { dryRun: false });
-    expect(await read(RULE)).toBe(RULE_TEXT.replace("engine/1.0.0", inUse()));
-    expect(await read(OTHER)).toBe(OTHER_TEXT.replace("engine/1.0.0", inUse()));
-    expect(await read(LONG)).toBe(`${LONG_LINE.replace("engine/1.0.0", inUse())}\n`);
+    expect(await read(RULE)).toBe(RULE_TEXT.replace("engine/1.0.0", "engine"));
+    expect(await read(OTHER)).toBe(OTHER_TEXT.replace("engine/1.0.0", "engine"));
+    expect(await read(LONG)).toBe(`${LONG_LINE.replace("engine/1.0.0", "engine")}\n`);
     expect(await read(BARE)).toBe(BARE_TEXT);
   });
 

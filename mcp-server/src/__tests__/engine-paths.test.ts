@@ -18,7 +18,7 @@ afterEach(async () => {
 const MEMORY = [
   "- Read engine/1.0.0/domains/it/agent-rules.md before acting.",
   "- The retired guide engine/1.0.0/domains/it/retired.md is gone.",
-  "- Already right: engine/1.1.0/domains/it/agent-rules.md.",
+  "- Already right: engine/domains/it/agent-rules.md.",
   "- Nothing else here.",
   "",
 ].join("\n");
@@ -64,7 +64,7 @@ describe("engine-paths on an install with two engine folders", () => {
     expect(report.status).toBe("pending");
     expect(report.dryRun).toBe(true);
     expect(report.files).toEqual([
-      { file: "workspaces/main/memory/rule.md", mentions: [{ line: 1, mention: "engine/1.0.0/domains/it/agent-rules.md", now: "engine/1.1.0/domains/it/agent-rules.md", text: "- Read engine/1.0.0/domains/it/agent-rules.md before acting." }] },
+      { file: "workspaces/main/memory/rule.md", mentions: [{ line: 1, mention: "engine/1.0.0/domains/it/agent-rules.md", now: "engine/domains/it/agent-rules.md", text: "- Read engine/1.0.0/domains/it/agent-rules.md before acting." }] },
     ]);
     expect(await everyFile()).toEqual(before);
   });
@@ -86,9 +86,9 @@ describe("engine-paths on an install with two engine folders", () => {
     ]);
     const memory = await readFile(join(root, "workspaces/main/memory/rule.md"), "utf-8");
     expect(memory.split("\n")).toEqual([
-      "- Read engine/1.1.0/domains/it/agent-rules.md before acting.",
+      "- Read engine/domains/it/agent-rules.md before acting.",
       "- The retired guide engine/1.0.0/domains/it/retired.md is gone.",
-      "- Already right: engine/1.1.0/domains/it/agent-rules.md.",
+      "- Already right: engine/domains/it/agent-rules.md.",
       "- Nothing else here.",
       "",
     ]);
@@ -125,7 +125,7 @@ describe("engine-paths on an install with two engine folders", () => {
 
     await run({ dryRun: false });
 
-    expect(await readFile(join(root, "workspaces/main/memory/rule.md"), "utf-8")).toBe("See engine/1.1.0/domains/it and engine/1.0.0/domains/it/retired.md.\n");
+    expect(await readFile(join(root, "workspaces/main/memory/rule.md"), "utf-8")).toBe("See engine/domains/it and engine/1.0.0/domains/it/retired.md.\n");
   });
 });
 
@@ -133,7 +133,8 @@ const LIVE_TEXT = "Load engine/1.0.0/domains/it/agent-rules.md first.\n";
 const LIVE_FILES = ["workspaces/main/projects/billing/project.md", "workspaces/main/tools/capture.mjs", "workspaces/main/tools/helper.js", "workspaces/main/skills/notes/SKILL.md", ".claude/agents/reviewer.md", ".gemini/agents/reviewer.md"];
 
 describe("engine-paths on the live files beyond memory", () => {
-  const corrected = LIVE_TEXT.replace("engine/1.0.0/", "engine/1.1.0/");
+  const isNote = (file: string): boolean => file.startsWith("workspaces/") && file.endsWith(".md");
+  const corrected = (file: string): string => LIVE_TEXT.replace("engine/1.0.0/", isNote(file) ? "engine/" : "engine/1.1.0/");
 
   it("lists a project description, scripts, a skill and the operator's own agent files, and writes nothing in the dry run", async () => {
     await install();
@@ -155,7 +156,7 @@ describe("engine-paths on the live files beyond memory", () => {
 
     await run({ dryRun: false });
 
-    for (const file of LIVE_FILES) expect(await readFile(join(root, file), "utf-8")).toBe(corrected);
+    for (const file of LIVE_FILES) expect(await readFile(join(root, file), "utf-8")).toBe(corrected(file));
     for (const file of [".claude/agents/README.md", ".claude/agents/reviewer.example.md", ".claude/agents/nested/deep.md"]) expect(await readFile(join(root, file), "utf-8")).toBe(LIVE_TEXT);
     expect(await readFile(join(root, "workspaces/main/projects/billing/plans/20260101-plan.md"), "utf-8")).toBe(PLAN);
     expect(await readFile(join(root, "CLAUDE.md"), "utf-8")).toBe(CLAUDE);

@@ -165,13 +165,21 @@ export function freshEngineState(engineVersion: string, registry: readonly Migra
 async function staleEngineMentions(input: UpgradeInput, exclude: ReadonlySet<string>): Promise<{ stale: LiveMentions[]; records: StaleRecords[] }> {
   // Loaded here: the reader reaches the configuration through the generators, which the upgrade itself does not need.
   const { liveFiles, rootEngineFiles, scanForMovedPaths } = await import("../workspaces/mount.js");
-  const { versionsMentioned } = await import("./engine-paths.js");
+  const { mentionsInNote } = await import("../workspaces/engine-mentions.js");
+  const { isNote, versionsMentioned } = await import("./engine-paths.js");
   const instance = loadInstance(input.rootDir, input.domain);
   const files = [...liveFiles(input.rootDir, instance.workspaces), ...rootEngineFiles(input.rootDir)];
   const others = await versionsMentioned(files, input.engineVersion);
   const table = new Map([...others].map((version) => [`${ENGINE_FOLDER}/${version}`, `${ENGINE_FOLDER}/${input.engineVersion}`]));
   const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files, { dated: true });
-  return { stale: scan.files.filter((live) => !exclude.has(live.file)), records: scan.records };
+  const isInUse = (inside: string): boolean => existsSync(join(input.rootDir, ENGINE_FOLDER, input.engineVersion, inside));
+  const stale: LiveMentions[] = [];
+  for (const live of scan.files) {
+    if (exclude.has(live.file)) continue;
+    const path = join(input.rootDir, live.file);
+    stale.push(isNote(instance.workspaces, path) ? { ...live, mentions: mentionsInNote(await readFile(path, "utf-8"), live.mentions, input.engineVersion, isInUse) } : live);
+  }
+  return { stale, records: scan.records };
 }
 
 /** The command line that shows the pointers (a dry run) and, with dryRun false, corrects them, and the sentence that tells the operator so. */

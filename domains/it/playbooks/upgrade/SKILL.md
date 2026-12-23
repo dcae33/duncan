@@ -186,7 +186,7 @@ If the apply listed `stale` files, run the dry run of `engine-paths` through the
 ./duncan engine-paths '{}'
 ```
 
-It lists each pointer with its file, line and the path it becomes, names under `left` the ones whose target the new folder lacks, and writes nothing. Only on the operator's clear yes, apply it:
+It lists each pointer with its file, line and the path it becomes, in a note one with no version, which the next release leaves right, names under `left` the ones whose target the new folder lacks, and writes nothing. Only on the operator's clear yes, apply it:
 
 ```bash
 ./duncan engine-paths '{"dryRun":false}'

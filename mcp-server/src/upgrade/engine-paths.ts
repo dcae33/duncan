@@ -1,8 +1,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { lstat, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { ENGINE_FOLDER } from "../config-root.js";
-import { LARGEST_FILE, PATH_START, TEXT_FILE, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
+import { LARGEST_FILE, PATH_START, TEXT_FILE, recordFolder, type StaleMention, type StaleRecords } from "../instance-migration/stale-paths.js";
+import { engineMentions, replaceEngineMentions } from "../workspaces/engine-mentions.js";
 import { loadInstance } from "../workspaces/instance.js";
 import { compareVersions, isVersion } from "./registry.js";
 import { readEngineState } from "./state.js";
@@ -11,7 +12,7 @@ import { readEngineState } from "./state.js";
  * Correcting the pointers the live files hold into an engine folder that is no longer in use: every
  * file of each mounted workspace and the operator's own agent files. The upgrade lists them and writes
  * none; this command shows them as a dry run and, applied, rewrites those whose target exists in the
- * engine folder in use. Records, files in a research folder and files with a date in their name among them, the root's own files and the engine folders
+ * engine folder in use. In a note, a path a person or an agent reads loses its version, so that the next release leaves it right. Records, files in a research folder and files with a date in their name among them, the root's own files and the engine folders
  * are never written. Config-free: the root and the domain arrive as arguments.
  */
 
@@ -91,6 +92,20 @@ function replaceMention(line: string, mention: string, now: string): string {
   return line.replace(new RegExp(`${PATH_START}${escapeForPattern(mention)}(?![\\w@-]|/[\\w.@-]|\\.[\\w@-])`, "g"), now);
 }
 
+/** Whether a file is a note: markdown in a workspace, which people and agents read. An agent file is loaded by its host and is none. */
+export const isNote = (workspaces: ReadonlyArray<{ dir: string }>, path: string): boolean => path.endsWith(".md") && workspaces.some(({ dir }) => path.startsWith(join(dir, sep)));
+
+/** The notes, records aside, that name a file of the folder in use by its version, from the root. */
+async function notesNamingInUse(rootDir: string, notes: readonly string[], inUse: string, isInUse: (inside: string) => boolean): Promise<string[]> {
+  const found: string[] = [];
+  for (const path of notes) {
+    const file = relative(rootDir, path).split(sep).join("/");
+    if (recordFolder(file, { dated: true }) !== undefined || (await lstat(path)).size > LARGEST_FILE) continue;
+    if (engineMentions(await readFile(path, "utf-8"), inUse).some(({ version, path: named, inside, now }) => version === inUse && named !== now && isInUse(inside))) found.push(file);
+  }
+  return found;
+}
+
 /** The longest text of a line shown with a mention. */
 const MOST_TEXT = 200;
 
@@ -136,42 +151,48 @@ export async function correctEnginePaths(input: EnginePathsInput): Promise<Engin
   const others = await versionsMentioned(files, inUse);
   const table = new Map([...others].map((version) => [`${ENGINE_FOLDER}/${version}`, `${ENGINE_FOLDER}/${inUse}`]));
   const scan = await scanForMovedPaths(input.rootDir, table, table.size === 0 ? [] : files, { dated: true });
+  const isInUse = (inside: string): boolean => existsSync(join(input.rootDir, ENGINE_FOLDER, inUse, inside));
+  const namingInUse = await notesNamingInUse(input.rootDir, files.filter((path) => isNote(workspaces, path)), inUse, isInUse);
+  const live = new Map<string, StaleMention[]>(namingInUse.map((file) => [file, []]));
+  for (const { file, mentions } of scan.files) live.set(file, mentions);
 
   const leave = new Set(input.leave ?? []);
-  const withMention = new Set(scan.files.map((live) => live.file));
-  const unknown = [...leave].filter((file) => !withMention.has(file));
+  const unknown = [...leave].filter((file) => !live.has(file));
   if (unknown.length > 0) {
     throw new Error(`leave names ${unknown.join(", ")}, which ${unknown.length === 1 ? "is no file" : "are no files"} with a mention of another engine folder. Nothing was written.`);
   }
 
   const corrected: ShownFile[] = [];
   const left: LeftMention[] = [];
-  for (const live of scan.files) {
-    const lines = (await readFile(join(input.rootDir, live.file), "utf-8")).split("\n");
+  for (const [file, scanned] of [...live].sort(([one], [other]) => (one < other ? -1 : 1))) {
+    const path = join(input.rootDir, file);
+    const text = await readFile(path, "utf-8");
+    const lines = text.split("\n");
+    const shownAt = (mention: StaleMention): ShownMention => ({ ...mention, text: lineAround(lines[mention.line - 1] ?? "", mention.mention) });
+    const inNote = isNote(workspaces, path) ? engineMentions(text, inUse).filter(({ inside, path: named, now }) => isInUse(inside) && named !== now) : [];
     const rewritable: ShownMention[] = [];
-    for (const mention of live.mentions) {
-      const shown = { ...mention, text: lineAround(lines[mention.line - 1] ?? "", mention.mention) };
+    for (const mention of scanned) {
       // A bare folder name speaks about a version and points at nothing an agent opens.
-      const reason = leave.has(live.file)
+      const reason = leave.has(file)
         ? "the person left it"
         : table.has(mention.mention.replace(/\/+$/, ""))
           ? "it names the engine folder and not a file in it"
           : existsSync(join(input.rootDir, mention.now))
             ? undefined
             : `${mention.now} does not exist in ${ENGINE_FOLDER}/${inUse}`;
-      if (reason === undefined) rewritable.push(shown);
-      else left.push({ file: live.file, line: mention.line, mention: mention.mention, text: shown.text, reason });
+      if (reason !== undefined) left.push({ file, line: mention.line, mention: mention.mention, text: shownAt(mention).text, reason });
+      else if (!inNote.some((found) => found.line === mention.line && found.path === mention.mention)) rewritable.push(shownAt(mention));
     }
-    if (rewritable.length > 0) corrected.push({ file: live.file, mentions: rewritable });
-  }
-
-  if (!dryRun) {
-    for (const live of corrected) {
-      const path = join(input.rootDir, live.file);
-      const lines = (await readFile(path, "utf-8")).split("\n");
-      for (const mention of live.mentions) lines[mention.line - 1] = replaceMention(lines[mention.line - 1], mention.mention, mention.now);
-      await writeFile(path, lines.join("\n"), "utf-8");
+    if (!leave.has(file)) rewritable.push(...inNote.map(({ line, mention, now }) => shownAt({ line, mention, now })));
+    if (rewritable.length === 0) continue;
+    corrected.push({ file, mentions: rewritable.sort((one, other) => one.line - other.line) });
+    if (dryRun) continue;
+    const noted = replaceEngineMentions(text, inNote).split("\n");
+    // What the reading of a note does not take, such as a file that is no note, is replaced as a whole path.
+    for (const mention of scanned) {
+      if (existsSync(join(input.rootDir, mention.now)) && !table.has(mention.mention.replace(/\/+$/, ""))) noted[mention.line - 1] = replaceMention(noted[mention.line - 1], mention.mention, mention.now);
     }
+    await writeFile(path, noted.join("\n"), "utf-8");
   }
 
   const count = corrected.reduce((total, live) => total + live.mentions.length, 0);
@@ -185,6 +206,6 @@ export async function correctEnginePaths(input: EnginePathsInput): Promise<Engin
   const base = { dryRun, files: corrected, left, records: scan.records, folders };
   const about = folderSentence(folders, dryRun);
   if (count === 0) return { ...base, status: "nothing", message: `No pointer can be corrected: no live file of the workspaces or agent file of your own names another engine folder with a target in ${ENGINE_FOLDER}/${inUse}.${about}` };
-  if (dryRun) return { ...base, status: "pending", message: `Dry run: ${count} pointer${count === 1 ? "" : "s"} in ${corrected.length} file${corrected.length === 1 ? "" : "s"} would change to ${ENGINE_FOLDER}/${inUse}. Nothing was written.${about} Run again with dryRun false to apply, on the operator's word.` };
-  return { ...base, status: "applied", message: `Corrected ${count} pointer${count === 1 ? "" : "s"} in ${corrected.length} file${corrected.length === 1 ? "" : "s"} to ${ENGINE_FOLDER}/${inUse}. No record, root file or engine file was changed.${about} No command removes an engine folder.` };
+  if (dryRun) return { ...base, status: "pending", message: `Dry run: ${count} pointer${count === 1 ? "" : "s"} in ${corrected.length} file${corrected.length === 1 ? "" : "s"} would change to ${ENGINE_FOLDER}/${inUse}, in a note without the version. Nothing was written.${about} Run again with dryRun false to apply, on the operator's word.` };
+  return { ...base, status: "applied", message: `Corrected ${count} pointer${count === 1 ? "" : "s"} in ${corrected.length} file${corrected.length === 1 ? "" : "s"} to ${ENGINE_FOLDER}/${inUse}, in a note without the version. No record, root file or engine file was changed.${about} No command removes an engine folder.` };
 }

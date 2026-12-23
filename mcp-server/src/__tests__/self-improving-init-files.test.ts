@@ -159,7 +159,7 @@ describe("the shipped init files name a command for every step of the cycle", ()
           const toolLines = text.split("\n").filter((line) => line.includes("get_next_tasks"));
           for (const line of toolLines) expect({ file, line: /optional|use the command `next-tasks`/.test(line) }).toEqual({ file, line: true });
           expect(text).toContain(layout === "root" ? "is in `mcp-server/TOOLS.md`" : "is in `engine/1.0.0/mcp-server/TOOLS.md`");
-          const reading = "In this install the command line `node mcp-server/dist/cli.js` that a playbook gives is the launcher `./duncan`, and its paths into the engine's shipped folders (`mcp-server/`, `domains/`, `docs/`, `scripts/`) lie under `engine/1.0.0/`.";
+          const reading = "In this install the command line `node mcp-server/dist/cli.js` that a playbook gives is the launcher `./duncan`, and its paths into the engine's shipped folders (`mcp-server/`, `domains/`, `docs/`, `scripts/`) lie under `engine/1.0.0/`. A path `engine/...` with no version, as notes give it, lies there too.";
           expect({ file, reading: text.includes(reading) }).toEqual({ file, reading: layout === "install" });
           if (layout === "install" && loads === undefined) {
             const lines = text.split("\n");

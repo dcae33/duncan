@@ -1,6 +1,6 @@
 import { engineDirForReading } from "../workspaces/layers.js";
 import { bornRule, changedRule, type AlikeRule } from "./birth.js";
-import { savedAnswer, type KeepPlaces, type SavedAnswer } from "./keep.js";
+import { noteText, savedAnswer, type KeepPlaces, type SavedAnswer } from "./keep.js";
 import { ProposalFault, type RuleInput } from "./proposals.js";
 import { trialText, tryRule, type TrialOptions } from "./trial.js";
 
@@ -11,15 +11,16 @@ import { trialText, tryRule, type TrialOptions } from "./trial.js";
  */
 export async function proposeRule(data: unknown, places: KeepPlaces, trial: Partial<TrialOptions> = {}): Promise<SavedAnswer> {
   if (typeof data !== "object" || data === null || Array.isArray(data)) throw new ProposalFault("rules-propose takes a rule in the fields of its record as a JSON object.");
-  const fields = data as Record<string, unknown>;
   const rulesPlaces = { rootDir: places.rootDir, engineDir: engineDirForReading(places) };
+  // The text alone: what a check looks for is a pattern and stays as given.
+  const fields = Object.fromEntries(Object.entries(data).map(([field, value]) => [field, typeof value === "string" ? noteText(value, rulesPlaces) : value]));
   const birthPlaces = { ...rulesPlaces, instance: places.instance };
   const options = { ...rulesPlaces, ...trial };
   const given = (reason: string): string => `${reason} (given by ${String(fields["given-by"])} on ${String(fields["given-on"])})`;
 
   let input: RuleInput;
   if (fields.changes === undefined) {
-    const { rule, place, file, text, whyNotStronger, alike, howItDiffers } = bornRule(data, birthPlaces);
+    const { rule, place, file, text, whyNotStronger, alike, howItDiffers } = bornRule(fields, birthPlaces);
     input = {
       place,
       file,
@@ -31,7 +32,7 @@ export async function proposeRule(data: unknown, places: KeepPlaces, trial: Part
       trial: trialText(await tryRule(rule, options)),
     };
   } else {
-    const { before, after, place, file, was, text, loosens, reason, whyNotStronger } = changedRule(data, birthPlaces);
+    const { before, after, place, file, was, text, loosens, reason, whyNotStronger } = changedRule(fields, birthPlaces);
     input = {
       place,
       file,

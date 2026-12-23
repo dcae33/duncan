@@ -260,7 +260,7 @@ describe("skill wrappers", () => {
       instance = { mode: "instance", rootDir: dir, default: "work", workspaces: [workspace("work"), workspace("life")] };
     });
 
-    const READING = "In this install the command line `node mcp-server/dist/cli.js` that a playbook gives is the launcher `./duncan`, and its paths into the engine's shipped folders (`mcp-server/`, `domains/`, `docs/`, `scripts/`) lie under `engine/1.3.0/`.";
+    const READING = "In this install the command line `node mcp-server/dist/cli.js` that a playbook gives is the launcher `./duncan`, and its paths into the engine's shipped folders (`mcp-server/`, `domains/`, `docs/`, `scripts/`) lie under `engine/1.3.0/`. A path `engine/...` with no version, as notes give it, lies there too.";
 
     it("says how a playbook's lines are read in the wrapper of every skill and host, engine and workspace alike, with a marker that names the launcher", async () => {
       await skillAt(workspaceSkills("life"), "garden", "Plan the garden");
