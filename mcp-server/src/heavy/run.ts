@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { issueLines } from "../utils/errors.js";
 import { killGroup } from "../utils/process-group.js";
+import { isAbsoluteLine, programStart, type StartingSystem } from "../utils/windows.js";
 import { type CapacityReading, type MemoryReader, readCapacity } from "./capacity.js";
 import {
   type HeavyJobShape,
@@ -253,8 +254,9 @@ function keepTail(text: string): string {
   return text.length > OUTPUT_KEPT_CHARS ? text.slice(text.length - OUTPUT_KEPT_CHARS) : text;
 }
 
-export const startJob: JobStarter = (argv, cwd, sink, env) => {
-  const child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
+export const startJob = (argv: string[], cwd: string, sink: OutputSink, env?: NodeJS.ProcessEnv, system: StartingSystem = {}): StartedJob => {
+  const { program, args, environment } = programStart(argv, { ...system, ...(env === undefined ? {} : { environment: env }) });
+  const child = spawn(program, args, { cwd, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: environment });
   let output = "";
   const take = (write: (chunk: string) => void) => (chunk: Buffer): void => {
     const text = chunk.toString("utf-8");
@@ -277,14 +279,14 @@ export const startJob: JobStarter = (argv, cwd, sink, env) => {
 };
 
 /** Count the files Jest would run by asking it to list them; null for Vitest or when listing fails. */
-export function listJestTests(job: HeavyJobShape, env?: NodeJS.ProcessEnv): (argv: string[], cwd: string) => Promise<number | null> {
+export function listJestTests(job: HeavyJobShape, env?: NodeJS.ProcessEnv, system: StartingSystem = {}): (argv: string[], cwd: string) => Promise<number | null> {
   return (argv, cwd) => {
     if (job.shardableRunner !== "jest") return Promise.resolve(null);
-    const listing = withRunnerArgs(argv, job, ["--listTests"]);
+    const { program, args, environment } = programStart(withRunnerArgs(argv, job, ["--listTests"]), { ...system, ...(env === undefined ? {} : { environment: env }) });
     return new Promise((resolve) => {
-      execFile(listing[0], listing.slice(1), { cwd, timeout: 120_000, maxBuffer: 32 * 1024 * 1024, env }, (error, stdout) => {
+      execFile(program, args, { cwd, timeout: 120_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: environment }, (error, stdout) => {
         if (error !== null) return resolve(null);
-        const files = new Set(stdout.split(/\r?\n/).filter((line) => line.startsWith("/")));
+        const files = new Set(stdout.split(/\r?\n/).filter(isAbsoluteLine));
         resolve(files.size > 0 ? files.size : null);
       });
     });

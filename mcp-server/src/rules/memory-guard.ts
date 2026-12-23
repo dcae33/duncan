@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
+import { systemPaths } from "../utils/windows.js";
 import { shellQuote } from "../heavy/shell.js";
 import { PASSED_FOLDER } from "../tests-for/passed.js";
 import { checkCommandPaths, checkWritePath, isProtected, protectedPaths, throughLinks, type Act, type ProtectedPaths } from "./checks.js";
@@ -40,7 +41,7 @@ export function duncanRunOf(run: ProgramRun, reading: CommandReading): DuncanRun
   let rest: string[];
   if (run.program === "duncan") rest = run.arguments;
   else if (["node", "tsx", "npx"].includes(run.program)) {
-    const at = run.arguments.findIndex((argument) => /(^|\/)mcp-server\/(dist\/cli\.js|src\/cli\.ts)$/.test(argument) || /^(dist\/cli\.js|src\/cli\.ts)$/.test(argument));
+    const at = run.arguments.findIndex((argument) => /(^|[\\/])mcp-server[\\/](dist[\\/]cli\.js|src[\\/]cli\.ts)$/.test(argument) || /^(dist[\\/]cli\.js|src[\\/]cli\.ts)$/.test(argument));
     if (at === -1) return undefined;
     rest = run.arguments.slice(at + 1);
   } else return undefined;
@@ -50,24 +51,24 @@ export function duncanRunOf(run: ProgramRun, reading: CommandReading): DuncanRun
 }
 
 /** The command heavy-run would start and its folder, as a line of its own; undefined for any other run. */
-export function heavyRunLine(duncan: DuncanRun | undefined): { line: string; folder: string | undefined } | undefined {
+export function heavyRunLine(duncan: DuncanRun | undefined, platform?: NodeJS.Platform): { line: string; folder: string | undefined } | undefined {
   if (duncan?.command !== "heavy-run" || duncan.input === undefined) return undefined;
   const input = fieldsIn(duncan.input);
   const command = input?.command;
   if (!Array.isArray(command) || command.length === 0 || !command.every((word): word is string => typeof word === "string")) return undefined;
   const { folder } = duncan.run;
-  return { line: command.map(shellQuote).join(" "), folder: folder === undefined ? undefined : resolve(folder, typeof input?.cwd === "string" ? input.cwd : ".") };
+  return { line: command.map(shellQuote).join(" "), folder: folder === undefined ? undefined : systemPaths(platform).resolve(folder, typeof input?.cwd === "string" ? input.cwd : ".") };
 }
 
 /** The files of the memory of every place on a root, as absolute patterns. */
-export function memoryPaths(rootDir: string, rule?: LoadedRule): ProtectedPaths {
+export function memoryPaths(rootDir: string, rule?: LoadedRule, platform?: NodeJS.Platform): ProtectedPaths {
   const patterns = workspaceFolders(rootDir).flatMap(({ dir, legacy }) => [
     join(dir, "memory", "*"),
     join(dir, "profile.md"),
     legacy ? join(rootDir, "domains", "it", "conventions.md") : join(dir, "conventions.md"),
   ]);
-  const declared = rule?.check?.kind === "path" ? protectedPaths(rule.check.paths, { rootDir }).patterns : [];
-  return { patterns: throughLinks(rootDir, [...new Set([...patterns, ...declared])]), byFolder: true };
+  const declared = rule?.check?.kind === "path" ? protectedPaths(rule.check.paths, { rootDir, platform }).patterns : [];
+  return { patterns: throughLinks(rootDir, [...new Set([...patterns, ...declared])]), byFolder: true, paths: systemPaths(platform) };
 }
 
 /** Machine data the keeping and the checks trust, each place with what to do in place of a write there. */
@@ -80,8 +81,8 @@ const MACHINE_DATA: { path: string; instead: string }[] = [
 const MACHINE_DATA_RULE = "The note of a move under way, the saved proposals and the records of the tests are machine data that only Duncan's own commands write.";
 
 /** The places of machine data on a root, as absolute patterns beside the memory's own. */
-export function machineDataPaths(rootDir: string): ProtectedPaths {
-  return { patterns: throughLinks(rootDir, MACHINE_DATA.map(({ path }) => join(rootDir, path))), byFolder: true };
+export function machineDataPaths(rootDir: string, platform?: NodeJS.Platform): ProtectedPaths {
+  return { patterns: throughLinks(rootDir, MACHINE_DATA.map(({ path }) => join(rootDir, path))), byFolder: true, paths: systemPaths(platform) };
 }
 
 /** The Duncan commands that write to a path their input gives, with the fields that give it. */
@@ -93,8 +94,8 @@ const PATH_WRITING_COMMANDS = new Map<string, string[]>([
   ["migrate-instance", ["report"]],
 ]);
 
-function machineDataRefusal(rule: LoadedRule, on: string, path: string, rootDir: string): RuleFinding {
-  const places = MACHINE_DATA.filter((place) => isProtected(path, { patterns: throughLinks(rootDir, [join(rootDir, place.path)]), byFolder: true }, true));
+function machineDataRefusal(rule: LoadedRule, on: string, path: string, rootDir: string, platform?: NodeJS.Platform): RuleFinding {
+  const places = MACHINE_DATA.filter((place) => isProtected(path, { patterns: throughLinks(rootDir, [join(rootDir, place.path)]), byFolder: true, paths: systemPaths(platform) }, true));
   return { rule: { ...rule, rule: MACHINE_DATA_RULE }, acts: "refuse", on: `${on}: ${path} is machine data that only Duncan's own commands write`, instead: places.map(({ instead }) => instead).join(" ") };
 }
 
@@ -102,10 +103,11 @@ function machineDataRefusal(rule: LoadedRule, on: string, path: string, rootDir:
 const isUnreadHeavyRun = (duncan: DuncanRun): boolean => duncan.command === "heavy-run" && heavyRunLine(duncan) === undefined;
 
 /** Whether a line writes a place of machine data; Duncan's own runs are passed over, but for a heavy-run that cannot be read and for the fields that name where they write. */
-function machineDataFinding(rule: LoadedRule, reading: CommandReading, duncanRuns: DuncanRun[], act: Extract<Act, { kind: "command" }>, rootDir: string, home: string): RuleFinding | undefined {
-  const guarded = machineDataPaths(rootDir);
+function machineDataFinding(rule: LoadedRule, reading: CommandReading, duncanRuns: DuncanRun[], act: Extract<Act, { kind: "command" }>, rootDir: string, home: string, platform?: NodeJS.Platform): RuleFinding | undefined {
+  const guarded = machineDataPaths(rootDir, platform);
+  const { resolve } = systemPaths(platform);
   const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => duncanRuns.some((duncan) => duncan.run === run && !isUnreadHeavyRun(duncan)));
-  if (written.answer === "breaks") return machineDataRefusal(rule, written.on, written.named ?? written.on, rootDir);
+  if (written.answer === "breaks") return machineDataRefusal(rule, written.on, written.named ?? written.on, rootDir, platform);
   for (const duncan of duncanRuns) {
     const fields = PATH_WRITING_COMMANDS.get(duncan.command);
     const data = fields === undefined || duncan.input === undefined ? undefined : fieldsIn(duncan.input);
@@ -114,7 +116,7 @@ function machineDataFinding(rule: LoadedRule, reading: CommandReading, duncanRun
       const value = data[field];
       if (typeof value !== "string") continue;
       const path = [resolve(duncan.run.folder ?? act.cwd, value), resolve(rootDir, value)].find((each) => isProtected(each, guarded, true));
-      if (path !== undefined) return machineDataRefusal(rule, `${duncan.command} with ${field} ${value}`, path, rootDir);
+      if (path !== undefined) return machineDataRefusal(rule, `${duncan.command} with ${field} ${value}`, path, rootDir, platform);
     }
   }
   return undefined;
@@ -143,12 +145,12 @@ export const twoStepsFor = (command: string): string => {
 };
 
 /** Every run of Duncan's command line on a line, those that heavy-run would start among them. */
-export function duncanRunsOf(reading: CommandReading, home: string, depth = 0): (DuncanRun & { isWrapped: boolean })[] {
+export function duncanRunsOf(reading: CommandReading, home: string, platform?: NodeJS.Platform, depth = 0): (DuncanRun & { isWrapped: boolean })[] {
   return reading.runs.flatMap((run) => {
     const duncan = duncanRunOf(run, reading);
     if (duncan === undefined) return [];
-    const wrapped = depth > 2 ? undefined : heavyRunLine(duncan);
-    return wrapped === undefined ? [{ ...duncan, isWrapped: depth > 0 }] : duncanRunsOf(readCommand(wrapped.line, wrapped.folder ?? "/", home), home, depth + 1);
+    const wrapped = depth > 2 ? undefined : heavyRunLine(duncan, platform);
+    return wrapped === undefined ? [{ ...duncan, isWrapped: depth > 0 }] : duncanRunsOf(readCommand(wrapped.line, wrapped.folder ?? "/", home, platform), home, platform, depth + 1);
   });
 }
 
@@ -178,28 +180,28 @@ function fieldsIn(input: string): Record<string, unknown> | undefined {
 }
 
 export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | { cannotJudge: string } {
-  const guarded = memoryPaths(context.rootDir, rule);
+  const guarded = memoryPaths(context.rootDir, rule, context.platform);
   if (act.kind === "write") {
-    const machine = checkWritePath(act, machineDataPaths(context.rootDir));
-    if (machine.answer === "breaks") return machineDataRefusal(rule, act.tool, resolve(act.cwd, act.path), context.rootDir);
+    const machine = checkWritePath(act, machineDataPaths(context.rootDir, context.platform));
+    if (machine.answer === "breaks") return machineDataRefusal(rule, act.tool, systemPaths(context.platform).resolve(act.cwd, act.path), context.rootDir, context.platform);
     const answer = checkWritePath(act, guarded);
     return answer.answer === "breaks" ? { rule, acts: "refuse", on: answer.on } : "clear";
   }
   if (act.kind !== "command") return "clear";
   const home = context.home ?? homedir();
-  const reading = readCommand(act.command, act.cwd, home);
+  const reading = readCommand(act.command, act.cwd, home, context.platform);
   const duncanRuns = reading.runs.map((run) => duncanRunOf(run, reading)).filter((found): found is DuncanRun => found !== undefined);
   const answeredHere = new Set(duncanRuns.filter((duncan) => ANSWERED_COMMANDS.has(duncan.command)).map((duncan) => duncan.run));
 
   for (const duncan of duncanRuns) {
-    const wrapped = heavyRunLine(duncan);
+    const wrapped = heavyRunLine(duncan, context.platform);
     if (wrapped === undefined) continue;
     const inside = memoryGuard(rule, { kind: "command", command: wrapped.line, cwd: wrapped.folder ?? act.cwd }, context);
     if (inside === "clear" || "cannotJudge" in inside) continue;
     return inside.acts === "ask" ? { rule, acts: "refuse", on: `${inside.on} through heavy-run`, instead: WITHOUT_HEAVY_RUN } : inside;
   }
 
-  const machine = machineDataFinding(rule, reading, duncanRuns, act, context.rootDir, home);
+  const machine = machineDataFinding(rule, reading, duncanRuns, act, context.rootDir, home, context.platform);
   if (machine !== undefined) return machine;
 
   const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => answeredHere.has(run));

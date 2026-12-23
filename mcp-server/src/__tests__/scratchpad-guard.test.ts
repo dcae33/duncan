@@ -188,7 +188,7 @@ describe("the registration", () => {
       hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[]>;
     };
     expect(settings.hooks.PreToolUse).toContainEqual({
-      matcher: "Write|Edit|NotebookEdit|Bash",
+      matcher: "Write|Edit|NotebookEdit|Bash|PowerShell",
       hooks: [{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scratchpad-guard.sh"', timeout: 5 }],
     });
   });

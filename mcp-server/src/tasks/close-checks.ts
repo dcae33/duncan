@@ -10,6 +10,7 @@ import type { KnownFailureDoor } from "../tests-for/known-failures.js";
 import { failingTestFiles } from "../tests-for/missed.js";
 import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../tests-for/run.js";
 import { suiteRunOf } from "../tests-for/whole-pass.js";
+import { bashStart } from "../utils/windows.js";
 import { type ClaimedState, unchangedSinceClaim } from "./claimed-state.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
 import type { TaskBehaviour } from "./plan-fields.js";
@@ -394,7 +395,8 @@ export function closeChecksFor(context: TestsForContext, heavy: HeavyRunDeps, wr
 function runShell(command: string, cwd: string, write: (text: string) => void): Promise<RunnerResult> {
   return new Promise((resolve) => {
     let output = "";
-    const child = spawn("bash", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const { program, args, environment } = bashStart(command);
+    const child = spawn(program, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: environment });
     const take = (chunk: Buffer): void => {
       output += chunk.toString("utf-8");
       write(chunk.toString("utf-8"));

@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { bashStart, type StartingSystem } from "../utils/windows.js";
 import { GIT_RULE } from "./git-guard.js";
 import { loadRules, workspaceFolders, type RulesPlaces } from "./load.js";
 import { MEMORY_RULE } from "./memory-guard.js";
@@ -70,7 +72,7 @@ function probeStep(places: RulesPlaces): { tool: string; input: Record<string, u
 const HOLDS = `its settings run ${HOOK_SCRIPT} before each shell step, read, write, edit and start of an agent, and it refused an invented step as the shipped rules have it`;
 
 /** Ask the hook the root's settings name whether it holds the rules, and if not, why as far as can be seen. */
-export function probeHook(places: RulesPlaces, options: { timeoutMs?: number; environment?: NodeJS.ProcessEnv } = {}): ProbeAnswer {
+export function probeHook(places: RulesPlaces, options: { timeoutMs?: number; environment?: NodeJS.ProcessEnv; system?: Omit<StartingSystem, "environment"> } = {}): ProbeAnswer {
   const rootDir = places.rootDir;
   let settings: unknown;
   try {
@@ -85,7 +87,9 @@ export function probeHook(places: RulesPlaces, options: { timeoutMs?: number; en
 
   const environment = { ...(options.environment ?? process.env), CLAUDE_PROJECT_DIR: rootDir };
   const input = JSON.stringify({ session_id: "rules-probe", cwd: rootDir, hook_event_name: "PreToolUse", tool_name: step.tool, tool_input: step.input, [PROBE_FIELD]: true });
-  const ran = spawnSync("bash", ["-c", command], { input, encoding: "utf-8", cwd: rootDir, env: environment, timeout: options.timeoutMs ?? 10_000 });
+  const inBash = (text: string) => bashStart(text, { ...options.system, environment });
+  const asked = inBash(command);
+  const ran = spawnSync(asked.program, asked.args, { input, encoding: "utf-8", cwd: rootDir, env: asked.environment, windowsHide: true, timeout: options.timeoutMs ?? 10_000 });
   try {
     const answer = JSON.parse(ran.stdout) as { hookSpecificOutput?: { permissionDecision?: unknown } };
     if (answer.hookSpecificOutput?.permissionDecision === "deny") return { holds: true, why: HOLDS };
@@ -98,9 +102,10 @@ export function probeHook(places: RulesPlaces, options: { timeoutMs?: number; en
   const engine = resolve(dirname(script), "..", "..");
   const decide = join(engine, "mcp-server", "dist", "rules", "decide.js");
   if (!existsSync(join(engine, "mcp-server", "dist-hooks", "rules-guard.mjs")) || !existsSync(decide)) return { holds: false, reason: "no-build", why: `the engine at ${engine} has no build of the hook (mcp-server/dist), so it lets every step through` };
-  const node = spawnSync("bash", ["-c", "command -v node"], { encoding: "utf-8", env: environment });
+  const looked = inBash("command -v node");
+  const node = spawnSync(looked.program, looked.args, { encoding: "utf-8", env: looked.environment, windowsHide: true });
   if (node.status !== 0) return { holds: false, reason: "no-program", why: "node cannot be found on the PATH the hook is given, so it lets every step through" };
-  const loaded = spawnSync("node", ["--input-type=module", "-e", `await import(${JSON.stringify(decide)});`], { encoding: "utf-8", env: { ...environment, NODE_OPTIONS: "" }, timeout: options.timeoutMs ?? 10_000 });
+  const loaded = spawnSync("node", ["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(decide).href)});`], { encoding: "utf-8", env: { ...environment, NODE_OPTIONS: "" }, timeout: options.timeoutMs ?? 10_000 });
   if (loaded.status !== 0) {
     const first = loaded.stderr.split("\n").find((line) => /Error/.test(line)) ?? loaded.stderr.split("\n")[0] ?? "";
     return { holds: false, reason: "no-package", why: `the hook's code cannot be loaded (${first.trim()}), so it lets every step through` };

@@ -2,6 +2,25 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.22 (2026-12-23)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.22 and has nothing else to apply.
+- **The upgrade writes the generated settings file again.** Five of its hooks now run before or after PowerShell steps too. A settings file with entries of your own is left as it is, and the upgrade names the lines that wait.
+- **More is refused than before.** A push or a commit written as `git.exe`, or handed to `cmd`, `powershell` or `wsl`, was let through and no longer is, on Linux and WSL too.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **On Windows, have Git for Windows installed.** The hooks need its bash.
+
+### Good to know
+
+- **PowerShell in Claude Code on Windows:** where Git Bash is installed, Claude Code leaves its PowerShell tool off while a settings file denies a Bash command, which Duncan's does. When you turn it on yourself, the hooks hold its steps.
+- **`heavy-run` on Windows:** Git Bash changes an argument such as `/c` into a drive before a program gets it. Run a job that needs one through a script of the package.
+- **Going back to 1.0.21:** nothing is kept that it cannot read.
+
 ## 1.0.21 (2026-12-23)
 
 ### What changed

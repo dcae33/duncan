@@ -5,6 +5,7 @@ import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
 import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
 import { noteBefore } from "./after.js";
 import { HOOK_TEXT_LIMIT, momentSaying } from "./moments.js";
+import { isShellTool, shellLineOf } from "./powershell.js";
 import { PROBE_FIELD } from "./probe.js";
 import { GIT_RULE, gitGuard } from "./git-guard.js";
 import { duncanRunsOf, keepAsked, keepQuestion, MEMORY_RULE, memoryGuard, twoStepsFor, WITHOUT_HEAVY_RUN } from "./memory-guard.js";
@@ -27,7 +28,7 @@ import { weakInAct, weakText, type WeakFile } from "./weak.js";
 export const QUESTION_LIMIT = 100_000;
 
 export interface StepInput {
-  /** The host's tool: Bash, Write, Edit, MultiEdit, NotebookEdit, Agent, Task. */
+  /** The host's tool: Bash, PowerShell, Write, Edit, MultiEdit, NotebookEdit, Agent, Task. */
   tool: string;
   input: Record<string, unknown>;
   cwd: string;
@@ -73,9 +74,9 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 /** The act a step is, or null for a tool no rule reads. */
 export function actOf(step: StepInput): Act | null {
   const input = step.input;
+  const line = shellLineOf(step.tool, input);
+  if (line !== undefined) return { kind: "command", cwd: step.cwd, ...line, ...(line.command === text(input.command) ? {} : { typed: text(input.command) }) };
   switch (step.tool) {
-    case "Bash":
-      return { kind: "command", command: text(input.command), cwd: step.cwd };
     case "Write":
       return { kind: "write", tool: step.tool, path: text(input.file_path), cwd: step.cwd, content: text(input.content) };
     case "Edit":
@@ -96,7 +97,7 @@ export function actOf(step: StepInput): Act | null {
 
 /** The step as a person reads it in a question. */
 export function stepShown(act: Act): string {
-  if (act.kind === "command") return `Run in ${act.cwd}:\n${act.command}`;
+  if (act.kind === "command") return `Run in ${act.cwd}:\n${act.typed ?? act.command}`;
   if (act.kind === "write") return `${act.tool} ${act.path}`;
   return `Start an agent${act.model === undefined ? "" : ` on ${act.model}`} with the order:\n${act.prompt}`;
 }
@@ -129,7 +130,9 @@ export function spokenBy(rule: LoadedRule, act: Act, context: DecideContext): Ru
   if (rule.check === undefined) return "clear";
   try {
     const guard = rule.source.place === "engine" ? guards.get(rule.name) : undefined;
-    return guard?.(rule, act, context) ?? findingOf(rule, runCheck(rule.check, act, context));
+    const spoken = guard?.(rule, act, context) ?? findingOf(rule, runCheck(rule.check, act, context));
+    const isUnread = spoken === "clear" && act.kind === "command" && act.unread !== undefined && rule.check.kind !== "agent-order";
+    return isUnread ? { cannotJudge: `the line could not be read: ${act.unread}` } : spoken;
   } catch {
     return "failed";
   }
@@ -175,7 +178,7 @@ const LOOKS_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plan-looks", rule: "A 
 function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
   if (act.kind !== "command") return undefined;
   const home = context.home ?? homedir();
-  const runs = duncanRunsOf(readCommand(act.command, act.cwd, home), home);
+  const runs = duncanRunsOf(readCommand(act.command, act.cwd, home, context.platform), home, context.platform);
   const refuse = (on: string, instead: string): RuleFinding => ({ rule: { ...SETTINGS_RULE, acts: "refuse" }, acts: "refuse", on, instead });
   if (runs.some((run) => run.command === "rules-set")) return refuse("rules-set with its whole input on the line", twoStepsFor("rules-set"));
   const keeps = runs.filter((run) => run.command === "keep");
@@ -231,7 +234,7 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
     events.push({ at, kind, rule: rule.name, place: rule.source.place, step: step.tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) });
   };
 
-  const settingsWrite = writesRulesSettings(act, context.rootDir, context.home);
+  const settingsWrite = writesRulesSettings(act, context.rootDir, context.home, context.platform);
   if (settingsWrite.answer === "breaks") {
     events.push({ at, kind: "refused", rule: SETTINGS_GUARD, place: "engine", step: step.tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) });
     return { decision: { decision: "deny", reason: `Refused (${settingsWrite.on}): ${SETTINGS_REFUSAL}`, rules: [SETTINGS_GUARD] }, events };
@@ -302,7 +305,7 @@ function weakOf(act: Act, rules: LoadedRule[], off: string[], context: DecideCon
 }
 
 /** Tools whose input has a description the permission host is shown, where a question's words reach the person. */
-const DESCRIBED_TOOLS = new Set(["Bash"]);
+const DESCRIBED_TOOLS = new Set(["Bash", "PowerShell"]);
 
 /** Tools whose step is only said to, never checked: a file read calls the rules on files. */
 const SAID_ONLY_TOOLS = new Set(["Read"]);
@@ -310,7 +313,7 @@ const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 /** Whether any rule could be called by this tool's step; a read or a write needs a rule on files, and only a shell step can call a memory of today. */
 function mayBeCalled(tool: string, rules: LoadedRule[], off: string[]): boolean {
-  if (tool === "Bash") return true;
+  if (isShellTool(tool)) return true;
   const kind = tool === "Read" ? "reads" : WRITE_TOOLS.has(tool) ? "changes" : undefined;
   return kind !== undefined && rules.some((rule) => rule.level === "moment" && rule.when !== undefined && rule.when[kind].length > 0 && !off.includes(rule.name));
 }
@@ -333,7 +336,7 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
     cwd: typeof parsed.cwd === "string" && parsed.cwd !== "" ? parsed.cwd : places.rootDir,
     session: typeof parsed.session_id === "string" ? parsed.session_id : null,
     ...(typeof parsed.agent_id === "string" ? { agent: parsed.agent_id } : {}),
-    isLookedAtAfter: tool === "Bash" && typeof parsed.tool_use_id === "string" && parsed.tool_use_id !== "",
+    isLookedAtAfter: isShellTool(tool) && typeof parsed.tool_use_id === "string" && parsed.tool_use_id !== "",
   };
   // A probe of the status asks for the decision alone: nothing is recorded, noted or said.
   const probe = parsed[PROBE_FIELD] === true;
@@ -348,10 +351,10 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
     const decision = probe ? decide(step, rules, context).decision : decideAndRecord(step, rules, context);
     if (decision.decision === "deny") return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } });
     if (decision.decision === "allow" && !probe) weak = weakOf(act, rules, settings.off, context);
-    if (tool === "Bash" && !probe) {
+    if (act.kind === "command" && !probe) {
       try {
         noteBefore(
-          { command: typeof step.input.command === "string" ? step.input.command : "", cwd: step.cwd, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), ...(typeof parsed.tool_use_id === "string" ? { toolUseId: parsed.tool_use_id } : {}) },
+          { tool, command: act.command, cwd: step.cwd, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), ...(typeof parsed.tool_use_id === "string" ? { toolUseId: parsed.tool_use_id } : {}) },
           rules,
           { rootDir: places.rootDir, now: places.now ?? Date.now(), off: settings.off, weakTold: weak, ...(places.home === undefined ? {} : { home: places.home }) },
         );

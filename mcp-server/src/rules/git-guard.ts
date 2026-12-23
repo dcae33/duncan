@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { shellQuote } from "../heavy/shell.js";
+import { systemPaths } from "../utils/windows.js";
 import { hasOption, type Act } from "./checks.js";
 import { readCommand, type CommandReading, type ProgramRun } from "./command.js";
 import type { DecideContext, RuleFinding } from "./decide.js";
@@ -120,6 +121,7 @@ const madeAtRunTime = (word: string): boolean => word.includes("$") || word.incl
 
 /** The repository's git folder and the folder of what its worktrees share, found from a folder inside it. */
 export function gitFolders(folder: string | undefined, gitDirOption?: string): { top: string; gitDir: string; commonDir: string } | undefined {
+  const { resolve } = systemPaths();
   let gitDir: string | undefined;
   let top: string | undefined;
   if (gitDirOption !== undefined && folder !== undefined) [gitDir, top] = [resolve(folder, gitDirOption), folder];
@@ -201,10 +203,13 @@ function isBranch(name: string, folder: string): boolean {
 class GitJudge {
   private readonly judged: Judged = { refusals: [], unsure: [] };
 
-  constructor(private readonly home: string) {}
+  constructor(
+    private readonly home: string,
+    private readonly platform?: NodeJS.Platform,
+  ) {}
 
   judge(reading: CommandReading, depth: number): Judged {
-    for (const part of reading.unreadable) if (/\b(git|gh)\b/.test(part.text)) this.judged.unsure.push(`${part.text} (${part.reason})`);
+    for (const part of reading.unreadable) if (part.mayBeAnything === true || /\b(git|gh)\b/.test(part.text)) this.judged.unsure.push(`${part.text} (${part.reason})`);
     for (const run of reading.runs) {
       if (run.program === "git") this.judgeGit(run, depth);
       else if (run.program === "gh") this.judgeGitHub(run, depth);
@@ -224,7 +229,7 @@ class GitJudge {
       this.judged.unsure.push(`${line} (nested more than ${MAX_DEPTH} deep)`);
       return;
     }
-    this.judge(readCommand(line, folder ?? "/", this.home), depth + 1);
+    this.judge(readCommand(line, folder ?? "/", this.home, this.platform), depth + 1);
   }
 
   private judgeGit(run: ProgramRun, depth: number): void {
@@ -329,7 +334,7 @@ class GitJudge {
       this.judged.unsure.push(`${shown(run)} (whether ${name} is a branch or a file is only known when the line runs)`);
       return;
     }
-    if (existsSync(resolve(folder, name)) && !isBranch(name, folder)) this.refuse(run, "discard", `throws away the changes to ${name}`);
+    if (existsSync(systemPaths(this.platform).resolve(folder, name)) && !isBranch(name, folder)) this.refuse(run, "discard", `throws away the changes to ${name}`);
   }
 
   private judgeConfig(run: ProgramRun, words: string[], depth: number): void {
@@ -423,7 +428,7 @@ class GitJudge {
 
   /** heavy-run runs the command its input names, so that command is judged as if typed. */
   private judgeHeavyRun(run: ProgramRun, reading: CommandReading, depth: number): void {
-    const wrapped = heavyRunLine(duncanRunOf(run, reading));
+    const wrapped = heavyRunLine(duncanRunOf(run, reading), this.platform);
     if (wrapped !== undefined) this.readAgain(wrapped.line, wrapped.folder, depth);
   }
 }
@@ -434,9 +439,9 @@ function shown(run: ProgramRun): string {
 }
 
 /** The refused acts of a command line, and the parts that could not be judged. */
-export function gitActsOf(command: string, cwd: string, home: string = homedir()): Judged & { reading: CommandReading } {
-  const reading = readCommand(command, cwd, home);
-  return { ...new GitJudge(home).judge(reading, 0), reading };
+export function gitActsOf(command: string, cwd: string, home: string = homedir(), platform?: NodeJS.Platform): Judged & { reading: CommandReading } {
+  const reading = readCommand(command, cwd, home, platform);
+  return { ...new GitJudge(home, platform).judge(reading, 0), reading };
 }
 
 function refusalOf(rule: LoadedRule, refusals: GitRefusal[]): RuleFinding {
@@ -448,7 +453,7 @@ function refusalOf(rule: LoadedRule, refusals: GitRefusal[]): RuleFinding {
 export function gitGuard(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | { cannotJudge: string } {
   if (act.kind !== "command") return "clear";
   const home = context.home ?? homedir();
-  const { refusals, unsure } = gitActsOf(act.command, act.cwd, home);
+  const { refusals, unsure } = gitActsOf(act.command, act.cwd, home, context.platform);
   if (refusals.length > 0) return refusalOf(rule, refusals);
   return unsure.length === 0 ? "clear" : { cannotJudge: unsure.join("; ") };
 }

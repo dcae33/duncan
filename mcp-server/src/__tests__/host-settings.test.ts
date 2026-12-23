@@ -654,7 +654,7 @@ describe("the secrets guard in the shipped template", () => {
     for (const path of [join(__dirname, "..", "..", HOST_SETTINGS_TEMPLATE.replace("mcp-server/", "")), join(__dirname, "..", "..", "..", ".claude", "settings.json")]) {
       const settings = JSON.parse(await readFile(path, "utf-8")) as { hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
       const groups = settings.hooks.PreToolUse;
-      expect(groups).toContainEqual({ matcher: "Bash", hooks: [guard] });
+      expect(groups).toContainEqual({ matcher: "Bash|PowerShell", hooks: [guard] });
       const commands = groups.filter((group) => group.matcher.split("|").includes("Bash")).flatMap((group) => group.hooks.map((hook) => hook.command));
       expect(commands).toEqual(expect.arrayContaining([expect.stringContaining("heavy-guard.sh"), expect.stringContaining("scratchpad-guard.sh"), guard.command]));
     }
@@ -671,7 +671,7 @@ describe("the secrets guard in the shipped template", () => {
 describe("the rules guard in the shipped template", () => {
   const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
   const checkoutPath = join(__dirname, "..", "..", "..", ".claude", "settings.json");
-  const MATCHER = "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task";
+  const MATCHER = "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task";
   const guard = { type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-guard.sh"', timeout: 5 };
   type Settings = { permissions: { allow: string[] }; hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] } };
   const read = async (path: string): Promise<Settings> => JSON.parse(await readFile(path, "utf-8"));
@@ -761,7 +761,7 @@ describe("one hook before a step in place of two", () => {
       const { hooks } = await read(path);
       expect(naming(hooks.PreToolUse, "memory-reminder.sh")).toEqual([]);
       expect(naming(hooks.UserPromptSubmit, "memory-reminder.sh")).toHaveLength(1);
-      expect(naming(hooks.PreToolUse, "rules-guard.sh").map((group) => group.matcher)).toEqual(["Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task"]);
+      expect(naming(hooks.PreToolUse, "rules-guard.sh").map((group) => group.matcher)).toEqual(["Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|Agent|Task"]);
     }
   });
 
@@ -811,7 +811,7 @@ describe("the look after a shell step", () => {
 
   it("runs after each shell step, in the shipped settings and the tree's own, as the hooks beside it are named", async () => {
     for (const path of [shippedPath, checkoutPath]) {
-      expect(look(await read(path))).toEqual([{ matcher: "Bash", hooks: [{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-after.sh"', timeout: 5 }] }]);
+      expect(look(await read(path))).toEqual([{ matcher: "Bash|PowerShell", hooks: [{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rules-after.sh"', timeout: 5 }] }]);
     }
   });
 
@@ -886,5 +886,39 @@ describe("the look at a turn's end", () => {
       expect(await generateHostSettings(root, await shippedEngine())).toMatchObject({ written: false, waitingForMigration: [expect.stringContaining("make orders")] });
       expect(look(await read(settingsFile()))).toEqual([]);
     });
+  });
+});
+
+// On Windows with Git Bash the host turns its PowerShell tool off beside a denial of a Bash command, and any permission entry for PowerShell turns it on again.
+describe("PowerShell in the shipped settings", () => {
+  type Group = { matcher?: string; hooks: { command: string }[] };
+  type Settings = { permissions: Record<string, unknown>; hooks: Record<string, Group[]> };
+  const shippedPath = join(__dirname, "..", "..", "templates", "product", "settings.json");
+  const paths = [shippedPath, join(__dirname, "..", "..", "..", ".claude", "settings.json")];
+  const matchersOf = (settings: Settings): string[] => Object.values(settings.hooks).flat().flatMap((group) => (group.matcher === undefined ? [] : [group.matcher]));
+  const read = async (path: string): Promise<Settings> => JSON.parse(await readFile(path, "utf-8")) as Settings;
+
+  it("stands beside Bash in each matcher, before and after a step, and in no permission", async () => {
+    for (const path of paths) {
+      const settings = await read(path);
+      const shell = matchersOf(settings).filter((matcher) => matcher.split("|").includes("Bash"));
+      expect(shell).toHaveLength(5);
+      for (const matcher of shell) expect(matcher.split("|")).toContain("PowerShell");
+      expect(JSON.stringify(settings.permissions)).not.toContain("PowerShell");
+      expect(JSON.stringify(settings.permissions)).toContain("Bash(git push:*)");
+    }
+  });
+
+  it("is gained by an install whose settings an earlier release made", async () => {
+    const shipped = await readFile(shippedPath, "utf-8");
+    const oldEngine = join(root, "engine", "1.0.21");
+    for (const [engine, template] of [[oldEngine, shipped.replaceAll("|PowerShell", "")], [engineDir, shipped]]) {
+      await mkdir(join(engine, "mcp-server", "templates", "product"), { recursive: true });
+      await writeFile(join(engine, HOST_SETTINGS_TEMPLATE), template, "utf-8");
+    }
+    await generateHostSettings(root, oldEngine);
+    expect(matchersOf(await read(settingsFile())).join()).not.toContain("PowerShell");
+    expect(await generateHostSettings(root, engineDir)).toEqual({ file: settingsFile(), written: true });
+    expect(matchersOf(await read(settingsFile())).filter((matcher) => matcher.includes("PowerShell"))).toHaveLength(5);
   });
 });

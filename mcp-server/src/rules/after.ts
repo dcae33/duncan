@@ -39,6 +39,7 @@ interface Look {
 
 interface AfterNote {
   at: string;
+  tool?: string;
   listener: string;
   session: string | null;
   agent?: string;
@@ -49,6 +50,9 @@ interface AfterNote {
 export const noteName = (toolUseId: string): string => `${toolUseId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 120)}.json`;
 
 export interface ShellStep {
+  /** The host's tool; Bash when not given. */
+  tool?: string;
+  /** The line in the form the readers know. */
   command: string;
   cwd: string;
   session: string | null;
@@ -97,7 +101,7 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
   for (const redirection of reading.redirections) if (redirection.path !== undefined && redirection.operator.includes(">")) paths.add(redirection.path);
   for (const run of reading.runs) {
     if (onlyReads(run)) continue;
-    for (const argument of run.arguments) for (const path of namedPaths(argument, run.git?.folder ?? run.folder, home)) paths.add(path);
+    for (const argument of run.arguments) for (const path of namedPaths(argument, run.git?.folder ?? run.folder, home, reading.paths)) paths.add(path);
   }
   const looks: Look[] = [];
   for (const rule of textRules) {
@@ -119,7 +123,7 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
     }
   }
   if (looks.length === 0) return;
-  const note: AfterNote = { at: new Date(context.now).toISOString(), listener, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), looks };
+  const note: AfterNote = { at: new Date(context.now).toISOString(), listener, ...(step.tool === undefined ? {} : { tool: step.tool }), session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), looks };
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, noteName(step.toolUseId)), JSON.stringify(note), "utf-8");
 }
@@ -145,7 +149,7 @@ export function lookAfter(rootDir: string, toolUseId: string, now: number): { br
     rmSync(path, { force: true });
   }
   const at = new Date(now).toISOString();
-  const event = (look: Look, kind: RuleEvent["kind"]): RuleEvent => ({ at, kind, rule: look.rule, place: look.place, step: "Bash", session: note.session, ...(note.agent === undefined ? {} : { agent: note.agent }) });
+  const event = (look: Look, kind: RuleEvent["kind"]): RuleEvent => ({ at, kind, rule: look.rule, place: look.place, step: note.tool ?? "Bash", session: note.session, ...(note.agent === undefined ? {} : { agent: note.agent }) });
   const events: RuleEvent[] = [];
   const breaches: Breach[] = [];
   const weak: WeakFile[] = [];

@@ -11,7 +11,7 @@ Thank you for looking. Duncan is maintained by one person, beside other work. So
 
 ## Set it up
 
-You need Node 20 or later and git. On Linux, bubblewrap 0.8 or later lets the tests of the sandbox run.
+You need Node 20 or later and git, and Node 22.13 or later for the commands that use the built-in database, such as those of the knowledge graph. On Linux, bubblewrap 0.8 or later lets the tests of the sandbox run. The checks of a pull request run on Ubuntu alone, so on a Windows machine work in WSL. A test of what Duncan does on Windows is given the system as an argument and runs on every system.
 
 ```bash
 git clone https://github.com/dcae33/duncan.git
@@ -27,9 +27,9 @@ To try a change as a user would meet it, copy your checkout into an install of i
 
 ```bash
 mkdir -p /tmp/duncan-try/engine
-cp -r /path/to/duncan /tmp/duncan-try/engine/1.0.21
+cp -r /path/to/duncan /tmp/duncan-try/engine/1.0.22
 cd /tmp/duncan-try
-node engine/1.0.21/mcp-server/dist/cli.js install-init '{"name":"main","sphere":"main","boundary":"never-leaves"}'
+node engine/1.0.22/mcp-server/dist/cli.js install-init '{"name":"main","sphere":"main","boundary":"never-leaves"}'
 ```
 
 From there `./duncan <command> '<json>'` runs your build. Start your assistant in that folder and run `/start-here`, which opens the commands of the workflow.

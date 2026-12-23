@@ -4,7 +4,8 @@ This guide walks you through a fresh clone — from first install to a working p
 
 ## Prerequisites
 
-- Node.js 20+ (the MCP server / CLI); 22.5+ additionally unlocks the self-improving telemetry store.
+- Node.js 20 or later for the MCP server and the CLI. The knowledge graph, and proposing, trying and keeping a rule or a note of the memory, need 22.13 or later.
+- On Windows, [Git for Windows](https://gitforwindows.org): run the commands in Git Bash. Such an install is a trial; [`guides/installing.md`](guides/installing.md#on-windows) says what that means.
 - Any supported LLM — Claude Code, Cursor, Gemini CLI, Copilot — or the CLI standalone. See `docs/guides/surface-matrix.md`.
 
 ## 1. Clone and install

@@ -87,8 +87,9 @@ export function parseShell(command: string): ShellSegment[] | null {
       if (current === '"') {
         index++;
         while (index < command.length && command[index] !== '"') {
-          if (command[index] === "\\" && index + 1 < command.length) {
-            text += command[index + 1];
+          // In double quotes a backslash before any other character stays, as in a path of Windows.
+          if (command[index] === "\\" && /[$`"\\\n]/.test(command[index + 1] ?? "")) {
+            if (command[index + 1] !== "\n") text += command[index + 1];
             index += 2;
             continue;
           }

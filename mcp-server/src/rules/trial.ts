@@ -95,6 +95,8 @@ export interface PastSpan {
   from: string;
   weeks: number;
   sessions: number;
+  /** Set when the install has no session of its own in these weeks and those of the machine's other folders were looked through. */
+  isElsewhere?: true;
   steps: number;
   /** The day from which on everything was read, when the time was up before the rest. */
   readBackTo?: string;
@@ -265,11 +267,12 @@ function ownUseOf(rule: Rule, acts: PastAct[], options: TrialOptions): OwnUse | 
 }
 
 /** What the sessions of the past weeks did, as far as the records can be read. */
-async function readPast(options: TrialOptions): Promise<{ read: PastRead | PastUnseen; past: PastAct[]; from: Date }> {
+async function readPast(options: TrialOptions, orElsewhere = false): Promise<{ read: PastRead | PastUnseen; past: PastAct[]; from: Date }> {
   const now = options.now ?? new Date();
   const from = new Date(now.getTime() - (options.weeks ?? TRIAL_WEEKS) * WEEK_MS);
   const read = await readPastActs(options.transcriptRoot ?? claudeTranscriptRoot(options.home ?? homedir()), {
     rootDir: options.rootDir,
+    ...(orElsewhere ? { orElsewhere: true as const } : {}),
     since: from,
     limitMs: options.limitMs ?? LIMIT_MS,
     ...(options.clock === undefined ? {} : { clock: options.clock }),
@@ -281,7 +284,7 @@ async function readPast(options: TrialOptions): Promise<{ read: PastRead | PastU
 /** Try a new rule, or a change of one in both versions; `after` is null for a rule taken away. */
 export async function tryRule(rule: Rule | { before: Rule; after: Rule | null }, options: TrialOptions): Promise<Trial> {
   const weeks = options.weeks ?? TRIAL_WEEKS;
-  const { read, past, from: fromDate } = await readPast(options);
+  const { read, past, from: fromDate } = await readPast(options, true);
   const from = fromDate.getTime();
   if ("unseen" in read) return { notTried: read.unseen };
   if (read.sessions === 0) return { notTried: `no session of the past ${weeks} weeks is recorded here` };
@@ -307,6 +310,7 @@ const spanOf = (read: PastRead, acts: PastAct[], from: Date, weeks: number): Pas
   from: from.toISOString().slice(0, 10),
   weeks,
   sessions: read.sessions,
+  ...(read.isElsewhere === undefined ? {} : { isElsewhere: read.isElsewhere }),
   steps: acts.length,
   ...(read.readBackTo === undefined ? {} : { readBackTo: read.readBackTo.slice(0, 10) }),
   unread: read.skipped + read.unreadable,
@@ -473,7 +477,9 @@ export function trialText(trial: Trial): string {
     ...(outcomes.every((outcome) => outcome.level === "always")
       ? []
       : [
-          `Tried on this machine's sessions of the past ${span.weeks} weeks, since ${span.from}: ${triedOn(span, outcomes)}.`,
+          span.isElsewhere === true
+            ? `This install has no session of its own from the past ${span.weeks} weeks, so it was tried on the sessions of this machine's other folders, since ${span.from}: ${triedOn(span, outcomes)}.`
+            : `Tried on this machine's sessions of the past ${span.weeks} weeks, since ${span.from}: ${triedOn(span, outcomes)}.`,
           ...(span.readBackTo === undefined ? [] : [`The time was up before all were read: before ${span.readBackTo} some are missing.`]),
           ...(span.unread === 0 ? [] : [`${counted(span.unread, "line or file", "lines or files")} could not be read.`]),
         ]),

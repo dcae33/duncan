@@ -1,6 +1,7 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join, normalize, resolve } from "node:path";
+import { isAbsolute, join, parse } from "node:path";
+import { programName, systemPaths, type SystemPaths } from "../utils/windows.js";
 import { NAMING_PROGRAMS, readCommand, SUBSTITUTED, type CommandReading, type ProgramRun } from "./command.js";
 import type { Check } from "./record.js";
 import { runTextCheck } from "./text-checks.js";
@@ -20,7 +21,8 @@ export type CheckAnswer =
 
 /** What an agent is about to do, as a hook is given it. */
 export type Act =
-  | { kind: "command"; command: string; cwd: string }
+  /** The line in the form the readers know, and as it was typed when that is another shell's; `unread` says why such a line could not be read. */
+  | { kind: "command"; command: string; cwd: string; typed?: string; unread?: string }
   | { kind: "write"; tool: string; path: string; cwd: string; content?: string; oldText?: string; newText?: string }
   | { kind: "agent"; prompt: string; model?: string; agentType?: string };
 
@@ -29,6 +31,8 @@ export interface CheckContext {
   home?: string;
   /** What a file held before the act; read from the disk when not given, which a past step cannot be judged by. */
   textBefore?: (path: string) => string;
+  /** The system the step is taken on; this one when not given. */
+  platform?: NodeJS.Platform;
 }
 
 const CLEAR: CheckAnswer = { answer: "clear" };
@@ -98,7 +102,7 @@ export function runsOf(reading: CommandReading, program: string, subcommands?: s
 
 function checkCommand(check: CommandValues, act: Act, context: CheckContext): CheckAnswer {
   if (act.kind !== "command") return CLEAR;
-  const reading = readCommand(act.command, act.cwd, context.home ?? homedir());
+  const reading = readCommand(act.command, act.cwd, context.home ?? homedir(), context.platform);
   const hasSubcommands = check.subcommands !== undefined && check.subcommands.length > 0;
   const forbidsWords = (check.options?.length ?? 0) > 0 || (check.arguments?.length ?? 0) > 0;
   for (const run of runsOf(reading, check.program, check.subcommands)) {
@@ -131,7 +135,7 @@ function programsOfFind(run: ProgramRun): ProgramRun[] {
     const path = run.arguments[index + 1];
     if (!["-exec", "-execdir", "-ok", "-okdir"].includes(argument) || path === undefined) return [];
     const end = run.arguments.findIndex((word, position) => position > index && (word === ";" || word === "+"));
-    return [{ ...run, program: basename(path), path, arguments: run.arguments.slice(index + 2, end === -1 ? undefined : end) }];
+    return [{ ...run, program: programName(path), path, arguments: run.arguments.slice(index + 2, end === -1 ? undefined : end) }];
   });
 }
 
@@ -152,15 +156,19 @@ export interface ProtectedPaths {
   patterns: string[];
   /** Set where a star stands for one folder's name, and as the last part for all below. */
   byFolder?: true;
+  /** How the system the paths are of reads one; this one's when not given. */
+  paths?: SystemPaths;
 }
 
 export function protectedPaths(paths: string[], context: CheckContext): ProtectedPaths {
   const home = context.home ?? homedir();
+  const system = systemPaths(context.platform);
   return {
     patterns: paths.map((path) => {
-      if (path === "~" || path.startsWith("~/")) return join(home, path.slice(1));
-      return isAbsolute(path) ? path : join(context.rootDir, path);
+      if (path === "~" || path.startsWith("~/")) return system.join(home, path.slice(1));
+      return system.isAbsolute(path) ? path : system.join(context.rootDir, path);
     }),
+    paths: system,
   };
 }
 
@@ -172,7 +180,8 @@ export function throughLinks(rootDir: string, patterns: string[]): string[] {
   } catch {
     return patterns;
   }
-  return real === rootDir ? patterns : [...patterns, ...patterns.filter((pattern) => pattern.startsWith(`${rootDir}/`)).map((pattern) => `${real}${pattern.slice(rootDir.length)}`)];
+  const { slashed } = systemPaths();
+  return real === rootDir ? patterns : [...patterns, ...patterns.filter((pattern) => slashed(pattern).startsWith(`${slashed(rootDir)}/`)).map((pattern) => `${real}${pattern.slice(rootDir.length)}`)];
 }
 
 /**
@@ -180,8 +189,10 @@ export function throughLinks(rootDir: string, patterns: string[]): string[] {
  * above them counts too, for a program that removes or moves what it is given whole.
  */
 export function isProtected(path: string, guarded: ProtectedPaths, ancestors = false): boolean {
-  const normal = normalize(path).replace(/\/+$/, "") || "/";
-  return guarded.patterns.some((pattern) => {
+  const { comparable, isWindows } = guarded.paths ?? systemPaths();
+  const normal = comparable(path).replace(/\/+$/, "") || "/";
+  return guarded.patterns.some((written) => {
+    const pattern = isWindows ? comparable(written) : written;
     if (guarded.byFolder !== true && (matchesStar(pattern, normal) || matchesStar(pattern, `${normal}/`))) return true;
     const reached = reachOf(pattern, normal);
     return reached === "inside" ? guarded.byFolder === true : reached === "above" && ancestors;
@@ -212,21 +223,24 @@ function reachOf(pattern: string, path: string): "inside" | "above" | "neither" 
 const WHOLE_FOLDER_PROGRAMS = new Set(["rm", "rmdir", "mv", "rsync", "find", "shred", "trash", "trash-put"]);
 
 const PATH_DELIMITERS = /[\s'"`;|&<>(){}[\],=:]+/;
+/** The same where a path may begin with a drive: the colon after a single letter and before a slash parts nothing. */
+const WINDOWS_PATH_DELIMITERS = /(?:[\s'"`;|&<>(){}[\],=]|(?<!(?<![A-Za-z0-9])[A-Za-z]):|:(?![\\/]))+/;
 
 /** The words of an argument that could be paths, each as the path it names from the folder. */
-export function namedPaths(argument: string, folder: string | undefined, home: string): string[] {
-  return argument
-    .split(PATH_DELIMITERS)
+export function namedPaths(argument: string, folder: string | undefined, home: string, paths: SystemPaths = systemPaths()): string[] {
+  // Folders of Windows hold spaces more often than not, so an argument with one is taken whole too.
+  const whole = paths.isWindows && /^[^\s"'][^\n"']* [^\n"']*$/.test(argument) ? [argument] : [];
+  return [...argument.split(paths.isWindows ? WINDOWS_PATH_DELIMITERS : PATH_DELIMITERS), ...whole]
     .filter((token) => token !== "" && !token.startsWith("-") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(token))
     .flatMap((token) => {
-      if (token === "~" || token.startsWith("~/")) return [join(home, token.slice(1))];
-      if (isAbsolute(token)) return [token];
-      return folder === undefined ? [] : [resolve(folder, token)];
+      if (token === "~" || token.startsWith("~/")) return [paths.join(home, token.slice(1))];
+      if (paths.isAbsolute(token)) return [paths.isWindows ? paths.resolve(folder ?? "/", token) : token];
+      return folder === undefined ? [] : [paths.resolve(folder, token)];
     });
 }
 
 function namesProtected(text: string, folder: string | undefined, home: string, guarded: ProtectedPaths, ancestors = false): string | undefined {
-  return namedPaths(text, folder, home).find((path) => isProtected(path, guarded, ancestors));
+  return namedPaths(text, folder, home, guarded.paths).find((path) => isProtected(path, guarded, ancestors));
 }
 
 /** Programs given a source and a place: only the place is written. */
@@ -272,11 +286,11 @@ function checkPath(check: PathValues, act: Act, context: CheckContext): CheckAns
   const guarded = protectedPaths(check.paths, context);
   if (act.kind === "write") return checkWritePath(act, guarded);
   if (act.kind !== "command") return CLEAR;
-  return checkCommandPaths(readCommand(act.command, act.cwd, context.home ?? homedir()), act.cwd, guarded, context.home ?? homedir());
+  return checkCommandPaths(readCommand(act.command, act.cwd, context.home ?? homedir(), context.platform), act.cwd, guarded, context.home ?? homedir());
 }
 
 export function checkWritePath(act: Extract<Act, { kind: "write" }>, guarded: ProtectedPaths): CheckAnswer {
-  const path = resolve(act.cwd, act.path);
+  const path = (guarded.paths ?? systemPaths()).resolve(act.cwd, act.path);
   return isProtected(path, guarded) ? { answer: "breaks", on: `${act.tool} ${path}` } : CLEAR;
 }
 
@@ -284,7 +298,7 @@ export function checkWritePath(act: Extract<Act, { kind: "write" }>, guarded: Pr
 export function checkCommandPaths(reading: CommandReading, cwd: string, guarded: ProtectedPaths, home: string, skip: (run: ProgramRun) => boolean = () => false): CheckAnswer {
   for (const redirection of reading.redirections) {
     if (!WRITING_REDIRECTIONS.has(redirection.operator)) continue;
-    const path = redirection.path ?? withValues(redirection.target, reading.values).flatMap((target) => namedPaths(target, redirection.run?.folder, home)).find((named) => isProtected(named, guarded));
+    const path = redirection.path ?? withValues(redirection.target, reading.values).flatMap((target) => namedPaths(target, redirection.run?.folder, home, reading.paths)).find((named) => isProtected(named, guarded));
     if (path !== undefined && isProtected(path, guarded)) return { answer: "breaks", on: `${redirection.operator} ${redirection.target}`, named: path };
   }
   for (const part of reading.unreadable) {
@@ -299,7 +313,7 @@ export function checkCommandPaths(reading: CommandReading, cwd: string, guarded:
       const named = namesProtected(argument, folder, home, guarded, WHOLE_FOLDER_PROGRAMS.has(run.program));
       if (named !== undefined) return { answer: "breaks", on: `${shown(run)} (names ${named})`, named };
     }
-    if (folder === undefined && run.arguments.some((argument) => !argument.startsWith("-") && !isAbsolute(argument))) unknownFolder = run;
+    if (folder === undefined && run.arguments.some((argument) => !argument.startsWith("-") && !reading.paths.isAbsolute(argument))) unknownFolder = run;
   }
   if (unknownFolder !== undefined) return { answer: "cannot-judge", why: `the folder ${shown(unknownFolder)} runs in is only known when the line runs` };
   if (reading.redirections.some((redirection) => WRITING_REDIRECTIONS.has(redirection.operator) && redirection.path === undefined)) return { answer: "cannot-judge", why: "a redirection's target is only known when the line runs" };
@@ -334,14 +348,18 @@ function withoutBraces(word: string): string[] {
   return found === null ? [word] : found[2].split(",").flatMap((each) => withoutBraces(`${found[1]}${each}${found[3]}`));
 }
 
-const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder === "/" ? "" : folder}/`);
+function isWithin(path: string, folder: string, { comparable }: SystemPaths): boolean {
+  const [inner, outer] = [comparable(path), comparable(folder).replace(/\/+$/, "")];
+  return inner === outer || inner.startsWith(`${outer}/`);
+}
 
 /** Whether a step deletes something in one of the places, where each path leads, and not how it is written. */
 function checkDelete(check: DeleteValues, act: Act, context: CheckContext): CheckAnswer {
   if (act.kind !== "command") return CLEAR;
   const home = context.home ?? homedir();
-  const reading = readCommand(act.command, act.cwd, home);
-  const guarded: ProtectedPaths = { patterns: throughLinks(context.rootDir, protectedPaths(check.paths ?? [], context).patterns), byFolder: true };
+  const reading = readCommand(act.command, act.cwd, home, context.platform);
+  const { paths } = reading;
+  const guarded: ProtectedPaths = { patterns: throughLinks(context.rootDir, protectedPaths(check.paths ?? [], context).patterns), byFolder: true, paths };
   const free = [...throughLinks(context.rootDir, [context.rootDir]), ...TEMPORARY_FOLDERS];
   let unknown: string | undefined;
   for (const run of reading.runs) {
@@ -351,16 +369,16 @@ function checkDelete(check: DeleteValues, act: Act, context: CheckContext): Chec
       unknown ??= `what xargs hands to ${shown(run)} is only known when the line runs`;
     }
     for (const word of deletedWords(run).flatMap(withoutBraces).flatMap((each) => namedBy(each, reading.values))) {
-      const written = word === "~" || word.startsWith("~/") ? join(home, word.slice(1)) : word;
+      const written = word === "~" || word.startsWith("~/") ? paths.join(home, word.slice(1)) : word;
       // What find hands to the program it runs is named by its own folders.
       if (written === "{}") continue;
-      if (written.includes("$") || written.includes(SUBSTITUTED) || (run.folder === undefined && !isAbsolute(written))) {
+      if (written.includes("$") || written.includes(SUBSTITUTED) || (run.folder === undefined && !paths.isAbsolute(written))) {
         unknown ??= `what ${shown(run)} deletes is only known when the line runs`;
         continue;
       }
-      const path = resolve(run.folder ?? "/", written);
+      const path = paths.resolve(run.folder ?? "/", written);
       if (isProtected(path, guarded, true)) return { answer: "breaks", on: `${shown(run)} (deletes ${path})`, named: path };
-      if (check.outside === true && !free.some((folder) => isWithin(path, folder))) return { answer: "breaks", on: `${shown(run)} (deletes ${path}, outside ${context.rootDir})`, named: path };
+      if (check.outside === true && !free.some((folder) => isWithin(path, folder, paths))) return { answer: "breaks", on: `${shown(run)} (deletes ${path}, outside ${context.rootDir})`, named: path };
     }
   }
   if (unknown === undefined && reading.unreadable.some(({ text }) => /\b(rm|rmdir|unlink|shred|trash)\b/.test(text))) unknown = "part of the line could not be read";
@@ -370,7 +388,8 @@ function checkDelete(check: DeleteValues, act: Act, context: CheckContext): Chec
 /** Whether a file matching a path pattern exists, a star standing for anything within one folder's name. */
 export function recordExists(pattern: string, rootDir: string): boolean {
   const absolute = isAbsolute(pattern) ? pattern : join(rootDir, pattern);
-  const parts = absolute.split("/").filter((part) => part !== "");
+  const top = parse(absolute).root;
+  const parts = systemPaths().slashed(absolute.slice(top.length)).split("/").filter((part) => part !== "");
   const walk = (folder: string, index: number): boolean => {
     if (index === parts.length) return true;
     const part = parts[index];
@@ -396,14 +415,14 @@ export function recordExists(pattern: string, rootDir: string): boolean {
     }
     return walk(next, index + 1);
   };
-  return walk("/", 0);
+  return walk(top, 0);
 }
 
 type StepValues = Extract<Check, { kind: "step-before" }>;
 
 function checkStepBefore(check: StepValues, act: Act, context: CheckContext): CheckAnswer {
   if (act.kind !== "command") return CLEAR;
-  const reading = readCommand(act.command, act.cwd, context.home ?? homedir());
+  const reading = readCommand(act.command, act.cwd, context.home ?? homedir(), context.platform);
   const runs = runsOf(reading, check.program, check.subcommand === undefined ? undefined : [check.subcommand]);
   if (runs.length === 0) {
     return reading.unreadable.length > 0 ? { answer: "cannot-judge", why: "part of the line could not be read" } : CLEAR;

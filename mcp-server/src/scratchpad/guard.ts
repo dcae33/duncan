@@ -1,5 +1,7 @@
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
+import { isShellTool, shellLineOf } from "../rules/powershell.js";
+import { systemPaths } from "../utils/windows.js";
 
 /**
  * The PreToolUse guard on the host's session scratchpad: a write tool (Write, Edit, NotebookEdit)
@@ -29,7 +31,7 @@ export function defaultTempRoots(): string[] {
  * a sibling such as scratchpad-old is not one.
  */
 function scratchpadPattern(tempRoots: string[]): RegExp {
-  const roots = tempRoots.map((root) => escapeRegExp(root.replace(/\/+$/, ""))).join("|");
+  const roots = tempRoots.map((root) => escapeRegExp(systemPaths().slashed(root).replace(/\/+$/, ""))).join("|");
   return new RegExp(`(?:${roots})/claude-\\d+/(?:[^/\\s'"\`;&|<>()]+/)*?scratchpad(?=[/\\s'"\`;&|<>()]|$)`);
 }
 
@@ -57,13 +59,13 @@ function reasonFor(scratchDir: string, suggestion: string | null): string {
 export function decideScratchpadGuard(request: ScratchpadRequest): ScratchpadDecision {
   const pattern = scratchpadPattern(request.tempRoots ?? defaultTempRoots());
 
-  if (request.toolName === "Bash") {
-    if (typeof request.command !== "string" || !pattern.test(request.command)) return { decision: "allow" };
+  if (isShellTool(request.toolName)) {
+    if (typeof request.command !== "string" || !pattern.test(systemPaths().slashed(request.command))) return { decision: "allow" };
     return { decision: "deny", reason: reasonFor(request.scratchDir, null) };
   }
 
   if (!(request.toolName in WRITE_TOOLS) || typeof request.path !== "string" || request.path === "") return { decision: "allow" };
-  const path = posix.normalize(request.path);
+  const path = posix.normalize(systemPaths().slashed(request.path));
   const match = pattern.exec(path);
   if (match === null || match.index !== 0) return { decision: "allow" };
   const inside = relative(match[0], path);
@@ -90,11 +92,10 @@ export function runScratchpadGuard(input: string, scratchDir: string, tempRoots?
   if (typeof toolName !== "string" || toolInput === null || typeof toolInput !== "object") return "";
   const field = WRITE_TOOLS[toolName];
   const path = field === undefined ? undefined : toolInput[field];
-  const command = toolInput.command;
   const decision = decideScratchpadGuard({
     toolName,
     path: typeof path === "string" ? path : undefined,
-    command: typeof command === "string" ? command : undefined,
+    command: shellLineOf(toolName, toolInput)?.command,
     scratchDir,
     tempRoots,
   });

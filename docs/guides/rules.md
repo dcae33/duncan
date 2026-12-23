@@ -22,6 +22,8 @@ The rules of this level that ship with the product are on for everybody:
 
 A rule is held by what a command does, not by how it begins. `git -C repo commit`, `cd repo && git commit`, `bash -c "git commit"`, `/usr/bin/git commit`, an alias given on the line or kept in git's settings, and a command handed to `heavy-run` are the same commit. The words inside a message, a search or an echo are not.
 
+The same holds for Windows. A program is known by its name, so `git.exe` and `"C:\Program Files\Git\cmd\git.exe"` are git, also when they are started from WSL. What a line hands to `cmd /c`, to `powershell` or `pwsh`, encoded or not, or to `wsl` is judged as if it stood on the line itself. A step of Claude Code's PowerShell tool is read as a Bash step is: a commit inside a block or after `$answer =`, a file of the memory written with `Set-Content`, its alias or `>`, and a text given to `Invoke-Expression` are refused as they are in Bash. On Windows a file is the same file as `D:\duncan\notes.md`, as `/d/duncan/notes.md` and by its path from the folder of the step.
+
 A rule of your own can also hold what an agent deletes, by where it leads: your records, the engine's folder, or anything outside Duncan. "Ask me before you delete something outside Duncan" is enough for the agent to propose it. Work in a codebase and temporary files stay free.
 
 A refusal reads like this:
@@ -30,7 +32,7 @@ A refusal reads like this:
 Refused by the rule "git-is-the-persons": History, what is sent, ... (git -C codebases/orders-api commit -m "Add the export": makes a commit). Instead: Stage the change with git add and give the person the commit message to use; the person commits.
 ```
 
-The agent does what it says and goes on with the rest of the task. A check that cannot judge a step, such as a program whose name is only known when the line runs, lets it through and records that it could not.
+The agent does what it says and goes on with the rest of the task. A check that cannot judge a step, such as a program whose name is only known when the line runs, lets it through and records that it could not. So does one that cannot read a PowerShell line, for example one with a quote that is never closed; what it does see on that line it still refuses.
 
 A rule on the text of files is also looked at after a shell step. A script can write a file whose text the line does not show. For each file the line names, the hook counts the forbidden signs before the step and again after it; where there are more, the agent is told which rule, which sign and which file, and to put it right at once. Nothing is undone.
 
@@ -96,7 +98,7 @@ If that file has an `allow` list already, put `"Bash(./duncan:*)"` into it. The 
 Read these parts before you say yes:
 
 - *How it holds.* If it says "Always present" and you think code could see it, say so: every session carries such a rule. Where the line reads as one that code could hold, the text gives the agent's reason why not.
-- *The trial.* It says what the rule would have stopped or said in the past weeks, with the most recent cases. Cases you would have wanted stopped speak for the rule. Cases you would have wanted let through say that it would be in your way: say no, and what it should let through. No case means only that nothing like it was done lately. Where the text says "Not tried on past sessions", it gives the reason; a session started from the console cannot see the records of the others.
+- *The trial.* It says what the rule would have stopped or said in the past weeks, with the most recent cases. Where this install has no session of its own yet, the rule is tried on the sessions of this machine's other folders, and the first line says so: they show how you work, but not how you work here. Cases you would have wanted stopped speak for the rule. Cases you would have wanted let through say that it would be in your way: say no, and what it should let through. No case means only that nothing like it was done lately. Where the text says "Not tried on past sessions", it gives the reason; a session started from the console cannot see the records of the others.
 - *Much like it is kept already.* The rule that is there, with its file. Most often you want that one changed.
 
 A change of a rule comes the same way. Each part that changes is shown twice, a change that loosens the rule says so, and below it stands the trial of both versions:
@@ -260,10 +262,11 @@ A check stops a mistake, not a person or a program set on getting round it. What
 - a command that hides what it does: a program or a path that is only known when the line runs, a script in another language that writes a file it builds the name of, an alias kept in the GitHub command line's own settings file (which is on the list of secrets files, so the hook does not read it);
 - what another program does by itself: a script file, a deletion made in another language, a make target or a release tool that commits, a command sent to another machine or a container, an archive unpacked or a patch applied over the folder that holds the memory;
 - the note of a move under way, where it is written past the guard. The guard holds an agent's tools and shell commands on a host that runs its hook. A note can still be written some other way: by a person, by a program an agent starts whose writes the guard cannot read, or on a host that runs no hooks. Against such a note the check proves only that each text is what the workspace's HEAD holds for that file at that moment, and whoever can also move HEAD (a branch made or moved, `symbolic-ref`, a write into the `.git` folder) chooses which commit that is. So outside the guard a forged note can still set a file of a move to the text of a commit HEAD is made to name, and lose an edit that was not committed;
+- Claude Code on Windows without Git for Windows: its hooks need bash, so nothing checks a step there;
 - a program run outside the host: a cron job, your own terminal, an editor. A person who edits a file is not an agent and is not stopped;
 - a host that runs no hooks. Gemini CLI, Cursor, Codex and GitHub Copilot read the sheet and the rules as words in their init files; nothing checks a step there, no rule is said at its moment, and the two files in a codebase do nothing for them. The hook for commit messages holds there too, since git runs it. The table in `mcp-server/TOOLS.md` says what holds on each host.
 
-The settings' own denials stay as a second line beside the hook.
+The settings' own denials stay as a second line beside the hook. They name Bash commands alone. On Windows with Git Bash, Claude Code leaves its PowerShell tool off while a settings file denies a Bash command, unless you turn it on yourself with a permission entry for PowerShell or its own switch. Duncan ships no such entry. Where you turn the tool on, the hooks hold its steps and the denials do not.
 
 Three places outside the memory are guarded with it, since Duncan trusts what they hold: the note of a move under way (`assistant/rules/move-underway.json`), the saved proposals (`assistant/rules/proposals/`) and the records of the tests (`assistant/tests/`). Only Duncan's own commands write them. An agent's write there is refused and you are not asked. An agent may read them, but a script that reads one of them by its path is refused, as for the memory, because the guard cannot see that it only reads. The files as they were when a task was claimed are named in the project's state, which lies outside this guard.
 

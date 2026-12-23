@@ -1,5 +1,7 @@
 import { homedir } from "node:os";
 import { parseShell } from "../heavy/shell.js";
+import { shellLineOf } from "../rules/powershell.js";
+import { systemPaths } from "../utils/windows.js";
 import { SECRET_FILE_NAMES, SECRET_HOME_PATHS } from "./list.js";
 
 /**
@@ -23,6 +25,8 @@ export interface SecretsRequest {
   home?: string;
   /** The built command, for the command the reason gives to read a file's names. */
   cliPath?: string;
+  /** The system the step is taken on; this one when not given. */
+  platform?: NodeJS.Platform;
 }
 
 const NAME_PATTERNS: RegExp[] = SECRET_FILE_NAMES.map((name) => new RegExp(`^${name.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".+")}$`));
@@ -74,14 +78,18 @@ function withoutNamesCommands(command: string): string {
 }
 
 /** The words of the command that name a file of the list. */
-export function namedSecrets(command: string, home: string = homedir()): string[] {
+export function namedSecrets(command: string, home: string = homedir(), platform?: NodeJS.Platform): string[] {
   const text = withoutNamesCommands(command).replace(/\$\{HOME\}|\$HOME\b/g, "~");
-  const found = text.split(DELIMITERS).filter((word) => word !== "" && (isSecretName(word) || isInHomeSecret(word, home)));
+  const { isWindows, comparable } = systemPaths(platform);
+  // On Windows a path in one of its forms is looked at in the one form they share; a backslash that begins a word parts no path.
+  const asPath = (word: string): string => (isWindows && !word.startsWith("\\") && /[\\/]/.test(word) ? comparable(word) : word);
+  const homePath = isWindows ? comparable(home) : home;
+  const found = text.split(DELIMITERS).filter((word) => word !== "" && (isSecretName(asPath(word)) || isInHomeSecret(asPath(word), homePath)));
   return [...new Set(found)];
 }
 
 export function decideSecretsGuard(request: SecretsRequest): SecretsDecision {
-  const named = namedSecrets(request.command, request.home);
+  const named = namedSecrets(request.command, request.home, request.platform);
   if (named.length === 0) return { decision: "allow" };
   const names = request.cliPath === undefined ? "env-names" : `node ${request.cliPath} env-names`;
   const reason =
@@ -97,7 +105,7 @@ interface HookInput {
 }
 
 /** The hook's stdout for one PreToolUse input: a deny decision, or nothing to allow. */
-export function runSecretsGuard(input: string, options: { home?: string; cliPath?: string } = {}): string {
+export function runSecretsGuard(input: string, options: { home?: string; cliPath?: string; platform?: NodeJS.Platform } = {}): string {
   let parsed: HookInput;
   try {
     parsed = JSON.parse(input) as HookInput;
@@ -105,8 +113,10 @@ export function runSecretsGuard(input: string, options: { home?: string; cliPath
     return "";
   }
   if (parsed === null || typeof parsed !== "object") return "";
-  const command = parsed.tool_input?.command;
-  if (parsed.tool_name !== "Bash" || typeof command !== "string") return "";
+  const line = typeof parsed.tool_name === "string" ? shellLineOf(parsed.tool_name, parsed.tool_input) : undefined;
+  if (line === undefined) return "";
+  // A PowerShell line that could not be read still has its slashes written forward, so that a name in a path is found.
+  const command = line.unread === undefined ? line.command : line.command.replace(/\\/g, "/");
   const decision = decideSecretsGuard({ command, ...options });
   if (decision.decision === "allow") return "";
   return JSON.stringify({

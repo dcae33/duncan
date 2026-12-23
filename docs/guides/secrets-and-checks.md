@@ -45,7 +45,7 @@ The generator and the upgrade name each denial left out, since it is kept and no
 
 ### The guard on shell commands
 
-The host's denial does not stop a program that opens a file itself, so a guard runs before every shell command and refuses one in which a word names a file of the list: directly, by a path, behind a pipe, as an argument or an option's value, as the target of a redirection, or in the text of an inline script. The refusal names the file and the command to use instead.
+The host's denial does not stop a program that opens a file itself, so a guard runs before every shell command and refuses one in which a word names a file of the list: directly, by a path, behind a pipe, as an argument or an option's value, as the target of a redirection, or in the text of an inline script. It guards the steps of Bash and of PowerShell alike, and on Windows it knows a file by a path with backslashes, with a drive letter or as Git Bash writes a drive. The refusal names the file and the command to use instead.
 
 That command is `env-names`. It answers with the names an env file defines, and for a value that is an address its host, so a configuration can be checked without reading it:
 

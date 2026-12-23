@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { fromPowerShell, shellLineOf } from "../rules/powershell.js";
+import { fromCmd, handedOver, programName, systemPaths } from "../utils/windows.js";
 import { type PackageReader, defaultPackageReader, inferHeavyJob, stripCommandPrefix } from "./infer.js";
 import { parseShell, shellQuote } from "./shell.js";
 
@@ -14,55 +15,82 @@ import { parseShell, shellQuote } from "./shell.js";
 export type GuardDecision = { decision: "allow" } | { decision: "deny"; reason: string; wrapped: string };
 
 export interface GuardRequest {
+  /** The line in the form the readers know. */
   command: string;
+  /** Set when the step was given to a shell the wrapped line is not written for. */
+  isForAnotherShell?: boolean;
   cwd: string;
   /** The absolute path of the CLI that runs heavy-run. */
   cliPath: string;
   readPackage?: PackageReader;
+  /** The system the step is taken on; this one when not given. */
+  platform?: NodeJS.Platform;
 }
 
 export function heavyRunCommandLine(cliPath: string, argv: string[], cwd: string): string {
   return `node ${shellQuote(cliPath)} heavy-run ${shellQuote(JSON.stringify({ command: argv, cwd }))}`;
 }
 
-function changeDirectory(current: string, target: string | undefined): string {
+function changeDirectory(current: string, target: string | undefined, platform?: NodeJS.Platform): string {
+  const { resolve } = systemPaths(platform);
   if (target === undefined || target === "~") return homedir();
   if (target.startsWith("~/")) return resolve(homedir(), target.slice(2));
   return resolve(current, target);
 }
 
-export function decideHeavyGuard(request: GuardRequest): GuardDecision {
-  const segments = parseShell(request.command);
-  if (segments === null) return { decision: "allow" };
+/** A heavy job of a line: where it stands and the line that runs it through heavy-run. */
+interface HeavyPart {
+  start: number;
+  end: number;
+  text: string;
+  kinds: string[];
+}
+
+const MAX_DEPTH = 8;
+
+/** The heavy jobs of a line in order, those in a text handed to another shell of Windows among them. */
+function heavyParts(command: string, folder: string, request: GuardRequest, depth = 0): HeavyPart[] {
+  const segments = parseShell(command);
+  if (segments === null || depth > MAX_DEPTH) return [];
   const readPackage = request.readPackage ?? defaultPackageReader;
 
-  let cwd = request.cwd;
-  const replacements: { start: number; end: number; text: string; kind: string }[] = [];
+  let cwd = folder;
+  const parts: HeavyPart[] = [];
   for (const segment of segments) {
     const words = segment.words.map((word) => word.text);
     const argv = stripCommandPrefix(words);
     if (argv.length === 0) continue;
     if (argv[0] === "cd") {
-      cwd = changeDirectory(cwd, argv[1]);
+      cwd = changeDirectory(cwd, argv[1], request.platform);
+      continue;
+    }
+    const start = segment.words[words.length - argv.length].start;
+    const { end } = segment.words[segment.words.length - 1];
+    const handed = handedOver(programName(argv[0], request.platform), argv.slice(1));
+    if (handed !== undefined && !("unreadable" in handed)) {
+      const inner = handed.language === "cmd" ? fromCmd(handed.text) : handed.language === "powershell" ? fromPowerShell(handed.text).command : handed.text;
+      const within = heavyParts(inner, handed.folder === undefined ? cwd : changeDirectory(cwd, handed.folder, request.platform), request, depth + 1);
+      if (within.length > 0) parts.push({ start, end, text: within.map((part) => part.text).join("; "), kinds: within.flatMap((part) => part.kinds) });
       continue;
     }
     const job = inferHeavyJob(argv, cwd, readPackage);
-    if (job === null) continue;
-    const first = segment.words[words.length - argv.length];
-    const last = segment.words[segment.words.length - 1];
-    replacements.push({ start: first.start, end: last.end, text: heavyRunCommandLine(request.cliPath, argv, cwd), kind: job.kind });
+    if (job !== null) parts.push({ start, end, text: heavyRunCommandLine(request.cliPath, argv, cwd), kinds: [job.kind] });
   }
-  if (replacements.length === 0) return { decision: "allow" };
+  return parts;
+}
+
+export function decideHeavyGuard(request: GuardRequest): GuardDecision {
+  const parts = heavyParts(request.command, request.cwd, request);
+  if (parts.length === 0) return { decision: "allow" };
 
   let wrapped = request.command;
-  for (const replacement of [...replacements].reverse()) {
-    wrapped = wrapped.slice(0, replacement.start) + replacement.text + wrapped.slice(replacement.end);
-  }
-  const kinds = [...new Set(replacements.map((replacement) => replacement.kind))].join(", ");
+  for (const part of [...parts].reverse()) wrapped = wrapped.slice(0, part.start) + part.text + wrapped.slice(part.end);
+  if (request.isForAnotherShell === true) wrapped = parts.map((part) => part.text).join("\n");
+  const kinds = [...new Set(parts.flatMap((part) => part.kinds))].join(", ");
   const reason =
     `Heavy jobs (${kinds}) run only through heavy-run, which splits test suites into shards that fit the memory ` +
     `left and makes builds wait their turn, so the machine is not overloaded (agent-rules, Hard Rules). ` +
-    `Run this instead:\n${wrapped}`;
+    (request.isForAnotherShell === true ? `Run this with the Bash tool instead, for which it is written, and the rest of the step on its own:\n${wrapped}` : `Run this instead:\n${wrapped}`);
   return { decision: "deny", reason, wrapped };
 }
 
@@ -80,10 +108,10 @@ export function runHeavyGuard(input: string, cliPath: string, readPackage?: Pack
   } catch {
     return "";
   }
-  const command = parsed.tool_input?.command;
-  if (parsed.tool_name !== "Bash" || typeof command !== "string") return "";
+  const line = typeof parsed.tool_name === "string" ? shellLineOf(parsed.tool_name, parsed.tool_input) : undefined;
+  if (line === undefined) return "";
   const cwd = typeof parsed.cwd === "string" && parsed.cwd !== "" ? parsed.cwd : process.cwd();
-  const decision = decideHeavyGuard({ command, cwd, cliPath, readPackage });
+  const decision = decideHeavyGuard({ command: line.command, cwd, cliPath, readPackage, isForAnotherShell: parsed.tool_name !== "Bash" });
   if (decision.decision === "allow") return "";
   return JSON.stringify({
     hookSpecificOutput: {

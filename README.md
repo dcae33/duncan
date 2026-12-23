@@ -28,7 +28,11 @@ It is built for one person running several projects at once. It is under the Apa
 
 ## Quick start
 
-The usual way in is a release archive. You need Node and nothing else: no checkout, no package feed, no network. Download `duncan-{version}.tar.gz` and its checksum file from <https://github.com/dcae33/duncan/releases>, then:
+**On Windows**, Duncan works through [Git for Windows](https://gitforwindows.org). Install that first, and run the commands below in Git Bash. An install there is a trial: it has the workflow, the memory, the checks and, in Claude Code, the rules held by code. It lacks everything that starts a session of its own: the console's sessions, the review of a change, the benchmark and the night's model jobs. A full install needs Linux, or WSL on your Windows machine, with bubblewrap 0.8.0 or later.
+
+**Which Node.** Node 20 is enough for most of Duncan. The knowledge graph, and proposing, trying and keeping a rule or a note of the memory, need Node 22.13 or later; an older one says so when you run such a command.
+
+The usual way in is a release archive. Beside Node, and Git for Windows where you need it, there is nothing to install: no checkout, no package feed, no network. Download `duncan-{version}.tar.gz` and its checksum file from <https://github.com/dcae33/duncan/releases>, then:
 
 ```bash
 sha256sum -c duncan-{version}.tar.gz.sha256
@@ -93,7 +97,7 @@ Spec-first, through the CLI: `create-spec` → `create-plan` → `/plan-review` 
 
 ### Hold an agent to your rules
 
-An agent can read a rule and still miss it. Duncan gives each rule a level: held by code, said at the step it concerns, or given to every session. Two rules ship on for everyone: **memory and learned conventions change only on your yes**, and **commits, pushes, merges, history rewrites and deleting branches or stashes are yours**, whether written as `git`, through `bash -c` or with the GitHub command line. A refusal says what to do instead. Give a rule in your own words: you are shown how strongly it can be held and what it would have caught in the past four weeks' sessions, and one yes puts it in force. The console's Rules page shows which rules are followed, broken or in the way. `rules-status` shows what holds on this install and `rules-set` turns a rule off. Guide: [`docs/guides/rules.md`](docs/guides/rules.md).
+An agent can read a rule and still miss it. Duncan gives each rule a level: held by code, said at the step it concerns, or given to every session. Two rules ship on for everyone: **memory and learned conventions change only on your yes**, and **commits, pushes, merges, history rewrites and deleting branches or stashes are yours**, whether written as `git`, through `bash -c`, in PowerShell or with the GitHub command line. A refusal says what to do instead. Give a rule in your own words: you are shown how strongly it can be held and what it would have caught in the past four weeks' sessions, and one yes puts it in force. The console's Rules page shows which rules are followed, broken or in the way. `rules-status` shows what holds on this install and `rules-set` turns a rule off. Guide: [`docs/guides/rules.md`](docs/guides/rules.md).
 
 Files of secrets (env files, private keys, credential folders) are out of reach of the sessions Duncan starts, and a hook refuses a shell command that names one. Guide: [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md).
 
@@ -139,7 +143,7 @@ Duncan's files and commands work with any assistant that can read a file and run
 |---|---|---|
 | Workflow, memory, conventions, checks at close | yes | yes, through the CLI |
 | Slash-command skills | yes | Gemini CLI and Cursor; the others read the playbook file |
-| Rules held by code (the guard before each step) | yes | no: the rules are words in the init file, read first from `.ai/rules.md` |
+| Rules held by code (the guard before each step, in Bash and in PowerShell) | yes | no: the rules are words in the init file, read first from `.ai/rules.md` |
 | Memory loaded at session start, graph facts beside a prompt, an agent sent back when its change fails a test | yes | no |
 | Sessions Duncan starts (console, review, night, benchmark) | yes, with Claude's command line, on Linux with bubblewrap | the same, from the command line; the session itself is always Claude's |
 

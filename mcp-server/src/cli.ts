@@ -278,8 +278,13 @@ function succeed(data: unknown): never {
   process.exit(0);
 }
 
+/** What a person is told where this Node lacks the module some commands keep their data with; any other message as it is. */
+function plainly(message: string): string {
+  return message.includes("No such built-in module: node:sqlite") ? `This command needs Node 22.13 or later, and this is Node ${process.versions.node}.` : message;
+}
+
 function fail(message: string, details?: unknown): never {
-  console.error(JSON.stringify({ error: message, details }, null, 2));
+  console.error(JSON.stringify({ error: plainly(message), details }, null, 2));
   process.exit(1);
 }
 
@@ -3857,6 +3862,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(JSON.stringify({ error: err.message || String(err) }));
+  console.error(JSON.stringify({ error: plainly(err.message || String(err)) }));
   process.exit(1);
 });

@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
 import { parseShell } from "../heavy/shell.js";
+import { fromPowerShell } from "./powershell.js";
+import { fromCmd, handedOver, programName, systemPaths, type Handed, type SystemPaths } from "../utils/windows.js";
 
 /**
  * A shell command line read for what it would run: each program with its arguments and the folder it
@@ -25,7 +26,7 @@ export interface GitReading {
 }
 
 export interface ProgramRun {
-  /** The program's name, without the folder it was named by. */
+  /** The program's name, without the folder it was named by or a Windows ending. */
   program: string;
   /** The program as written. */
   path: string;
@@ -53,6 +54,8 @@ export interface Redirection {
 export interface UnreadablePart {
   text: string;
   reason: string;
+  /** Set when nothing of what it runs is on the line, so that it may be any act. */
+  mayBeAnything?: true;
 }
 
 /** A command of the line itself, outside any subshell or substitution, with the operator that ends it. */
@@ -79,6 +82,8 @@ export interface CommandReading {
   outputs: Record<string, string>;
   /** What the line itself gives a name, by an assignment or the words of a loop. */
   values: Record<string, string[]>;
+  /** How the system the line is for reads a path. */
+  paths: SystemPaths;
 }
 
 interface Folder {
@@ -332,10 +337,17 @@ function listed(segment: Segment, run: ProgramRun | undefined): ListedCommand {
 }
 
 class Reader {
-  readonly reading: CommandReading = { runs: [], list: [], redirections: [], unreadable: [], outputs: {}, values: {} };
+  readonly reading: CommandReading;
+  private readonly paths: SystemPaths;
   private substitutions = 0;
 
-  constructor(private readonly home: string) {}
+  constructor(
+    private readonly home: string,
+    private readonly platform: NodeJS.Platform,
+  ) {
+    this.paths = systemPaths(platform);
+    this.reading = { runs: [], list: [], redirections: [], unreadable: [], outputs: {}, values: {}, paths: this.paths };
+  }
 
   /** Read a shell text: cut it into simple commands, then read each in order with the folder they share. */
   readText(text: string, folder: Folder, through: string[], depth: number): void {
@@ -365,8 +377,8 @@ class Reader {
 
   private pathOf(folder: string, target: string): string {
     if (target === "~") return this.home;
-    if (target.startsWith("~/")) return resolve(this.home, target.slice(2));
-    return resolve(folder, target);
+    if (target.startsWith("~/")) return this.paths.resolve(this.home, target.slice(2));
+    return this.paths.resolve(folder, target);
   }
 
   /** Split a text into its simple commands; substitutions are read where they stand and left as a placeholder word. */
@@ -619,8 +631,8 @@ class Reader {
     for (;;) {
       for (; words.length > 0 && isAssignment(words[0]); words = words.slice(1)) this.readAssignment(words[0]);
       if (words.length === 0) return;
-      const name = basename(words[0]);
-      const unwrapped = this.unwrap(name, words.slice(1), runFolder, [...through, ...wrappers], depth);
+      const name = programName(words[0], this.platform);
+      const unwrapped = this.unwrap(name, words.slice(1), runFolder, [...through, ...wrappers], segment, depth);
       if (unwrapped === undefined) break;
       if (unwrapped === null) return;
       wrappers.push(name);
@@ -633,7 +645,7 @@ class Reader {
       this.reading.unreadable.push({ text: segment.text.trim(), reason: "the program's name is only known when the line runs" });
       return;
     }
-    const program = basename(path);
+    const program = programName(path, this.platform);
 
     if (program === "cd" || program === "pushd") {
       folder.path = this.changedFolder(folder.path, args.find((arg) => !arg.startsWith("-") || arg === "-"));
@@ -660,7 +672,7 @@ class Reader {
    * The words after a wrapper that only sets the scene, with the folder it gives; undefined when the
    * program is no such wrapper, null when it runs nothing.
    */
-  private unwrap(name: string, args: string[], folder: Folder, through: string[], depth: number): { rest: string[]; folder: Folder } | null | undefined {
+  private unwrap(name: string, args: string[], folder: Folder, through: string[], segment: Segment, depth: number): { rest: string[]; folder: Folder } | null | undefined {
     let index = 0;
     let runFolder = folder;
     const takeOptions = (withValue: Set<string>, onValue?: (option: string, value: string) => void): void => {
@@ -679,7 +691,7 @@ class Reader {
       }
     };
     const chdir = (value: string): void => {
-      runFolder = { path: isMadeAtRunTime(value) || folder.path === undefined ? undefined : resolve(folder.path, value) };
+      runFolder = { path: isMadeAtRunTime(value) || folder.path === undefined ? undefined : this.paths.resolve(folder.path, value) };
     };
     switch (name) {
       case "env": {
@@ -710,6 +722,7 @@ class Reader {
         takeOptions(new Set(["-a"]));
         return { rest: args.slice(index), folder: runFolder };
       case "nohup":
+      case "winpty":
       case "time":
       case "setsid":
         takeOptions(new Set());
@@ -740,16 +753,32 @@ class Reader {
         const rest = args.slice(index);
         return { rest: rest.length === 0 ? ["echo"] : rest, folder: runFolder };
       }
-      default:
-        return undefined;
+      default: {
+        const handed = handedOver(name, args, [...segment.inputs, ...pipedText(segment.pipedFrom)]);
+        if (handed === undefined) return undefined;
+        if (!("unreadable" in handed) && handed.folder !== undefined) chdir(handed.folder);
+        this.readHanded(name, args, handed, runFolder, through, depth);
+        return null;
+      }
     }
+  }
+
+  /** The text another shell is handed, read in its own language as if it stood on the line. */
+  private readHanded(name: string, args: string[], handed: Handed, folder: Folder, through: string[], depth: number): void {
+    if ("unreadable" in handed) {
+      this.reading.unreadable.push({ text: [name, ...args].join(" "), reason: handed.unreadable, mayBeAnything: true });
+      return;
+    }
+    const line = handed.language === "powershell" ? fromPowerShell(handed.text) : { command: handed.language === "cmd" ? fromCmd(handed.text) : handed.text };
+    if (line.unread !== undefined) this.reading.unreadable.push({ text: handed.text, reason: line.unread, mayBeAnything: true });
+    this.readText(line.command, { ...folder }, [...through, name], depth + 1);
   }
 
   private changedFolder(current: string | undefined, target: string | undefined): string | undefined {
     if (target === undefined || target === "~") return this.home;
     if (target === "-" || isMadeAtRunTime(target)) return undefined;
-    if (target.startsWith("~/")) return resolve(this.home, target.slice(2));
-    return current === undefined ? (target.startsWith("/") ? resolve(target) : undefined) : resolve(current, target);
+    if (target.startsWith("~/")) return this.paths.resolve(this.home, target.slice(2));
+    return current === undefined ? (this.paths.isAbsolute(target) ? this.paths.resolve("/", target) : undefined) : this.paths.resolve(current, target);
   }
 
   /** A shell handed a text by its option for one, or on its standard input by a here document or a here string. */
@@ -796,7 +825,7 @@ class Reader {
       const takesValue = GIT_VALUE_OPTIONS.has(flag) && inlineValue === undefined;
       const value = inlineValue ?? (takesValue ? args[index + 1] : undefined);
       options.push(...(takesValue ? [option, value ?? ""] : [option]));
-      if (flag === "-C" && value !== undefined) gitFolder = isMadeAtRunTime(value) || gitFolder === undefined ? undefined : resolve(gitFolder, value);
+      if (flag === "-C" && value !== undefined) gitFolder = isMadeAtRunTime(value) || gitFolder === undefined ? undefined : this.paths.resolve(gitFolder, value);
       if (flag === "-c" && value !== undefined) config.push(value);
       index += takesValue ? 2 : 1;
     }
@@ -829,8 +858,8 @@ export function wordAsWritten(word: string, reading: CommandReading): string | u
 }
 
 /** Read a command line for the programs it would run, from the folder it is run in. */
-export function readCommand(line: string, cwd: string, home: string = homedir()): CommandReading {
-  const reader = new Reader(home);
+export function readCommand(line: string, cwd: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): CommandReading {
+  const reader = new Reader(home, platform);
   reader.readText(line, { path: cwd }, [], 0);
   return reader.reading;
 }

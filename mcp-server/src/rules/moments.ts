@@ -1,14 +1,16 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { matchesStar, subcommandOf } from "./checks.js";
 import { readCommand, type CommandReading } from "./command.js";
 import { recordEvents, type RuleEvent } from "./events.js";
 import { loadMemoryMoments, loadRules, workspaceFolders, type LoadedRule, type RulesPlaces } from "./load.js";
 import { duncanRunOf } from "./memory-guard.js";
+import { isShellTool, shellLineOf } from "./powershell.js";
 import type { Moment } from "./record.js";
 import { readRulesSettings } from "./settings.js";
 import { clearOldSlips, dropSlips, readSlips, type Slip } from "./slips.js";
+import { systemPaths } from "../utils/windows.js";
 
 /**
  * Which rules a moment calls: a prompt, or a step an agent is about to take. A command is read for
@@ -79,32 +81,37 @@ interface Where {
   folders: string[];
 }
 
-const fromRoot = (root: string, path: string, cwd: string): string => relative(root, isAbsolute(path) ? path : resolve(cwd, path));
+/** A path from the root, parted by forward slashes as the moments of the rules write theirs. */
+function fromRoot(root: string, path: string, cwd: string): string {
+  const { resolve, slashed } = systemPaths();
+  return slashed(relative(root, resolve(cwd, path)));
+}
 
 function whereOf(event: MomentEvent, context: RulesPlaces & { home?: string }): Where {
   const root = context.rootDir;
-  if ("prompt" in event) return { reads: [], changes: [], commands: [], steps: [], prompt: event.prompt, folders: event.cwd === undefined ? [] : [relative(root, event.cwd)] };
-  const where: Where = { reads: [], changes: [], commands: [], steps: [], folders: [relative(root, event.cwd)] };
+  if ("prompt" in event) return { reads: [], changes: [], commands: [], steps: [], prompt: event.prompt, folders: event.cwd === undefined ? [] : [fromRoot(root, event.cwd, root)] };
+  const where: Where = { reads: [], changes: [], commands: [], steps: [], folders: [fromRoot(root, event.cwd, root)] };
   const path = event.input.file_path ?? event.input.notebook_path;
   if (typeof path === "string") {
     if (event.tool === "Read") where.reads.push(fromRoot(root, path, event.cwd));
     if (WRITE_TOOLS.has(event.tool)) where.changes.push(fromRoot(root, path, event.cwd));
   }
   const command = event.input.command;
-  if (event.tool === "Bash" && typeof command === "string") {
+  const line = shellLineOf(event.tool, event.input);
+  if (line !== undefined && typeof command === "string") {
     let reading: CommandReading;
     try {
-      reading = readCommand(command, event.cwd, context.home ?? homedir());
+      reading = readCommand(line.command, event.cwd, context.home ?? homedir());
     } catch {
       return where;
     }
     for (const run of reading.runs) {
-      where.commands.push({ program: basename(run.program), subcommand: subcommandOf(run), line: command });
-      if (run.folder !== undefined) where.folders.push(relative(root, run.folder));
+      where.commands.push({ program: run.program, subcommand: subcommandOf(run), line: command });
+      if (run.folder !== undefined) where.folders.push(fromRoot(root, run.folder, root));
       const duncan = duncanRunOf(run, reading);
       if (duncan !== undefined) where.steps.push(duncan.command);
     }
-    for (const redirection of reading.redirections) if (redirection.path !== undefined && redirection.operator.includes(">")) where.changes.push(relative(root, redirection.path));
+    for (const redirection of reading.redirections) if (redirection.path !== undefined && redirection.operator.includes(">")) where.changes.push(fromRoot(root, redirection.path, root));
     if (where.commands.length === 0) where.commands.push({ program: "", subcommand: null, line: command });
   }
   return where;
@@ -176,7 +183,7 @@ function calledBy(when: Moment, where: Where, workspaces: () => { place: string;
 export const momentCalls = (when: Moment, event: MomentEvent, context: RulesPlaces & { home?: string }): boolean =>
   calledBy(when, whereOf(event, context), () => foldersOf(context.rootDir)) !== undefined;
 
-const foldersOf = (rootDir: string): { place: string; folder: string }[] => workspaceFolders(rootDir).map(({ place, dir }) => ({ place, folder: relative(rootDir, dir) }));
+const foldersOf = (rootDir: string): { place: string; folder: string }[] => workspaceFolders(rootDir).map(({ place, dir }) => ({ place, folder: fromRoot(rootDir, dir, rootDir) }));
 
 /** Every rule a moment calls, the most narrowly matched first and one called by the step before one called by a word. */
 export function calledRules(event: MomentEvent, context: MomentContext): CalledRule[] {
@@ -188,7 +195,7 @@ export function calledRules(event: MomentEvent, context: MomentContext): CalledR
   const candidates = [
     ...rules.filter((rule) => rule.level === "moment" && rule.when !== undefined && !off.includes(rule.name)).map((rule) => ({ name: rule.name, line: rule.rule, file: rule.source.file, place: rule.source.place, when: rule.when as Moment, memory: false })),
     // A memory of today names commands and words only, so a read or a write never calls one.
-    ...("prompt" in event || event.tool === "Bash" ? loadMemoryMoments(context.rootDir) : []).map((memory) => ({ name: basename(memory.file, ".md"), line: memory.rule, file: memory.file, place: memory.place, when: memory.when, memory: true })),
+    ...("prompt" in event || isShellTool(event.tool) ? loadMemoryMoments(context.rootDir) : []).map((memory) => ({ name: basename(memory.file, ".md"), line: memory.rule, file: memory.file, place: memory.place, when: memory.when, memory: true })),
   ];
   const called: CalledRule[] = [];
   for (const { when, ...rule } of candidates) {

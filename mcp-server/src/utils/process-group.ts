@@ -1,19 +1,30 @@
+import { spawnSync } from "node:child_process";
 import { writeFile, rm } from "node:fs/promises";
 
 /**
  * Everything a run starts lives in one process group: the agent, and the test runners and builds the
  * agent starts. Ending a run kills the group, so nothing outlives it, and the group is tracked so an
- * interrupt of the runner can end whatever is live.
+ * interrupt of the runner can end whatever is live. Windows has no such group that a signal reaches:
+ * there the first process stands for it, and the system's own command ends it with its children.
  */
+
+/** What ends processes: this system when not given. */
+export interface EndingSystem {
+  platform?: NodeJS.Platform;
+  run?: (program: string, args: string[]) => void;
+}
+
+/** What a signal is sent to for a group. */
+const targetOf = (group: number, platform: NodeJS.Platform = process.platform): number => (platform === "win32" ? group : -group);
 
 export const TERMINATE_GRACE_MS = 2000;
 
 const live = new Set<number>();
 
 /** Whether anything in the group is still running. */
-export function isGroupAlive(group: number): boolean {
+export function isGroupAlive(group: number, platform?: NodeJS.Platform): boolean {
   try {
-    process.kill(-group, 0);
+    process.kill(targetOf(group, platform), 0);
     return true;
   } catch (error) {
     // EPERM means the group exists and belongs to someone else.
@@ -27,13 +38,18 @@ const ASKED_EVERY_MS = 20;
 
 const sleep = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function waitUntilGone(group: number, waitMs: number): Promise<void> {
+async function waitUntilGone(group: number, waitMs: number, platform?: NodeJS.Platform): Promise<void> {
   const deadline = Date.now() + waitMs;
-  while (isGroupAlive(group) && Date.now() < deadline) await sleep(ASKED_EVERY_MS);
+  while (isGroupAlive(group, platform) && Date.now() < deadline) await sleep(ASKED_EVERY_MS);
 }
 
 /** SIGTERM the group, then SIGKILL after the grace period if any of it is left; answers when the group is gone. */
-export async function killGroup(group: number, graceMs = TERMINATE_GRACE_MS): Promise<void> {
+export async function killGroup(group: number, graceMs = TERMINATE_GRACE_MS, { platform = process.platform, run = (program, args) => void spawnSync(program, args, { stdio: "ignore", windowsHide: true }) }: EndingSystem = {}): Promise<void> {
+  if (platform === "win32") {
+    run("taskkill", ["/PID", String(group), "/T", "/F"]);
+    await waitUntilGone(group, GONE_LIMIT_MS, platform);
+    return;
+  }
   try {
     process.kill(-group, "SIGTERM");
   } catch {

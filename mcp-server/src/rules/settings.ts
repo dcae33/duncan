@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { checkCommandPaths, checkWritePath, throughLinks, type Act, type CheckAnswer } from "./checks.js";
 import { readCommand } from "./command.js";
+import { systemPaths } from "../utils/windows.js";
 
 /**
  * What the owner of an install decides about its rules, in one file at the root: the rules that are
@@ -70,10 +71,10 @@ export const SETTINGS_REFUSAL =
   "Instead: tell the person what you would change and why; the command rules-set changes it, on their yes.";
 
 /** Whether an act writes the owner's settings. This is the code's own and no rule, so it cannot be turned off. */
-export function writesRulesSettings(act: Act, rootDir: string, home: string = homedir()): CheckAnswer {
-  const guarded = { patterns: throughLinks(rootDir, [join(rootDir, RULES_SETTINGS_FILE)]) };
+export function writesRulesSettings(act: Act, rootDir: string, home: string = homedir(), platform?: NodeJS.Platform): CheckAnswer {
+  const guarded = { patterns: throughLinks(rootDir, [join(rootDir, RULES_SETTINGS_FILE)]), paths: systemPaths(platform) };
   if (act.kind === "write") return checkWritePath(act, guarded);
   if (act.kind !== "command") return { answer: "clear" };
-  const answer = checkCommandPaths(readCommand(act.command, act.cwd, home), act.cwd, guarded, home);
+  const answer = checkCommandPaths(readCommand(act.command, act.cwd, home, platform), act.cwd, guarded, home);
   return answer.answer === "cannot-judge" ? { answer: "clear" } : answer;
 }

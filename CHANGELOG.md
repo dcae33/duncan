@@ -2,6 +2,24 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.22 (2026-12-23)
+
+The rules hold on Windows as they do on Linux, and the commands an agent is sent to work there.
+
+### New
+- **PowerShell steps are held by the rules.** The guards read a step of Claude Code's PowerShell tool as they read one in Bash: commits and pushes, the memory, files of secrets, heavy jobs and your own rules. A commit inside a block, a file written with `Set-Content` or a text given to `Invoke-Expression` is seen too.
+- **A new rule is tried on your other sessions** where the install has none of its own yet, and the text says so. Before, somebody new saw no past case at all.
+
+### Changes
+- **Windows programs are known by their names.** `git.exe`, `gh.exe`, `npm.cmd` and their full paths are read as the programs they are, also when they are started from WSL. What a line hands to `cmd`, `powershell`, `pwsh` or `wsl` is judged too. Before, a push written this way got past the rules, on Linux as well.
+- **On Windows a protected file is known by any form of its path,** `/d/folder` as Git Bash writes it among them.
+- **`heavy-run` starts `npm` and `npx` on Windows,** gives back the job's exit code, and ends a job's children when it is stopped. Before, the guard sent an agent to a command that could not start.
+- **On Windows Duncan starts the bash of Git for Windows,** and not the one of WSL. Before, `rules-status` could say that the rules held nothing although they did.
+- **A command that needs a newer Node says so.** The knowledge graph, and proposing, trying and keeping a rule or a note of the memory, need Node 22.13 or later; the rest runs on Node 20.
+
+### Guides and reference
+- The Quick start and `docs/guides/installing.md` say what Windows needs and what an install there lacks, `docs/guides/rules.md` what the guards read in PowerShell.
+
 ## 1.0.21 (2026-12-23)
 
 A benchmark round can compare two prepared folders and say which did better.

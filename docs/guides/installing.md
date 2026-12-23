@@ -1,8 +1,14 @@
 # Installing from a release archive
 
-A release is one file, `duncan-{version}.tar.gz`, with a checksum file beside it. It carries the built command and the packages it runs on. You need Node and nothing else: no checkout, no package feed and no network. The lowest Node version the release runs on is written in `release.yaml`, at the top of the archive. The published releases are on the project's releases page, https://github.com/dcae33/duncan/releases, and each release has the archive and its checksum file.
+A release is one file, `duncan-{version}.tar.gz`, with a checksum file beside it. It carries the built command and the packages it runs on. You need Node and, on Windows, Git for Windows: no checkout, no package feed and no network. The lowest Node version the release runs on is written in `release.yaml`, at the top of the archive. Node 20 is enough for most of Duncan. The knowledge graph, and proposing, trying and keeping a rule or a note of the memory, need Node 22.13 or later; an older one says so when you run such a command. The published releases are on the project's releases page, https://github.com/dcae33/duncan/releases, and each release has the archive and its checksum file.
 
 Taking a newer release into an install you already have is a separate step, described in [`upgrading.md`](upgrading.md). This guide makes a new install.
+
+## On Windows
+
+Install [Git for Windows](https://gitforwindows.org) and run every command of this guide in Git Bash. Duncan's hooks and its launcher are bash scripts, and Claude Code runs them with the bash of Git for Windows. Where Duncan starts bash itself it takes the same one: the path in `CLAUDE_CODE_GIT_BASH_PATH`, else the one beside the `git` on your PATH, else the one in the usual folders of Git for Windows.
+
+Such an install is a trial, since the sandbox builds on Linux only. [The sandbox guide](sandbox.md#a-trial) says what a trial has and what it lacks. For a full install, use WSL and install bubblewrap in it.
 
 ## 1. Check the archive
 

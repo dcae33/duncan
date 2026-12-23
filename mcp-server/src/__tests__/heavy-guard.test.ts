@@ -236,7 +236,7 @@ describe("the registration", () => {
       hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] }[]>;
     };
     expect(settings.hooks.PreToolUse).toContainEqual({
-      matcher: "Bash",
+      matcher: "Bash|PowerShell",
       hooks: [{ type: "command", command: 'BASH_ENV= bash "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/heavy-guard.sh"', timeout: 5 }],
     });
   });

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
+import { isAbsoluteLine, programStart, type StartingSystem } from "../utils/windows.js";
 import type { Change } from "./change.js";
 import { type MapRepository, matchesAny } from "./map.js";
 
@@ -81,11 +82,12 @@ export function detectRunner(packageDir: string): string {
   return script === undefined || script === "" ? "unknown" : basename(script);
 }
 
-function listWithJest(packageDir: string, args: string[]): Promise<string[]> {
+function listWithJest(packageDir: string, asked: string[], system: StartingSystem = {}): Promise<string[]> {
+  const { program, args, environment } = programStart(["npx", "--no-install", "jest", "--listTests", ...asked], system);
   return new Promise((resolve, reject) => {
-    execFile("npx", ["--no-install", "jest", "--listTests", ...args], { cwd: packageDir, timeout: 120_000, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+    execFile(program, args, { cwd: packageDir, timeout: 120_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: environment }, (error, stdout) => {
       if (error !== null) return reject(new Error(`jest could not list tests in ${packageDir}: ${error.message.split("\n")[0]}`));
-      resolve([...new Set(stdout.split(/\r?\n/).filter((line) => line.startsWith("/")).map((line) => asPath(relative(packageDir, line))))].sort());
+      resolve([...new Set(stdout.split(/\r?\n/).filter(isAbsoluteLine).map((line) => asPath(relative(packageDir, line))))].sort());
     });
   });
 }
@@ -111,8 +113,8 @@ function addReason(picks: Map<string, Reason[]>, test: string, reason: Reason): 
 }
 
 /** Every test file of a package, from its folder, as its Jest lists them. */
-export function listAllTests(packageDir: string): Promise<string[]> {
-  return listWithJest(packageDir, []);
+export function listAllTests(packageDir: string, system: StartingSystem = {}): Promise<string[]> {
+  return listWithJest(packageDir, [], system);
 }
 
 export async function pickTests(request: PickRequest): Promise<Picks> {

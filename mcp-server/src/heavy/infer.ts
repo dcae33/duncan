@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
+import { programName, systemPaths } from "../utils/windows.js";
 import type { HeavyKind } from "./registry.js";
 import { DEFAULT_HEAVY_JOB_ESTIMATES, type HeavyJobEstimates } from "./settings.js";
 import { shellCommands } from "./shell.js";
@@ -73,12 +74,12 @@ export function stripCommandPrefix(argv: string[]): string[] {
       index++;
       continue;
     }
-    if (PREFIX_COMMANDS.has(word)) {
+    if (PREFIX_COMMANDS.has(programName(word))) {
       index++;
       while (index < argv.length && argv[index].startsWith("-")) {
         index += argv[index] === "-n" ? 2 : 1;
       }
-      if (word === "timeout" && index < argv.length && /^\d/.test(argv[index])) index++;
+      if (programName(word) === "timeout" && index < argv.length && /^\d/.test(argv[index])) index++;
       continue;
     }
     break;
@@ -124,7 +125,7 @@ function positionalArgs(args: string[]): string[] {
 
 /** The tool a program word and its arguments run, or null when it is not a heavy one. */
 function toolFor(program: string, args: string[]): { tool: HeavyTool; kind: HeavyKind } | null {
-  const name = basename(program);
+  const name = programName(program);
   const asks = (flag: string): boolean => args.includes(flag);
   const informational = asks("--version") || asks("-v") || asks("--help") || asks("-h");
   switch (name) {
@@ -202,7 +203,7 @@ function managerSubcommand(args: string[], directory: string): { rest: string[];
     const takesValue = ["--prefix", "--cwd", "-C", "--dir", "--filter", "-F", "-w", "--workspace"].includes(flag);
     const value = inline ?? (takesValue ? args[index + 1] : undefined);
     if ((flag === "--prefix" || flag === "--cwd" || flag === "-C" || flag === "--dir") && value !== undefined) {
-      current = resolve(directory, value);
+      current = systemPaths().resolve(directory, value);
     }
     index += takesValue && inline === undefined ? 2 : 1;
   }
@@ -237,7 +238,7 @@ function scriptShape(
 
 function shapeOf(argv: string[], directory: string, readPackage: PackageReader, depth: number): Shape | null {
   if (argv.length === 0) return null;
-  const program = basename(argv[0]);
+  const program = programName(argv[0]);
   const args = argv.slice(1);
 
   if (program === "npx" || program === "bunx") {

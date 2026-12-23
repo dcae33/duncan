@@ -1,7 +1,8 @@
 import { open, readFile, readdir, stat } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back.js";
 import type { AgentEventTokens } from "./token-counts.js";
+import { systemPaths } from "./windows.js";
 
 /**
  * Claude Code's records of sessions: where they lie, and what a person said and a session did in them.
@@ -106,6 +107,8 @@ export type PastAct = PastStep | PastWords;
 export interface PastOptions {
   /** Only sessions started in this folder or below it. */
   rootDir: string;
+  /** Where that folder has no session of the time asked for, read those started anywhere else. */
+  orElsewhere?: true;
   /** Only what happened from this time on. */
   since: Date;
   /** Sessions are read, the most recently changed first, until this much time has passed. */
@@ -119,6 +122,8 @@ export interface PastRead {
   acts: PastAct[];
   /** The sessions read, those of another folder left out. */
   sessions: number;
+  /** Set when the folder asked for had none and these were started elsewhere. */
+  isElsewhere?: true;
   /** Lines that did not parse as a record. */
   skipped: number;
   /** Files that could not be read. */
@@ -262,14 +267,27 @@ export async function readPastActs(transcriptRoot: string, options: PastOptions)
   if ((options.environment ?? process.env)[STARTED_SESSION_VARIABLE] === "1") return { unseen: "this session was started by Duncan, whose sandbox does not show it the records of other sessions" };
   const clock = options.clock ?? Date.now;
   const start = clock();
-  const read: PastRead = { acts: [], sessions: 0, skipped: 0, unreadable: 0 };
-  const name = transcriptFolderName(options.rootDir);
+  const isTimeUp = (): boolean => clock() - start >= options.limitMs;
+  const { comparable, isWindows } = systemPaths();
+  const nameOf = (folder: string): string => (isWindows ? folder.toLowerCase() : folder);
+  const name = nameOf(transcriptFolderName(options.rootDir));
+  const root = comparable(options.rootDir);
+  const isOwn = (folder: string): boolean => comparable(folder) === root || comparable(folder).startsWith(`${root}/`);
   let folders: string[];
   try {
-    folders = (await readdir(transcriptRoot)).filter((folder) => folder === name || folder.startsWith(`${name}-`));
+    folders = await readdir(transcriptRoot);
   } catch (error) {
     return { unseen: `the host's records of sessions cannot be read from here (${(error as NodeJS.ErrnoException).code ?? "unknown error"})` };
   }
+  const own = await readSessions(transcriptRoot, folders.filter((folder) => nameOf(folder) === name || nameOf(folder).startsWith(`${name}-`)), options.since, isTimeUp, isOwn);
+  if (options.orElsewhere !== true || own.sessions > 0 || own.readBackTo !== undefined) return own;
+  const others = await readSessions(transcriptRoot, folders, options.since, isTimeUp, (folder) => !isOwn(folder));
+  return others.sessions === 0 ? own : { ...others, isElsewhere: true };
+}
+
+/** What the sessions kept in some folders of the records did, those started in a folder that is asked for. */
+async function readSessions(transcriptRoot: string, folders: string[], from: Date, isTimeUp: () => boolean, isAskedFor: (folder: string) => boolean): Promise<PastRead> {
+  const read: PastRead = { acts: [], sessions: 0, skipped: 0, unreadable: 0 };
 
   const sessions = new Map<string, { files: TranscriptFile[]; changed: number }>();
   for (const folder of folders) {
@@ -290,11 +308,11 @@ export async function readPastActs(transcriptRoot: string, options: PastOptions)
     }
   }
 
-  const since = options.since.getTime();
+  const since = from.getTime();
   const seen = new Set<string>();
   const recent = [...sessions.values()].filter((session) => session.changed >= since).sort((first, second) => second.changed - first.changed);
   for (const session of recent) {
-    if (clock() - start >= options.limitMs) {
+    if (isTimeUp()) {
       read.readBackTo = new Date(session.changed).toISOString();
       break;
     }
@@ -309,7 +327,7 @@ export async function readPastActs(transcriptRoot: string, options: PastOptions)
         continue;
       }
       if (file.parentSessionId === undefined) {
-        if (found.folder !== options.rootDir && found.folder?.startsWith(`${options.rootDir}${sep}`) !== true) break;
+        if (found.folder === undefined || !isAskedFor(found.folder)) break;
         read.sessions++;
       }
       read.skipped += found.skipped;

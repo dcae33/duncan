@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HeavyRunRequest, RememberedPass, RunSummary } from "../heavy/run.js";
 import { type ProgramRun, readCommand } from "../rules/command.js";
+import { programName } from "../utils/windows.js";
 import { heavyRunOf } from "../validation/verify-quality.js";
 import { readState, versionlessState } from "./change.js";
 import { type FoundPackage, type PackagePlan, type TestsForContext, findPackage } from "./command.js";
@@ -48,7 +49,7 @@ function testRunOf(run: ProgramRun, rootDir: string): { words: string[]; folder:
   if (run.through.length > 0 || run.inputs !== undefined) return null;
   const folder = run.folder ?? rootDir;
   const heavy = heavyRunOf(run);
-  if (heavy !== null) return { words: [basename(heavy.command[0]), ...heavy.command.slice(1)], folder: resolve(folder, heavy.cwd ?? ".") };
+  if (heavy !== null) return { words: [programName(heavy.command[0]), ...heavy.command.slice(1)], folder: resolve(folder, heavy.cwd ?? ".") };
   return { words: [run.program, ...run.arguments], folder };
 }
 
@@ -126,7 +127,7 @@ export interface HeavyDoorContext extends TestsForContext {
 /** What is known of a run before it starts: the package's files when it is a whole suite, or why there is nothing to remember. */
 type BeforeRun = { found: FoundPackage; state: FileState; withoutVersion: FileState; refusal?: string } | { refusal: string };
 
-const wordsOf = (command: readonly string[]): string[] => [basename(command[0]), ...command.slice(1)];
+const wordsOf = (command: readonly string[]): string[] => [programName(command[0]), ...command.slice(1)];
 
 async function beforeSuite(request: HeavyRunRequest, context: HeavyDoorContext): Promise<BeforeRun> {
   const folder = suiteFolderOf({ words: wordsOf(request.command), folder: request.cwd });

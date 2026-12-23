@@ -12,9 +12,9 @@ Quick install for the workflow server (CLI + MCP). For the full first-clone walk
 
 ## Prerequisites
 
-- Node.js >= 20
+- Node.js 20 or later; the knowledge graph, and proposing, trying and keeping a rule or a note of the memory, need 22.13 or later
 - npm
-- Git
+- Git; on Windows, Git for Windows, with the commands run in Git Bash
 
 ## 1. Clone the repository
 

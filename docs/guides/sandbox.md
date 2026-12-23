@@ -106,7 +106,7 @@ Where it says so:
 - The console's first page: one card in place of the form that starts a session, saying that the install is a trial and cannot start sessions, why, and what makes it full. The sessions already listed and those opened elsewhere are shown as before.
 - Each refusal: the night's report, a benchmark round's `stopped`, the review, and a session of the console, which says `Not started` with the sentence.
 
-To make the install full, install bubblewrap as under [Install bubblewrap and check that it works](#install-bubblewrap-and-check-that-it-works); `models-status` then says `full`. A system that is not Linux has no way to be full yet.
+To make the install full, install bubblewrap as under [Install bubblewrap and check that it works](#install-bubblewrap-and-check-that-it-works); `models-status` then says `full`. A system that is not Linux has no way to be full yet. On a Windows machine a full install is one made inside WSL, with bubblewrap installed there; one made in Git Bash is a trial.
 
 Until 1.0.14 a file `session-sandbox.yaml` at the root could run sessions outside the sandbox; it is no longer read, and `models-status` and the upgrade's report say so while it is there, and leave it for you to remove.
 

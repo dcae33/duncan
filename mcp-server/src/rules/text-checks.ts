@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename } from "node:path";
+import { systemPaths } from "../utils/windows.js";
 import type { Act, CheckAnswer, CheckContext } from "./checks.js";
 import { matchesStar, namedPaths, onlyReads } from "./checks.js";
 import { readCommand, wordAsWritten, type CommandReading, type ProgramRun } from "./command.js";
@@ -82,7 +83,7 @@ export function judgeCommitMessage(check: MessageValues, message: string): Check
 
 function checkMessage(check: MessageValues, act: Act, context: CheckContext): CheckAnswer {
   if (act.kind !== "command") return CLEAR;
-  const reading = readCommand(act.command, act.cwd, context.home ?? homedir());
+  const reading = readCommand(act.command, act.cwd, context.home ?? homedir(), context.platform);
   const commits = reading.runs.filter((run) => run.git?.subcommand === "commit");
   for (const run of commits) {
     const message = commitMessage(run, reading);
@@ -99,20 +100,22 @@ function checkMessage(check: MessageValues, act: Act, context: CheckContext): Ch
 function textOfWrite(act: Extract<Act, { kind: "write" }>, textBefore: (path: string) => string): { added: string; before: string } | undefined {
   if (act.newText !== undefined) return { added: act.newText, before: act.oldText ?? "" };
   if (act.content === undefined) return undefined;
-  return { added: act.content, before: textBefore(resolve(act.cwd, act.path)) };
+  return { added: act.content, before: textBefore(systemPaths().resolve(act.cwd, act.path)) };
 }
 
-export function fileMatches(patterns: string[], path: string, rootDir: string): boolean {
-  const absolute = resolve(path);
-  const fromRoot = absolute.startsWith(`${rootDir}/`) ? absolute.slice(rootDir.length + 1) : absolute;
+export function fileMatches(patterns: string[], path: string, rootDir: string, platform?: NodeJS.Platform): boolean {
+  const { resolve, slashed } = systemPaths(platform);
+  const absolute = slashed(resolve(rootDir, path));
+  const root = slashed(resolve(rootDir, "."));
+  const fromRoot = absolute.startsWith(`${root}/`) ? absolute.slice(root.length + 1) : absolute;
   return patterns.some((pattern) => (pattern.includes("/") ? matchesStar(pattern, fromRoot) || matchesStar(pattern, absolute) : matchesStar(pattern, basename(absolute))));
 }
 
 export type TextValues = Extract<Check, { kind: "text" }>;
 
 /** Whether a check on texts looks at a file: one it names and does not leave out. */
-export function looksAt(check: TextValues, path: string, rootDir: string): boolean {
-  return check.files !== undefined && fileMatches(check.files, path, rootDir) && !fileMatches(check["except-files"] ?? [], path, rootDir);
+export function looksAt(check: TextValues, path: string, rootDir: string, platform?: NodeJS.Platform): boolean {
+  return check.files !== undefined && fileMatches(check.files, path, rootDir, platform) && !fileMatches(check["except-files"] ?? [], path, rootDir, platform);
 }
 
 /** One thing a text may not hold: a word or a phrase, found as itself, a sign, found as it stands, or a named pattern. */
@@ -178,7 +181,7 @@ interface WrittenTexts {
  */
 function textsOfLine(check: TextValues, act: Extract<Act, { kind: "command" }>, context: CheckContext): WrittenTexts {
   const home = context.home ?? homedir();
-  const reading = readCommand(act.command, act.cwd, home);
+  const reading = readCommand(act.command, act.cwd, home, context.platform);
   const texts: Written[] = [];
   let unknown: string | undefined;
   let isTargetUnknown = false;
@@ -190,7 +193,7 @@ function textsOfLine(check: TextValues, act: Extract<Act, { kind: "command" }>, 
       continue;
     }
     const { path } = redirection;
-    if (!looksAt(check, path, context.rootDir)) continue;
+    if (!looksAt(check, path, context.rootDir, context.platform)) continue;
     let written: string | undefined;
     if (redirection.inputs.length > 0 && (redirection.run === undefined || ["cat", "tee"].includes(redirection.run.program))) written = redirection.inputs.join("\n");
     else if (redirection.run !== undefined && SAYING_PROGRAMS.has(redirection.run.program)) {
@@ -209,7 +212,7 @@ function textsOfLine(check: TextValues, act: Extract<Act, { kind: "command" }>, 
   for (const run of reading.runs) {
     if (onlyReads(run) || SAYING_PROGRAMS.has(run.program) || NO_NEW_WORDS.has(run.program)) continue;
     const folder = run.git?.folder ?? run.folder;
-    const named = run.arguments.flatMap((argument) => namedPaths(argument, folder, home)).find((path) => looksAt(check, path, context.rootDir));
+    const named = run.arguments.flatMap((argument) => namedPaths(argument, folder, home, reading.paths)).find((path) => looksAt(check, path, context.rootDir, context.platform));
     if (named !== undefined) unknown ??= `${run.program} may write ${named}, with a text made when it runs`;
   }
   return { texts, ...(unknown === undefined ? {} : { unknown, ...(isTargetUnknown ? {} : { lookedAtAfter: true }) }) };
@@ -219,8 +222,8 @@ function textsOfLine(check: TextValues, act: Extract<Act, { kind: "command" }>, 
 export function writtenTexts(check: TextValues, act: Act, context: CheckContext): WrittenTexts {
   if (check.files === undefined || act.kind === "agent") return { texts: [] };
   if (act.kind === "command") return textsOfLine(check, act, context);
-  const path = resolve(act.cwd, act.path);
-  if (!looksAt(check, path, context.rootDir)) return { texts: [] };
+  const path = systemPaths(context.platform).resolve(act.cwd, act.path);
+  if (!looksAt(check, path, context.rootDir, context.platform)) return { texts: [] };
   const textBefore = context.textBefore ?? readOrEmpty;
   const text = textOfWrite(act, textBefore);
   if (text === undefined) return { texts: [], unknown: `the text written to ${path} was not given` };
