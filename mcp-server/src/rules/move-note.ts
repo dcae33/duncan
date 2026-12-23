@@ -39,13 +39,14 @@ function passesLink(folder: string, file: string): boolean {
   return false;
 }
 
-/** The id git gives a text for that path, so the repository's own handling of line ends applies. */
-async function storedId(folder: string, file: string, text: string): Promise<string> {
+/** The ids under which git may hold a text for that path: with the repository's own handling of line ends, and as it stands, since git leaves the CRLF of a file that was committed with it. */
+async function storedIds(folder: string, file: string, text: string): Promise<string[]> {
   const scratch = mkdtempSync(join(tmpdir(), "duncan-move-note-"));
   try {
     const textFile = join(scratch, "text");
     writeFileSync(textFile, text);
-    return (await git(folder, ["hash-object", `--path=${file}`, textFile])).trim();
+    const ids = await Promise.all([git(folder, ["hash-object", `--path=${file}`, textFile]), git(folder, ["hash-object", "--no-filters", textFile])]);
+    return ids.map((id) => id.trim());
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -66,7 +67,7 @@ export async function noteFault(note: Underway, instance: LoadedInstance): Promi
   if (head.trim() === "") return noteRefusal(`speaks of the workspace ${note.workspace}, whose repository has no commit, so no text it names is held by HEAD`);
   for (const { file, was } of note.changes) {
     const inHead = await idInHead(folder, file);
-    const isHeld = was === undefined ? inHead === undefined : inHead !== undefined && (await storedId(folder, file, was)) === inHead;
+    const isHeld = was === undefined ? inHead === undefined : inHead !== undefined && (await storedIds(folder, file, was)).includes(inHead);
     if (!isHeld) return noteRefusal(`names ${file} with a text the HEAD of the workspace ${note.workspace} does not hold`);
   }
   return undefined;

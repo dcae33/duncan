@@ -98,10 +98,13 @@ function machineDataRefusal(rule: LoadedRule, on: string, path: string, rootDir:
   return { rule: { ...rule, rule: MACHINE_DATA_RULE }, acts: "refuse", on: `${on}: ${path} is machine data that only Duncan's own commands write`, instead: places.map(({ instead }) => instead).join(" ") };
 }
 
-/** Whether a line writes a place of machine data; Duncan's own runs are passed over, but for the fields that name where they write. */
+/** A heavy-run whose command cannot be read from the line, so that what it wraps was never judged as a line of its own. */
+const isUnreadHeavyRun = (duncan: DuncanRun): boolean => duncan.command === "heavy-run" && heavyRunLine(duncan) === undefined;
+
+/** Whether a line writes a place of machine data; Duncan's own runs are passed over, but for a heavy-run that cannot be read and for the fields that name where they write. */
 function machineDataFinding(rule: LoadedRule, reading: CommandReading, duncanRuns: DuncanRun[], act: Extract<Act, { kind: "command" }>, rootDir: string, home: string): RuleFinding | undefined {
   const guarded = machineDataPaths(rootDir);
-  const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => duncanRuns.some((duncan) => duncan.run === run));
+  const written = checkCommandPaths(reading, act.cwd, guarded, home, (run) => duncanRuns.some((duncan) => duncan.run === run && !isUnreadHeavyRun(duncan)));
   if (written.answer === "breaks") return machineDataRefusal(rule, written.on, written.named ?? written.on, rootDir);
   for (const duncan of duncanRuns) {
     const fields = PATH_WRITING_COMMANDS.get(duncan.command);

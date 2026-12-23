@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { git, resolveCommit } from "../knowledge/git.js";
-import { findRepositories } from "../tests-for/command.js";
+import { findRepositories, mappedRepositories, type TestsForContext } from "../tests-for/command.js";
 
 /**
  * The files of a project's repositories as they were when a task was claimed, so that its close can run
@@ -97,13 +97,17 @@ async function treeShowsEveryDifference(repository: string): Promise<boolean> {
 /**
  * Whether it is certain that nothing in a project's repositories changed since a claim: the claim kept a
  * tree for each of them, each is the tree of now, and git's trees show every difference there. A
- * repository nested in one is left out, as the rule leaves it out.
+ * repository nested in one is left out, as the rule leaves it out, unless the tests of the project run in
+ * it: the claim kept no tree of that one, so nothing is certain.
  */
-export async function unchangedSinceClaim(claimed: ClaimedState | undefined, codebasesDir: string, project: string): Promise<boolean> {
+export async function unchangedSinceClaim(claimed: ClaimedState | undefined, context: Pick<TestsForContext, "codebasesDir" | "projectDir">, project: string): Promise<boolean> {
   if (claimed === undefined || "once" in claimed || claimed.repositories.length === 0) return false;
+  const { codebasesDir } = context;
   const found = await findRepositories(join(codebasesDir, project)).catch(() => []);
   const paths = found.map((repository) => relative(codebasesDir, resolve(repository))).sort();
   if (paths.join("\0") !== claimed.repositories.map((kept) => kept.path).sort().join("\0")) return false;
+  const tested = await mappedRepositories(project, context).catch(() => null);
+  if (tested === null || tested.some((repository) => !paths.includes(relative(codebasesDir, repository)))) return false;
   for (const kept of claimed.repositories) {
     const repository = join(codebasesDir, kept.path);
     if (!(await treeShowsEveryDifference(repository))) return false;

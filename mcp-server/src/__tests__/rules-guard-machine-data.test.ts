@@ -89,6 +89,15 @@ describe.each(PLACES)("%s", (_place, path) => {
     expect(reasonOf(decision)).toContain(MACHINE_DATA);
   });
 
+  it.each<[string, (path: string) => string]>([
+    ["the whole input", (path) => `J='{"command":["rm","${path}"]}'; ./duncan heavy-run "$J"`],
+    ["the path in it", (path) => `T='${path}'; ./duncan heavy-run "{\\"command\\":[\\"rm\\",\\"$T\\"]}"`],
+  ])("is refused to heavy-run wrapping its removal with %s in a variable of the line", (_name, line) => {
+    const decision = bash(line(path));
+    expect(decision).toMatchObject({ decision: "deny" });
+    expect(reasonOf(decision)).toContain(MACHINE_DATA);
+  });
+
   it("is refused to a Duncan command that writes to a path of its input", () => {
     expect(reasonOf(bash(`./duncan export-product '{"target":"${path}","dryRun":false}'`))).toContain(MACHINE_DATA);
     expect(reasonOf(bash(`./duncan release-build '{"target":"/tmp/release","workDir":"${path}","dryRun":false}'`))).toContain(MACHINE_DATA);

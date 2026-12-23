@@ -128,6 +128,23 @@ describe("the comparison with the claim is the rule of the same tree", () => {
     expect((await close(project, claimed)).started).toEqual([]);
   });
 
+  it("a change in a nested repository that the project's test map names runs its tests", async () => {
+    const project = projectWithWork();
+    const nested = makeRepository(project.app, "vendor");
+    put(nested, "package.json", JSON.stringify({ devDependencies: { jest: "*" }, jest: { testEnvironment: "node" } }));
+    put(nested, "one.js", "module.exports = 1;\n");
+    put(nested, "one.test.js", 'require("./one");\ntest("one", () => {});\n');
+    put(nested, ".gitignore", "node_modules\n");
+    commitAll(nested);
+    symlinkSync(join(project.app, "node_modules"), join(nested, "node_modules"));
+    put(root, `workspaces/main/projects/${project.name}/test-map.yaml`, `repositories:\n  - path: ${project.name}/vendor\n`);
+    const claimed = await claim(project);
+    put(nested, "one.js", "module.exports = 2;\n");
+    const { checked, started } = await close(project, claimed);
+    expect(started).toHaveLength(1);
+    expect(checked.message).not.toContain(SENTENCE);
+  });
+
   const different: [string, (project: SmallProject) => void][] = [
     ["one byte changed in a tracked file", (project) => appendFileSync(file(project, "src/a.js"), "\n")],
     ["a new file git does not ignore", (project) => put(project.app, "src/e.js", "module.exports = 5;\n")],

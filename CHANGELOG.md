@@ -2,6 +2,34 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.20 (2026-12-23)
+
+The console shows an agent at work, and a whole test run that passed counts once.
+
+### New
+- **The console's sessions show that an agent is at work.** Above the message box of a session's page a sign says what the run is doing (starting, thinking, running a step, trying a failed call again, waiting for your answer or for its turn) and how long ago it last gave a sign of life. It is gone when the run ends, and says so when the page no longer hears from the host. The page ends nothing and warns at no length of silence.
+- **A failed call that was tried again stays in the conversation,** as one quiet line with how often it was tried.
+- **A console session runs on a class of model you choose.** The form offers light, standard and frontier, each with the install's name for it. A session keeps its class, and the top of its page says the class and the model the command line reported. `hostSessionClass` and `hostProjectClasses` in `config.json` at the root set the class a new session starts on when none is picked.
+- **A plan says why it has its posture.** `create-plan` takes `postureReason` and writes it under the posture. When the posture or its reason is missing, the answer says what to propose. The review of a plan remarks when a plan that touches data shapes or a risky boundary stands at standard or autopilot with no reason, and puts the posture to you with a recommendation. It holds no plan back for it.
+- **The claim of a task under autopilot, review or driver gives the guide on posture,** so the agent has it at hand. That adds about 4,200 tokens to such a claim, measured once. A claim under standard is as before.
+- **The close of a plan says when its reader built it.** When you name who read the proofs, `complete` says whether that session claimed tasks of the plan, and how many. It refuses nothing.
+- **A fault can be recorded against a plan with no task.** `found-later` takes `work` in place of `taskId`, and the usage report counts these apart.
+
+### Changes
+- **One whole test run that passed is enough.** `heavy-run` of a Jest package's test script now writes the same record as `tests-for`, the hook at a turn's end and the closes, and prints a line that says so or why not. `tests-for`, the hook and the closes do not run the suite again while the files stay the same. `heavy-run` still runs what it is given, every time.
+- **A task that changed nothing in the repositories closes on its verify, without tests.** This needs git to show every difference: with `core.autocrlf` on or `input`, `core.fileMode` off, or an attribute that converts files, the tests run as before.
+- **A version changed alone in `package.json` or the lock file no longer asks for the whole suite.** The answer names such files under `versionOnly`. The executable bit of a file now counts as a change.
+- **A stopped move of rules is put back only from what can be proven.** The note such a move leaves is checked against the last commit of the workspace before a file is touched. When it does not hold, nothing is put back, nothing is kept, and the answer says what you can do.
+- **Three more places are written by Duncan's own commands alone:** the note of a move under way, the saved proposals and the records of the tests. An agent's write there is refused.
+- **`engine-paths` leaves dated records as they were written:** files in a research folder and files with a date in their name. It shows each mention with its line, and takes `leave` for files you want left alone.
+- **The rules sheet prints no heading without a rule under it.**
+
+### Fixes
+- Stopping a run now waits until its processes are gone. Before, the stop could answer while one was still ending.
+
+### Guides and reference
+- `docs/guides/host-sessions.md` has the sign of work and the choice of the class; `docs/guides/targeted-tests.md` the one record and the gate as one command; `docs/guides/rules.md` what a refused note asks of you and what stays open; `docs/guides/standard-vs-driver.md` that invariants hold at any posture. `mcp-server/TOOLS.md` names the new fields and answers.
+
 ## 1.0.19 (2026-12-18)
 
 A start of Claude Code without Duncan's two warnings.

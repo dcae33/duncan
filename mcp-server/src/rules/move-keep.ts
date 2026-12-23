@@ -66,9 +66,11 @@ const put = (path: string, text: string | undefined): void => (text === undefine
 /** What a file held in a commit, or undefined where it was not there. */
 const textAt = (folder: string, commit: string, file: string): Promise<string | undefined> => git(folder, ["show", `${commit}:./${file}`]).catch(() => undefined);
 
-/** Whether a move got as far as its commit: its report stands there as it wrote it. */
-const isCommitted = async (folder: string, { report, changes }: Pick<Underway, "report" | "changes">): Promise<boolean> =>
-  (await textAt(folder, "HEAD", report)) === changes.find(({ file }) => file === report)?.now;
+/** Whether a move got as far as its commit: its report stands there as it wrote it. A note that does not say what the report holds proves nothing. */
+async function isCommitted(folder: string, { report, changes }: Pick<Underway, "report" | "changes">): Promise<boolean> {
+  const written = changes.find(({ file }) => file === report)?.now;
+  return written !== undefined && (await textAt(folder, "HEAD", report)) === written;
+}
 
 /** Put every file back as it was, the old places before the records go; one that another hand changed meanwhile stops it before any is touched. */
 async function undo(folder: string, changes: FileChange[]): Promise<void> {

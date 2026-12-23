@@ -280,7 +280,7 @@ export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDep
   }
   if (await hasCodebase(deps, request.project)) {
     const input = { project: request.project };
-    if (await unchangedSinceClaim(request.claimed, deps.context.codebasesDir, request.project)) checks.passed.push({ check: "tests", command: testsForCommand(deps, input), provenBy: UNCHANGED_SINCE_CLAIM });
+    if (await unchangedSinceClaim(request.claimed, deps.context, request.project)) checks.passed.push({ check: "tests", command: testsForCommand(deps, input), provenBy: UNCHANGED_SINCE_CLAIM });
     else await runTests("tests", input, "task", request.taskId, deps, checks);
   }
   const checked = answer(subject, checks);

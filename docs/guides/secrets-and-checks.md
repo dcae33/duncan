@@ -7,7 +7,7 @@ Two things changed in how an agent works in the install: a task and a plan close
 `update-status` with `done` runs two checks from the root, in this order:
 
 1. The task's `verify` command from the plan.
-2. The tests of the change, through `tests-for` with `run`. A project with no folder under `codebases/` has only the verify, and a task with no verify and no change runs nothing.
+2. The tests of the change, through `tests-for` with `run`. A project with no folder under `codebases/` has only the verify, and a task with no verify and no change runs nothing. When nothing in the project's repositories changed since the task was claimed, the tests are not run and the answer says so; [Targeted tests](targeted-tests.md) says when git cannot tell.
 
 Both must pass. If one fails, the task stays as it was, the command exits 1 and the answer holds a field `checks`: what ran, what passed, what failed with the command that runs it again, and the failing tests. The agent fixes them and asks again. If the runner cannot start for lack of memory, nothing is run and the task stays open; a task is never marked done unchecked.
 

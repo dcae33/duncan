@@ -115,6 +115,14 @@ export async function findRepositories(codebase: string): Promise<string[]> {
   return found;
 }
 
+/** The repositories of the packages a project's test map names, one nested in another among them; none without a map. */
+export async function mappedRepositories(project: string, context: Pick<TestsForContext, "codebasesDir" | "projectDir">): Promise<string[]> {
+  const projectDir = context.projectDir(project);
+  const map = projectDir === null ? null : await readTestMap(projectDir);
+  const tops = await Promise.all((map?.repositories ?? []).map(async ({ path }) => (await repositoryTop(join(context.codebasesDir, path))) ?? join(context.codebasesDir, path)));
+  return [...new Set(tops.map((top) => resolve(top)))];
+}
+
 /** The folders of a repository that hold a package file, outermost first. */
 async function packageFolders(repository: string): Promise<string[]> {
   const listing = await git(repository, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "**/package.json"]);

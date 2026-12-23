@@ -107,6 +107,7 @@ describe("a forged note", () => {
       "a file no move writes",
     ],
     ["has a text that differs from HEAD by one byte", () => JSON.stringify(noteOf([{ file: "memory/CORE.md", was: CORE.replace("gate", "Gate"), now: CORE }])), "memory/CORE.md", "a text the HEAD of the workspace home does not hold"],
+    ["names a report that is not among its changes", () => JSON.stringify({ ...noteOf([]), report: "reports/none.md", changes: [{ file: "memory/CORE.md", was: "# Core\n\n- Leave the gate open.\n", now: CORE }] }), "memory/CORE.md", "a text the HEAD of the workspace home does not hold"],
     ["cannot be read", () => "{ half a note", "", "cannot be read: it is not JSON"],
     ["has a start time an hour ahead", () => JSON.stringify({ ...noteOf([{ file: "memory/CORE.md", was: CORE, now: CORE }]), startedAt: new Date(LATER.getTime() + 3_600_000).toISOString() }), "", "cannot be read: its start time lies ahead of now"],
   ])("that %s is refused by the keeping and by the taking back, and nothing changes", async (_name, forge, file, reason) => {
@@ -139,10 +140,19 @@ describe("a forged note", () => {
 });
 
 describe("a real move stopped halfway", () => {
-  it("is put back in a workspace that turns line ends on the way in, with CRLF in the folder", async () => {
-    git("config", "core.autocrlf", "true");
+  it.each<[string, () => void]>([
+    ["that turns line ends on the way in, with CRLF in the folder", () => {
+      git("config", "core.autocrlf", "true");
+      commitAll();
+    }],
+    ["that holds the file with CRLF from before it turned line ends", () => {
+      git("config", "core.autocrlf", "false");
+      commitAll();
+      git("config", "core.autocrlf", "true");
+    }],
+  ])("is put back in a workspace %s", async (_name, commit) => {
     writeFileSync(workspace("memory", "CORE.md"), CORE.replace(/\n/g, "\r\n"));
-    commitAll();
+    commit();
     const input = await savedGroup("doors");
     const aside = join(base, "note.json");
     writeFileSync(workspace(".git", "hooks", "pre-commit"), `#!/bin/sh\ncp "${join(root, UNDERWAY_FILE)}" "${aside}"\nexit 1\n`, { mode: 0o755 });

@@ -2,6 +2,26 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.20 (2026-12-23)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.20 and has nothing else to apply. Session records, plans and test records from before are read as they are.
+- **A new console session runs on the standard class.** Before, it named no model and the command line chose its own default, which may have been the frontier model. To keep that, pick frontier in the form, or set `hostSessionClass` or `hostProjectClasses` in `config.json`.
+- **The upgrade adds three lines to the generated settings file.** They refuse an agent's edit of the note of a move of rules, the saved proposals and the records of the tests. A settings file with entries of your own is left as it is, and the upgrade names the lines that wait.
+- **Some tests run once more.** The executable bit now counts, so each executable file of a repository reads as changed until the next pass. The first change of a version number still picks the whole suite, since the record from before does not hold what is needed to tell.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **Stop the console and start it again** to have the sign of work and the choice of the class.
+
+### Good to know
+
+- **A review recorded before this version** reads executable files as changed, so the release build may say that files differ since that review.
+- **A session started before this version** names no model, as before, and its page says "No class was chosen."
+- **Going back to 1.0.19:** its console reads the new session records and ignores the class. A session it changes loses its class.
+
 ## 1.0.19 (2026-12-18)
 
 ### What changed
