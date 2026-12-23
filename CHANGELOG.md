@@ -2,7 +2,7 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
-## 1.0.22 (2026-12-23)
+## 1.0.23 (2026-12-23)
 
 The rules hold on Windows as they do on Linux, and the commands an agent is sent to work there.
 

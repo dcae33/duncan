@@ -27,9 +27,9 @@ To try a change as a user would meet it, copy your checkout into an install of i
 
 ```bash
 mkdir -p /tmp/duncan-try/engine
-cp -r /path/to/duncan /tmp/duncan-try/engine/1.0.22
+cp -r /path/to/duncan /tmp/duncan-try/engine/1.0.23
 cd /tmp/duncan-try
-node engine/1.0.22/mcp-server/dist/cli.js install-init '{"name":"main","sphere":"main","boundary":"never-leaves"}'
+node engine/1.0.23/mcp-server/dist/cli.js install-init '{"name":"main","sphere":"main","boundary":"never-leaves"}'
 ```
 
 From there `./duncan <command> '<json>'` runs your build. Start your assistant in that folder and run `/start-here`, which opens the commands of the workflow.

@@ -2,11 +2,11 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
-## 1.0.22 (2026-12-23)
+## 1.0.23 (2026-12-23)
 
 ### What changed
 
-- **Nothing to migrate.** `upgrade` records 1.0.22 and has nothing else to apply.
+- **Nothing to migrate.** `upgrade` records 1.0.23 and has nothing else to apply.
 - **The upgrade writes the generated settings file again.** Five of its hooks now run before or after PowerShell steps too. A settings file with entries of your own is left as it is, and the upgrade names the lines that wait.
 - **More is refused than before.** A push or a commit written as `git.exe`, or handed to `cmd`, `powershell` or `wsl`, was let through and no longer is, on Linux and WSL too.
 
