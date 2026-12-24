@@ -2,6 +2,25 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.24 (2026-12-24)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.24 and has nothing else to apply.
+- **The upgrade writes the start pages and the hosts' commands again.** They are shorter. What no longer stands on the start page is in `domains/it/agent-rules.md` or a guide.
+- **The hook on messages gives passages of `find`** in place of the graph's facts, and says nothing on most messages.
+- **A plan of a benchmark round may be refused** where one side is an install with no fact in memory and no knowledge page.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **For a benchmark task made before,** run `benchmark-task-check` again when its hidden tests may need an image or a file the task leaves out. An older check is still accepted.
+
+### Good to know
+
+- **A closed plan may end with a question about the project's knowledge.** A no leaves nothing behind.
+- **Going back to 1.0.23:** the knowledge pages stay readable. Answer a waiting proposal of knowledge first, since 1.0.23 does not know that kind.
+
 ## 1.0.23 (2026-12-23)
 
 ### What changed

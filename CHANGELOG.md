@@ -2,6 +2,29 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.24 (2026-12-24)
+
+A question gets its deciding record in one step, a session starts with about half the text, and finished work proposes what to remember.
+
+### New
+- **`find` answers a question from your records.** Asked in plain words, it gives the passages that decide it, each with its file, line and date: decisions, knowledge pages, specs, notes, memory, conventions and skills. A decision that a later one replaced comes after the one that holds, marked with its place. It uses no model and no index, so it reads the files as they are now. When nothing bears on the question it says so and names the folders to look in.
+- **One yes at the end of a plan keeps what the project now knows.** `complete` names what the knowledge base lacks or may hold wrongly, also in a project that has none yet. `knowledge-propose` checks the pages a session wrote for it, source by source, and puts them to you as one question. You can leave a page out by name.
+- **`brief` writes what a subagent is handed:** its role, the task, the facts and skills that bear on it, the conventions, and the proof that says it is done. `claim-task` gives the same facts and skills to an agent that does the task itself.
+- **A project is found however its name is written,** with capitals, spaces, dashes or underscores. An unknown name is answered with the nearest ones.
+
+### Changes
+- **A session starts with about half the text.** The start page begins with where answers are, and sends an agent to the section of the rules that fits its work, not to the whole file. The descriptions of the skills are shorter, and long titles of the memory index are cut to their subject. No rule was dropped, and no skill.
+- **Fewer facts come with a message, and surer ones.** The hook gives up to two passages of `find`, only on a strong match, and is silent on most messages. It took the place of the graph's facts; `query-graph` and the graph stay.
+- **A rule is said once in a conversation,** and again after a compaction or when the rules guard refused a step it speaks of.
+- **The refusal of a bare heavy job gives a command that runs as it stands,** with the folder, quotes and variables it had.
+
+### Fixes
+- **A benchmark round measures the two sides better.** A path into the runs folder is no longer refused, a side may use its own launcher, and the tokens of helper agents are counted, or marked as unread. The check of a task leaves out the same files as a run does.
+- **A side with an install that holds no fact and no knowledge page is refused** when a round is planned, unless its configuration says `noFacts: true`. The plan shows what each side holds.
+
+### Guides and reference
+- The benchmarks readme says how to fill both sides of a comparison alike. `docs/guides/knowledge-base.md` and `mcp-server/TOOLS.md` have the new commands.
+
 ## 1.0.23 (2026-12-23)
 
 The rules hold on Windows as they do on Linux, and the commands an agent is sent to work there.
