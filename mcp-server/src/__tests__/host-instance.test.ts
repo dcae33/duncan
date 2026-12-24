@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
 
 let TEST_ROOT: string;
@@ -29,6 +30,7 @@ import { currentPidSpace } from "../heavy/registry";
 import * as sessionModule from "../models/session";
 import { startTimeOf } from "../models/session";
 import { makeInstallFixture, mcpRoot, type InstallFixture } from "./helpers/install-fixture";
+import { makeCertificate } from "./helpers/certificates";
 
 const started: HostStart[] = [];
 const children: ChildProcessWithoutNullStreams[] = [];
@@ -44,6 +46,14 @@ async function writeRecord(record: Partial<HostRecord>): Promise<void> {
   const full: HostRecord = { address: "http://127.0.0.1:9", pid: process.pid, processStarted: startTimeOf(process.pid) ?? null, pidSpace: currentPidSpace(), root: TEST_ROOT, startedAt: "2026-12-14T08:00:00.000Z", ...record };
   await writeFile(hostRecordPath(TEST_ROOT), JSON.stringify(full));
 }
+
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
 
 const isListening = async (port: number): Promise<boolean> =>
   fetch(`http://127.0.0.1:${port}/`).then(
@@ -210,6 +220,38 @@ describe("the command serve", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
+
+  it("with the network setting prints the address and no link, and goes on for this machine alone once the way is shut", async () => {
+    const files = makeCertificate(fixture.base);
+    const port = await freePort();
+    await writeFile(join(fixture.root, "config.json"), JSON.stringify({ hostNetwork: { name: "duncan.test", address: "127.0.0.1", port, ...files } }));
+    const host = serve(0);
+    await until(() => host.stderr().includes("devices-code"), "the serve");
+    expect(host.stderr()).toContain(`https://duncan.test:${port}`);
+    expect(host.stderr()).not.toContain("secret=");
+    expect(readHostRecord(fixture.root)).toMatchObject({ address: `https://duncan.test:${port}` });
+
+    expect(fixture.run("devices", { action: "shut" })).toMatchObject({ way: "shut" });
+    await until(() => /secret=/.test(host.stderr()), "the link of the host for this machine");
+    const link = /(http:\/\/127\.0\.0\.1:\d+)\/open\?secret=\S+/.exec(host.stderr());
+    expect((await fetch(`${link?.[1]}/`)).status).toBe(200);
+    expect(await isListening(port)).toBe(false);
+    expect(readHostRecord(fixture.root)).toMatchObject({ address: link?.[1], pid: host.child.pid });
+
+    const refused = fixture.runRaw("devices-code", {});
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("/devices");
+    host.child.kill("SIGINT");
+    expect(await host.ended).toBe(0);
+  }, 90_000);
+
+  it("does not start on a setting that is faulty, and says which fault", async () => {
+    await writeFile(join(fixture.root, "config.json"), JSON.stringify({ hostNetwork: { name: "duncan.test", address: "127.0.0.1", port: 7443, certificateFile: join(fixture.base, "none.cert"), keyFile: join(fixture.base, "none.secret") } }));
+    const host = serve(0);
+    expect(await host.ended).toBe(1);
+    expect(JSON.parse(host.stderr()).error).toContain("none.cert does not exist");
+    expect(existsSync(hostRecordPath(fixture.root))).toBe(false);
+  }, 60_000);
 
   it("answers a second serve with the first one's address and a failure code, and takes its record away on an interrupt", async () => {
     const first = serve(0);

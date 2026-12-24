@@ -20,6 +20,8 @@ Duncan runs on your machine, under your user, and helps AI agents work on your f
 
 A session you open yourself runs with your own rights and outside the sandbox. Each guide has a part on what it does not cover. Read those before you rely on one of these.
 
+The console listens on your machine only. If you set `hostNetwork`, it also answers devices on your home network, over TLS and only to devices you paired; whoever is paired can start sessions that write your files. What that holds against and what not is in [`docs/guides/home-network.md`](docs/guides/home-network.md).
+
 ## What leaves your machine
 
 Duncan sends nothing to its author and has no service of its own. What an agent reads can be sent to the model service you chose, as part of its work, and that service's terms apply to it. Duncan decides what some sessions can read. It cannot decide what a model service does with what it is sent.

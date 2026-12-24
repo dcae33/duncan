@@ -37,14 +37,24 @@ export function hideKnown(text: string, hidden: readonly string[] = []): string 
   return hidden.filter((secret) => secret !== "").reduce(hideCredential, text);
 }
 
+/** Signs a page draws as nothing or that turn the order of the text around them, but for the joiner inside an emoji. */
+const UNSEEN = /(?!(?<=\p{Extended_Pictographic}[\u{fe0f}\u{1f3fb}-\u{1f3ff}]?)\u200d(?=\p{Extended_Pictographic}))(?![\n\t])[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/gu;
+
+/** What a session wrote with every unseen sign shown by its number: taken out, the page would still say something other than what runs. */
+function seen(text: string, hidden: readonly string[]): string {
+  return hideKnown(text, hidden)
+    .replace(/\r\n/g, "\n")
+    .replace(UNSEEN, (sign) => `\u27e8U+${(sign.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}\u27e9`);
+}
+
 /** Text from a session on one line, such as a file's name or what a step was about. */
 export function textLine(text: string, hidden: readonly string[] = []): string {
-  return `<span class="text-line">${esc(hideKnown(text, hidden))}</span>`;
+  return `<span class="text-line">${esc(seen(text, hidden))}</span>`;
 }
 
 /** Text from a session in its own box, whole, as the characters it is. */
 export function textBox(text: string, hidden: readonly string[] = []): string {
-  return `<pre class="text-box">${esc(hideKnown(text, hidden))}</pre>`;
+  return `<pre class="text-box">${esc(seen(text, hidden))}</pre>`;
 }
 
 /** A plain web address and nothing else: any other kind stays text. */
@@ -101,7 +111,7 @@ const isBlockStart = (line: string, next: string | undefined): boolean =>
 
 /** What the agent said, with its headings, lists, tables and code drawn, and nothing it wrote able to act. */
 export function agentText(text: string, hidden: readonly string[] = []): string {
-  const lines = hideKnown(text, hidden).replace(/\r\n?/g, "\n").split("\n");
+  const lines = seen(text, hidden).split("\n");
   const blocks: string[] = [];
   let index = 0;
   while (index < lines.length) {
@@ -177,6 +187,33 @@ export function sessionPagePolicy(style: string): string {
     "connect-src 'self'",
     "img-src 'none'",
     "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/** A bar of a project's tally, the one inline style a page of the console has; nothing else is ever allowed by its hash. */
+const BAR_STYLE = / style="(width:\d+(?:\.\d+)?%;background:var\(--[a-z]+\))"/g;
+
+const hashOf = (text: string): string => `'sha256-${createHash("sha256").update(text, "utf-8").digest("base64")}'`;
+
+/**
+ * The policy of every other page of the console, made for the page as drawn without a change to its
+ * bytes: the style and scripts of its head, which the console wrote, and the bars. The body holds text
+ * from files and sessions, so nothing there is allowed by being found.
+ */
+export function consolePagePolicy(html: string, options: { search?: boolean } = {}): string {
+  const head = html.slice(0, Math.max(0, html.indexOf("</head>")));
+  const styles = [...head.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => hashOf(match[1]));
+  const scripts = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => hashOf(match[1]));
+  const bars = [...new Set([...html.matchAll(BAR_STYLE)].map((match) => hashOf(match[1])))];
+  return [
+    "default-src 'none'",
+    ["script-src 'self'", ...scripts].join(" "),
+    ["style-src", ...styles, ...(bars.length === 0 ? [] : ["'unsafe-hashes'", ...bars])].join(" "),
+    "connect-src 'self'",
+    "img-src 'none'",
+    `form-action ${options.search === true ? "'self'" : "'none'"}`,
     "base-uri 'none'",
     "frame-ancestors 'none'",
   ].join("; ");

@@ -133,6 +133,7 @@
       "Bash(git switch -C:*)",
       "Bash(git am:*)",
       "Bash(*models-limit*)",
+      "Bash(*devices-code*)",
       "Edit(**/spending-limit.yaml)",
       "Edit(**/assistant/models/**)",
       "Edit(**/assistant/tests/**/known-failures.json)",

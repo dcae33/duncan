@@ -173,6 +173,9 @@ const LOOKS_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plan-looks", rule: "A 
 /** What a project's knowledge base says, held the same way. */
 const KNOWLEDGE_RULE: LoadedRule = { ...SETTINGS_RULE, name: "knowledge-pages", rule: "Proposed pages go into a project's knowledge base only on the person's yes to them." };
 
+/** The code that pairs a device with the host, which no agent may be shown. */
+const DEVICES_RULE: LoadedRule = { ...SETTINGS_RULE, name: "devices-code", rule: "The code that pairs a device with the host is the person's alone.", acts: "refuse" };
+
 /**
  * What is the owner's alone stops for the owner's yes in the code, so that no switch of a rule opens
  * it: a saved change of the settings or of a repository's hook, the looks of a plan, proposed pages of knowledge, and, while the rule on the memory is off, a keep that cannot be
@@ -183,6 +186,9 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   const home = context.home ?? homedir();
   const runs = duncanRunsOf(readCommand(act.command, act.cwd, home, context.platform), home, context.platform);
   const refuse = (on: string, instead: string): RuleFinding => ({ rule: { ...SETTINGS_RULE, acts: "refuse" }, acts: "refuse", on, instead });
+  if (runs.some((run) => run.command === "devices-code")) {
+    return { rule: DEVICES_RULE, acts: "refuse", on: "devices-code by an agent", instead: "A paired device shows a code on its page of devices; for the first one, ask the person to type devices-code in their own terminal." };
+  }
   if (runs.some((run) => run.command === "rules-set")) return refuse("rules-set with its whole input on the line", twoStepsFor("rules-set"));
   const keeps = runs.filter((run) => run.command === "keep");
   if (keeps.length === 0) return undefined;

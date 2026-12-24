@@ -74,7 +74,7 @@ export interface StopAnswer {
 
 export interface HostRuns {
   /** Make a session and start its first run; a project that does not exist, or a class that is none of the classes, starts nothing. */
-  start: (given: { project: string | null; words: string; modelClass?: string }) => StartAnswer;
+  start: (given: { project: string | null; words: string; modelClass?: string; device?: { id: string; name: string } }) => StartAnswer;
   /** The class a new session of the project, or of no project, would run on when none is asked, and whether it is fixed. */
   newSessionClass: (project: string | null) => NewSessionClass;
   /** A message to a session: it continues the conversation now, or waits while a run is going. */
@@ -373,14 +373,14 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
   const newMessage = (text: string, by?: "host"): WaitingMessage => ({ id: randomBytes(8).toString("hex"), text, at: now().toISOString(), ...(by === undefined ? {} : { by }) });
 
   return {
-    start: ({ project, words, modelClass }) => {
+    start: ({ project, words, modelClass, device }) => {
       const fixed = fixedClassFor(context.fixedClassOf, project);
       if ("problem" in fixed) return { refused: `${fixed.problem} No session was started.` };
       // A class sent for a project whose class is fixed is set aside: a refusal would tell of a choice the form does not show.
       const asked = fixed.fixed === undefined ? modelClass : undefined;
       if (asked !== undefined && !isModelClass(asked)) return { refused: notAClass(asked) };
       if (project !== null && !projectExists(install, project)) return { refused: `There is no project ${project} in this install: no session was started.` };
-      const created = createSession(root, { project, firstWords: words, modelClass: decideSessionClass({ project, ...(asked === undefined ? {} : { asked }), classes, ...fixed }), state: "running", now: now() });
+      const created = createSession(root, { project, firstWords: words, ...(device === undefined ? {} : { device }), modelClass: decideSessionClass({ project, ...(asked === undefined ? {} : { asked }), classes, ...fixed }), state: "running", now: now() });
       updateSession(root, created.id, (present) => ({ ...present, waiting: [newMessage(words)] }), now());
       ask(created.id);
       return { session: readSession(root, created.id) ?? created };

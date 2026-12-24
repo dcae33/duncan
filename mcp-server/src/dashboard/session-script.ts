@@ -171,6 +171,11 @@ export function signNews(before: string, after: string): string | undefined {
   return after !== "" && after !== before ? after : undefined;
 }
 
+/** The host speaks every 15 seconds, so this long a silence means the stream is gone. */
+export function isSilent(lastHeard: number, now: number): boolean {
+  return now - lastHeard > 40000;
+}
+
 /** The page's own part: following the session, putting in what the host draws, and sending the buttons. */
 const THIN = `
 (function () {
@@ -257,8 +262,12 @@ const THIN = `
   function refresh() {
     if (asking) { again = true; return; }
     asking = true;
-    fetch(addressesOf(session, drawn).items, { headers: { accept: "application/json" } })
-      .then(function (answer) { return answer.ok ? answer.json() : null; })
+    var limit = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined;
+    fetch(addressesOf(session, drawn).items, { headers: { accept: "application/json" }, signal: limit })
+      .then(function (answer) {
+        if (answer.status === 401) window.location.replace("/");
+        return answer.ok ? answer.json() : null;
+      })
       .then(function (answer) { if (answer) apply(answer); })
       .catch(function () {})
       .then(function () { asking = false; if (again) { again = false; refresh(); } });
@@ -327,17 +336,39 @@ const THIN = `
   document.getElementById("needs-script").hidden = true;
   enable(document);
   if (state === "waiting-for-person") document.title = "Waits for you: " + baseTitle;
-  var stream = new EventSource(addressesOf(session, drawn).stream);
-  stream.addEventListener("line", refresh);
-  stream.addEventListener("state", refresh);
-  stream.addEventListener("error", function () {
-    if (onStream("error", lost) !== "lose") return;
-    putSign(lostSign(new Date()));
-    lost = true;
-  });
-  stream.addEventListener("open", function () {
-    if (onStream("open", lost) === "ask-anew") refresh();
-  });
+  var current;
+  var heard = Date.now();
+  var removed = false;
+  // A phone that slept or changed network keeps a stream that looks open and says nothing, so a new one is opened from the place reached.
+  function follow() {
+    if (removed) return;
+    if (current) current.close();
+    heard = Date.now();
+    var stream = new EventSource(addressesOf(session, drawn).stream);
+    current = stream;
+    ["line", "state"].forEach(function (kind) { stream.addEventListener(kind, function () { heard = Date.now(); refresh(); }); });
+    stream.addEventListener("ping", function () { heard = Date.now(); });
+    stream.addEventListener("open", function () { heard = Date.now(); refresh(); });
+    stream.addEventListener("error", function () {
+      if (onStream("error", lost) === "lose") { putSign(lostSign(new Date())); lost = true; }
+      // Closed for good: the host answered and did not give the stream. A device taken off goes to the page for a code.
+      if (stream.readyState !== 2 || stream !== current) return;
+      fetch(addressesOf(session, drawn).items, { headers: { accept: "application/json" } })
+        .then(function (answer) {
+          if (answer.status !== 401) return;
+          removed = true;
+          window.location.replace("/");
+        })
+        .catch(function () {});
+    });
+  }
+  follow();
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) follow(); });
+  window.addEventListener("online", follow);
+  window.addEventListener("pageshow", function (event) { if (event.persisted) follow(); });
+  setInterval(function () { if (!document.hidden && isSilent(heard, Date.now())) follow(); }, 5000);
+  var waitsFor = state === "waiting-for-person" ? document.querySelector("form.answer") : null;
+  if (waitsFor) (waitsFor.closest("details") || waitsFor).scrollIntoView({ block: "start" });
   setInterval(count, 1000);
 })();
 `;
@@ -345,5 +376,5 @@ const THIN = `
 /** The served file: the pass's names, the functions above as they are, then the page's own part. */
 export const SESSION_SCRIPT = `"use strict";
 var WRITE_PASS = ${JSON.stringify(WRITE_PASS)};
-${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting, durationWords, signWords, signTimeWords, isMoving, escapeText, drawSign, signAtSend, signAfterAnswer, countedTime, lostSign, onStream, signNews].map((decide) => decide.toString()).join("\n")}
+${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting, durationWords, signWords, signTimeWords, isMoving, escapeText, drawSign, signAtSend, signAfterAnswer, countedTime, lostSign, onStream, signNews, isSilent].map((decide) => decide.toString()).join("\n")}
 ${THIN}`;

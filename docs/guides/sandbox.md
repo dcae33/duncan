@@ -31,7 +31,7 @@ Environment: a session gets the path, the home, the language and its related set
 Reach: a sandbox has no network of its own. Its own loopback leads to one door that Duncan holds outside:
 - On a key or a gateway the door is the key keeper. The session gets the address `http://127.0.0.1:4100` inside the sandbox and a pass. The keeper listens on a socket in a folder that only your user can enter, and nothing listens on a port of the machine for the session. What it passes on and what it refuses are as described in [`model-setting.md`](model-setting.md).
 - On the subscription Duncan holds no sign-in, so there is no credential to keep. The door passes the session's own encrypted connection on, unread, to the vendor's hosts alone: `api.anthropic.com` and `platform.claude.com`, on port 443. Another host or another port is refused, and the session's result names it under `refusedHosts`.
-- Any other address, a name lookup and the listeners of this machine fail.
+- Any other address, a name lookup and the listeners of this machine fail. That holds too when the console is open to your home network ([`home-network.md`](home-network.md)): a session reaches no console, and the certificate and its key lie outside every folder a session is shown.
 
 Every sandboxed session of the CLI is also told to turn off the traffic that is not needed (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`), so an optional service does not ask the door for a host that is not on its list.
 

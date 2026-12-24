@@ -3,7 +3,7 @@ import type { HeldStep, HostSessionRecord } from "../host/sessions.js";
 import type { WorkSign } from "../host/work-sign.js";
 import { drawSign, type SignDoing } from "./session-script.js";
 import { agentText, hideKnown, SESSION_TEXT_STYLE, textBox, textLine } from "./session-text.js";
-import { agoOf, costOf, figuresOf, SESSIONS_STYLE, statePill } from "./sessions-view.js";
+import { agoOf, costOf, figuresOf, KEYBOARD_VIEWPORT, SESSIONS_STYLE, statePill } from "./sessions-view.js";
 import { esc, page, THEME } from "./templates.js";
 
 /**
@@ -100,7 +100,7 @@ function stepLine(step: StepItem, isHeld: boolean, hidden: readonly string[]): s
 /** The buttons that answer a held step: allow, or refuse with words for the agent. There is no allowing always. */
 function stepAnswer(session: string, held: HeldStep): string {
   return `<form class="answer" data-answer="step" data-session="${esc(session)}" data-step="${esc(held.id)}">
-        <p class="muted">Your answer to step ${esc(held.id)} of this session: allow it as shown, or refuse it.</p>
+        <p class="muted">Allow this as it is shown, or refuse it.</p>
         <label for="words-${esc(held.id)}">Words for the agent, with a refusal</label>
         <textarea id="words-${esc(held.id)}" name="words" rows="2"></textarea>
         <p class="refusal" role="alert"></p>
@@ -128,7 +128,7 @@ function questionAnswer(session: string, held: HeldStep, hidden: readonly string
     })
     .join("");
   return `<form class="answer" data-answer="question" data-session="${esc(session)}" data-step="${esc(held.id)}">
-        <p class="muted">Your answer to question ${esc(held.id)} of this session${(held.questions ?? []).length > 1 ? ": the questions are answered together" : ""}.</p>
+        ${(held.questions ?? []).length > 1 ? '<p class="muted">The questions are answered together.</p>' : ""}
         ${questions}
         <label for="words-${esc(held.id)}">Words for the agent, with a refusal</label>
         <textarea id="words-${esc(held.id)}" name="words" rows="2"></textarea>
@@ -137,9 +137,30 @@ function questionAnswer(session: string, held: HeldStep, hidden: readonly string
       </form>`;
 }
 
-/** What a held step is, in full, with the buttons that answer it. */
+/** The tools whose one field says what they do, with the words for it. */
+const WANTS: Record<string, { says: string; field: string }> = {
+  Bash: { says: "Wants to run a command", field: "command" },
+  Write: { says: "Wants to write a file", field: "file_path" },
+  Edit: { says: "Wants to change a file", field: "file_path" },
+  MultiEdit: { says: "Wants to change a file", field: "file_path" },
+  NotebookEdit: { says: "Wants to change a file", field: "notebook_path" },
+  Read: { says: "Wants to read a file", field: "file_path" },
+};
+
+/** What a held step wants to do, in words: a command or a file whole, so nothing is approved that was cut off. */
+function wantsOf(held: HeldStep, hidden: readonly string[]): string {
+  const input = held.input as Record<string, unknown>;
+  const known = Object.hasOwn(WANTS, held.tool) ? WANTS[held.tool] : undefined;
+  const named = known !== undefined && typeof input[known.field] === "string" ? String(input[known.field]) : undefined;
+  // Of any other tool no field is picked: the one left out could be the one that matters.
+  const shown = named ?? JSON.stringify(input);
+  const more = held.tool === "Bash" && Object.keys(input).some((key) => !["command", "description", "timeout"].includes(key));
+  return `<p class="wants">${named === undefined ? `Wants to use ${textLine(held.tool, hidden)}` : known?.says}:</p>${textBox(shown, hidden)}${more ? '<p class="wants">It asks for more than to run this: see the whole request.</p>' : ""}`;
+}
+
+/** What a held step wants, the whole request behind a tap, and the buttons that answer it. */
 function heldBody(session: string, held: HeldStep, hidden: readonly string[]): string {
-  return held.questions === undefined ? `${inputOf(held, hidden)}${stepAnswer(session, held)}` : questionAnswer(session, held, hidden);
+  return held.questions === undefined ? `${wantsOf(held, hidden)}<details class="request"><summary>Show the whole request</summary>${inputOf(held, hidden)}</details>${stepAnswer(session, held)}` : questionAnswer(session, held, hidden);
 }
 
 /** A row of retries in words: how often the call was tried again, and the status when the command line gave one. */
@@ -263,6 +284,19 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .work-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .work-sign[data-moving] .work-mark { animation: work-mark 1.6s ease-in-out infinite; }
 @keyframes work-mark { 50% { opacity: 0.3; } }
+.wants { margin: 0 0 4px; font-weight: 600; }
+.request > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--accent); }
+.step > summary { min-height: 44px; padding-top: 10px; }
+input[type="text"] { min-height: 44px; }
+@media (max-width: 640px) {
+  .wrap { padding: 16px 12px 24px; }
+  /* Without a box of its own the form can stick to the page's bottom edge, above the keyboard. */
+  #controls { display: contents; }
+  .message { position: sticky; bottom: 0; z-index: 1; margin: 0; padding: 10px 12px; box-shadow: 0 -4px 12px rgb(0 0 0 / 0.12); }
+  .message textarea { height: 64px; }
+  .message p { font-size: 0.8rem; margin: 0; }
+  html { scroll-padding-bottom: 220px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .work-sign[data-moving] .work-mark { animation-duration: 6s; }
 }
@@ -308,5 +342,5 @@ export function renderSessionPage(view: SessionPageView): string {
     ${unmatchedHeld(record, reading, view.hidden)}
     ${sessionControls(view)}
     <script src="${SESSION_SCRIPT_PATH}"></script>`;
-  return page("Session", body, SESSION_PAGE_STYLE);
+  return page("Session", body, SESSION_PAGE_STYLE, KEYBOARD_VIEWPORT);
 }

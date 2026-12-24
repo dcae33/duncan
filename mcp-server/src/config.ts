@@ -27,7 +27,7 @@ import {
   NIGHT_WORK_DIR_ENV,
   resolveNightShiftDir,
   resolveNightWorkDir,
-  resolveSessionClasses,
+  resolveHostNetwork, type HostNetwork, resolveSessionClasses,
   resolveSessionsAtOnce,
   type SessionClassesSetting,
   type SessionsAtOnce,
@@ -87,6 +87,8 @@ interface Config {
   hostSessionsAtOnce: SessionsAtOnce;
   /** The default class of the console's sessions, for the install and for single projects, or what is wrong with them, which the host refuses to start on (see workspaces/part-settings.ts) */
   hostSessionClasses: SessionClassesSetting;
+  /** The setting that opens the host to other devices, or what is wrong with it (see workspaces/part-settings.ts) */
+  hostNetwork: HostNetwork;
 }
 
 interface ConfigOverrides {
@@ -103,6 +105,7 @@ interface ConfigOverrides {
   hostSessionsAtOnce?: unknown;
   hostSessionClass?: unknown;
   hostProjectClasses?: unknown;
+  hostNetwork?: unknown;
 }
 
 function buildConfig(): Config {
@@ -157,6 +160,7 @@ function buildConfig(): Config {
     heavyJobEstimates: resolveHeavyJobEstimates(overrides.heavyJobEstimates),
     hostSessionsAtOnce: resolveSessionsAtOnce(overrides.hostSessionsAtOnce),
     hostSessionClasses: resolveSessionClasses(overrides.hostSessionClass, overrides.hostProjectClasses),
+    hostNetwork: resolveHostNetwork(overrides.hostNetwork),
   };
 }
 

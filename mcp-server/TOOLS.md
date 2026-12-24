@@ -2261,3 +2261,13 @@ Errors: `NOT_FOUND` (project or codebase missing).
 | Audit codebase vs stored conventions | CLI `sync-conv` (or the MCP tool `sync_conventions`) |
 
 The CLI alone covers every step. If your client has no shell, fall back to the prompt files under `domains/it/prompts/archive/` for the legacy human-driven equivalents.
+
+## devices
+
+The paired devices of a host that is open to the home network (`hostNetwork` in `config.json`, see [the guide](../docs/guides/home-network.md)). Input: `action`, one of `list` (the default), `remove` (with `device`, the id or the name; a name two devices share takes nothing off), `remove-all` and `shut`. `shut` closes the way from the network and takes every device off; a host that runs goes on for this machine alone and prints a new link in its terminal. It works while the host runs and while it does not. An agent may run it on the person's word, since it only closes; a session the host started cannot write the host's records and is told the page of devices. It never shows a code.
+
+## devices-code
+
+Shows the code that pairs one device, ten signs for five minutes, in the person's own terminal and nowhere else. It is refused without a terminal, where an agent or a session Duncan started runs it, by the rules guard and by the generated host settings. `reopen:true` opens again a way that was shut; the host is then to be started again.
+
+`serve` with `hostNetwork` set listens on that one address over TLS alone, prints the address and no link, and does not start where the certificate or its key is missing, expired, open to others, not for the name, or where the address is not a private one of this machine. The setting's port is the one used; `port` of `serve` then counts only for a host whose way from the network is shut.

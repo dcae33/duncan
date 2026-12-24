@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Server as SecureServer } from "node:https";
 import { buildDashboardModel, whatChangedFolder, loadKnowledgeIndexView, loadKnowledgePageView, loadKnowledgeSearchView } from "./model.js";
 import { renderKnowledgeIndexPage, renderKnowledgePage, renderKnowledgeSearchPage } from "./knowledge-view.js";
 import { renderProjectPage, waitingMark, withTop, type WaitingSessions } from "./templates.js";
@@ -13,8 +14,10 @@ import { createBroadcaster, createProjectWatcher, type ProjectWatcher } from "./
 import { CommandError, claimTaskCore, updateStatusCore, completeCore, answerCardCore, type CoreDeps } from "../commands/core.js";
 import { renderCardsPage } from "./cards-view.js";
 import { DEFAULT_SERVE_PORT } from "./port.js";
-import { isNamedLocally, writeRefusal } from "../utils/local-request.js";
-import { NOT_THE_PERSONS_BROWSER, PASS_SCRIPT, PASS_SCRIPT_PATH, type HostPass } from "../host/pass.js";
+import { isNamedLocally, writeRefusal, type OwnName } from "../utils/local-request.js";
+import { createNetworkServer, ownNameOf, type NetworkHost, type NetworkServer } from "../host/network.js";
+import { NOT_THE_PERSONS_BROWSER, PASS_LINK_PATH, PASS_SCRIPT, PASS_SCRIPT_PATH, type HostPass } from "../host/pass.js";
+import { linkWhoAsks, type Asker, type Hold, type WhoAsks } from "../host/who-asks.js";
 import type { HostRuns, NewSessionClass } from "../host/runs.js";
 import { eventsAfter, followSession, placeOf } from "../host/follow.js";
 import { isSessionId, listSessions, readEvents, readSession, type HostSessionRecord } from "../host/sessions.js";
@@ -25,11 +28,14 @@ import { renderSessionPage, renderSessionPart, SESSION_SCRIPT_PATH, sessionPageS
 import { SESSION_SCRIPT } from "./session-script.js";
 import { listDeskSessions, readDeskSession } from "../host/desk.js";
 import { deskPageStyleElement, renderDeskPage } from "./desk-view.js";
+import { DEVICES_SCRIPT, DEVICES_SCRIPT_PATH, PASS_RENEWAL_PATH, PASS_RENEWAL_SCRIPT, PASS_RENEWAL_SCRIPT_PATH } from "./devices-script.js";
+import { devicesStyleElement, noticesOf, renderDevicesPage } from "./devices-view.js";
+import type { DevicePages } from "../host/pairing.js";
 import { readCredential } from "../models/credential.js";
 import { DEFAULT_MODEL_CLASS, MODEL_CLASSES } from "../utils/model-classes.js";
 import { readModelSetting, type ModelNames } from "../workspaces/model-setting.js";
-import { sessionPageHeaders } from "./session-text.js";
-import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, firstPageStyleElement, renderFirstPage, type ClassChoice } from "./sessions-view.js";
+import { consolePagePolicy, sessionPageHeaders } from "./session-text.js";
+import { FIRST_PAGE_SCRIPT, FIRST_PAGE_SCRIPT_PATH, FIRST_PAGE_STYLE, firstPageStyleElement, renderFirstPage, type ClassChoice } from "./sessions-view.js";
 import { installStanding } from "../sandbox/setting.js";
 import { z } from "zod";
 
@@ -69,11 +75,13 @@ const sessionId = z.string().min(1);
 const words = z.string().optional();
 const questionAnswer = z.union([z.strictObject({ choices: z.array(z.string()) }), z.strictObject({ words: z.string() })]);
 
+type SessionWrite = (runs: HostRuns, body: unknown, device: Asker | undefined) => Promise<SessionAnswer>;
+
 /** A body of one of the session's writes: its form, the sentence that says the form when a body is not of it, and the host's function it calls. */
-function sessionWrite<T>(form: z.ZodType<T>, says: string, act: (runs: HostRuns, body: T) => Promise<SessionAnswer> | SessionAnswer): (runs: HostRuns, body: unknown) => Promise<SessionAnswer> {
-  return async (runs, body) => {
+function sessionWrite<T>(form: z.ZodType<T>, says: string, act: (runs: HostRuns, body: T, device: Asker | undefined) => Promise<SessionAnswer> | SessionAnswer): SessionWrite {
+  return async (runs, body, device) => {
     const checked = form.safeParse(body);
-    return checked.success ? act(runs, checked.data) : { refused: `The request is not of the form this address takes: send ${says}.` };
+    return checked.success ? act(runs, checked.data, device) : { refused: `The request is not of the form this address takes: send ${says}.` };
   };
 }
 
@@ -81,11 +89,11 @@ function sessionWrite<T>(form: z.ZodType<T>, says: string, act: (runs: HostRuns,
 const answered = (result: object): SessionAnswer => ("refused" in result && typeof result.refused === "string" ? { refused: result.refused } : { answer: result });
 
 /** The writes that act on the host's sessions, each calling the host's own function. */
-const SESSION_WRITES: Record<string, (runs: HostRuns, body: unknown) => Promise<SessionAnswer>> = {
+const SESSION_WRITES: Record<string, SessionWrite> = {
   "session-start": sessionWrite(
     z.strictObject({ project: z.string().nullable(), words: z.string().min(1), modelClass: z.string().optional() }),
     `{"project": the name of a project or null, "words": what is wanted, "modelClass": one of ${MODEL_CLASSES.join(", ")}, which may be left out}`,
-    (runs, body) => answered(runs.start(body)),
+    (runs, body, device) => answered(runs.start(device === undefined ? body : { ...body, device })),
   ),
   "session-send": sessionWrite(z.strictObject({ session: sessionId, text: z.string().min(1) }), '{"session": its identifier, "text": the message}', (runs, body) => answered(runs.send(body.session, body.text))),
   "session-take-back": sessionWrite(z.strictObject({ session: sessionId, message: z.string().min(1) }), '{"session": its identifier, "message": the identifier of the waiting message}', (runs, body) => answered(runs.takeBack(body.session, body.message))),
@@ -109,6 +117,16 @@ const SESSION_WRITES: Record<string, (runs: HostRuns, body: unknown) => Promise<
   ),
 };
 
+/** The writes of the devices page. */
+const DEVICE_WRITES: Record<string, (devices: DevicePages, body: unknown) => SessionAnswer> = {
+  "device-code": (devices) => ({ answer: devices.openCode() }),
+  "device-remove": (devices, body) => {
+    const checked = z.strictObject({ device: z.string().min(1) }).safeParse(body);
+    if (!checked.success) return { refused: 'The request is not of the form this address takes: send {"device": its identifier}.' };
+    return devices.remove(checked.data.device) ? { answer: { removed: checked.data.device } } : { refused: "There is no such device any more: reload the page." };
+  },
+};
+
 /** A page as its part drew it, or the words for one that is not there. */
 export type DrawnPage = { html: string } | { missing: string };
 
@@ -129,6 +147,24 @@ export interface ServeContext {
   pages?: readonly HandedPage[];
   /** The host's pass: every write asks for it, and a server without one takes no write. Its link is answered here. */
   pass?: HostPass;
+  /** Who asks, when it is not the pass that says. */
+  who?: WhoAsks;
+  /** The name the server answers to once it is open to other devices. */
+  ownName?: OwnName;
+  /** The most a write's body may be; no bound on a server for this machine alone. */
+  bodyBytes?: number;
+  /** A known device sent the request, which was checked. */
+  onKnown?: (request: IncomingMessage) => void;
+  /** A request was refused to somebody unknown. */
+  onRefused?: (request: IncomingMessage) => void;
+  /** How often a session's stream says it is still there. */
+  pingMs?: number;
+  /** The person's devices, on a host that is open to them. */
+  devices?: DevicePages;
+  /** When the certificate in use ends, and whether that is near. */
+  certificate?: () => { at: string; isNear: boolean };
+  /** Who asks for this request, when the way in asks on every address. */
+  asker?: Asker;
   /** The host's runs, with its approvals: the sessions the addresses of sessions act on. */
   runs?: HostRuns;
   /** The command line's own folder, where the desk sessions' transcripts are; its variable or the home's when absent. */
@@ -137,11 +173,22 @@ export interface ServeContext {
   now?: () => Date;
 }
 
+class BodyTooLarge extends Error {}
+
 /** Collect a request body and parse it as JSON ({} for an empty body). */
-function readJsonBody(req: IncomingMessage): Promise<any> {
+function readJsonBody(req: IncomingMessage, atMost = Infinity): Promise<any> {
   return new Promise((resolve, reject) => {
+    if (Number(req.headers?.["content-length"] ?? 0) > atMost) {
+      reject(new BodyTooLarge());
+      return;
+    }
     const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > atMost) reject(new BodyTooLarge());
+      else chunks.push(chunk);
+    });
     req.on("error", reject);
     req.on("end", () => {
       const raw = Buffer.concat(chunks).toString("utf-8").trim();
@@ -177,7 +224,9 @@ function readJsonBody(req: IncomingMessage): Promise<any> {
 export { DEFAULT_SERVE_PORT };
 
 export interface ServeHandle {
-  server: Server;
+  server: Server | SecureServer;
+  /** Set on a server that is open to other devices. */
+  network?: NetworkServer;
   /** The actual bound port (useful when 0 was requested for an ephemeral test port). */
   port: number;
   /** The live-read broadcaster (browsers subscribe at /events). */
@@ -203,8 +252,9 @@ async function sendWhatChanged(res: ServerResponse, slug: string, name: string):
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
-    ...(policy === undefined ? {} : { "content-security-policy": policy }),
+    "content-security-policy": policy ?? "default-src 'none'; frame-ancestors 'none'",
   });
   res.end(html);
 }
@@ -219,6 +269,7 @@ export function routeForPath(pathname: string):
   | { kind: "knowledge-page"; slug: string; topic: string }
   | { kind: "what-changed"; slug: string; name: string }
   | { kind: "rules" }
+  | { kind: "devices" }
   | { kind: "session"; id: string }
   | { kind: "session-items"; id: string }
   | { kind: "desk"; id: string }
@@ -237,6 +288,7 @@ export function routeForPath(pathname: string):
   const whatChangedMatch = pathname.match(/^\/what-changed\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/);
   if (whatChangedMatch) return { kind: "what-changed", slug: whatChangedMatch[1], name: whatChangedMatch[2] };
   if (pathname === "/rules") return { kind: "rules" };
+  if (pathname === "/devices") return { kind: "devices" };
   const cardsMatch = pathname.match(/^\/cards\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
   if (cardsMatch) return { kind: "cards", slug: cardsMatch[1], milestone: cardsMatch[2] };
   const timelineMatch = pathname.match(/^\/timeline\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
@@ -282,7 +334,7 @@ type Broadcaster = ReturnType<typeof createBroadcaster>;
  * the result or the command-layer error. The file-watcher, not this handler,
  * emits the SSE invalidation — the write changes a file, the watcher sees it.
  */
-async function handleWrite(req: IncomingMessage, res: ServerResponse, command: string, ctx: ServeContext): Promise<void> {
+async function handleWrite(req: IncomingMessage, res: ServerResponse, command: string, ctx: ServeContext, stillKnown: () => boolean, refusal: string): Promise<void> {
   const core = Object.hasOwn(WRITE_CORES, command) ? WRITE_CORES[command] : undefined;
   if (!core) {
     send(res, 404, JSON.stringify({ error: `Unknown command: ${command}` }), "application/json");
@@ -290,9 +342,14 @@ async function handleWrite(req: IncomingMessage, res: ServerResponse, command: s
   }
   let body: any;
   try {
-    body = await readJsonBody(req);
-  } catch {
-    send(res, 400, JSON.stringify({ error: "Invalid JSON body" }), "application/json");
+    body = await readJsonBody(req, ctx.bodyBytes);
+  } catch (error) {
+    refuseBody(res, error);
+    return;
+  }
+  // A device taken off while its body was still on the way changes nothing.
+  if (!stillKnown()) {
+    send(res, 403, JSON.stringify({ error: refusal }), "application/json");
     return;
   }
   // complete needs the version for its decay step; the server injects it.
@@ -317,22 +374,35 @@ async function handleWrite(req: IncomingMessage, res: ServerResponse, command: s
   }
 }
 
+function refuseBody(res: ServerResponse, error: unknown): void {
+  if (!(error instanceof BodyTooLarge)) {
+    send(res, 400, JSON.stringify({ error: "Invalid JSON body" }), "application/json");
+    return;
+  }
+  res.writeHead(413, { "content-type": "application/json", connection: "close" });
+  res.end(JSON.stringify({ error: "The request is larger than the host takes." }));
+}
+
 /** One write of a session: the body read and checked, the host's own function called, its refusal answered in its own words as the other writes' refusals are. */
-async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, write: (runs: HostRuns, body: unknown) => Promise<SessionAnswer>, runs: HostRuns | undefined): Promise<void> {
+async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, write: SessionWrite, runs: HostRuns | undefined, device: Asker | undefined, stillKnown: () => boolean, refusal: string, bodyBytes: number | undefined): Promise<void> {
   if (runs === undefined) {
     send(res, 404, JSON.stringify({ error: "This console runs no sessions: they are started by the host that serve starts." }), "application/json");
     return;
   }
   let body: unknown;
   try {
-    body = await readJsonBody(req);
-  } catch {
-    send(res, 400, JSON.stringify({ error: "Invalid JSON body" }), "application/json");
+    body = await readJsonBody(req, bodyBytes);
+  } catch (error) {
+    refuseBody(res, error);
+    return;
+  }
+  if (!stillKnown()) {
+    send(res, 403, JSON.stringify({ error: refusal }), "application/json");
     return;
   }
   let answer: SessionAnswer;
   try {
-    answer = await write(runs, body);
+    answer = await write(runs, body, device);
   } catch (error) {
     send(res, 500, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }), "application/json");
     return;
@@ -340,6 +410,8 @@ async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, wri
   if ("refused" in answer) send(res, 400, JSON.stringify({ error: answer.refused }), "application/json");
   else send(res, 200, JSON.stringify(answer.answer), "application/json");
 }
+
+const STREAM_PING_MS = 15_000;
 
 const NOT_A_PLACE = "The place named is not of the form: a whole number, the place of the last event read, 0 for none.";
 
@@ -354,7 +426,7 @@ function sendData(res: ServerResponse, status: number, value: unknown): void {
  * record, its events after a place, and the stream of its events as they are written. All of it comes
  * from the files under assistant/host, so it is right after the host started again too.
  */
-function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, part: string | undefined): void {
+function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, part: string | undefined, held: (end: () => void) => Hold, pingMs: number = STREAM_PING_MS): void {
   const root = config.rootDir;
   if (id === undefined) {
     sendData(res, 200, listSessions(root));
@@ -380,13 +452,51 @@ function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, 
     sendData(res, 200, { events, last: events.at(-1)?.place ?? after });
     return;
   }
-  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-content-type-options": "nosniff" });
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-content-type-options": "nosniff" });
   res.write(": following\n\n");
+  const hold = held(() => res.destroy());
+  const write = (text: string): void => {
+    if (hold.stillHeld()) res.write(text);
+    else res.destroy();
+  };
   const stop = followSession(root, id, after, {
-    event: (placed) => res.write(`id: ${placed.place}\nevent: line\ndata: ${JSON.stringify(placed.event)}\n\n`),
-    state: (now) => res.write(`event: state\ndata: ${JSON.stringify(now)}\n\n`),
+    event: (placed) => write(`id: ${placed.place}\nevent: line\ndata: ${JSON.stringify(placed.event)}\n\n`),
+    state: (now) => write(`event: state\ndata: ${JSON.stringify(now)}\n\n`),
   });
-  res.on("close", stop);
+  // A stream that was cut without a word is told apart from a quiet one only by this.
+  const ping = setInterval(() => write("event: ping\ndata: {}\n\n"), pingMs).unref();
+  res.on("close", () => {
+    clearInterval(ping);
+    stop();
+    hold.release();
+  });
+}
+
+async function handleDeviceWrite(req: IncomingMessage, res: ServerResponse, name: string, ctx: ServeContext, stillKnown: () => boolean, refusal: string): Promise<void> {
+  if (ctx.devices === undefined) {
+    send(res, 404, JSON.stringify({ error: "This console has no devices: it is open to this machine alone." }), "application/json");
+    return;
+  }
+  let body: unknown;
+  try {
+    body = await readJsonBody(req, ctx.bodyBytes);
+  } catch (error) {
+    refuseBody(res, error);
+    return;
+  }
+  if (!stillKnown()) {
+    send(res, 403, JSON.stringify({ error: refusal }), "application/json");
+    return;
+  }
+  let answer: SessionAnswer;
+  try {
+    answer = DEVICE_WRITES[name](ctx.devices, body);
+  } catch (error) {
+    send(res, 500, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }), "application/json");
+    return;
+  }
+  if ("refused" in answer) sendData(res, 400, { error: answer.refused });
+  else sendData(res, 200, answer.answer);
 }
 
 /** The credential of the install's model setting, which the pages hide wherever a session's words are shown; none when there is none to read. */
@@ -419,26 +529,61 @@ function classChoice(projects: readonly string[], runs: HostRuns | undefined): C
 }
 
 /** The sessions that wait for the person, for the mark at the top of every page the host draws: how many, and the one that has waited longest. */
-function waitingNow(): WaitingSessions | undefined {
-  const waiting = listSessions(config.rootDir).sessions.filter((record) => record.state === "waiting-for-person");
+function waitingNow(page?: string): WaitingSessions | undefined {
+  const all = listSessions(config.rootDir).sessions.filter((record) => record.state === "waiting-for-person");
+  const here = all.find((record) => record.id === page)?.held?.[0]?.id;
+  const waiting = here === undefined ? all : all.filter((record) => record.id !== page);
   const since = (record: HostSessionRecord): string => record.held?.[0]?.at ?? record.changedAt;
   const oldest = waiting.reduce<HostSessionRecord | undefined>((first, record) => (first === undefined || since(record) < since(first) ? record : first), undefined);
-  return oldest === undefined ? undefined : { count: waiting.length, oldest: oldest.id };
+  if (oldest === undefined && here === undefined) return undefined;
+  return { count: waiting.length, oldest: oldest?.id ?? "", ...(here === undefined ? {} : { here }) };
 }
 
-/** A page the server draws, with the mark at its top while a session waits for the person. */
-function sendPage(res: ServerResponse, html: string): void {
-  send(res, 200, withTop(html, waitingMark(waitingNow())));
+/** What the host puts at the top of a page it draws. */
+function topOf(ctx: ServeContext, session?: string): string {
+  const renewal = ctx.who?.newSecond === undefined ? "" : `<script src="${PASS_RENEWAL_SCRIPT_PATH}"></script>`;
+  const certificate = ctx.certificate?.();
+  const notices = noticesOf({
+    newDevices: ctx.devices === undefined || ctx.asker === undefined ? [] : ctx.devices.newFor(ctx.asker.id),
+    refused: ctx.devices?.refusals.unseen().count ?? 0,
+    ...(certificate?.isNear === true ? { certificateEnds: certificate.at } : {}),
+  });
+  return renewal + waitingMark(waitingNow(session)) + notices;
 }
 
-/** A page of sessions, with the policy it is sent with and the mark at its top. */
-function sendSessionPage(res: ServerResponse, status: number, html: string, styleElement: string): void {
-  res.writeHead(status, sessionPageHeaders(styleElement));
-  res.end(withTop(html, waitingMark(waitingNow())));
+/** A page the server draws, with what goes at its top and the policy made for it. */
+function sendPage(res: ServerResponse, ctx: ServeContext, html: string, options: { search?: boolean } = {}): void {
+  const whole = withTop(html, topOf(ctx));
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "content-security-policy": consolePagePolicy(whole, options),
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+  });
+  res.end(whole);
+}
+
+/** A page of sessions, with the policy it is sent with and what goes at its top. */
+function sendSessionPage(res: ServerResponse, ctx: ServeContext, html: string, styleElement: string, session?: string): void {
+  res.writeHead(200, sessionPageHeaders(styleElement));
+  res.end(withTop(html, topOf(ctx, session)));
+}
+
+/** The person's devices; what was refused is seen once this page shows it. */
+function sendDevicesPage(res: ServerResponse, ctx: ServeContext, devices: DevicePages): void {
+  const read = devices.list();
+  const refused = devices.refusals.unseen();
+  devices.refusals.seen();
+  const html = renderDevicesPage(
+    { devices: "devices" in read ? read.devices : [], ...("problem" in read ? { problem: read.problem } : {}), currentId: ctx.asker?.id ?? "", refused },
+    FIRST_PAGE_STYLE,
+  );
+  sendSessionPage(res, ctx, html, devicesStyleElement(FIRST_PAGE_STYLE));
 }
 
 /** The scripts the pages of sessions and the link's page run, served by the host as their policies ask. */
-const SCRIPTS: Record<string, string> = { [FIRST_PAGE_SCRIPT_PATH]: FIRST_PAGE_SCRIPT, [SESSION_SCRIPT_PATH]: SESSION_SCRIPT, [PASS_SCRIPT_PATH]: PASS_SCRIPT };
+const SCRIPTS: Record<string, string> = { [FIRST_PAGE_SCRIPT_PATH]: FIRST_PAGE_SCRIPT, [SESSION_SCRIPT_PATH]: SESSION_SCRIPT, [PASS_SCRIPT_PATH]: PASS_SCRIPT, [PASS_RENEWAL_SCRIPT_PATH]: PASS_RENEWAL_SCRIPT, [DEVICES_SCRIPT_PATH]: DEVICES_SCRIPT };
 
 /** The host's first page: its sessions, the form that starts one (on a trial, why there is none) and the desk sessions, above the portfolio. */
 async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<void> {
@@ -453,13 +598,15 @@ async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<vo
     classes: classChoice(projects, ctx.runs),
     hidden: knownCredentials(),
     now: new Date(),
+    ...(ctx.devices === undefined ? {} : { paired: true }),
     ...(standing.kind === "trial" ? { trial: standing } : {}),
   });
-  sendSessionPage(res, 200, html, firstPageStyleElement());
+  sendSessionPage(res, ctx, html, firstPageStyleElement());
 }
 
 /** One session's page, drawn whole from its files at the moment it is asked for. */
-function sendHostSessionPage(res: ServerResponse, id: string, now: Date): void {
+function sendHostSessionPage(res: ServerResponse, ctx: ServeContext, id: string): void {
+  const now = ctx.now?.() ?? new Date();
   const root = config.rootDir;
   const record = readSession(root, id);
   const reading = record === undefined ? undefined : readSessionItems(root, id);
@@ -471,7 +618,7 @@ function sendHostSessionPage(res: ServerResponse, id: string, now: Date): void {
   const events = eventsAfter(root, id, 0);
   const model = reportedModelOf(events);
   const html = renderSessionPage({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), work: workSignOf(record, events), ...(model === undefined ? {} : { model }), hidden: knownCredentials(), now });
-  sendSessionPage(res, 200, html, sessionPageStyleElement());
+  sendSessionPage(res, ctx, html, sessionPageStyleElement(), id);
 }
 
 /** A session's page from a place on, for the page that follows it: the same drawing as the whole page, as data, with the mark of a waiting session. */
@@ -493,7 +640,7 @@ function sendHostSessionPart(res: ServerResponse, id: string, url: URL, now: Dat
   const events = eventsAfter(root, id, 0);
   const model = reportedModelOf(events);
   const part = renderSessionPart({ record, reading, ...(goOnWords === undefined ? {} : { goOnWords }), work: workSignOf(record, events), ...(model === undefined ? {} : { model }), hidden: knownCredentials(), now }, everything);
-  sendData(res, 200, { ...part, mark: waitingMark(waitingNow()) });
+  sendData(res, 200, { ...part, mark: waitingMark(waitingNow(id)) });
 }
 
 /** A desk session's page, to be read only; a name that is not one of the install's desk sessions of the last seven days is not there. */
@@ -503,7 +650,49 @@ async function sendDeskPage(res: ServerResponse, id: string, ctx: ServeContext):
     send(res, 404, "Session not found", "text/plain");
     return;
   }
-  sendSessionPage(res, 200, renderDeskPage({ ...read, hidden: knownCredentials(), now: new Date() }), deskPageStyleElement());
+  sendSessionPage(res, ctx, renderDeskPage({ ...read, hidden: knownCredentials(), now: new Date() }), deskPageStyleElement());
+}
+
+/** An address for each kind of page or read the router knows: a new kind without one does not compile. */
+const EXAMPLE_ADDRESSES: Record<Exclude<ReturnType<typeof routeForPath>["kind"], "none">, (session: string) => string> = {
+  portfolio: () => "/",
+  project: () => "/alpha.html",
+  cards: () => "/cards/alpha/m1",
+  timeline: () => "/timeline/alpha/m1",
+  "knowledge-index": () => "/knowledge/alpha",
+  "knowledge-page": () => "/knowledge/alpha/topic",
+  "what-changed": () => "/what-changed/alpha/page",
+  rules: () => "/rules",
+  devices: () => "/devices",
+  session: (session) => `/sessions/${session}`,
+  "session-items": (session) => `/sessions/${session}/items`,
+  desk: (session) => `/desk/${session}`,
+};
+
+/** The addresses the host answers, for the test that walks them all. */
+export function hostAddresses(session: string): { method: "GET" | "POST"; path: string }[] {
+  const reads = [
+    ...Object.values(EXAMPLE_ADDRESSES).map((address) => address(session)),
+    "/index.html",
+    "/events",
+    "/host/sessions",
+    `/host/sessions/${session}`,
+    `/host/sessions/${session}/events`,
+    `/host/sessions/${session}/stream`,
+    ...Object.keys(SCRIPTS),
+    PASS_LINK_PATH,
+  ];
+  const writes = [...[...Object.keys(WRITE_CORES), ...Object.keys(SESSION_WRITES), ...Object.keys(DEVICE_WRITES)].map((command) => `/api/${command}`), PASS_RENEWAL_PATH];
+  return [...reads.map((path) => ({ method: "GET" as const, path })), ...writes.map((path) => ({ method: "POST" as const, path }))];
+}
+
+/** A browser that opens the host's address for the first time, or fetches the icon it asks every address for. */
+const isFirstVisit = (req: IncomingMessage): boolean =>
+  (req.method === "GET" || req.method === "HEAD") && req.headers.cookie === undefined && ["/", "/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"].includes(req.url ?? "");
+
+function sendStranger(res: ServerResponse, who: WhoAsks): void {
+  res.writeHead(who.stranger.status, who.stranger.headers);
+  res.end(who.stranger.body);
 }
 
 /** The request handler — exported so tests can exercise routing without a socket. */
@@ -512,11 +701,38 @@ export async function handleRequest(
   res: ServerResponse,
   ctx: ServeContext = {},
 ): Promise<void> {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  if (!isNamedLocally(req)) {
+  const who = ctx.who ?? (ctx.pass === undefined ? undefined : linkWhoAsks(ctx.pass));
+  // Who asks is decided before the address is read, so a stranger is answered alike everywhere and in the same time.
+  let asker: Asker | undefined;
+  const isNamed = isNamedLocally(req, ctx.ownName);
+  if (who?.everyAddress === true) {
+    asker = isNamed ? who.asks(req) : undefined;
+    if (asker === undefined) {
+      if (isNamed && (await who.ownAddress(req, res))) {
+        // A code that was taken makes the sender a device, so what it opens next does not wait in a stranger's place.
+        if (res.statusCode === 200) ctx.onKnown?.(req);
+        return;
+      }
+      if (!isNamed || !isFirstVisit(req)) ctx.onRefused?.(req);
+      sendStranger(res, who);
+      return;
+    }
+    ctx.onKnown?.(req);
+    who.renew?.(req, res);
+  } else if (!isNamed) {
     send(res, 403, "This server answers only to this machine's own name", "text/plain");
     return;
   }
+  let url: URL;
+  try {
+    url = new URL(req.url ?? "/", "http://localhost");
+  } catch {
+    send(res, 400, "Bad request", "text/plain");
+    return;
+  }
+  const known = asker;
+  const stillKnown = (): boolean => who?.everyAddress !== true || who.asks(req)?.id === known?.id;
+  const held = (end: () => void): Hold => (who?.everyAddress === true && known !== undefined ? who.hold(known, end) : { stillHeld: () => true, release: () => {} });
 
   // Validated-write endpoints: POST /api/{command} → the shared command core.
   const apiMatch = url.pathname.match(/^\/api\/([a-z-]+)$/);
@@ -525,28 +741,42 @@ export async function handleRequest(
       send(res, 405, JSON.stringify({ error: "Use POST for write endpoints" }), "application/json");
       return;
     }
-    // A server started without a pass takes no write: no caller can open the writes to every program on the machine.
-    const refusal = writeRefusal(req) ?? (ctx.pass?.carries(req) === true ? null : NOT_THE_PERSONS_BROWSER);
+    // A server started without a way in takes no write: no caller can open the writes to every program on the machine.
+    const unknown = who?.refusal ?? NOT_THE_PERSONS_BROWSER;
+    // The one write that asks for the cookie alone, since it gives the other value back.
+    if (url.pathname === PASS_RENEWAL_PATH && who?.newSecond !== undefined) {
+      const foreign = writeRefusal(req, ctx.ownName);
+      const second = foreign === null ? who.newSecond(req) : undefined;
+      if (second === undefined) send(res, 403, JSON.stringify({ error: foreign ?? unknown }), "application/json");
+      else sendData(res, 200, { second });
+      return;
+    }
+    const changer = who?.mayChange(req);
+    const refusal = writeRefusal(req, ctx.ownName) ?? (changer === undefined ? unknown : null);
     if (refusal !== null) {
       send(res, 403, JSON.stringify({ error: refusal }), "application/json");
       return;
     }
     // Only a name of its own: a name every object has, such as toString, is no address.
     const sessionWrite = Object.hasOwn(SESSION_WRITES, apiMatch[1]) ? SESSION_WRITES[apiMatch[1]] : undefined;
-    if (sessionWrite !== undefined) await handleSessionWrite(req, res, sessionWrite, ctx.runs);
-    else await handleWrite(req, res, apiMatch[1], ctx);
+    if (Object.hasOwn(DEVICE_WRITES, apiMatch[1])) await handleDeviceWrite(req, res, apiMatch[1], ctx, stillKnown, unknown);
+    else if (sessionWrite !== undefined) await handleSessionWrite(req, res, sessionWrite, ctx.runs, who?.everyAddress === true ? changer : undefined, stillKnown, unknown, ctx.bodyBytes);
+    else await handleWrite(req, res, apiMatch[1], ctx, stillKnown, unknown);
     return;
   }
 
-  if (ctx.pass?.answerLink(req, res) === true) return;
+  if (who?.everyAddress === false && (await who.ownAddress(req, res))) return;
 
   // Live-read stream: browsers subscribe here for coarse per-view invalidations.
   if (url.pathname === "/events" && ctx.broadcaster) {
-    ctx.broadcaster.subscribe(res);
+    const hold = held(() => res.destroy());
+    res.on("close", hold.release);
+    ctx.broadcaster.subscribe(res, hold.stillHeld);
     return;
   }
 
   const route = routeForPath(url.pathname);
+  const forThis: ServeContext = asker === undefined ? ctx : { ...ctx, asker };
 
   if (req.method !== "GET") {
     send(res, 405, "Method Not Allowed", "text/plain");
@@ -556,7 +786,7 @@ export async function handleRequest(
   const sessionMatch = url.pathname.match(/^\/host\/sessions(?:\/([^/]+)(?:\/(events|stream))?)?$/);
   try {
     if (sessionMatch) {
-      handleSessionRead(req, res, url, sessionMatch[1], sessionMatch[2]);
+      handleSessionRead(req, res, url, sessionMatch[1], sessionMatch[2], held, ctx.pingMs);
       return;
     }
     if (Object.hasOwn(SCRIPTS, url.pathname)) {
@@ -565,11 +795,11 @@ export async function handleRequest(
       return;
     }
     if (route.kind === "portfolio") {
-      await sendFirstPage(res, ctx);
+      await sendFirstPage(res, forThis);
       return;
     }
     if (route.kind === "session") {
-      sendHostSessionPage(res, route.id, ctx.now?.() ?? new Date());
+      sendHostSessionPage(res, forThis, route.id);
       return;
     }
     if (route.kind === "session-items") {
@@ -577,7 +807,12 @@ export async function handleRequest(
       return;
     }
     if (route.kind === "desk") {
-      await sendDeskPage(res, route.id, ctx);
+      await sendDeskPage(res, route.id, forThis);
+      return;
+    }
+    if (route.kind === "devices") {
+      if (forThis.devices === undefined) send(res, 404, "Not found", "text/plain");
+      else sendDevicesPage(res, forThis, forThis.devices);
       return;
     }
     if (route.kind === "project") {
@@ -587,7 +822,7 @@ export async function handleRequest(
         send(res, 404, "Project not found", "text/plain");
         return;
       }
-      sendPage(res, renderProjectPage(project));
+      sendPage(res, forThis, renderProjectPage(project));
       return;
     }
     if (route.kind === "what-changed") {
@@ -595,32 +830,32 @@ export async function handleRequest(
       return;
     }
     if (route.kind === "cards") {
-      sendPage(res, await renderCards(route.slug, route.milestone));
+      sendPage(res, forThis, await renderCards(route.slug, route.milestone));
       return;
     }
     if (route.kind === "timeline") {
-      sendPage(res, await renderTimeline(route.slug, route.milestone));
+      sendPage(res, forThis, await renderTimeline(route.slug, route.milestone));
       return;
     }
     if (route.kind === "rules") {
-      sendPage(res, renderRulesPage(loadRulesView({ rootDir: config.rootDir, engineDir: engineDirForReading(config) })));
+      sendPage(res, forThis, renderRulesPage(loadRulesView({ rootDir: config.rootDir, engineDir: engineDirForReading(config) })));
       return;
     }
     if (route.kind === "knowledge-index" && url.searchParams.has("q")) {
       const view = await loadKnowledgeSearchView(route.slug, url.searchParams.get("q") ?? "");
       if (view === null) send(res, 404, "Project not found", "text/plain");
-      else sendPage(res, renderKnowledgeSearchPage(view));
+      else sendPage(res, forThis, renderKnowledgeSearchPage(view), { search: true });
       return;
     }
     if (route.kind === "knowledge-index") {
       const view = await loadKnowledgeIndexView(route.slug);
       if (view === null) send(res, 404, "Project not found", "text/plain");
-      else sendPage(res, renderKnowledgeIndexPage(view));
+      else sendPage(res, forThis, renderKnowledgeIndexPage(view), { search: true });
       return;
     }
     if (route.kind === "knowledge-page") {
       const load = await loadKnowledgePageView(route.slug, route.topic);
-      if (load.found) sendPage(res, renderKnowledgePage(load.view));
+      if (load.found) sendPage(res, forThis, renderKnowledgePage(load.view), { search: true });
       else send(res, 404, load.missing === "project" ? "Project not found" : "Topic not found", "text/plain");
       return;
     }
@@ -628,7 +863,7 @@ export async function handleRequest(
     const drawn = await handed?.draw(url.pathname);
     if (drawn === undefined) send(res, 404, "Not found", "text/plain");
     else if ("missing" in drawn) send(res, 404, drawn.missing, "text/plain");
-    else sendPage(res, drawn.html);
+    else sendPage(res, forThis, drawn.html);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     send(res, 500, `Render error: ${detail}`, "text/plain");
@@ -641,7 +876,7 @@ export async function handleRequest(
  */
 export function startServer(
   port: number = DEFAULT_SERVE_PORT,
-  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; runs?: HostRuns; vendorFolder?: string; now?: () => Date } = {},
+  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; who?: WhoAsks; runs?: HostRuns; vendorFolder?: string; now?: () => Date; network?: NetworkHost; devices?: DevicePages; pingMs?: number } = {},
 ): Promise<ServeHandle> {
   const broadcaster = createBroadcaster();
   const ctx: ServeContext = {
@@ -650,13 +885,29 @@ export function startServer(
     ...(options.core === undefined ? {} : { core: options.core }),
     ...(options.pages === undefined ? {} : { pages: options.pages }),
     ...(options.pass === undefined ? {} : { pass: options.pass }),
+    ...(options.who === undefined ? {} : { who: options.who }),
     ...(options.runs === undefined ? {} : { runs: options.runs }),
     ...(options.vendorFolder === undefined ? {} : { vendorFolder: options.vendorFolder }),
     ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.devices === undefined ? {} : { devices: options.devices }),
+    ...(options.pingMs === undefined ? {} : { pingMs: options.pingMs }),
   };
-  const server = createServer((req, res) => {
-    void handleRequest(req, res, ctx);
-  });
+  const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
+    res.setHeader("cache-control", "no-store");
+    // Whatever a request holds, it ends its own connection and never the host.
+    handleRequest(req, res, ctx).catch(() => res.destroy());
+  };
+  // Nothing listens beyond this machine without encryption and a way in that asks on every address.
+  if (options.network !== undefined && options.who?.everyAddress !== true) return Promise.reject(new Error("The host is opened to other devices only with pairing, which asks who it is on every address."));
+  const network = options.network === undefined ? undefined : createNetworkServer(options.network, onRequest);
+  const server = network?.server ?? createServer(onRequest);
+  if (network !== undefined && options.network !== undefined) {
+    const { refusals } = options.network;
+    ctx.bodyBytes = network.limits.bodyBytes;
+    ctx.certificate = network.ends;
+    ctx.onKnown = network.admit;
+    ctx.onRefused = (req) => refusals.note(req.socket.remoteAddress);
+  }
 
   // Watch the projects tree (one folder per workspace in workspace mode); each change fans a coarse
   // invalidation to browsers.
@@ -668,16 +919,19 @@ export function startServer(
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     // Bind localhost only — never expose the substrate on the network (tier-3 adds auth).
-    server.listen(port, "127.0.0.1", () => {
+    server.listen(port, options.network?.setting.address ?? "127.0.0.1", () => {
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
+      if (options.network !== undefined) ctx.ownName = ownNameOf(options.network.setting.name, boundPort);
       resolve({
         server,
+        ...(network === undefined ? {} : { network }),
         port: boundPort,
         broadcaster,
         close: () =>
           new Promise<void>((res) => {
             watcher.close();
+            network?.close();
             server.close(() => res());
             // Keep-alive SSE connections would otherwise hold close() open forever.
             server.closeAllConnections();

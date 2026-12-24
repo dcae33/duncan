@@ -26,6 +26,8 @@ export interface FirstPageView {
   /** The credentials the host knows, hidden wherever a session's words are shown. */
   hidden: readonly string[];
   now: Date;
+  /** Set for a paired device, whose page leads to the devices and says nothing of a terminal's link. */
+  paired?: boolean;
   /** Set on a trial, which shows why no session starts in place of the form. */
   trial?: TrialStanding;
 }
@@ -129,7 +131,7 @@ const classWords = (modelClass: ModelClass, names: ClassChoice["names"]): string
   return names === undefined ? word : `${word} (${esc(names[modelClass])})`;
 };
 
-function startForm(projects: string[], classes: ClassChoice): string {
+function startForm(projects: string[], classes: ClassChoice, isPaired: boolean): string {
   const first = classes.noProject;
   return `<form id="start-form" class="card start-form">
       <h2>Start a session</h2>
@@ -144,7 +146,7 @@ function startForm(projects: string[], classes: ClassChoice): string {
       <label for="start-words">What is wanted</label>
       <textarea id="start-words" name="words" rows="4" required></textarea>
       <p class="needs-script muted" id="start-needs-script">Starting a session needs the page's script, which has not loaded. Reload the page.</p>
-      <p class="muted" id="start-no-pass" hidden>This browser cannot change things here yet. Open the link the host printed in its terminal to make it able.</p>
+      <p class="muted" id="start-no-pass" hidden>${isPaired ? "This device cannot change things yet. Reload the page. If this stays, pair it again with a code." : "This browser cannot change things here yet. Open the link the host printed in its terminal to make it able."}</p>
       <p class="refusal" id="start-refusal" role="alert"></p>
       <div class="actions"><button type="submit" id="start-button" disabled>Start</button></div>
     </form>`;
@@ -166,6 +168,9 @@ function deskLine(session: DeskSession, view: FirstPageView): string {
     </a>`;
 }
 
+/** Has a phone's keyboard make the page smaller instead of covering its box, where the browser knows how. */
+export const KEYBOARD_VIEWPORT = '\n<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">';
+
 /** The rules of the pages of sessions, on the theme's tokens. */
 export const SESSIONS_STYLE = `
 .pill.ask { color: var(--accent); font-weight: 600; }
@@ -183,7 +188,7 @@ export const SESSIONS_STYLE = `
 select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px; padding: 6px 10px; width: 100%; min-width: 0; }
 textarea { resize: vertical; }
-button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+button { font: inherit; min-height: 44px; min-width: 44px; padding: 6px 14px; color: var(--text); background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px; cursor: pointer; }
 button.primary, .actions button[type="submit"] { color: var(--surface); background: var(--accent); border-color: var(--accent); }
 button:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -192,6 +197,20 @@ select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2p
 .refusal { color: var(--blocked); margin: 0; }
 .refusal:empty, .needs-script[hidden] { display: none; }
 .needs-script { margin: 0; }
+.tap, #waiting-mark a, .notice a, .wrap > p.muted:first-child a { display: inline-flex; align-items: center; min-height: 44px; }
+/* Under 16 pixels a phone zooms into a field as it is touched. */
+select, textarea, input { font-size: max(1rem, 16px); }
+select { min-height: 44px; }
+.card > h2:first-child { margin-top: 0; }
+#waiting-mark, .notice { padding: 8px 16px; }
+@media (max-width: 640px) {
+  .wrap { padding: 16px 12px 24px; }
+  /* On a phone the box comes first, so it is in view under what waits. */
+  .start-form h2 { order: -3; }
+  .start-form label[for="start-words"], #start-words { order: -2; }
+  #start-words { height: 76px; }
+  .session-line { gap: 2px; padding: 12px 14px; }
+}
 `;
 
 /** The style element of a page of sessions, whole, which the page's policy allows by its hash. */
@@ -200,19 +219,24 @@ export const FIRST_PAGE_STYLE = SESSIONS_STYLE + SESSION_TEXT_STYLE;
 /** The host's first page. Pure. */
 export function renderFirstPage(view: FirstPageView): string {
   const { sessions } = view;
+  const lines = (records: HostSessionRecord[]): string => `<div class="sessions">${records.map((record) => sessionLine(record, view)).join("")}</div>`;
+  // What waits for the person comes first, then the box, then the rest.
+  const waiting = sessions.sessions.filter((record) => record.state === "waiting-for-person");
+  const others = sessions.sessions.filter((record) => record.state !== "waiting-for-person");
   const body = `
     <h1>Sessions</h1>
-    ${sessions.sessions.length === 0 ? `<p class="muted">No session yet.${view.trial === undefined ? " Start one below." : ""}</p>` : `<div class="sessions">${sessions.sessions.map((record) => sessionLine(record, view)).join("")}</div>`}
+    ${sessions.sessions.length === 0 ? `<p class="muted">No session yet.${view.trial === undefined ? " Start one below." : ""}</p>` : ""}${waiting.length === 0 ? "" : `<h2>Waits for you</h2>${lines(waiting)}`}
+    ${view.trial === undefined ? startForm(view.projects, view.classes, view.paired === true) : trialCard(view.trial)}
+    ${others.length === 0 ? "" : `<h2>${waiting.length === 0 ? "Your sessions" : "Other sessions"}</h2>${lines(others)}`}
     ${hiddenLine(sessions)}
-    ${view.trial === undefined ? startForm(view.projects, view.classes) : trialCard(view.trial)}
     <h2>Opened elsewhere</h2>
     <p class="muted">Sessions of this install opened in a terminal, an editor or the vendor's own app in the last seven days. They can only be read here.</p>
     ${view.desk.length === 0 ? '<p class="muted">None in the last seven days.</p>' : `<div class="sessions">${view.desk.map((session) => deskLine(session, view)).join("")}</div>`}
-    <h2>Rules</h2>
+    ${view.paired === true ? '<h2>Devices</h2>\n    <p><a class="tap" href="/devices">Your devices</a></p>\n    ' : ""}<h2>Rules</h2>
     <p><a href="/rules">Whether the rules hold and are followed</a></p>
     ${portfolioBody(view.model)}
     <script src="${FIRST_PAGE_SCRIPT_PATH}"></script>`;
-  return page("Console", body, FIRST_PAGE_STYLE);
+  return page("Console", body, FIRST_PAGE_STYLE, KEYBOARD_VIEWPORT);
 }
 
 /** The full text of the first page's style element, for its policy. */
@@ -279,7 +303,10 @@ const FIRST_PAGE_THIN = `
     sayPass();
     if (document.hidden) return;
     fetch("/host/sessions", { headers: { accept: "application/json" } })
-      .then(function (answer) { return answer.ok ? answer.json() : null; })
+      .then(function (answer) {
+        if (answer.status === 401) location.replace("/");
+        return answer.ok ? answer.json() : null;
+      })
       .then(function (list) {
         var now = listSignature(list);
         if (drawn === undefined) drawn = now;
@@ -320,6 +347,7 @@ const FIRST_PAGE_THIN = `
       });
   });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) follow(); });
+  window.addEventListener("online", follow);
   follow();
   setInterval(follow, ${LIST_POLL_MS});
 })();

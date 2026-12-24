@@ -4,7 +4,14 @@ import type { CoreDeps } from "../commands/core.js";
 import { startServer, type HandedPage, type ServeHandle } from "../dashboard/server.js";
 import { currentPidSpace, isPidAlive } from "../heavy/registry.js";
 import { startTimeOf } from "../models/session.js";
+import { isWayShut } from "./devices.js";
+import { checkNetwork, ownNameOf } from "./network.js";
+import { createPairing, pairedDevices, pairedWhoAsks } from "./pairing.js";
 import { makeHostPass } from "./pass.js";
+import { createRefusalLog } from "./refusals.js";
+import { strangerPage } from "../dashboard/devices-view.js";
+import { writeRefusal } from "../utils/local-request.js";
+import type { NetworkSetting } from "../workspaces/part-settings.js";
 import { recoverSessions, type Recovered } from "./recovery.js";
 import { createHostRuns, type FixedClassOf, type HostRuns, type HostRunsContext } from "./runs.js";
 
@@ -97,8 +104,13 @@ export function releaseHostRecord(rootDir: string): void {
   if (present?.pid === process.pid && present.root === rootDir) rmSync(hostRecordPath(rootDir), { force: true });
 }
 
-/** `link` carries the pass's secret: printed once in the host's terminal, and kept nowhere. */
-export type HostStart = { started: true; handle: ServeHandle; record: HostRecord; link: string; runs: HostRuns; recovered: Recovered } | { started: false; running: HostRecord; sentence: string };
+/** `link` carries the pass's secret: printed once in the host's terminal, and kept nowhere; empty for a host opened to other devices, which has none. */
+export type HostStart =
+  | { started: true; handle: ServeHandle; record: HostRecord; link: string; runs: HostRuns; recovered: Recovered; end: () => void }
+  | { started: false; running: HostRecord; sentence: string };
+
+/** How often a host that is open to the network looks whether the person shut that way. */
+const SHUT_LOOKED_FOR_EVERY_MS = 500;
 
 export interface HostOptions {
   currentVersion?: string;
@@ -108,6 +120,10 @@ export interface HostOptions {
   pages?: readonly HandedPage[];
   /** What the host's runs are given besides the install's root: its workspaces, the setting of how many at once, and in tests the stand-in. */
   runs?: Omit<HostRunsContext, "install" | "fixedClassOf"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
+  /** The setting that opens the host to other devices; without it the host is for this machine alone. */
+  network?: NetworkSetting;
+  /** Told when the person shut the way from the network, with the link of the host that goes on for this machine. */
+  onShut?: (link: string) => void;
   /** The class fixed for a project, given in code by a program that starts the host beside the engine; the serve command gives none. */
   fixedClassOf?: FixedClassOf;
 }
@@ -127,22 +143,75 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
     releaseHostRecord(rootDir);
     throw error;
   }
-  const pass = makeHostPass();
-  let handle: ServeHandle;
+  const shared = { ...(options.currentVersion === undefined ? {} : { currentVersion: options.currentVersion }), ...(options.core === undefined ? {} : { core: options.core }), ...(options.pages === undefined ? {} : { pages: options.pages }), runs };
+
+  const forThisMachine = async (): Promise<{ handle: ServeHandle; address: string; link: string; end: () => void }> => {
+    const pass = makeHostPass();
+    const handle = await startServer(port, { ...shared, pass });
+    const address = `http://127.0.0.1:${handle.port}`;
+    return { handle, address, link: pass.link(address), end: () => {} };
+  };
+
+  const forOtherDevices = async (setting: NetworkSetting): Promise<{ handle: ServeHandle; address: string; link: string; end: () => void }> => {
+    const outside = [rootDir, ...(options.runs?.install?.workspaces ?? []).map((workspace) => workspace.dir)];
+    const network = checkNetwork(setting, outside);
+    const refusals = createRefusalLog(rootDir);
+    const pairing = createPairing(rootDir);
+    const ownName = ownNameOf(setting.name, setting.port);
+    const who = pairedWhoAsks(rootDir, { pairing, stranger: strangerPage(), refusalOfWrite: (request) => writeRefusal(request, ownName), onRefused: (request) => refusals.note(request.socket.remoteAddress) });
+    const devices = pairedDevices(rootDir, { pairing, sweep: who.sweep, refusals, address: () => ownName.origin });
+    const handle = await startServer(setting.port, { ...shared, who, devices, network: { ...network, outside, refusals } });
+    const end = (): void => {
+      who.close();
+      refusals.close();
+    };
+    return { handle, address: ownName.origin, link: "", end };
+  };
+
+  let served: Awaited<ReturnType<typeof forThisMachine>>;
   try {
-    handle = await startServer(port, { ...(options.currentVersion === undefined ? {} : { currentVersion: options.currentVersion }), ...(options.core === undefined ? {} : { core: options.core }), ...(options.pages === undefined ? {} : { pages: options.pages }), pass, runs });
+    served = options.network !== undefined && !isWayShut(rootDir) ? await forOtherDevices(options.network) : await forThisMachine();
   } catch (error) {
     releaseHostRecord(rootDir);
     throw error;
   }
-  const record = ownRecord(rootDir, `http://127.0.0.1:${handle.port}`, startedAt);
+  const record = ownRecord(rootDir, served.address, startedAt);
   replaceRecord(rootDir, record);
-  return { started: true, handle, record, link: pass.link(String(record.address)), runs, recovered };
+  let watch: NodeJS.Timeout | undefined;
+  const start: Extract<HostStart, { started: true }> = {
+    started: true,
+    handle: served.handle,
+    record,
+    link: served.link,
+    runs,
+    recovered,
+    end: () => {
+      clearInterval(watch);
+      served.end();
+    },
+  };
+  if (served.link === "") {
+    watch = setInterval(() => {
+      if (!isWayShut(rootDir)) return;
+      clearInterval(watch);
+      // The network's address closes first; the sessions go on, for this machine alone.
+      served.end();
+      void served.handle.close().then(async () => {
+        served = await forThisMachine();
+        start.handle = served.handle;
+        start.record = ownRecord(rootDir, served.address, startedAt);
+        replaceRecord(rootDir, start.record);
+        options.onShut?.(served.link);
+      }).catch((error: unknown) => console.error(`The way from the network is shut, and the host for this machine could not be started: ${(error as Error).message}`));
+    }, SHUT_LOOKED_FOR_EVERY_MS);
+  }
+  return start;
 }
 
 /** The orderly end of a host: its runs first, each whole group, then its record and its server. */
 export async function endHost(rootDir: string, start: Extract<HostStart, { started: true }>): Promise<void> {
   await start.runs.endAll();
   releaseHostRecord(rootDir);
+  start.end();
   await start.handle.close();
 }

@@ -30,27 +30,31 @@ function realPathOf(path: string): string | undefined {
   }
 }
 
-/** The credential in a file, which must be outside the folders given: the install and its workspaces. */
-export function readCredential(path: string, outside: readonly string[]): Credential {
-  const refuse = (why: string): CredentialError => new CredentialError(`The credential file ${path} ${why}.`);
+/** A file outside the folders given that this account owns and no other may read or write, whole; `refuse` words why not. */
+export function readOwnedFile(path: string, outside: readonly string[], refuse: (why: string) => Error): { text: string; realPath: string } {
   const realPath = realPathOf(path);
   if (realPath === undefined) throw refuse("does not exist");
   if (outside.some((folder) => isInside(realPathOf(folder) ?? folder, realPath))) throw refuse("is inside the install or a workspace; keep it outside both");
 
-  let text: string;
   let descriptor: number | undefined;
   try {
     descriptor = openSync(realPath, "r");
     const stats = fstatSync(descriptor);
     if (!stats.isFile()) throw refuse("is not a file");
     if ((stats.mode & 0o066) !== 0 || stats.uid !== process.getuid?.()) throw refuse("may be read or written by another user of this machine; make it yours alone with chmod 600");
-    text = readFileSync(descriptor, "utf-8");
+    return { text: readFileSync(descriptor, "utf-8"), realPath };
   } catch (error) {
-    throw error instanceof CredentialError ? error : refuse("cannot be read");
+    // A fault of the system carries a code; a refusal of this function does not.
+    throw (error as NodeJS.ErrnoException).code === undefined ? error : refuse("cannot be read");
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
+}
 
+/** The credential in a file, which must be outside the folders given: the install and its workspaces. */
+export function readCredential(path: string, outside: readonly string[]): Credential {
+  const refuse = (why: string): CredentialError => new CredentialError(`The credential file ${path} ${why}.`);
+  const { text, realPath } = readOwnedFile(path, outside, refuse);
   const value = text.replace(/\r?\n$/, "");
   if (value.trim() === "") throw refuse("is empty");
   if (/[\r\n]/.test(value)) throw refuse("holds more than one line");

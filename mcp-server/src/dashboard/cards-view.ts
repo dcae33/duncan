@@ -33,7 +33,7 @@ function openCard(card: Card, staleness?: StalenessNote): string {
     <h3>${esc(card.id)} <span class="muted">${esc(card.class)}</span>${origin}</h3>
     <p>${esc(card.context)}</p>
     ${stale}
-    <form onsubmit="return answerCard(event, '${esc(card.id)}')">
+    <form data-card-answer="${esc(card.id)}">
       ${card.options.map((option) => optionRow(card.id, option, option.label === card.recommendation.option, option.label === card.default)).join("")}
       <button type="submit">Answer</button>
     </form>
@@ -59,7 +59,7 @@ h1{font-size:1.4rem} h3{font-size:1rem;margin:0 0 6px}
 .card.settled{opacity:.75}
 .option{display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--border);border-radius:8px;margin:6px 0;cursor:pointer}
 .stale{color:var(--warn);font-size:.85rem}
-button{margin-top:8px;padding:6px 14px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;cursor:pointer}
+button{margin-top:8px;min-height:44px;padding:6px 14px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;cursor:pointer}
 `;
 
 const CARD_SCRIPT = `
@@ -76,6 +76,10 @@ async function answerCard(event, cardId) {
   if (res.ok) { location.reload(); } else { const e = await res.json(); alert('Error: ' + e.error); }
   return false;
 }
+document.addEventListener('submit', (event) => {
+  const form = event.target.closest('form[data-card-answer]');
+  if (form) answerCard(event, form.getAttribute('data-card-answer'));
+});
 `;
 
 /** Render the milestone's card inbox as a self-contained page. Pure. */

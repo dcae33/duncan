@@ -218,7 +218,9 @@ Commands:
   gen-init-files  Regenerate the per-LLM init files (AGENTS.md, GEMINI.md, .cursorrules, copilot-instructions.md) from domains/it/init-source.md and the host's settings file from the engine's template, and in an install the launcher duncan at the root (idempotent), and the way to the rules in every repository and worktree under codebases/, for a session started there by mistake: the files CLAUDE.local.md and .claude/settings.local.json, which git is told to leave out; reports the files written, the codebases that could not be given theirs with the reason, and the host settings (an existing settings file with entries of its own is left as it is, and those entries are listed as waiting for the migration)
   gen-stats       Regenerate docs/feature-map/stats.json from the repo and inject the figures into the feature-map page (no args) — idempotent
   gen-dashboard   Render project state into self-contained HTML under assistant/dashboard/ (optional: project) — read-only, regenerable
-  serve           Start the local companion server, live-rendering project state on localhost (optional: port, default 7317) — long-running, localhost-only
+  serve           Start the local companion server, live-rendering project state (optional: port, default 7317) — long-running; localhost-only unless hostNetwork in config.json opens it to paired devices of the home network, encrypted
+  devices         The paired devices of the host (optional: action list|remove|remove-all|shut, default list; device, the id or name, with remove); shut also closes the way from the network; it shows no code
+  devices-code    Show the code that pairs a device, to a person in their own terminal only (optional: reopen:true, which opens a shut way again)
   annotate-proxy  Front an already-running dev server, injecting the selection overlay so the operator can point at an element and say what is wrong with it (requires: alias from the launch registry, or target origin + project, project alias the marks belong to; optional port, default 7318) — long-running, localhost-only, never modifies the project it proxies
   launch-ui       Print the prepared commands that put a project's frontend behind the annotation proxy — dev server, then proxy (requires: alias from the launch registry; optional proxyPort) — read-only, prints and never runs them
   marks           Read what the operator marked in the browser, each rendered ready to act on (optional: id to name one, clear:true to delete) — read-only unless clearing; no directory to remember
@@ -3179,21 +3181,91 @@ async function cmdServe(data: any): Promise<void> {
   const { startHost, endHost } = await import("./host/instance.js");
   const { config } = await import("./config.js");
   const port = typeof data?.port === "number" ? data.port : DEFAULT_SERVE_PORT;
+  if ("problem" in config.hostNetwork) fail(config.hostNetwork.problem);
   const { core, pages } = handedIn(hasPart);
-  const start = await startHost(config.rootDir, port, { currentVersion: packageVersion(), core, pages, runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses } });
+  const network = config.hostNetwork.setting;
+  const sayLink = (port: number, link: string): void => {
+    console.error(`companion server on http://127.0.0.1:${port} (localhost only), Ctrl-C to stop`);
+    console.error("Open this link in your browser to let that browser change things here. It opens once, and it is printed only now:");
+    console.error(link);
+  };
+  let start: Awaited<ReturnType<typeof startHost>>;
+  try {
+    start = await startHost(config.rootDir, port, {
+      currentVersion: packageVersion(),
+      core,
+      pages,
+      runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses },
+      ...(network === undefined ? {} : { network }),
+      onShut: (link) => {
+        console.error("The way from the network is shut and every device is taken off. The host goes on for this machine alone.");
+        sayLink(Number(new URL(link).port), link);
+      },
+    });
+  } catch (error) {
+    fail((error as Error).message);
+  }
   if (!start.started) fail(start.sentence);
-  const { handle } = start;
   // An interrupt from the terminal too ends the runs first, so none outlives its host.
   const stop = (): void => {
     void endHost(config.rootDir, start).finally(() => process.exit(0));
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  console.error(`companion server on http://127.0.0.1:${handle.port} (localhost only), Ctrl-C to stop`);
-  console.error("Open this link in your browser to let that browser change things here. It opens once, and it is printed only now:");
-  console.error(start.link);
+  if (network !== undefined && start.link === "") {
+    const { commandAt } = await import("./self-improving/paths.js");
+    const { readDevices } = await import("./host/devices.js");
+    const read = readDevices(config.rootDir);
+    console.error(`companion server on ${start.record.address}, for paired devices of the network and nothing unencrypted, Ctrl-C to stop`);
+    if ("problem" in read) console.error(read.problem);
+    else if (read.devices.length === 0) console.error(`To pair the first device, type in your own terminal: ${commandAt(config.rootDir)} devices-code`);
+    else console.error(`${read.devices.length} paired ${read.devices.length === 1 ? "device" : "devices"}. A new one gets its code on the page of devices, or with: ${commandAt(config.rootDir)} devices-code`);
+  } else {
+    if (network !== undefined) console.error("The way from the network is shut, so the host is for this machine alone.");
+    sayLink(start.handle.port, start.link);
+  }
   // Resolve never: the process stays up serving until interrupted.
   await new Promise<void>(() => {});
+}
+
+async function devicesContext() {
+  const { config } = await import("./config.js");
+  return { rootDir: config.rootDir, network: config.hostNetwork };
+}
+
+/** The paired devices: named, taken off, and the way from the network shut. */
+async function cmdDevices(data: unknown): Promise<void> {
+  const { devicesCommand, DevicesCommandError } = await import("./host/devices-command.js");
+  const context = await devicesContext();
+  try {
+    succeed(devicesCommand((data ?? {}) as Record<string, unknown>, context));
+  } catch (error) {
+    if (error instanceof DevicesCommandError) fail(error.message);
+    throw error;
+  }
+}
+
+/** The pairing code, shown only to a person in a terminal. */
+async function cmdDevicesCode(data: unknown): Promise<void> {
+  const { devicesCodeCommand, DevicesCommandError } = await import("./host/devices-command.js");
+  const { readHostRecord, isRunningHost } = await import("./host/instance.js");
+  const context = await devicesContext();
+  try {
+    succeed(
+      devicesCodeCommand((data ?? {}) as Record<string, unknown>, {
+        ...context,
+        environment: process.env,
+        terminal: { isTerminal: process.stdin.isTTY === true && process.stderr.isTTY === true, show: (text) => process.stderr.write(`${text}\n`) },
+        isHostRunning: () => {
+          const record = readHostRecord(context.rootDir);
+          return record !== undefined && isRunningHost(record, context.rootDir);
+        },
+      }),
+    );
+  } catch (error) {
+    if (error instanceof DevicesCommandError) fail(error.message);
+    throw error;
+  }
 }
 
 // Long-running: fronts an already-running dev server with the annotation proxy
@@ -3880,6 +3952,8 @@ async function main(): Promise<void> {
     "gen-stats": cmdGenStats,
     "gen-dashboard": cmdGenDashboard,
     "serve": cmdServe,
+    "devices": cmdDevices,
+    "devices-code": cmdDevicesCode,
     "annotate-proxy": cmdAnnotateProxy,
     "launch-ui": cmdLaunchUi,
     "marks": cmdMarks,

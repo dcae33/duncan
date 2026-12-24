@@ -168,3 +168,32 @@ describe("the policy a page of sessions is sent with", () => {
     });
   });
 });
+
+describe("a sign that cannot be seen", () => {
+  const RIGHT_TO_LEFT = "\u202e";
+
+  it("is shown by its number, so a command reads as it runs", () => {
+    for (const drawn of [textBox, textLine, agentText]) {
+      const shown = drawn(`rm ${RIGHT_TO_LEFT}gnp.x\u2066a\u200bb\u0007\u3164`);
+      expect(shown).toContain("rm \u27e8U+202E\u27e9gnp.x\u27e8U+2066\u27e9a\u27e8U+200B\u27e9b\u27e8U+0007\u27e9\u27e8U+3164\u27e9");
+      expect(shown).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b\u0007\u3164]/);
+    }
+  });
+
+  it("is a lone carriage return too, which a page would draw as a new line", () => {
+    expect(textBox("one\rtwo\r\nthree")).toContain("one\u27e8U+000D\u27e9two\nthree");
+  });
+
+  it("is hidden no secret by: the credential is taken out first", () => {
+    expect(textBox(`the se\u00adcret`, ["se\u00adcret"])).not.toContain("U+00AD");
+  });
+
+  it("is the joiner too, outside an emoji", () => {
+    expect(textLine("pay\u200dpal")).toContain("pay\u27e8U+200D\u27e9pal");
+  });
+
+  it("leaves lines, tabs, letters of every script and joined emoji as they are", () => {
+    const text = "a\tb\nשלום é 漢字 👩‍💻 👍🏽 ❤️";
+    expect(textBox(text)).toBe(`<pre class="text-box">${text}</pre>`);
+  });
+});

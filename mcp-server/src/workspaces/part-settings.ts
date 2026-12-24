@@ -1,4 +1,5 @@
-import { join, resolve } from "node:path";
+import { isIP } from "node:net";
+import { isAbsolute, join, resolve } from "node:path";
 import { DEFAULT_MODEL_CLASS, isModelClass, MODEL_CLASSES, type ModelClass } from "../utils/model-classes.js";
 
 /**
@@ -61,6 +62,35 @@ export function resolveSessionsAtOnce(fileValue: unknown): SessionsAtOnce {
   if (fileValue === undefined || fileValue === null) return { count: DEFAULT_SESSIONS_AT_ONCE };
   if (typeof fileValue === "number" && Number.isInteger(fileValue) && fileValue >= 1) return { count: fileValue };
   return { problem: `${SESSIONS_AT_ONCE_KEY} in config.json is ${JSON.stringify(fileValue)}: it must be a whole number of at least 1, the most sessions the host runs at once (${DEFAULT_SESSIONS_AT_ONCE} when it is not set).` };
+}
+
+/** The setting that opens the host to other devices, one entry of config.json at the root; absent is a host for this machine alone. */
+export const HOST_NETWORK_KEY = "hostNetwork";
+
+export interface NetworkSetting {
+  /** The name or address the devices use. */
+  name: string;
+  /** The one address of this machine to listen on. */
+  address: string;
+  port: number;
+  certificateFile: string;
+  keyFile: string;
+}
+
+/** The setting as read, nothing when it is absent, or what is wrong with it, which the host refuses to start on. */
+export type HostNetwork = { setting?: NetworkSetting } | { problem: string };
+
+export function resolveHostNetwork(value: unknown): HostNetwork {
+  if (value === undefined || value === null) return {};
+  const wrong = (what: string): HostNetwork => ({ problem: `${HOST_NETWORK_KEY} in config.json ${what}. It names "name" (what the devices use), "address" (the one address of this machine to listen on), "port", "certificateFile" and "keyFile" (both from the root of the file system).` });
+  if (typeof value !== "object" || Array.isArray(value)) return wrong("is not an object");
+  const { name, address, port, certificateFile, keyFile, ...others } = value as Record<string, unknown>;
+  if (Object.keys(others).length > 0) return wrong(`has the entry ${Object.keys(others).join(", ")}, which nothing reads`);
+  if (typeof name !== "string" || !(isIP(name) !== 0 || /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(name))) return wrong("needs a name that is a host name or an address");
+  if (typeof address !== "string" || isIP(address) === 0) return wrong("needs an address to listen on, written as numbers");
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return wrong("needs a port from 1 to 65535");
+  if (typeof certificateFile !== "string" || !isAbsolute(certificateFile) || typeof keyFile !== "string" || !isAbsolute(keyFile)) return wrong("needs the two files by their full paths");
+  return { setting: { name, address, port, certificateFile, keyFile } };
 }
 
 /** The install's default class for the console's sessions of all projects, and the defaults of single projects, in config.json at the root. */

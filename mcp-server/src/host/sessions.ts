@@ -54,6 +54,8 @@ const recordSchema = z.object({
   id: z.string().regex(SESSION_ID),
   project: z.string().nullable(),
   firstWords: z.string(),
+  /** The paired device that started the session, which is how the use from a phone is counted. */
+  device: z.object({ id: z.string(), name: z.string() }).optional(),
   /** The class of model every run of the session asks for, written at its start; a session from before has none and names no model. */
   modelClass: z.enum(MODEL_CLASSES).optional(),
   state: z.enum(SESSION_STATES),
@@ -121,11 +123,11 @@ function writeRecord(rootDir: string, record: HostSessionRecord): void {
 }
 
 /** Make a session: its folder, its conversation's folder and its first record. */
-export function createSession(rootDir: string, given: { project: string | null; firstWords: string; modelClass?: ModelClass; state?: SessionState; now?: Date }): HostSessionRecord {
+export function createSession(rootDir: string, given: { project: string | null; firstWords: string; device?: { id: string; name: string }; modelClass?: ModelClass; state?: SessionState; now?: Date }): HostSessionRecord {
   const id = randomBytes(16).toString("hex");
   const at = (given.now ?? new Date()).toISOString();
   mkdirSync(conversationFolder(rootDir, id), { recursive: true, mode: 0o700 });
-  const record: HostSessionRecord = { format: 1, id, project: given.project, firstWords: given.firstWords, ...(given.modelClass === undefined ? {} : { modelClass: given.modelClass }), state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
+  const record: HostSessionRecord = { format: 1, id, project: given.project, firstWords: given.firstWords, ...(given.device === undefined ? {} : { device: { id: given.device.id, name: given.device.name } }), ...(given.modelClass === undefined ? {} : { modelClass: given.modelClass }), state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
   writeRecord(rootDir, record);
   return record;
 }

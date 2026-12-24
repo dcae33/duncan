@@ -166,7 +166,7 @@ export const COMMANDS: Readonly<Record<string, readonly string[]>> = {
     "workspaces",
   ],
 
-  dashboard: ["gen-dashboard", "serve"],
+  dashboard: ["gen-dashboard", "serve", "devices", "devices-code"],
   models: ["models-limit", "models-setup", "models-status"],
   review: ["review-change"],
 

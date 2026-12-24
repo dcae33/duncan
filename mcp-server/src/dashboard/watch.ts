@@ -33,23 +33,24 @@ export function formatSSE(invalidation: Invalidation): string {
 
 /** A tiny pub/sub over SSE responses: subscribe browsers, broadcast invalidations. */
 export function createBroadcaster() {
-  const subscribers = new Set<ServerResponse>();
+  const subscribers = new Map<ServerResponse, () => boolean>();
   return {
-    subscribe(res: ServerResponse): void {
+    subscribe(res: ServerResponse, isAllowed: () => boolean = () => true): void {
       res.writeHead(200, {
         "content-type": "text/event-stream",
-        "cache-control": "no-cache",
+        "cache-control": "no-store",
         connection: "keep-alive",
       });
       res.write(": connected\n\n");
-      subscribers.add(res);
+      subscribers.set(res, isAllowed);
       res.on("close", () => subscribers.delete(res));
     },
     broadcast(invalidation: Invalidation): void {
       const frame = formatSSE(invalidation);
-      for (const res of subscribers) {
+      for (const [res, isAllowed] of subscribers) {
         try {
-          res.write(frame);
+          if (isAllowed()) res.write(frame);
+          else res.destroy();
         } catch {
           subscribers.delete(res);
         }

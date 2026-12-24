@@ -10,7 +10,7 @@ Start it yourself, from the install, in a terminal of your own that you leave op
 node mcp-server/dist/cli.js serve '{}'
 ```
 
-In an install the launcher does the same: `./duncan serve '{}'`. The port is 7317 unless you pass `{"port": 7400}`. The console listens on this machine only, at `http://127.0.0.1:{port}`.
+In an install the launcher does the same: `./duncan serve '{}'`. The port is 7317 unless you pass `{"port": 7400}`. The console listens on this machine only, at `http://127.0.0.1:{port}`, unless you set `hostNetwork` to open it to your home network: then there is one encrypted address for every device, a device is paired with a code and no link is printed, as [`home-network.md`](home-network.md) says. What this guide says of the link and of `127.0.0.1` holds without that setting.
 
 It prints the address and then a link, once:
 
@@ -179,7 +179,7 @@ A session whose folder is damaged is left out of the list alone, and the first p
 
 - A button that allows a step always.
 - Changing the class of a session after its start.
-- The phone and other devices: the console listens on this machine only.
+- Reaching the console from outside your home. On your home network, see [`home-network.md`](home-network.md).
 - A sound or a notice of the system when a session waits. The page's title says "Waits for you" and the note at the top of the pages shows it.
 - Paging a long conversation: a page is drawn whole.
 - Showing an image from a tool's answer.

@@ -7,6 +7,7 @@ import { join } from "node:path";
 jest.mock("../config.js", () => ({ config: {} }));
 
 import { LIMIT_DENIALS } from "../models/limit";
+import { DEVICE_DENIALS } from "../host/devices";
 import { secretListDenials } from "../secrets/list";
 import { SANDBOX_SETTING_DENIALS, SANDBOX_SETTING_FILE } from "../secrets/vendor-files";
 import { hasBuiltCommand } from "./helpers/built-command";
@@ -246,6 +247,14 @@ describe("the denials of the spending limit", () => {
       expect(settings.permissions.deny).toEqual(expect.arrayContaining([...LIMIT_DENIALS]));
       expect(settings.permissions.allow.filter((rule) => rule.includes("models-limit") || rule.includes("spending-limit"))).toEqual([]);
     }
+  });
+
+  it("shipped with the engine, deny the command that shows a pairing code wherever it appears in a command line", async () => {
+    for (const file of [join(__dirname, "..", "..", "templates", "product", "settings.json"), join(__dirname, "..", "..", "..", ".claude", "settings.json")]) {
+      const { permissions } = JSON.parse(await readFile(file, "utf-8")) as { permissions: { deny: string[] } };
+      expect(permissions.deny).toEqual(expect.arrayContaining([...DEVICE_DENIALS]));
+    }
+    expect(DEVICE_DENIALS).toEqual(["Bash(*devices-code*)"]);
   });
 
   it("deny the command wherever it appears in a command line, and edits of the file in the one form the host reads", () => {

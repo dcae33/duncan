@@ -86,10 +86,16 @@ export interface WaitingSessions {
   count: number;
   /** The one that has waited longest, which the mark leads to. */
   oldest: string;
+  /** On the page of a session that waits itself: the step it waits with. The count and the oldest are then those of the others. */
+  here?: string;
 }
 
 /** The mark a page of the host carries at its top while a session waits for the person; nothing when none does. Drawn with the classes every page has. */
 export function waitingMark(waiting: WaitingSessions | undefined): string {
+  if (waiting?.here !== undefined) {
+    const others = waiting.count === 0 ? "" : ` <a href="/sessions/${esc(waiting.oldest)}">${waiting.count === 1 ? "Another one waits too" : `${waiting.count} others wait too`}</a>`;
+    return `<p class="card" id="waiting-mark" role="status"><b>This session waits for you.</b> <a href="#step-${esc(waiting.here)}">Go to it</a>${others}</p>`;
+  }
   if (waiting === undefined || waiting.count === 0) return "";
   const said = waiting.count === 1 ? "A session waits for you." : `${waiting.count} sessions wait for you.`;
   const link = waiting.count === 1 ? "Open it" : "Open the one that has waited longest";

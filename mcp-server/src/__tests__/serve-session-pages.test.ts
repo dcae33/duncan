@@ -75,7 +75,7 @@ function session(change: Partial<HostSessionRecord>, minutes: number, project: s
   return updateSession(TEST_ROOT, id, (record) => ({ ...record, ...change }), minutesAgo(minutes)) as HostSessionRecord;
 }
 
-const sessionsPart = (body: string): string => body.slice(body.indexOf("<h1>Sessions</h1>"), body.indexOf('<form id="start-form"'));
+const sessionsPart = (body: string): string => body.slice(body.indexOf("<h1>Sessions</h1>"), body.indexOf("<h2>Opened elsewhere</h2>"));
 
 describe("the sessions on the first page", () => {
   it("are drawn in the index's order, waiting for the person first, then running, then the rest, each with its state in a word", async () => {
@@ -403,7 +403,8 @@ describe("the session's page", () => {
     expect(body).toContain(`<p class="muted part-label">Command</p><pre class="text-box">${command}</pre>`);
     expect(body).toContain("&quot;description&quot;: &quot;A long step&quot;");
     expect(body).toContain(`<form class="answer" data-answer="step" data-session="${id}" data-step="toolu_1">`);
-    expect(body).toContain("Your answer to step toolu_1 of this session");
+    expect(body).toContain("Allow this as it is shown, or refuse it.");
+    expect(body.replace(/<[^>]*>/g, "")).not.toContain("toolu_1");
     expect(body).toContain('<button type="button" data-decision="refuse" disabled>Refuse</button><button type="button" class="primary" data-decision="allow" disabled>Allow</button>');
     expect(body).toContain('<label for="words-toolu_1">Words for the agent, with a refusal</label>');
     expect(body).not.toMatch(/always/i);
@@ -440,7 +441,7 @@ describe("the session's page", () => {
     line(id, use("toolu_q", "AskUserQuestion", held.input));
     const { body } = await get(`/sessions/${id}`);
     expect(body).toContain(`<form class="answer" data-answer="question" data-session="${id}" data-step="toolu_q">`);
-    expect(body).toContain("the questions are answered together");
+    expect(body).toContain("The questions are answered together.");
     expect(body).toContain('<fieldset class="question" data-question="Which format?">');
     expect(body).toContain('<input type="radio" name="q0-toolu_q" value="Summary"><span><b><span class="text-line">Summary</span></b><br><span class="muted"><span class="text-line">A short one</span></span></span>');
     expect(body).toContain('<input type="checkbox" name="q1-toolu_q" value="Introduction">');
@@ -495,7 +496,19 @@ describe("the session's page", () => {
     expect(headers.get("content-security-policy")).toBe(sessionPagePolicy(sessionPageStyleElement()));
     expect(/<style>([\s\S]*)<\/style>/.exec(body)?.[1]).toBe(sessionPageStyleElement());
     expect(body).not.toMatch(/\sstyle="|\son[a-z]+="/);
-    expect(body).toContain(`<div class="wrap"><p class="card" id="waiting-mark" role="status"><b>A session waits for you.</b> <a href="/sessions/${waiting.id}">Open it</a></p>`);
+    expect(body).toContain(`<div class="wrap"><p class="card" id="waiting-mark" role="status"><b>This session waits for you.</b> <a href="#step-toolu_1">Go to it</a></p>`);
+    expect(body).toContain('id="step-toolu_1"');
+  });
+
+  it("says beside its own mark when others wait too, and on the page of one that does not wait, only that they do", async () => {
+    const held = (id: string): object => ({ state: "waiting-for-person", held: [{ id, tool: "Bash", input: { command: "ls" }, at, run: 1 }] });
+    const here = session(held("toolu_1"), 1);
+    const other = session(held("toolu_2"), 3);
+    const quiet = session({ state: "done" }, 1);
+    const mark = `<b>This session waits for you.</b> <a href="#step-toolu_1">Go to it</a> <a href="/sessions/${other.id}">Another one waits too</a>`;
+    expect((await get(`/sessions/${here.id}`)).body).toContain(mark);
+    expect((JSON.parse((await get(`/sessions/${here.id}/items?after=0`)).body) as { mark: string }).mark).toContain(mark);
+    expect((await get(`/sessions/${quiet.id}`)).body).toContain("<b>2 sessions wait for you.</b>");
   });
 });
 

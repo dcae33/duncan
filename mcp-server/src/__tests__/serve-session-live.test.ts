@@ -135,7 +135,7 @@ describe("the drawing from a place on", () => {
     expect(part.items[0].html).toContain(" open>");
     expect(part.items[0].html).toContain('data-decision="allow"');
     expect(part["session-top"]).toContain('data-state="waiting-for-person"');
-    expect(part.mark).toContain(`href="/sessions/${id}"`);
+    expect(part.mark).toContain(`href="#step-toolu_1"`);
   });
 
   it("answers a place not of the form and a session that is not there", async () => {
