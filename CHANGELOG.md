@@ -2,6 +2,34 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.25 (2026-12-24)
+
+Your phone can steer sessions at home, each release is used once before it goes out, and tests run less often without being left out.
+
+### New
+- **The console from your phone, on your home network.** With one setting, `hostNetwork`, the console answers other devices over an encrypted address. A phone is paired once with a code and stays paired until you take it off. From it you start sessions, follow them, allow or refuse a step and answer a question. Without the setting nothing changes. The guide goes from nothing to a paired phone: `docs/guides/home-network.md`.
+- **It is held against strangers on the network.** Whoever is not paired gets one page, the same at every address, with no name on it. Codes are long, last five minutes and serve one device. Requests and connections of strangers are limited, refused tries show on your pages, and one command shuts the way.
+- **`devices` and `devices-code`:** the first lists the paired devices, takes one or all off, or shuts the way. The second shows the code for a new device, to a person in a terminal only and never to an agent.
+- **Each release is used once before it is built.** `release-build` walks the archive as a newcomer would, from the install to a finished plan, does on the way what people do wrongly, and calls the hooks as the host does. One wrong step stops the build. `"walk"` does the same for one archive by hand.
+- **The whole suite can wait for the night and the release.** A project's test map may say `wholeSuite: at-night-and-release`: the end of a plan then runs the tests of its change. The night job tests every working copy whose files have not passed whole, newest first, and a failure is named at the start of your next session.
+
+### Changes
+- **Work in a git worktree counts.** The claim, the closes, the hook and `tests-for` read the working copy that a plan's tasks name, so the right tests are picked and a pass is remembered there.
+- **A test that just passed is not run again at a close.** The proof is run a second time on the code from before only for a mended fault (`behaviour: fix`), a task under review or driver, a risky boundary, or where the test map says `secondProof: every-task`.
+- **What an agent wrote shows its unseen signs.** A character that is invisible or turns the text around it stands on a session's page by its number, so a command reads as it runs. A held step says in words what it wants, with the command or the file whole.
+- **The first page begins with what waits for you,** then the box for a new session, then the rest. A session that waits says so at its top and leads to the step.
+- **Every page of the console is sent with a policy** that lets it run only the console's own scripts.
+
+### Fixes
+- The example of the getting-started guide proved its task in the wrong folder, so a newcomer's first task could not be closed.
+- A mistyped command names the nearest ones, in place of the whole list.
+- A task that the plan does not hold is refused when it is claimed.
+- Closing a task or a plan a second time changes nothing. Before, it opened a finished plan again or wrote it into the summary twice.
+- On Windows a project is found when its name is written in capitals.
+
+### Guides and reference
+- New: `docs/guides/home-network.md`. The guides on targeted tests, on working by proof and on releasing, and `mcp-server/TOOLS.md`, have the changes above.
+
 ## 1.0.24 (2026-12-24)
 
 A question gets its deciding record in one step, a session starts with about half the text, and finished work proposes what to remember.

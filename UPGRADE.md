@@ -2,6 +2,27 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.25 (2026-12-24)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.25 and has nothing else to apply. Plans, sessions and test records from before are read as they are.
+- **A close asks less by itself.** A task's proof is no longer run a second time on the code from before, except for mended faults, reviewed work and risky boundaries. To have it for every task as before, write `secondProof: every-task` into the project's test map.
+- **The upgrade adds one line to the generated settings file.** It keeps an agent from the command that shows a pairing code. A settings file with entries of your own is left as it is, and the upgrade names the line that waits.
+- **The console's first page has another order:** what waits, the box, then the other sessions.
+
+### What you need to do
+
+- **Start a new agent session,** as after every upgrade.
+- **Stop the console and start it again** to have the new pages.
+- **For your phone,** follow `docs/guides/home-network.md`. The console stays on this machine alone until you do.
+
+### Good to know
+
+- **`wholeSuite: at-night-and-release` is yours to set,** and only where the night job or your releases really run the whole suite. A version before this one refuses a test map that holds the line.
+- **What was tried of the phone:** an Android phone with Chrome, once, on a home network with WSL. An iPhone was not tried.
+- **Going back to 1.0.24:** take `wholeSuite` and `secondProof` out of your test maps first. 1.0.24 does not know `hostNetwork` and listens on this machine alone.
+
 ## 1.0.24 (2026-12-24)
 
 ### What changed
