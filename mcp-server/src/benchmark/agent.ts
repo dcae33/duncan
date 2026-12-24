@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
-import { readClaudeSession } from "../metrics/hosts/claude-transcripts.js";
+import { SPAWN_TOOLS, readClaudeSession } from "../metrics/hosts/claude-transcripts.js";
 import { CLAUDE_PROGRAM, continueArguments } from "../models/claude-adapter.js";
 import { startSession, type ModelInstall, type SessionRefusal, type SessionResult } from "../models/session.js";
 import type { ModelClass } from "../utils/model-classes.js";
 import { tokensOf } from "../utils/claude-transcripts.js";
 import { sumTokens, type AgentEventTokens } from "../utils/token-counts.js";
+import type { Figure } from "./figures.js";
 import type { Configuration } from "./schema.js";
 import { parseAgentOutput, type UsageReading } from "../utils/claude-output.js";
 
@@ -131,6 +132,12 @@ export interface AgentRunRequest {
   now?: () => Date;
 }
 
+/** The helper agents a session started: how many, and the tokens they used beside its own. */
+export interface HelperAgents {
+  count: number;
+  tokens: AgentEventTokens;
+}
+
 export interface AgentRun {
   outcome: AgentOutcome;
   exitCode: number | null;
@@ -146,7 +153,9 @@ export interface AgentRun {
   notStarted?: SessionRefusal;
   sessionId?: string;
   answer: string;
+  /** With those of its helper agents, where they could be read. */
   tokens: AgentEventTokens;
+  helperAgents: Figure<HelperAgents>;
   /** Of this session alone: the host reports a continued conversation's whole cost. */
   reportedCost?: number;
   turns?: number;
@@ -196,6 +205,17 @@ const countsIn = (events: readonly AgentEvent[]): AgentEventTokens[] => events.f
 function transcriptTokens(events: readonly AgentEvent[], before: readonly AgentEvent[]): AgentEventTokens {
   const [now, then] = [totalTokens(countsIn(events)), totalTokens(countsIn(before))];
   return { input: now.input - then.input, output: now.output - then.output, cacheRead: now.cacheRead - then.cacheRead, cacheCreation: now.cacheCreation - then.cacheCreation };
+}
+
+const isOfHelper = (event: AgentEvent): boolean => event.parentSessionId !== undefined;
+
+/** The helper agents started since a conversation's last session; unmeasured when a record that should be there is not. */
+function helperAgentsIn(events: readonly AgentEvent[] | undefined, before: readonly AgentEvent[]): Figure<HelperAgents> {
+  if (events === undefined) return { basis: "unmeasured" };
+  const recorded = (list: readonly AgentEvent[]): number => new Set(list.filter(isOfHelper).map((event) => event.sessionId)).size;
+  const started = events.filter((event) => event.kind === "tool-call" && SPAWN_TOOLS.has(event.tool ?? "") && event.status !== "error").length;
+  if (recorded(events) < started) return { basis: "unmeasured" };
+  return { basis: "measured", value: { count: recorded(events) - recorded(before), tokens: transcriptTokens(events.filter(isOfHelper), before.filter(isOfHelper)) } };
 }
 
 async function transcriptOf(request: AgentRunRequest, sessionId: string): Promise<string | undefined> {
@@ -251,6 +271,7 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     exitCode: execution.exitCode,
     answer: "",
     tokens: { ...ZERO_TOKENS },
+    helperAgents: { basis: "unmeasured" as const },
     wallMs,
     signInFound: execution.signInFound,
     ...(execution.sandbox === undefined ? {} : { sandbox: execution.sandbox }),
@@ -283,9 +304,11 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
   const read = transcriptPath === undefined ? undefined : await readClaudeSession(transcriptPath);
 
   const reportedTokens = result.usage === undefined ? undefined : tokensOf(result.usage);
+  const helperAgents = helperAgentsIn(read?.events, continues?.events ?? []);
   const tokens =
     reportedTokens !== undefined && sumTokens(reportedTokens) > 0
-      ? reportedTokens
+      ? // The host reports a session's own messages, and its helpers' stand in records of their own.
+        totalTokens([reportedTokens, ...(helperAgents.basis === "measured" ? [helperAgents.value.tokens] : [])])
       : transcriptTokens(read?.events ?? [], continues?.events ?? []);
 
   const isElsewhere = continues !== undefined && sessionId !== undefined && sessionId !== continues.id;
@@ -303,6 +326,7 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     ...(sessionId === undefined ? {} : { sessionId }),
     answer: typeof result.result === "string" ? result.result : "",
     tokens,
+    helperAgents,
     ...(typeof result.total_cost_usd === "number" ? { reportedCost: Math.max(0, result.total_cost_usd - (continues?.costUsd ?? 0)) } : {}),
     ...(typeof result.num_turns === "number" ? { turns: result.num_turns } : {}),
     ...(typeof result.duration_ms === "number" ? { durationMs: result.duration_ms } : {}),

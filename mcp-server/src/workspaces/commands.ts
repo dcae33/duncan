@@ -2,7 +2,7 @@ import { relative, sep } from "node:path";
 import { CommandError } from "../commands/core.js";
 import { readRecord } from "../release/record.js";
 import type { Boundary, LoadedInstance } from "./instance.js";
-import { ProjectConflictError, findConflicts, findProject, listProjects, mountedWorkspaces, type ProjectConflict, type WorkspaceFolder } from "./resolve.js";
+import { ProjectConflictError, findConflicts, findProject, isProjectNameRefusal, listProjects, mountedWorkspaces, projectNotFound, type ProjectConflict, type WorkspaceFolder } from "./resolve.js";
 
 /**
  * The answers of the read-only workspace commands (workspaces, where), as plain functions over a
@@ -102,10 +102,10 @@ export function whereReport(instance: LoadedInstance, project: unknown): WhereRe
   try {
     ref = findProject(instance, project);
   } catch (error) {
-    if (error instanceof ProjectConflictError) throw new CommandError(error.message);
+    if (isProjectNameRefusal(error)) throw new CommandError(error.message);
     throw error;
   }
-  if (ref === null) throw new CommandError(`Project "${project}" not found`);
+  if (ref === null) throw new CommandError(projectNotFound(project, instance.workspaces));
   return {
     project: ref.project,
     workspace: ref.workspace,
@@ -113,4 +113,41 @@ export function whereReport(instance: LoadedInstance, project: unknown): WhereRe
     path: relative(instance.rootDir, ref.dir).split(sep).join("/"),
     dir: ref.dir,
   };
+}
+
+/** The commands that work on a project's own files and can do nothing for one that is not there. */
+const NEEDS_THE_PROJECT: ReadonlySet<string> = new Set([
+  "checkpoint",
+  "claim-task",
+  "complete",
+  "create-plan",
+  "create-spec",
+  "knowledge-drift",
+  "knowledge-propose",
+  "knowledge-scaffold",
+  "milestones",
+  "next-tasks",
+  "quality-gate",
+  "resume",
+  "review-plan",
+  "revert-milestone",
+  "sync-history",
+  "update-status",
+  "validate",
+]);
+
+/** A command's input with the project under its folder's own name, so that no command has to turn the name by itself. */
+export function withProjectName(instance: LoadedInstance, command: string, data: unknown): unknown {
+  const asked = (data as { project?: unknown } | null)?.project;
+  if (typeof asked !== "string" || asked === "") return data;
+  let found;
+  try {
+    found = findProject(instance, asked);
+  } catch (error) {
+    // Each command says a name two workspaces hold in its own words.
+    if (error instanceof ProjectConflictError) return data;
+    throw isProjectNameRefusal(error) ? new CommandError(error.message) : error;
+  }
+  if (found === null && NEEDS_THE_PROJECT.has(command)) throw new CommandError(projectNotFound(asked, instance.workspaces));
+  return found === null ? data : { ...(data as object), project: found.project };
 }

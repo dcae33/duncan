@@ -1,8 +1,6 @@
 ---
 name: changelog
-description: Assemble a human-readable changelog from completed milestones —
-  newest-first, grouped by milestone, derived from task names and summary.md.
-  Completed milestones only; read-only.
+description: Use to put together a readable changelog from completed milestones; read-only
 argument-hint: "[project] [since-date]"
 source: domains/it/playbooks/changelog/SKILL.md
 ---

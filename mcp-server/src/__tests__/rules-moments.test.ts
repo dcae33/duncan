@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REPEAT_AFTER_MS } from "../memory/reminder";
-import { HOOK_TEXT_LIMIT, calledRules, momentSaying, readCalled, SLIP_HEADER, type MomentEvent } from "../rules/moments";
+import { HOOK_TEXT_LIMIT, calledRules, forgetCalled, forgetSaid, momentSaying, readCalled, SLIP_HEADER, type MomentEvent } from "../rules/moments";
 import { keepSlips, SLIPS_FOLDER, type Slip } from "../rules/slips";
 import { RULES_EVENTS_FILE } from "../rules/events";
 import { RULES_SETTINGS_FILE } from "../rules/settings";
@@ -159,10 +159,23 @@ describe("how often", () => {
     put("home", "copy-review", rule("copy-review", "{ prompts: [copy] }"));
   });
 
-  it("says a rule again only after the reminders' time, for a session", () => {
+  it("says a rule once in a conversation, and again after a compaction", () => {
     expect(momentSaying({ prompt: "copy" }, context()).said).toHaveLength(1);
     expect(momentSaying({ prompt: "copy" }, { ...context(), now: NOW + 60_000 }).text).toBe("");
+    expect(momentSaying({ prompt: "copy" }, { ...context(), now: NOW + REPEAT_AFTER_MS }).text).toBe("");
+    forgetSaid(context().session, context().stateDir);
     expect(momentSaying({ prompt: "copy" }, { ...context(), now: NOW + REPEAT_AFTER_MS }).said).toHaveLength(1);
+  });
+
+  it("says a rule again once a step it speaks of was refused, and no other rule", () => {
+    put("home", "log-care", rule("log-care", "{ commands: [git log] }"));
+    const step = { tool: "Bash", input: { command: "git log" }, cwd: root };
+    expect(momentSaying({ prompt: "copy" }, context()).said).toHaveLength(1);
+    expect(momentSaying(step, context()).said).toHaveLength(1);
+    expect(momentSaying(step, context()).text).toBe("");
+    forgetCalled(step, context());
+    expect(momentSaying(step, context()).said).toHaveLength(1);
+    expect(momentSaying({ prompt: "copy" }, context()).text).toBe("");
   });
 
   it("counts each subagent apart, since it has heard nothing", () => {

@@ -1,7 +1,6 @@
 ---
 name: start-here
-description: The first-run initialization journey — set up this repo for your
-  LLM(s), configured and personalized, while learning how it works by using it
+description: "Use first on a new install: sets Duncan up for you while showing how it works"
 argument-hint: "[act]"
 source: domains/it/playbooks/start-here/SKILL.md
 ---

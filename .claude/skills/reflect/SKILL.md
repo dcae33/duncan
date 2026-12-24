@@ -1,7 +1,7 @@
 ---
 name: reflect
-description: On-demand self-improvement pass — surface improvement proposals,
-  decay candidates, and the loop-health digest as one operator-reviewed batch
+description: Use to go through proposed improvements, stale items and the health
+  of the loop in one batch
 argument-hint: "[scope]"
 source: domains/it/playbooks/reflect/SKILL.md
 ---

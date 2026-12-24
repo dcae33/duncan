@@ -1,8 +1,7 @@
 ---
 name: night
-description: Work the night shift with the operator by queuing a confirmed
-  benchmark plan for tonight, skipping a night, setting the weekly override,
-  showing tonight's plan through a dry run, and reading the last morning report
+description: Use to queue work for the night shift, skip a night, change its
+  limit or read its last report
 argument-hint: "[queue | skip | override | plan | report | status]"
 source: domains/it/playbooks/night/SKILL.md
 ---

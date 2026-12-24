@@ -5,7 +5,8 @@ import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixtu
 /**
  * Two plans as create-plan wrote them before a plan could carry the reason for its posture: one at
  * standard, one with no Posture line at all. Each is read, claimed, closed, checked and reviewed, and
- * every answer keeps the keys it had then, while the plan's file keeps its bytes.
+ * every answer keeps the keys it had then, beside what a close now says the knowledge base lacks, while
+ * the plan's file keeps its bytes.
  */
 
 const SPEC = "# orders\n\n### FR-001: Taken in\nEach order is counted.\n";
@@ -94,7 +95,7 @@ describe("a plan written before the reason for its posture", () => {
 
     const completed = install.runRaw("complete", { project: "orders", milestone });
     expect(completed.status).toBe(0);
-    expect(keysOf(JSON.parse(completed.stdout))).toEqual(["checks", "detect", "doneWhen", "ledger", "milestone", "outcome", "project", "proofs", "reader", "summaryDecay", "tasksCompleted"]);
+    expect(keysOf(JSON.parse(completed.stdout))).toEqual(["checks", "detect", "doneWhen", "knowledge", "ledger", "milestone", "outcome", "project", "proofs", "reader", "summaryDecay", "tasksCompleted"]);
 
     const validated = install.run("validate", { project: "orders" });
     expect(keysOf(validated)).toEqual(["exempted", "project", "summary", "violations", "workspace"]);

@@ -1,6 +1,6 @@
 ---
 name: meeting-prep
-description: Prepare talking points and context for an upcoming meeting
+description: Use before a meeting, for talking points and context
 argument-hint: <project|topic> [meeting-type]
 source: domains/it/playbooks/meeting-prep/SKILL.md
 ---

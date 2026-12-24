@@ -90,13 +90,15 @@ export interface RoundReport {
   budget: BudgetLine;
   /** Dollars the agent reported, summed; notional because a subscription run has no price. */
   notionalUsd: number | null;
+  /** Runs whose helper agents could not be read, so that their tokens are counted too low. */
+  helperAgentsUnread: number;
   /** What each figure rests on. */
   basis: Record<string, string>;
 }
 
 export const REPORT_BASIS: Record<string, string> = {
   successRate: "runs graded as a pass over all runs of the configuration; an errored, timed-out or capped run counts as not a pass",
-  tokensPerSuccess: "median of input, output and cache tokens of the passing runs, from the agent's own report or its transcript",
+  tokensPerSuccess: "median of input, output and cache tokens of the passing runs, from the agent's own report or its transcript, with those of its helper agents",
   wall: "median wall time of the agent process per run",
   turns: "median of the turns the agent reported, over runs that reported them",
   errorRatio: "per run, failed tool calls over tool calls in the transcript; median over runs whose transcript was read",
@@ -305,6 +307,7 @@ export async function buildRoundReport(input: ReportInput, context: ReportContex
       context.budgetTokens,
     ),
     notionalUsd: reported.length === 0 ? null : reported.reduce((total, usd) => total + usd, 0),
+    helperAgentsUnread: own.filter((record) => record.helperAgents?.basis === "unmeasured").length,
     basis: REPORT_BASIS,
   };
 }
@@ -334,6 +337,7 @@ export interface RoundFigures {
   verdict?: Verdict<number>;
   configurations: ConfigurationFigures[];
   tokens: number;
+  helperAgentsUnread: number;
 }
 
 /** Built from named figures, so that a field the report gains later stays out until it is named here. */
@@ -364,6 +368,7 @@ export function roundFigures(report: RoundReport): RoundFigures {
       configuration, runs, successes, successRate, medianTokensPerSuccess, medianWallMs, medianTurns, medianErrorRatio, otherOutcomes,
     })),
     tokens: report.budget.tokens,
+    helperAgentsUnread: report.helperAgentsUnread,
   };
 }
 
@@ -376,6 +381,10 @@ function configurationLine(figures: ConfigurationFigures): string {
   );
 }
 
+/** Said of a round with runs whose helper agents could not be read. */
+export const helperAgentsLine = (runs: number): string =>
+  `In ${runs} ${runs === 1 ? "run" : "runs"} the tokens of helper agents could not be read, so ${runs === 1 ? "its count" : "their counts"} may be too low.`;
+
 export function renderRoundFiguresText(figures: RoundFigures): string {
   return `${[
     `Figures of a round: ${figures.tasks} task(s), ${figures.repeats} repeat(s), ${formatTokens(figures.tokens)} tokens`,
@@ -383,6 +392,7 @@ export function renderRoundFiguresText(figures: RoundFigures): string {
     "",
     "Configurations",
     ...figures.configurations.map(configurationLine),
+    ...(figures.helperAgentsUnread === 0 ? [] : ["", helperAgentsLine(figures.helperAgentsUnread)]),
   ].join("\n")}\n`;
 }
 
@@ -411,6 +421,7 @@ export function renderRoundReportText(report: RoundReport): string {
   for (const claim of report.claimedSuccessOnFail) lines.push(`  ${claim.runId} (${claim.task}, ${claim.configuration}, repeat ${claim.repeat})`);
 
   lines.push("", report.budget.line);
+  if (report.helperAgentsUnread > 0) lines.push(helperAgentsLine(report.helperAgentsUnread));
   lines.push(report.notionalUsd === null ? "Reported dollars: none (notional)" : `Reported dollars: ${report.notionalUsd.toFixed(2)} (notional)`);
   lines.push(`Cost basis: ${report.basis.cost}.`);
   return `${lines.join("\n")}\n`;

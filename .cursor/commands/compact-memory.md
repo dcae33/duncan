@@ -2,6 +2,6 @@
 
 # compact-memory
 
-Compact one workspace's memory by merging overlapping rules into topic files, proposing which core rules could move to a check or a moment, and writing a plan that the apply command checks and applies, flagging anything major for the operator
+Use when a workspace's memory is large or due for compaction: merges overlapping rules after a check
 
 Read `domains/it/playbooks/compact-memory/SKILL.md` and follow it as the instructions for this command. Treat `domains/it/playbooks/compact-memory/` as the base directory. Any text after the command is the argument.

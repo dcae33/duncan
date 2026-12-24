@@ -2,6 +2,6 @@
 
 # digest
 
-Generate a daily digest of work activity and priorities across all projects, including a cross-project priority signal that surfaces stalled/neglected projects. File-based (no database).
+Use for a daily digest of activity and priorities across all projects, stalled ones included
 
 Read `domains/it/playbooks/digest/SKILL.md` and follow it as the instructions for this command. Treat `domains/it/playbooks/digest/` as the base directory. Any text after the command is the argument.

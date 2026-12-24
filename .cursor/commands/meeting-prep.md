@@ -2,6 +2,6 @@
 
 # meeting-prep
 
-Prepare talking points and context for an upcoming meeting
+Use before a meeting, for talking points and context
 
 Read `domains/it/playbooks/meeting-prep/SKILL.md` and follow it as the instructions for this command. Treat `domains/it/playbooks/meeting-prep/` as the base directory. Any text after the command is the argument.

@@ -1,6 +1,6 @@
 ---
 name: design-spec
-description: Create a design spec — the conceptual "why and how" before implementation specs
+description: Use before a spec, to settle why something is built and how it should work
 argument-hint: <project> <name> [description]
 classification: judgement
 classification-reason: Proposes a problem framing, an architecture and workflows before any requirement exists to check them against.

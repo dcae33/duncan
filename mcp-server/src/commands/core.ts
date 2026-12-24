@@ -345,9 +345,28 @@ export async function claimTaskCore(data: any, deps: CoreDeps = {}): Promise<any
     const designSystem = deps.designSystemForClaim === undefined ? DESIGN_NOT_LOOKED_AT : await deps.designSystemForClaim(project, designSystemOverride);
     if (designSystem) result.designSystem = designSystem;
   }
+  const bearsOn = task === undefined ? undefined : await bearsOnTask(project, task, planContent);
+  if (bearsOn !== undefined) result.bearsOn = bearsOn;
   if (posture && posture.level !== "standard") result.postureGuide = { ...posture, ...(await guideForClaim(POSTURE_GUIDE, "The guide on posture")) };
   if (isTextWork) result.writingGuide = await guideForClaim(WRITING_GUIDE, "The guide on writing");
   return result;
+}
+
+/** The facts and skills that bear on a task, or undefined; a records problem never stops a claim. */
+async function bearsOnTask(project: string, task: PlanTask, planContent: string): Promise<unknown | undefined> {
+  try {
+    const { config } = await import("../config.js");
+    const { projectPath, readMarkdown } = await import("../utils/files.js");
+    const { rootRelative } = await import("../workspaces/personal.js");
+    const { engineDirForReading } = await import("../workspaces/layers.js");
+    const { bearingForClaim } = await import("../brief/brief.js");
+    const specName = /\bspecs\/[\w.-]+\.md/.exec(planContent)?.[0];
+    const specPath = specName === undefined ? undefined : projectPath(project, specName);
+    const spec = specPath === undefined ? undefined : await readMarkdown(specPath).catch(() => undefined);
+    return await bearingForClaim(task, project, { rootDir: config.rootDir, projectsDir: config.projectsDir, engineDir: engineDirForReading(config), instance: config.instance }, { ...(spec === undefined ? {} : { spec }), known: specPath === undefined ? [] : [rootRelative(config.instance, specPath)] });
+  } catch {
+    return undefined;
+  }
 }
 
 /** Said to the claim of a UI task, in the form of a design system that was not found, since nothing would read as a project that declares none. */
@@ -569,19 +588,16 @@ function phaseHandoff(project: string, milestone: string, phase: number): string
 }
 
 /**
- * The knowledge line for the task files of shipped work (knowledge/intersect.ts), or null. Advisory
+ * The knowledge line for the task files of shipped work (knowledge/intersect.ts), or null; a plan that closes also hears what the knowledge base lacks. Advisory
  * and best-effort: a knowledge read problem never changes the command's outcome or other output.
  */
-async function knowledgeLineFor(project: string, taskFiles: string[]): Promise<unknown | null> {
+async function knowledgeLineFor(project: string, taskFiles: string[], closing?: { plan?: string; since?: string }): Promise<unknown | null> {
   try {
     const { config } = await import("../config.js");
     const { projectsDirFor } = await import("../utils/files.js");
-    const { knowledgeLine } = await import("../knowledge/intersect.js");
-    return await knowledgeLine(
-      { rootDir: config.rootDir, projectsDir: projectsDirFor(project), codebasesDir: config.codebasesDir },
-      project,
-      taskFiles,
-    );
+    const roots = { rootDir: config.rootDir, projectsDir: projectsDirFor(project), codebasesDir: config.codebasesDir };
+    if (closing !== undefined) return await (await import("../knowledge/topics.js")).knowledgeAtClose(roots, project, { ...closing, files: taskFiles });
+    return await (await import("../knowledge/intersect.js")).knowledgeLine(roots, project, taskFiles);
   } catch {
     return null;
   }
@@ -891,7 +907,9 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   if (doneWhen.length > 0) {
     result.doneWhen = { checklist: renderDoneWhenChecklist(doneWhen), reminder: DONE_WHEN_REMINDER };
   }
-  const knowledge = await knowledgeLineFor(project, planTasks.flatMap((task) => task.files ?? []));
+  // A plan closed as overtaken built nothing the knowledge base could lack.
+  const closing = outcome === "superseded" ? undefined : { ...(planned === null ? {} : { plan: planned }), ...(msState.started === undefined ? {} : { since: msState.started }) };
+  const knowledge = await knowledgeLineFor(project, planTasks.flatMap((task) => task.files ?? []), closing);
   if (knowledge) result.knowledge = knowledge;
   return result;
 }

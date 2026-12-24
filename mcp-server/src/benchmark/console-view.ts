@@ -6,7 +6,7 @@ import { benchmarkPlaces, type BenchmarkLocation, type BenchmarkPlaces } from ".
 import { legacyInstance } from "../workspaces/instance.js";
 import { engineDirForReading } from "../workspaces/layers.js";
 import { readRecords } from "./records.js";
-import { buildRoundReport, listRounds, measuredWith, summarizeRounds, type ConfigurationFigures, type DeltaFigure, type RoundReport, type RoundSummary } from "./report.js";
+import { buildRoundReport, helperAgentsLine, listRounds, measuredWith, summarizeRounds, type ConfigurationFigures, type DeltaFigure, type RoundReport, type RoundSummary } from "./report.js";
 import { VERDICT_BASIS, repeatsText, sideText } from "./verdict.js";
 
 /**
@@ -307,7 +307,7 @@ export function renderBenchmarkRoundPage(view: BenchmarkRoundView): string {
     <p class="muted"><a href="/benchmarks">← benchmarks</a></p>
     <h1>${esc(report.round)}</h1>
     <p class="muted">${report.tasks.length} task${report.tasks.length === 1 ? "" : "s"} (${report.tasks.map(esc).join(", ") || "none"}), ${report.repeats} repeat${report.repeats === 1 ? "" : "s"}, ${measuredWith(report, (name) => `<code>${esc(name)}</code>`)}</p>
-    <p>${esc(report.budget.line)}${report.notionalUsd === null ? "" : ` <span class="muted">Reported dollars ${report.notionalUsd.toFixed(2)}, notional.</span>`}</p>
+    <p>${esc(report.budget.line)}${report.helperAgentsUnread === 0 ? "" : ` ${helperAgentsLine(report.helperAgentsUnread)}`}${report.notionalUsd === null ? "" : ` <span class="muted">Reported dollars ${report.notionalUsd.toFixed(2)}, notional.</span>`}</p>
 
     ${verdictSection(report)}<h2>Success against cost</h2>
     <div class="card">${renderPlot(report.configurations)}

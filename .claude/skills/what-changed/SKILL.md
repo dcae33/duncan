@@ -1,7 +1,7 @@
 ---
 name: what-changed
-description: Make the page that shows what changed in a project's code, for a
-  session or a closed milestone, from what the session already knows
+description: Use to make the page that shows what changed in the code, for a
+  session or a closed milestone
 argument-hint: "[project] [session|milestone name]"
 source: domains/it/playbooks/what-changed/SKILL.md
 ---

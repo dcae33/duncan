@@ -2,6 +2,6 @@
 
 # knowledge
 
-Ask a project a technical question and get a short, sourced, dated answer from its knowledge base, or maintain that knowledge base (work the stale pages and the open gaps, or build a first one)
+Use to ask how a project works now, or to build and mend its knowledge base
 
 Read `domains/it/playbooks/knowledge/SKILL.md` and follow it as the instructions for this command. Treat `domains/it/playbooks/knowledge/` as the base directory. Any text after the command is the argument.

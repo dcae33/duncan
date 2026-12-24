@@ -1,7 +1,6 @@
 ---
 name: wrap-up
-description: Capture session work — update context files, task state, summaries,
-  decisions, and growth log based on what was actually done
+description: Use at the end of a session to save its state, summary, decisions and what was learned
 argument-hint: "[project] [milestone]"
 source: self-improving-loop
 last-confirmed: 2026-09-25
@@ -148,6 +147,18 @@ What this means for future work.
 ```
 
 Skip trivial decisions (naming, minor refactors) — only log things future-you would want to know.
+
+### 5a. Propose What the Project Now Knows
+
+Do this once, at the end of the work, and not for each fact. The topics come from the `knowledge` field that `complete` answered: `pages` are those the work may have made wrong, `lacks` names up to five topics the knowledge base says nothing of. When no plan closed but the session learned how something works, take the topics from that. When there is none of either, go on.
+
+For each topic somebody will ask about, write the statements that hold now, one fact each, with the place that establishes it: `{repository}:{path}`, with a symbol after a space if one names it, or a record of the project such as `decisions/{file}.md`. Read a page that exists first, whole: its new stamp says that all of it holds. Then hand all pages over together:
+
+```bash
+node mcp-server/dist/cli.js knowledge-propose '{ "project": "{project}", "pages": [ { "topic": "{topic}", "answer": "{one line}", "facts": [ { "says": "...", "source": "..." } ] } ] }'
+```
+
+On a page that is there, `replaces` in a fact names the statement it takes the place of, and `remove` lists those that no longer hold; what you do not name stays. The command refuses a source that does not exist, a statement that stands twice and a text with the form of a secret, each with its page, and writes nothing into the knowledge base. Show the operator the text it answers and run the `keep` line it gives: one yes keeps every page, a no keeps none. When they want a page left out, run the command again with its name in `leaveOut` and show the new text.
 
 ### 6. Log Questions Asked
 
@@ -301,6 +312,9 @@ Display what was captured:
 
 ### Decisions Logged
 - {decision slug}: one-line summary
+
+### Knowledge Pages
+{pages kept, or "nothing new to keep"}
 
 ### Questions Captured
 - "{question}" — answered by {surface}, {quality}

@@ -174,6 +174,8 @@ When adding personas to a new domain:
    @domains/it/personas/architect.md Review this API design
    ```
 
+   For a subagent, see the text it would be handed: `node mcp-server/dist/cli.js brief '{"task":"Review the API design","role":"architect"}'`.
+
 2. **Check token usage**: Should be ~200-270 tokens
 
 3. **Verify distinctiveness**: Does it provide unique perspective vs other personas?

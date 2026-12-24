@@ -1,7 +1,7 @@
 ---
 name: wrap-up
-description: Capture session work — update context files, task state, summaries,
-  decisions, and growth log based on what was actually done
+description: Use at the end of a session to save its state, summary, decisions
+  and what was learned
 argument-hint: "[project] [milestone]"
 source: domains/it/playbooks/wrap-up/SKILL.md
 ---

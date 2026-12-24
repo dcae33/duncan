@@ -147,6 +147,8 @@ Each `workspaces/{ws}/projects/{name}/` is one project's context. Created by `cl
 workspaces/{ws}/projects/{name}/
 ├── project.md          # Vision, stack, conventions, links to codebase
 ├── load-{name}.md      # Tier-1 loader (project.md + state/meta.yaml)
+├── decisions/          # What was decided and why, dated; the first place `find` looks for what holds
+├── knowledge/          # How it works now: an index and one page per topic, with sources (optional)
 ├── summary.md          # Narrative milestone-by-milestone history (you maintain)
 ├── roadmap.md          # What's next (you maintain)
 ├── todos.md            # Personal scratchpad (gitignored by default)
@@ -165,7 +167,7 @@ workspaces/{ws}/projects/{name}/
 
 The work happens through `mcp-server/`. Two surfaces share the same Zod validators; task state lives in YAML files under `workspaces/{ws}/projects/{name}/state/`.
 
-**CLI** (`node mcp-server/dist/cli.js <cmd> '<json>'`) — 7 commands:
+**CLI** (`node mcp-server/dist/cli.js <cmd> '<json>'`), among them:
 
 | Command | Purpose |
 |---|---|
@@ -175,6 +177,9 @@ The work happens through `mcp-server/`. Two surfaces share the same Zod validato
 | `claim-task` | Claim an unblocked task |
 | `update-status` | Update a task's status |
 | `complete` | Close a milestone |
+| `find` | Answer a question in plain words with the passages of the records that decide it |
+| `brief` | Print the text to hand a subagent with its task |
+| `knowledge-propose` | Save the knowledge pages a session wrote, for one yes |
 | `sync-conv` | CLI mirror of the `sync_conventions` MCP tool |
 
 **MCP** — 2 tools registered:
@@ -228,7 +233,7 @@ The skill prompts are plain `.md` — readable from any client. If you don't use
 
 ## 7. Personas
 
-Reusable system prompts for specialized AI work. Loaded on demand; never auto-loaded.
+Reusable system prompts for specialized AI work. Loaded on demand; never auto-loaded. `brief` puts the one that fits a task into the text for a subagent.
 
 | Domain | Personas |
 |---|---|

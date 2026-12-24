@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -119,11 +120,37 @@ describe("the knowledge line in complete", () => {
     expect(result).not.toHaveProperty("knowledge");
   });
 
-  it("leaves a project without knowledge/ unchanged", async () => {
-    await mkdir(join(fx.projectsDir, "plain"), { recursive: true });
-    await seedMilestone("plain", [[[GUARD]]]);
+  it("names what a project without knowledge/ lacks: the spec, the decisions of the work and the folders it changed, and writes nothing", async () => {
+    const dir = join(fx.projectsDir, "plain");
+    await seedMilestone("plain", [[[GUARD, "docs/notes.md"]]]);
+    await mkdir(join(dir, "specs"), { recursive: true });
+    await mkdir(join(dir, "decisions"), { recursive: true });
+    await writeFile(join(dir, "specs", "sign-in.md"), "# sign-in\n\nRests on decisions/2025-01-02-one-door.md.\n", "utf-8");
+    await writeFile(join(dir, "decisions", "2025-01-02-one-door.md"), "# One door\n", "utf-8");
+    await writeFile(join(dir, "decisions", "2025-01-03-other-work.md"), "# Other work\n", "utf-8");
+    await writeFile(join(dir, "plans", "20260101-m1.md"), `# m1\n\n## Spec\nspecs/sign-in.md\n\n## Phase 1: P\n\n${task("P1.1", [GUARD, "docs/notes.md"])}`, "utf-8");
     await finishAll("plain", ["P1.1"]);
-    expect(await completeCore({ project: "plain", milestone: "m1" })).not.toHaveProperty("knowledge");
+    const { knowledge } = await completeCore({ project: "plain", milestone: "m1" });
+    expect(knowledge.pages).toEqual([]);
+    expect(knowledge.lacks).toEqual([
+      { topic: "sign-in", from: ["domains/it/projects/plain/specs/sign-in.md"] },
+      { topic: "one-door", from: ["domains/it/projects/plain/decisions/2025-01-02-one-door.md"] },
+      { topic: "auth", from: [`codebases/${REPO_KEY}/src/auth/`] },
+    ]);
+    expect(knowledge.reminder).toContain("knowledge-propose");
+    expect(existsSync(join(dir, "knowledge"))).toBe(false);
+  });
+
+  it("names at most five, the pages the work touched counted in, and nothing for a plan closed as overtaken", async () => {
+    const folders = ["mail", "money", "stock", "ovens", "slots", "labels"].map((name) => `codebases/${REPO_KEY}/src/${name}/a.ts`);
+    await seedMilestone(PROJECT, [[[GUARD, ...folders]]]);
+    await finishAll(PROJECT, ["P1.1"]);
+    const { knowledge } = await completeCore({ project: PROJECT, milestone: "m1" });
+    expect(knowledge.pages).toHaveLength(1);
+    expect(knowledge.lacks.map(({ topic }: { topic: string }) => topic)).toEqual(["mail", "money", "stock", "ovens"]);
+
+    await seedMilestone("late", [[folders]]);
+    expect(await completeCore({ project: "late", milestone: "m1", outcome: "superseded", reason: "overtaken" })).not.toHaveProperty("knowledge");
   });
 
   it("reads a page whose frontmatter does not parse as no sources, and completes as before", async () => {

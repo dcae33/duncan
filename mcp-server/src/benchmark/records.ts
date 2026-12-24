@@ -5,6 +5,7 @@ import { sumTokens, type AgentEventTokens } from "../utils/token-counts.js";
 import { BenchmarkError, type MediaLeftOut } from "./run-dir.js";
 import type { Figure, Figures } from "./figures.js";
 import type { Grade } from "./grade.js";
+import type { HelperAgents } from "./agent.js";
 import type { CodeGrade } from "./grade-code.js";
 import { RUNS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import type { Configuration } from "./schema.js";
@@ -27,7 +28,9 @@ export type RecordOutcome = "graded" | "agent-failed" | "timed-out" | "capped" |
 export interface SessionRecord {
   sessionId?: string;
   isContinued?: true;
+  /** With those of its helper agents, where they could be read. */
   tokens: AgentEventTokens;
+  helperAgents?: Figure<HelperAgents>;
   wallMs: number;
   /** The tokens in the context at the session's first answer. */
   contextAtFirstAnswer?: Figure<number>;
@@ -69,6 +72,8 @@ export interface RunRecord {
   grade?: Grade | CodeGrade;
   answer: string;
   tokens: AgentEventTokens;
+  /** The helper agents of all its sessions, whose tokens are in the run's; unmeasured when those of one could not be read. Absent from a record written before they were counted. */
+  helperAgents?: Figure<HelperAgents>;
   reportedCost?: { usd: number; basis: "notional" };
   turns?: number;
   /** The subscription's usage after the run, when the agent's stream had a reading. */

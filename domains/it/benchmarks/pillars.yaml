@@ -20,7 +20,7 @@ pillars:
     paths:
       - assistant/memory/
   graph-recall:
-    title: Knowledge-graph index, refreshed at session start and queried on every prompt
+    title: Knowledge-graph index refreshed at session start, and the passages of the records given with a message
     hooks:
       - recall-graph.sh
       - refresh-graph.sh

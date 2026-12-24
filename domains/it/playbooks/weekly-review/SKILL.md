@@ -1,6 +1,6 @@
 ---
 name: weekly-review
-description: End-of-week review with cross-project summary, inbox cleanup, and priority planning
+description: Use at the end of the week to review projects, clear the inbox and set priorities
 argument-hint: "[week-of-YYYY-MM-DD]"
 classification: judgement
 classification-reason: Prioritises across projects and decides what the coming week should carry.

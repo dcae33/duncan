@@ -93,10 +93,21 @@ export function selectPointers(
  */
 export const SESSION_START_BUDGET = 9000;
 
+/** A title longer than this is given by its subject, since find and the index give the rest. */
+const LONG_TITLE = 60;
+
+/** The subject of a long title: what stands before its colon, else its first words. */
+function subjectOf(title: string): string {
+  if (title.length <= LONG_TITLE) return title;
+  const colon = title.indexOf(": ");
+  if (colon > 0 && colon <= LONG_TITLE) return title.slice(0, colon);
+  return `${title.slice(0, LONG_TITLE).replace(/[\s,;]+\S*$/, "")}…`;
+}
+
 /** A pointer line's title, from `- [Title](name.md)`. */
 function pointerTitle(line: string): string {
   const match = line.match(/^\s*-\s*\[([^\]]*)\]/);
-  return match ? match[1] : line;
+  return subjectOf(match ? match[1] : line);
 }
 
 /** Rules apply to any session. Project and reference notes rarely do, so they give way first. */

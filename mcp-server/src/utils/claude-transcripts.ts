@@ -140,6 +140,9 @@ export interface PastUnseen {
 /** What the host writes as a prompt of the person's and no person wrote: the report of a subagent, the output of a command, an interruption. */
 const HOST_PROMPT = /^\s*(?:<(?:task-notification|local-command-[a-z]+|bash-[a-z]+|system-reminder)>|\[Request interrupted by user)/;
 
+/** Whether a prompt is the host's own and no person wrote it. */
+export const isHostPrompt = (prompt: string): boolean => HOST_PROMPT.test(prompt);
+
 /** What the host puts around a text pasted into a prompt, and around the state of a page it adds to one. */
 const HOST_BLOCK = /<(pasted_content|artifact-view-context)\b[^>]*>[\s\S]*?(?:<\/\1\b[^>]*>|$)/g;
 

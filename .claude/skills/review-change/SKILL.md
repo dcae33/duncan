@@ -1,9 +1,7 @@
 ---
 name: review-change
-description: Review a change with one fresh model session, the last check before
-  a release or a pull request to stage, on the person's request only; show what
-  would be reviewed and with which model, run it only after the person's yes in
-  the conversation, then give the findings and fix on the person's word
+description: "Use only when the person asks for it: a review of a change by one
+  fresh model session"
 argument-hint: "[project] [the point the change starts from] [spec, plan or milestone]"
 source: domains/it/playbooks/review-change/SKILL.md
 ---

@@ -30,7 +30,7 @@ describe("the steward playbook", () => {
 
   it("passes the user's text on stdin through a quoted heredoc, JSON-escaped, never in a shell string", () => {
     const heredocs = [...playbook.matchAll(/node mcp-server\/dist\/cli\.js (\S+) <<'JSON'\n\s*(.*)\n\s*JSON\n/g)];
-    expect(heredocs.map((match) => match[1])).toEqual(["knowledge-search", "record-question", "record-question"]);
+    expect(heredocs.map((match) => match[1])).toEqual(["knowledge-search", "record-question", "knowledge-propose", "record-question"]);
     for (const [, , json] of heredocs) expect(json).toMatch(/JSON-escaped/);
     expect(playbook).toContain("escape every `\"` as `\\\"`");
     // No single-quoted call carries a question.

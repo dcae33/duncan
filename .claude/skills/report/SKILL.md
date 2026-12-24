@@ -1,6 +1,6 @@
 ---
 name: report
-description: Generate a project report for a specific audience and timeframe
+description: Use to write a project report for a given audience and period
 argument-hint: <project|all> <timeframe> [audience] [mine]
 source: domains/it/playbooks/report/SKILL.md
 ---

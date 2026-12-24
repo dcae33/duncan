@@ -66,7 +66,7 @@ function surfaces(version?: string) {
 
 describe("the allowlist", () => {
   it("holds only commands that read, and names itself sorted so a refusal shows the whole set", () => {
-    expect(READ_ONLY_COMMAND_NAMES).toEqual(["activity", "milestones", "recall", "review-plan", "timeline", "validate"]);
+    expect(READ_ONLY_COMMAND_NAMES).toEqual(["activity", "find", "milestones", "recall", "review-plan", "timeline", "validate"]);
     expect([...READ_ONLY_COMMANDS.keys()].sort()).toEqual(READ_ONLY_COMMAND_NAMES);
   });
 
@@ -101,7 +101,7 @@ describe("the surface", () => {
 
     expect(record.rows[0].passed).toBe(false);
     expect(record.rows[0].error).toContain('"complete" is not an allowlisted read-only command');
-    expect(record.rows[0].error).toContain("allowlist: activity, milestones, recall, review-plan, timeline, validate");
+    expect(record.rows[0].error).toContain("allowlist: activity, find, milestones, recall, review-plan, timeline, validate");
     expect(record.totals.errored).toBe(1);
   });
 
@@ -113,7 +113,7 @@ describe("the surface", () => {
     );
 
     expect(record.rows[0].error).toContain('row input needs a "command" string');
-    expect(record.rows[0].error).toContain("allowlist: activity, milestones, recall, review-plan, timeline, validate");
+    expect(record.rows[0].error).toContain("allowlist: activity, find, milestones, recall, review-plan, timeline, validate");
   });
 
   it("runs an allowlisted command and asserts over its real output", async () => {

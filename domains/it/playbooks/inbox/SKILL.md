@@ -1,6 +1,6 @@
 ---
 name: inbox
-description: Process raw meeting notes, brain dumps, or task lists into organized actions
+description: Use to turn raw meeting notes, brain dumps or task lists into organized actions
 argument-hint: "[paste notes or path to file]"
 classification: judgement
 classification-reason: Decides what in a raw dump is an action, whose it is, and what it belongs to.

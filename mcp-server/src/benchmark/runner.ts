@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { CONVERSATION_PLACEHOLDER, totalTokens } from "./agent.js";
-import { commitMade, deriveFigures } from "./figures.js";
+import { CONVERSATION_PLACEHOLDER, totalTokens, type HelperAgents } from "./agent.js";
+import { commitMade, deriveFigures, type Figure } from "./figures.js";
 import { gradeQuestion, gradedParts, type CodeTask, type Grade } from "./grade.js";
 import { AGENT_DIFF_FILE, AGENT_PID_FILE, gradeCode, type CodeGrade } from "./grade-code.js";
 import { installInterruptHandlers, interruption } from "../utils/process-group.js";
@@ -32,7 +32,7 @@ import {
 import { BenchmarkError, assertRunsRootIsolated, buildRunDirectory, dependencyFolders, ensureHarnessBuild, headCommit, linkedPaths, type LinkedDependencies } from "./run-dir.js";
 import { workThrough, type Work } from "./sessions.js";
 import { readComparison, type Comparison } from "./verdict.js";
-import { fingerprintSide, type PlannedSide } from "./side.js";
+import { fingerprintSide, holdingsOf, type PlannedSide } from "./side.js";
 import { HEAD_COMMIT, loadConfigurations, loadTasks, type Configuration, type Task, type TaskSource } from "./schema.js";
 
 /**
@@ -405,7 +405,7 @@ export async function planRound(input: BenchmarkRunInput, context: BenchmarkRunC
   const sides: PlannedSide[] = [];
   for (const configuration of configurations) {
     const start = startOf(configuration, context);
-    if (start !== undefined) sides.push({ configuration: configuration.name, start, fingerprint: await fingerprintSide(configuration.name, start) });
+    if (start !== undefined) sides.push({ configuration: configuration.name, start, fingerprint: await fingerprintSide(configuration.name, start), holds: await holdingsOf(configuration, start) });
   }
 
   const perRun = runs.map((run) => ({
@@ -485,6 +485,13 @@ const conversationsOf = (runsRoot: string, roundId: string, runId: string): stri
 function summed<Field>(runs: Work["runs"], figure: "reportedCost" | "turns", field: (total: number) => Field): Field | Record<string, never> {
   const values = runs.flatMap((run) => run[figure] ?? []);
   return values.length < runs.length ? {} : field(values.reduce((total, value) => total + value, 0));
+}
+
+/** The helper agents of a run's sessions together, known only when each session's are. */
+function helperAgentsOf(runs: Work["runs"]): Figure<HelperAgents> {
+  const counted = runs.flatMap((run) => (run.helperAgents.basis === "measured" ? [run.helperAgents.value] : []));
+  if (counted.length < runs.length) return { basis: "unmeasured" };
+  return { basis: "measured", value: { count: counted.reduce((total, helpers) => total + helpers.count, 0), tokens: totalTokens(counted.map((helpers) => helpers.tokens)) } };
 }
 
 /** What a record says of the corrections; a run that was interrupted never came to say how many it took. */
@@ -663,6 +670,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           ...(grade === undefined ? {} : { grade }),
           answer: agent.answer.slice(0, ANSWER_CAP_CHARS),
           tokens: totalTokens(sessions.map((session) => session.tokens)),
+          helperAgents: helperAgentsOf(work.runs),
           ...summed(work.runs, "reportedCost", (usd) => ({ reportedCost: { usd, basis: "notional" as const } })),
           ...summed(work.runs, "turns", (turns) => ({ turns })),
           ...(agent.usage === undefined ? {} : { usage: agent.usage }),

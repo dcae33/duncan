@@ -9,7 +9,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { momentSaying, REMINDER_USE_LOG, REPEAT_AFTER_MS } from "../rules/moments.js";
+import { forgetSaid, momentSaying, REMINDER_USE_LOG, REPEAT_AFTER_MS } from "../rules/moments.js";
 
 /** The longest line a memory's reminder may have, as the clean-up of the memory checks it. */
 export const MAX_REMINDER_CHARS = 600;
@@ -137,6 +137,16 @@ function readHookInput(raw: string): HookInput | null {
   return null;
 }
 
+/** The conversation whose start says that it was just compacted, or null for any other event. */
+function compactedSession(raw: string): string | null {
+  try {
+    const parsed = record(JSON.parse(raw));
+    return parsed?.hook_event_name === "SessionStart" && parsed.source === "compact" && typeof parsed.session_id === "string" ? parsed.session_id : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface ReminderContext {
   root: string;
   now: number;
@@ -152,6 +162,11 @@ export interface ReminderContext {
  * a memory file's saying is logged there, and a later compaction run folds the log into the use counts.
  */
 export function runMemoryReminder(raw: string, context: ReminderContext): string {
+  const compacted = compactedSession(raw);
+  if (compacted !== null) {
+    forgetSaid(compacted, context.stateDir);
+    return "";
+  }
   const input = readHookInput(raw);
   if (input === null) return "";
   const parsed = JSON.parse(raw) as Record<string, unknown>;

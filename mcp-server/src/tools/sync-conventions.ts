@@ -2,8 +2,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { readMarkdown, projectPath, codebasePath, fileExists } from "../utils/files.js";
+import { currentInstance, readMarkdown, projectPath, projectWorkspace, codebasePath, fileExists } from "../utils/files.js";
 import { ToolError, ErrorCode, formatToolError, formatToolSuccess } from "../utils/errors.js";
+import { projectNotFound } from "../workspaces/resolve.js";
 
 // ---------------------------------------------------------------------------
 // Convention extraction helper (exported for testing)
@@ -104,12 +105,13 @@ async function scanDirectory(dir: string): Promise<SubprojectFingerprint> {
 // ---------------------------------------------------------------------------
 
 /** The data a convention review reads for a project, or a ToolError when the project or its codebase is missing. */
-export async function gatherConventionData(project: string) {
+export async function gatherConventionData(asked: string) {
+  const project = projectWorkspace(asked)?.project ?? asked;
   const projectMdPath = projectPath(project, "project.md");
   if (!(await fileExists(projectMdPath))) {
     throw new ToolError({
       code: ErrorCode.NOT_FOUND,
-      message: `Project "${project}" not found (no project.md).`,
+      message: projectNotFound(project, currentInstance().workspaces),
       suggestion: "Run the workspaces command to see the mounted workspaces and where to look, or init to create the project.",
     });
   }

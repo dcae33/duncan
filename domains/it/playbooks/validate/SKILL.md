@@ -1,6 +1,6 @@
 ---
 name: validate
-description: Detect cross-artifact drift in a project's spec→plan→state graph and optionally apply human-approved fixes. Wraps the deterministic `validate` CLI command — renders its violations as a readable report (detect mode, read-only), and on explicit request walks proposed fixes one violation at a time. Never writes without approval.
+description: Use to find drift between a project's specs, plans and state; fixes only what the person approves
 argument-hint: "[project] [--fix]"
 classification: recall
 classification-reason: Invokes the deterministic validate command and renders its findings; the engine decides, not the skill.

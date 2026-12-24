@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { splitFrontmatter } from "../self-improving/metadata.js";
+import { splitFrontmatter } from "../self-improving/frontmatter.js";
 
 /**
  * The knowledge page and index formats, parsed.

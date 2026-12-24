@@ -1,8 +1,7 @@
 ---
 name: lead-report
-description: Draft the operator's monthly update to their lead — working days
-  split per project, then Shipped and In Progress per project — in the exact
-  structure of their real report
+description: Use to draft the operator's monthly update to their lead, with
+  working days per project
 argument-hint: <YYYY-MM> [holidays YYYY-MM-DD ...]
 source: domains/it/playbooks/lead-report/SKILL.md
 ---

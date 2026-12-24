@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { cp, readFile, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { cutRecord } from "../find/passages.js";
 import { isSecretFileName } from "../secrets/list.js";
 import { BenchmarkError } from "./run-dir.js";
+import type { Configuration } from "./schema.js";
 
 /**
  * A side of a comparison: a folder a person prepared, from which every run of a configuration starts.
@@ -22,6 +24,17 @@ export interface PlannedSide {
   start: string;
   /** Made from the paths and contents of all its files. */
   fingerprint: string;
+  /** What its runs can know. Absent from a plan made before it was counted. */
+  holds?: Holdings;
+}
+
+/** How much a side holds, over what every run gets and what its tasks add. */
+export interface Holdings {
+  facts: number;
+  pages: number;
+  decisions: number;
+  /** Every other text: a spec, a project page, a list, or a plain side's notes. */
+  notes: number;
 }
 
 interface SideEntry {
@@ -88,6 +101,42 @@ export async function fingerprintSide(configuration: string, start: string): Pro
     hash.update(`${JSON.stringify([entry.path, entry.kind, isExecutable, content.length])}\n`).update(content);
   }
   return hash.digest("hex");
+}
+
+const MEMORY_FACT = /^workspaces\/[^/]+\/memory\/(?!(?:MEMORY|CORE)\.md$)[^/]+\.md$/;
+const KNOWLEDGE_PAGE = /^workspaces\/[^/]+\/projects\/[^/]+\/knowledge\/(?!INDEX\.md$)[^_/][^/]*\.md$/;
+const DECISIONS = /^workspaces\/[^/]+\/(?:projects\/[^/]+\/)?decisions\/.+\.md$/;
+/** What tells an agent how to work and nothing of the matter: a hidden folder, the engine, a host's page, an index, the rules, a form. */
+const NOT_A_NOTE = /(?:^|\/)[._]|^(?:engine|assistant|codebases)\/|(?:^|\/)(?:CLAUDE|AGENTS|GEMINI|MEMORY|CORE|INDEX)\.md$|^workspaces\/[^/]+\/memory\/rules\//;
+const IS_TEXT = /\.(?:md|txt)$/;
+
+const INSTANCE_FILE = "instance.yaml";
+
+/** The decisions a file holds: its numbered ones, or the file itself as one. */
+const decisionsIn = (file: string, text: string): number => Math.max(1, cutRecord({ file, kind: "decision", text }).filter((passage) => passage.number !== undefined).length);
+
+/** Count what a side holds, and refuse an install with nothing learned in it unless its configuration means that. */
+export async function holdingsOf(configuration: Configuration, start: string): Promise<Holdings> {
+  const holds: Holdings = { facts: 0, pages: 0, decisions: 0, notes: 0 };
+  for (const entry of await sideEntries(start)) {
+    const part = partOf(entry.path);
+    const file = entry.path.slice(part.length + 1).split(sep).join("/");
+    if (entry.kind !== "file" || !IS_TEXT.test(file) || NOT_A_NOTE.test(file)) continue;
+    const text = await readFile(join(start, entry.path), "utf-8");
+    if (text.trim() === "") continue;
+    if (MEMORY_FACT.test(file)) holds.facts += 1;
+    else if (KNOWLEDGE_PAGE.test(file)) holds.pages += 1;
+    else if (DECISIONS.test(file)) holds.decisions += decisionsIn(file, text);
+    else holds.notes += 1;
+  }
+  const isInstall = lstatSync(join(start, SIDE_COMMON, INSTANCE_FILE), { throwIfNoEntry: false }) !== undefined;
+  if (isInstall && holds.facts + holds.pages === 0 && configuration.noFacts !== true) {
+    throw new BenchmarkError(
+      `The start of configuration "${configuration.name}" cannot be used: ${start} is an install of Duncan with no fact in memory and no knowledge page, so a round would measure its weight without its content. ` +
+        "Give it what the other side knows, or set noFacts: true in the configuration when this is meant.",
+    );
+  }
+  return holds;
 }
 
 /** Copy a side into a fresh run directory: what every run gets, then the task's own files over it. */

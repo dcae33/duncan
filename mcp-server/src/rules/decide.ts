@@ -4,7 +4,7 @@ import { readCommand } from "./command.js";
 import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
 import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
 import { noteBefore } from "./after.js";
-import { HOOK_TEXT_LIMIT, momentSaying } from "./moments.js";
+import { HOOK_TEXT_LIMIT, forgetCalled, momentSaying } from "./moments.js";
 import { isShellTool, shellLineOf } from "./powershell.js";
 import { PROBE_FIELD } from "./probe.js";
 import { GIT_RULE, gitGuard } from "./git-guard.js";
@@ -170,9 +170,12 @@ const REPOSITORY_RULE: LoadedRule = { ...SETTINGS_RULE, name: "repository-hook",
 /** The person's own eye on what no command can judge, held the same way. */
 const LOOKS_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plan-looks", rule: "A plan whose looks wait for the person is done only on the person's yes to them." };
 
+/** What a project's knowledge base says, held the same way. */
+const KNOWLEDGE_RULE: LoadedRule = { ...SETTINGS_RULE, name: "knowledge-pages", rule: "Proposed pages go into a project's knowledge base only on the person's yes to them." };
+
 /**
  * What is the owner's alone stops for the owner's yes in the code, so that no switch of a rule opens
- * it: a saved change of the settings or of a repository's hook, the looks of a plan, and, while the rule on the memory is off, a keep that cannot be
+ * it: a saved change of the settings or of a repository's hook, the looks of a plan, proposed pages of knowledge, and, while the rule on the memory is off, a keep that cannot be
  * read for what it keeps.
  */
 function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
@@ -189,7 +192,7 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   if ("on" in asked) return isMemoryRuleOff ? refuse(asked.on, asked.instead) : undefined;
   const { content } = asked.saved;
   if (isOfMemory(content.kind)) return undefined;
-  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : SETTINGS_RULE;
+  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "knowledge" ? KNOWLEDGE_RULE : SETTINGS_RULE;
   if (keep.isWrapped) return refuse("keep through heavy-run", WITHOUT_HEAVY_RUN);
   try {
     const text = proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }, rules.map((rule) => rule.name));
@@ -349,6 +352,13 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
   if (checked) {
     const context = { rootDir: places.rootDir, settings, ...(places.home === undefined ? {} : { home: places.home }) };
     const decision = probe ? decide(step, rules, context).decision : decideAndRecord(step, rules, context);
+    if (decision.decision === "deny" && !probe) {
+      try {
+        forgetCalled({ tool, input: step.input, cwd: step.cwd }, { ...places, now: places.now ?? Date.now(), session: step.session ?? "", ...(step.agent === undefined ? {} : { agent: step.agent }), loaded: rules, off: settings.off });
+      } catch {
+        // The refusal stands without it.
+      }
+    }
     if (decision.decision === "deny") return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: decision.reason } });
     if (decision.decision === "allow" && !probe) weak = weakOf(act, rules, settings.off, context);
     if (act.kind === "command" && !probe) {

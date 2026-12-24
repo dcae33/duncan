@@ -1,6 +1,6 @@
 ---
 name: report
-description: Generate a project report for a specific audience and timeframe
+description: Use to write a project report for a given audience and period
 argument-hint: <project|all> <timeframe> [audience] [mine]
 classification: recall
 classification-reason: Selects and formats state already recorded, for an audience and a timeframe.

@@ -1,6 +1,6 @@
 ---
 name: inbox
-description: Process raw meeting notes, brain dumps, or task lists into organized actions
+description: Use to turn raw meeting notes, brain dumps or task lists into organized actions
 argument-hint: "[paste notes or path to file]"
 source: domains/it/playbooks/inbox/SKILL.md
 ---

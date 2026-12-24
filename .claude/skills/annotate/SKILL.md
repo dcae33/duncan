@@ -1,7 +1,7 @@
 ---
 name: annotate
-description: Start annotate mode — front a running frontend with the annotation
-  proxy so the operator can point at elements in the browser; or stop it
+description: Use to point at elements of a running frontend in the browser, or
+  to stop doing so
 argument-hint: <alias> | stop
 source: domains/it/playbooks/annotate/SKILL.md
 ---

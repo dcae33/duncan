@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { gradedParts, type CodeTask, type GradedPart } from "./grade.js";
 import { runGraderCommand, writeHiddenTests, type CommandResult } from "./grade-code.js";
-import { BenchmarkError, assertRunsRootIsolated, exportSource, headCommit, linkDependencyPaths } from "./run-dir.js";
+import { BenchmarkError, assertRunsRootIsolated, exportSource, headCommit, leaveOut, linkDependencyPaths } from "./run-dir.js";
 import { CHECKS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { HEAD_COMMIT, loadTasks } from "./schema.js";
 
@@ -85,15 +85,20 @@ export interface CheckContext {
 
 const CHECKS_SCRATCH = ".task-checks";
 
-/** Run one repository's hidden tests at its base and at its shipped commit. */
+/** Run one repository's hidden tests at its base and at its shipped commit, both without the files a run of the task is not given. */
 async function checkPart(task: CodeTask, part: GradedPart, scratch: string, context: CheckContext): Promise<PartResults> {
   const source = task.sources.find((entry) => entry.repo === part.repo)!;
   const repositoryDir = part.repo === "harness" ? context.harnessDir : join(context.codebasesDir, part.repo);
   const baseCommit = source.commit === HEAD_COMMIT ? await headCommit(context.harnessDir) : source.commit;
   const results = {} as PartResults;
+  let leftOut: string[] = [];
   for (const [label, commit] of [["base", baseCommit], ["shipped", part.shippedCommit]] as const) {
-    const directory = join(scratch, label);
-    await exportSource(repositoryDir, { repo: part.repo, commit, at: "." }, directory);
+    // Laid out as in a run directory, since the task names what it leaves out by its place there.
+    const directory = join(scratch, label, source.at);
+    await exportSource(repositoryDir, { repo: part.repo, commit, at: source.at }, directory, { keep: task.keepMedia });
+    // Only what a run would have lost: a file the shipped change adds is one a run can add too.
+    if (label === "base") leftOut = await leaveOut(join(scratch, label), task.omit);
+    else await Promise.all(leftOut.map((entry) => rm(join(scratch, label, entry), { recursive: true, force: true })));
     await linkDependencyPaths(directory, repositoryDir, part.linkDependencies);
     await writeHiddenTests(repositoryDir, part.shippedCommit, directory, part.hiddenTests);
     results[label] = await runGraderCommand(part.command, directory, task.grader.timeoutMinutes * 60 * 1000);

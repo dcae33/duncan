@@ -1,6 +1,6 @@
 ---
 name: what-changed
-description: Make the page that shows what changed in a project's code, for a session or a closed milestone, from what the session already knows
+description: Use to make the page that shows what changed in the code, for a session or a closed milestone
 argument-hint: "[project] [session|milestone name]"
 classification: judgement
 classification-reason: Chooses the few changes that explain the rest and words them for a reader who was not there.

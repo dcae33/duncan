@@ -72,19 +72,19 @@ function projectTitle(project: string): string {
   return project.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
-const indexBullet = (topic: string): string => `- [${titleFromTopic(topic)}](${topic}.md) - <!-- one-line answer -->`;
+export const indexBullet = (topic: string, title = titleFromTopic(topic), answer = "<!-- one-line answer -->"): string => `- [${title}](${topic}.md) - ${answer}`;
 
-function renderIndex(project: string, topics: string[]): string {
+export function renderIndex(project: string, topics: string[], about = `<!-- One short paragraph: what ${project} is and who it serves. -->`): string {
   return [
     `# ${projectTitle(project)}`,
     "",
-    `<!-- One short paragraph: what ${project} is and who it serves. -->`,
+    about,
     "",
     "Stack: <!-- languages, frameworks, stores, hosting -->",
     "",
     "## Topics",
     "",
-    ...topics.map(indexBullet),
+    ...topics.map((topic) => indexBullet(topic)),
     "",
   ].join("\n");
 }
@@ -108,8 +108,7 @@ function renderPage(template: string, topic: string): string {
  * The index with bullets added at the end of its Topics section (before the next level-two heading),
  * or with a Topics section appended when it has none.
  */
-function withBullets(index: string, topics: string[]): string {
-  const bullets = topics.map(indexBullet);
+export function withBullets(index: string, bullets: string[]): string {
   const lines = index.replace(/\n*$/, "").split("\n");
   const topicsAt = lines.findIndex((line) => /^##\s+Topics\s*$/i.test(line));
   if (topicsAt === -1) return [...lines, "", "## Topics", "", ...bullets, ""].join("\n");
@@ -181,7 +180,7 @@ export async function scaffoldKnowledge(roots: KnowledgeRoots, project: string, 
     const listed = new Set(parseIndex(index).entries.map((entry) => entry.topic));
     const unlisted = createdTopics.filter((topic) => !listed.has(topic));
     if (unlisted.length > 0) {
-      await writeFile(indexPath, withBullets(index, unlisted), "utf-8");
+      await writeFile(indexPath, withBullets(index, unlisted.map((topic) => indexBullet(topic))), "utf-8");
       result.updated.push(relative(INDEX_FILE));
     } else {
       result.kept.unshift(relative(INDEX_FILE));

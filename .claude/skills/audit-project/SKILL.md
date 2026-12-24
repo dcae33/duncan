@@ -1,10 +1,7 @@
 ---
 name: audit-project
-description: Audit a project (or all projects) for hygiene and state consistency
-  — file scaffold presence, meta.yaml validity, roadmap/summary alignment,
-  gitignore/push-safety, and legacy-directory cleanup. Delegates spec→plan→state
-  graph-integrity checks to the validate engine. Reports by default; applies
-  only safe, non-destructive fixes with --fix.
+description: Use to check a project's files and state for gaps and leftovers;
+  fixes safe ones with --fix
 argument-hint: "[project|all] [--fix]"
 source: domains/it/playbooks/audit-project/SKILL.md
 ---

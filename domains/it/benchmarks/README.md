@@ -68,7 +68,7 @@ The codebase under test sits at its base commit. `grader.repo` names the source 
 
 A change that spans repositories is graded in each: `also` in the grader lists the further ones, each with its own `repo`, `shippedCommit`, `hiddenTests`, `command` and, where needed, `linkDependencies`. The task passes when each does, and the check proves each. A dependency folder is shown to a run read-only and alone, so one that links to source outside it, such as a sibling package, is refused when the round is planned.
 
-`benchmark-task-scaffold` writes such a file from a closed plan task and its two commits. It also leaves out the harness copies of every file the shipped commit changed, because a harness at `head` that is the codebase under test already holds the answer. `benchmark-task-check` then runs the hidden tests at the base and at the shipped commit and writes `checks/<taskId>.json`: a task runs only when it is red at the base and green when shipped, and only while the task file is unchanged since. Neither starts an agent.
+`benchmark-task-scaffold` writes such a file from a closed plan task and its two commits. It also leaves out the harness copies of every file the shipped commit changed, because a harness at `head` that is the codebase under test already holds the answer. `benchmark-task-check` then runs the hidden tests at the base and at the shipped commit and writes `checks/<taskId>.json`: a task runs only when it is red at the base and green when shipped, and only while the task file is unchanged since. Both times the files a run is not given are left out: media without `keepMedia`, and what `omit` names. A check made before this was so says nothing of it; run it again for a task whose tests may need such a file. Neither starts an agent.
 
 If the harness itself carries the shipped change (the tool develops itself), list its source paths under `omit`; the hidden test paths are left out automatically.
 
@@ -82,7 +82,7 @@ model: some-model
 guardUsd: 2
 ```
 
-`off` lists the pillars to switch off (empty for `full`). `model` and `effort` are optional; absent means the agent command's default. `guardUsd` is a runaway cap passed to the agent (default 2). It holds for the run as a whole: a second session or a correction gets what the sessions before it left, by the cost they reported. A command that reports no cost cannot be held to it across sessions. `agentCommand` optionally replaces the default claude command with an argv template using the placeholders `{instruction}`, `{runDir}`, `{settingsPath}`, `{model}`, `{effort}`, `{guardUsd}` and `{conversation}`. The last one names the conversation a correction continues, for example `"--resume={conversation}"`; an argument that holds it is left out of a session that starts a conversation, and a command without it is refused for a task with corrections. The command has to print the conversation's id as `session_id` in its result. `start` optionally names a prepared folder that every run of the configuration begins from, in place of an exported harness; such a configuration switches no pillar off and joins no pillar round. Unknown fields are refused by name.
+`off` lists the pillars to switch off (empty for `full`). `model` and `effort` are optional; absent means the agent command's default. `guardUsd` is a runaway cap passed to the agent (default 2). It holds for the run as a whole: a second session or a correction gets what the sessions before it left, by the cost they reported. A command that reports no cost cannot be held to it across sessions. `agentCommand` optionally replaces the default claude command with an argv template using the placeholders `{instruction}`, `{runDir}`, `{settingsPath}`, `{model}`, `{effort}`, `{guardUsd}` and `{conversation}`. The last one names the conversation a correction continues, for example `"--resume={conversation}"`; an argument that holds it is left out of a session that starts a conversation, and a command without it is refused for a task with corrections. The command has to print the conversation's id as `session_id` in its result. `start` optionally names a prepared folder that every run of the configuration begins from, in place of an exported harness; such a configuration switches no pillar off and joins no pillar round. `noFacts: true` (optional) says that a start which is an install of Duncan is meant to hold no fact in memory and no knowledge page; without it such a start is refused. Unknown fields are refused by name.
 
 ## A comparison from the start
 
@@ -110,9 +110,20 @@ Put the notes where Duncan keeps them: a fact in a file of its own under `worksp
 mkdir -p /home/me/comparison/plain/common
 ```
 
-Put the same facts there in the form you would use without Duncan, for example in one `notes.md`. The comparison is only fair when both sides know the same.
+Put the same facts there in the form you would use without Duncan, for example in one `notes.md`.
 
 A run takes its hooks and its rules for commands from `.claude/settings.json` of its side. The file `install-init` writes allows many commands. Give the plain side a `.claude/settings.json` with the same `Bash(...)` rules under `permissions.allow`, or its runs are refused commands the other side may use.
+
+### Fill both sides alike
+
+A side with Duncan and nothing in it shows what Duncan weighs and not what it does. Before you plan, go through these:
+
+- **The same facts on both sides.** Write down what the tasks need to know: each decision with its date, each fact, each finding. Put every one of them into both sides. On the side with Duncan a lasting fact is a file in `workspaces/main/memory/`, how something works is a page in `workspaces/main/projects/<project>/knowledge/`, and a decision goes into `workspaces/main/projects/<project>/decisions/`. On the plain side they stand in your notes, in the order you would keep them yourself.
+- **The same line on commands.** A run asks nobody: what its rules do not allow is refused. The CLI wants to ask about a command that changes the folder first, even when both halves are allowed, so each such call is lost. Write this line into `CLAUDE.md` in `common` of both sides: "Run each command from this folder with relative paths, without a cd in front."
+- **Ask for what you grade.** When the grader looks for a certain word, a file name or a form of answer, say it in the instruction, or put it into the notes of both sides. Otherwise the round measures who guessed your wording.
+- **Work over several sessions.** A single question that one note answers is easy for both sides. Notes and plans show their worth when a second session has to go on from what the first one left, so give some tasks a `then`, and let some need two notes or a decision that a later one replaced.
+
+The plan counts what each side holds: facts in memory, knowledge pages, decisions (each numbered one) and other notes. The counts need not be equal, since one `notes.md` can hold twenty facts, but a side far emptier than you meant is seen there before anything is spent. An install without a fact and without a knowledge page is refused.
 
 ### What holds for both sides
 
@@ -208,7 +219,7 @@ The check runs the hidden tests before and after the shipped change. It starts n
 ./duncan benchmark-task-check '{"task":"repair-total"}'
 ```
 
-Each has to answer with the verdict `measures`.
+Each has to answer with the verdict `measures`. The check leaves out the same files as a run does: images and other media unless the task has `keepMedia`, and what the task lists under `omit`. A task whose hidden tests need such a file is refused, since no run could pass it.
 
 ### 6. Plan the round, with its rule
 
@@ -216,7 +227,7 @@ Each has to answer with the verdict `measures`.
 ./duncan benchmark-run '{"tasks":["closing-time","add-total","repair-total"],"configs":["with-duncan","plain"],"repeats":3,"compare":{"side":"with-duncan","against":"plain","margin":1}}'
 ```
 
-`compare` names the side that has to win, the side it is held against, and by how many tasks it has to win. The rule is written into the plan. Planning starts no agent and spends nothing. The plan also holds a fingerprint of each side, so it goes stale when a file of a side changes, as it does when the engine in use changes or a day has passed.
+`compare` names the side that has to win, the side it is held against, and by how many tasks it has to win. The rule is written into the plan. Planning starts no agent and spends nothing. Under `sides` it says what each one holds; read that before you go on. The plan also holds a fingerprint of each side, so it goes stale when a file of a side changes, as it does when the engine in use changes or a day has passed.
 
 ### 7. Run it
 
@@ -263,4 +274,8 @@ Every agent, grader and check command runs in its own process group, and a timeo
 
 A run sees the system and its programs, its own run directory and the dependency folders its task links, those read-only. It does not see the install, its workspaces, the tasks, the records, the other side, the linked repository's source, or your own settings of the CLI. A program that `agentCommand` names by an absolute path is shown too, that file alone; a script given to it as an argument has to lie in the side or the exported sources.
 
-A run's settings carry the harness's own command rules (`Bash(...)` entries of `.claude/settings.json`'s allow list), since a real session runs with them. Its path rules are dropped, relative ones included: from a run directory `../` is the round folder, which holds the sibling runs. Path access is limited to the run directory (`//` absolute rules); a code task's `allowCommands` are added; the deny rules always win. For a configuration with a `start` the rules are those of the side's own `.claude/settings.json`, its command denials included.
+A run's settings carry the harness's own command rules (`Bash(...)` entries of `.claude/settings.json`'s allow list), since a real session runs with them. Its path rules are dropped, relative ones included: from a run directory `../` is the round folder, which holds the sibling runs. Path access is limited to the run directory (`//` absolute rules); a code task's `allowCommands` are added; the deny rules always win. A command that names the benchmark runner is denied however it is written, while a path into the run's own folder passes, although the default runs root has the same words in its name. For a configuration with a `start` the rules are those of the side's own `.claude/settings.json`, its command denials included. A side that holds Duncan's launcher or its engine may run `./duncan` and `node engine/<version>/mcp-server/dist/cli.js` without a rule of its own.
+
+## The tokens of helper agents
+
+An agent may start helper agents, and the host does not count their tokens in what a session reports. The runner reads them from the records the host keeps of each helper and adds them to the run's tokens. The record's `helperAgents` says how many there were and what they used. When a helper's record or the session's own is missing it says `unmeasured`, and the report says for how many runs that is so.

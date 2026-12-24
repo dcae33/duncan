@@ -1,9 +1,7 @@
 ---
 name: benchmark
-description: Plan a harness benchmark round (by default the pillar round) from a
-  request, show the operator the plan with each pillar's run or reused line and
-  its token estimate, run it or queue it for tonight's night shift only after
-  the operator confirms in the conversation, then report it
+description: Use to plan a benchmark round, run or queue it after the person's
+  yes, and report it
 argument-hint: "[tasks or set] [a pillar or configurations] [repeats]"
 source: domains/it/playbooks/benchmark/SKILL.md
 ---

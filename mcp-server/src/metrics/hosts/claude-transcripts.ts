@@ -52,7 +52,7 @@ export function estimateImageTokens(width: number, height: number): number {
 }
 
 /** The tools that spawn a subagent; `Task` is the name older host versions used. */
-const SPAWN_TOOLS = new Set(["Agent", "Task"]);
+export const SPAWN_TOOLS = new Set(["Agent", "Task"]);
 
 /** Which input field names a call's target, per tool; the first one present wins. */
 const TARGET_FIELDS = [

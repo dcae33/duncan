@@ -146,6 +146,8 @@ const configurationSchema = z
     agentCommand: z.array(z.string()).min(1).optional(),
     /** The folder every run of this configuration starts from, instead of an exported harness: absolute, or relative to the root. */
     start: z.string().min(1).optional(),
+    /** Says that a start which is an install of Duncan is meant to hold no fact and no knowledge page. */
+    noFacts: z.boolean().optional(),
   })
   .refine((configuration) => configuration.start === undefined || configuration.off.length === 0, {
     path: ["off"],

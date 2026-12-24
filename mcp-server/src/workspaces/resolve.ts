@@ -51,6 +51,17 @@ export class ProjectConflictError extends Error {
   }
 }
 
+/** Thrown for a way of writing a name that two projects answer to. */
+export class AmbiguousProjectError extends Error {
+  constructor(asked: string, projects: string[]) {
+    super(`Project "${asked}" could be ${projects.map((project) => `"${project}"`).join(" or ")}. Write the name exactly as its folder is called.`);
+    this.name = "AmbiguousProjectError";
+  }
+}
+
+/** Whether an error refuses a project's name, so that a command answers with its message. */
+export const isProjectNameRefusal = (error: unknown): error is Error => error instanceof ProjectConflictError || error instanceof AmbiguousProjectError;
+
 /** Thrown for a workspace name the instance does not list. */
 export class UnknownWorkspaceError extends Error {
   constructor(workspace: string, listed: string[]) {
@@ -116,6 +127,54 @@ function projectNamesIn(projectsDir: string): string[] {
     .sort();
 }
 
+/** A project's name as it is compared: small letters, with a space, a dash and an underscore alike. */
+export function foldProjectName(name: string): string {
+  return name.trim().toLowerCase().replace(/[\s_-]+/g, "-");
+}
+
+/** The exact name wins, and two names that fold to the asked one are refused, so that none is picked by chance. */
+function folderNamed<Folder extends { projectsDir: string }>(folders: readonly Folder[], asked: string): { project: string; holders: Folder[] } {
+  if (!isProjectName(asked)) return { project: asked, holders: [] };
+  const holding = (project: string): Folder[] => folders.filter((folder) => isDirectory(join(folder.projectsDir, project)));
+  const exact = holding(asked);
+  if (exact.length > 0) return { project: asked, holders: exact };
+  const wanted = foldProjectName(asked);
+  const alike = [...new Set(folders.flatMap((folder) => projectNamesIn(folder.projectsDir)))].filter((project) => foldProjectName(project) === wanted).sort();
+  if (alike.length > 1) throw new AmbiguousProjectError(asked, alike);
+  return alike.length === 0 ? { project: asked, holders: [] } : { project: alike[0], holders: holding(alike[0]) };
+}
+
+/** How many letters have to change to make one name of the other. */
+function lettersApart(from: string, to: string): number {
+  let row = Array.from({ length: to.length + 1 }, (_, at) => at);
+  for (let at = 1; at <= from.length; at += 1) {
+    const next = [at];
+    for (let other = 1; other <= to.length; other += 1) {
+      next.push(Math.min(row[other] + 1, next[other - 1] + 1, row[other - 1] + (from[at - 1] === to[other - 1] ? 0 : 1)));
+    }
+    row = next;
+  }
+  return row[to.length];
+}
+
+const NEAREST_SHOWN = 3;
+
+/** What is said of a project no folder holds: that it was not found, and the nearest names there are. */
+export function projectNotFound(asked: string, folders: readonly { projectsDir: string }[]): string {
+  const wanted = foldProjectName(asked);
+  const distance = (project: string): number => {
+    const folded = foldProjectName(project);
+    const isPart = wanted !== "" && (folded.includes(wanted) || wanted.includes(folded));
+    return isPart ? 0 : lettersApart(wanted, folded) / Math.max(wanted.length, folded.length);
+  };
+  const nearest = [...new Set(folders.flatMap((folder) => projectNamesIn(folder.projectsDir)))]
+    .map((project) => ({ project, distance: distance(project) }))
+    .sort((a, b) => a.distance - b.distance || a.project.localeCompare(b.project))
+    .slice(0, NEAREST_SHOWN)
+    .map(({ project }) => project);
+  return `Project "${asked}" not found${nearest.length === 0 ? "" : `. The nearest names: ${nearest.join(", ")}`}`;
+}
+
 /** Every project of every workspace, workspace by workspace in instance order, each sorted by name. A conflicted name appears once per workspace holding it. */
 export function listProjects(instance: LoadedInstance): ProjectRef[] {
   const refs: ProjectRef[] = [];
@@ -143,19 +202,18 @@ export function findConflicts(instance: LoadedInstance): ProjectConflict[] {
     .sort((a, b) => a.project.localeCompare(b.project));
 }
 
-/** The workspace holding a project's folder, or null when none does. Throws ProjectConflictError when more than one does. */
+/** The project an asked name means, or null when no workspace holds it. Throws a refusal (isProjectNameRefusal) where it could be two. */
 export function findProject(instance: LoadedInstance, name: string): ProjectRef | null {
-  if (!isProjectName(name)) return null;
-  const holders = instance.workspaces.filter((workspace) => isDirectory(join(workspace.projectsDir, name)));
-  if (holders.length > 1) throw new ProjectConflictError(name, holders.map((workspace) => workspace.name));
+  const { project, holders } = folderNamed(instance.workspaces, name);
+  if (holders.length > 1) throw new ProjectConflictError(project, holders.map((workspace) => workspace.name));
   if (holders.length === 0) return null;
   const holder = holders[0];
   return {
-    project: name,
+    project,
     workspace: holder.name,
     boundary: holder.boundary,
     projectsDir: holder.projectsDir,
-    dir: join(holder.projectsDir, name),
+    dir: join(holder.projectsDir, project),
   };
 }
 
@@ -215,6 +273,10 @@ export function foldersToWalk(projectsDir: string, workspaces?: readonly Workspa
  * The config-free counterpart of projectsDirOf.
  */
 export function projectsDirAmong(project: string, fallback: string, workspaces?: readonly WorkspaceFolder[]): string {
-  if (workspaces === undefined || workspaces.length === 0 || !isProjectName(project)) return fallback;
-  return workspaces.find((workspace) => isDirectory(join(workspace.projectsDir, project)))?.projectsDir ?? fallback;
+  return folderNamed(workspaces ?? [], project).holders[0]?.projectsDir ?? fallback;
+}
+
+/** The project an asked name means among folders handed over, and every folder that holds it. The config-free counterpart of findProject. */
+export function projectAmong(asked: string, projectsDir: string, workspaces?: readonly WorkspaceFolder[]): { project: string; holders: { projectsDir: string; workspace?: string }[] } {
+  return folderNamed(foldersToWalk(projectsDir, workspaces), asked);
 }

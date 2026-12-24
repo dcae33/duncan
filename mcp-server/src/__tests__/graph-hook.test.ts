@@ -223,11 +223,11 @@ describe("the entry script", () => {
 
   it("is a thin wrapper over the tested module, with its own last-resort empty output", () => {
     const source = readFileSync(entry, "utf-8");
-    expect(source).toContain('await import("../dist/graph/hook.js")');
+    expect(source).toContain('await import("../dist/find/message.js")');
     expect(source).toContain("process.exit(0)");
     expect(source).toContain("CLAUDE_PROJECT_DIR");
     // No query, render or store logic here: the wrapper decides nothing.
-    expect(source).not.toMatch(/queryGraph|renderFacts|DatabaseSync/);
+    expect(source).not.toMatch(/queryGraph|renderFacts|DatabaseSync|scoredPassages/);
   });
 });
 

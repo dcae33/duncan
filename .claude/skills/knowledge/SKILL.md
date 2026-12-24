@@ -1,8 +1,6 @@
 ---
 name: knowledge
-description: Ask a project a technical question and get a short, sourced, dated
-  answer from its knowledge base, or maintain that knowledge base (work the
-  stale pages and the open gaps, or build a first one)
+description: Use to ask how a project works now, or to build and mend its knowledge base
 argument-hint: <project> ask <question> | <project> maintain
 source: domains/it/playbooks/knowledge/SKILL.md
 ---

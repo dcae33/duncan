@@ -76,7 +76,7 @@ describe("the workspace commands", () => {
         const never = cli("boundary-check", { workspace: "work" });
         expect(never.status).toBe(1);
         expect(JSON.parse(never.stderr).error).toMatch(/never-leaves: the boundary check is for workspaces that may leave the machine/);
-        expect(JSON.parse(cli("where", { project: "nowhere" }).stderr).error).toBe('Project "nowhere" not found');
+        expect(JSON.parse(cli("where", { project: "nowhere" }).stderr).error).toBe('Project "nowhere" not found. The nearest names: garden, acme-portal');
         expect(JSON.parse(cli("workspace-init", { name: "life", sphere: "x", boundary: "may-sync" }).stderr).error).toMatch(/already listed/);
         expect(JSON.parse(cli("where", { project: "garden", extra: 1 }).stderr).error).toMatch(/unknown field extra/);
       });

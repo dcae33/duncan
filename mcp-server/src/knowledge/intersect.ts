@@ -1,17 +1,18 @@
 import { posix } from "node:path";
 import { readKnowledgeBase, repoRelative, type KnowledgeRoots } from "./layout.js";
+import type { LackingTopic } from "./topics.js";
 
 /**
  * The knowledge line: which pages describe files a piece of shipped work touched.
  *
  * complete and a phase close name these pages so the finishing agent, which still holds the
- * context of the change, updates them before it stops. Advisory only: the caller treats any
+ * context of the change, proposes what changed before it stops. Advisory only: the caller treats any
  * failure here as no line.
  */
 
 export const KNOWLEDGE_LINE_REMINDER =
-  "This work touched files these knowledge pages describe: update their Current truth, Where in code, " +
-  "Common confusions and Changes, and restamp them, before stopping.";
+  "This work touched files these knowledge pages describe. When the work is finished, read each page and propose what " +
+  "changed in it with knowledge-propose, all pages at once and not fact by fact: one yes of the person's keeps it.";
 
 export interface KnowledgeLinePage {
   topic: string;
@@ -23,6 +24,8 @@ export interface KnowledgeLinePage {
 
 export interface KnowledgeLine {
   pages: KnowledgeLinePage[];
+  /** What the knowledge base says nothing of yet, at the close of a plan. */
+  lacks?: LackingTopic[];
   reminder: string;
 }
 

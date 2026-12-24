@@ -120,7 +120,10 @@ Sessions Duncan starts use Claude's command line, and `models-setup` picks how i
 
 ### Ask the repo and measure it
 
-- **Knowledge graph**: `refresh-graph` derives it from specs, plans, milestones and decisions, and `query-graph` answers a question from it, with an honest no-match and an `asOf` date for the past. On Claude Code two hooks keep it ambient: the index refreshes at session start and the ranked facts for each prompt are injected within a byte budget.
+- **One question, one step**: `find` takes a question in plain words and gives the passages of your records that decide it, each with its file, its line and its date. What holds now comes before what it replaced. It reads the files as they are, calls no model and needs no index. On Claude Code a hook gives up to two such passages with your message when they match it strongly, and nothing otherwise.
+- **A knowledge base that grows**: when a plan closes, `complete` names what the project's `knowledge/` lacks or may hold wrongly. `knowledge-propose` takes the pages the session wrote, checks each statement's source and keeps them all on one yes. Guide: [`docs/guides/knowledge-base.md`](docs/guides/knowledge-base.md).
+- **A subagent starts with what it needs**: `brief` prints the text to hand over with a task: the role, the facts and skills that bear on it, the conventions to read and the proof. `claim-task` gives the same facts and skills to an agent that does the task itself.
+- **Knowledge graph**: `refresh-graph` derives it from specs, plans, milestones and decisions, and `query-graph` answers a question from it, with an honest no-match and an `asOf` date for the past. On Claude Code a hook refreshes the index at session start.
 - **Evals and routing**: eval rows assert properties of the deterministic parts (`eval-run`, `eval-baseline`, `eval-delta`). Playbooks declare a `model-tier`, and `set-model-tier` refuses a change without a green eval delta.
 - **Metrics**: `snapshot-metrics` appends one dated record to `assistant/metrics/snapshots.jsonl`; `record-question` keeps the questions a session answered another way.
 - **Monthly effort**: `effort-month` splits a month's working days across projects in proportion to measured time, and `/lead-report` drafts the update.
@@ -131,7 +134,7 @@ Sessions Duncan starts use Claude's command line, and `models-setup` picks how i
 
 ### Skills and the personal layer
 
-Each workspace holds your profile, decisions, growth goals, tasks, inbox, journal and reports. The workflow's skills are LLM-neutral playbooks under `domains/it/playbooks/`, and a workspace can add or replace skills under `workspaces/{ws}/skills/`. Each is a slash command where the tool supports it (`.claude/skills/`, `.gemini/commands/`, `.cursor/commands/`, made by `sync-wrappers`) and runnable anywhere by reading its file. The shipped ones are indexed in [`domains/it/playbooks/SKILLS.md`](domains/it/playbooks/SKILLS.md); an install with workspaces gets its own index at `assistant/skills-map.md`, rebuilt by `skills-map`. The daily ones are `/catchup`, `/standup`, `/digest`, `/wrap-up` and `/plan-review`. The shipped personas are in `domains/it/personas/`; see [`docs/guides/creating-personas.md`](docs/guides/creating-personas.md).
+Each workspace holds your profile, decisions, growth goals, tasks, inbox, journal and reports. The workflow's skills are LLM-neutral playbooks under `domains/it/playbooks/`, and a workspace can add or replace skills under `workspaces/{ws}/skills/`. Each is a slash command where the tool supports it (`.claude/skills/`, `.gemini/commands/`, `.cursor/commands/`, made by `sync-wrappers`) and runnable anywhere by reading its file. The shipped ones are indexed in [`domains/it/playbooks/SKILLS.md`](domains/it/playbooks/SKILLS.md); an install with workspaces gets its own index at `assistant/skills-map.md`, rebuilt by `skills-map`. The daily ones are `/catchup`, `/standup`, `/digest`, `/wrap-up` and `/plan-review`. The shipped personas are in `domains/it/personas/`, and `brief` hands one to a subagent with its task; see [`docs/guides/creating-personas.md`](docs/guides/creating-personas.md).
 
 A project may also declare a design system: `refresh-tokens` snapshots its tokens, plans carry a `uiWork` level, and `quality-gate` honors the declaration.
 
@@ -144,7 +147,7 @@ Duncan's files and commands work with any assistant that can read a file and run
 | Workflow, memory, conventions, checks at close | yes | yes, through the CLI |
 | Slash-command skills | yes | Gemini CLI and Cursor; the others read the playbook file |
 | Rules held by code (the guard before each step, in Bash and in PowerShell) | yes | no: the rules are words in the init file, read first from `.ai/rules.md` |
-| Memory loaded at session start, graph facts beside a prompt, an agent sent back when its change fails a test | yes | no |
+| Memory loaded at session start, passages of the records given with a message, an agent sent back when its change fails a test | yes | no |
 | Sessions Duncan starts (console, review, night, benchmark) | yes, with Claude's command line, on Linux with bubblewrap | the same, from the command line; the session itself is always Claude's |
 
 The table in [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) under "Rules by host" is the full account for the rules, and [`docs/guides/surface-matrix.md`](docs/guides/surface-matrix.md) covers the surfaces.

@@ -45,4 +45,6 @@ Personas are loaded on demand — they cost ~150–400 tokens each, which is why
 
 ## Loading a persona
 
-Either reference one explicitly in a prompt ("act as the architect persona at `domains/it/personas/architect.md`") or wire it into a Claude Code agent definition under `.claude/agents/`. See `docs/guides/creating-personas.md`.
+For a subagent, `brief` does it: the text it prints for a task opens with the persona asked for as `role`. Without a `role` it takes the one named as the task's `owner`, else `doc-assistant` for a task that writes a text and `implementer` for any other. A workspace's own persona goes before the shipped one of that name.
+
+For the conversation itself, either reference one explicitly in a prompt ("act as the architect persona at `domains/it/personas/architect.md`") or wire it into a Claude Code agent definition under `.claude/agents/`. See `docs/guides/creating-personas.md`.

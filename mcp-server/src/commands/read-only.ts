@@ -1,7 +1,8 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { CommandError } from "./core.js";
-import { ProjectConflictError, type WorkspaceFolder } from "../workspaces/resolve.js";
+import { ProjectConflictError, isProjectNameRefusal, projectAmong, projectNotFound, type WorkspaceFolder } from "../workspaces/resolve.js";
+import type { SkillNote } from "../find/passages.js";
 import type { DetectResult, Violation } from "../validation/invariants.js";
 
 /**
@@ -46,6 +47,10 @@ export interface RepoContext {
   readonly workspaces?: readonly WorkspaceFolder[];
   /** The eval folders a fixture is looked up in, first to last. Absent means the corpus home under the root. */
   readonly evalsDirs?: readonly string[];
+  /** The skills in force, for the core that searches them by name and description. */
+  readonly skills?: () => Promise<readonly SkillNote[]>;
+  /** The engine's folder, for the core that searches its rules and guides. */
+  readonly engineDir?: string;
 }
 
 /** A read-only command's core: given its args, what the CLI would print. */
@@ -75,27 +80,20 @@ function requireProjectsDir(repo: RepoContext): string {
   return repo.projectsDir;
 }
 
-/**
- * Where a named project lives: the projects folder of the workspace holding its project.md, with the
- * workspace's name in workspace mode. A project no workspace holds falls back to the context's own
- * projects folder, so the caller's "not found" refusal reads as it always did. A name two workspaces
- * hold is a conflict and is refused, never resolved by picking one.
- */
-function holderOf(repo: RepoContext, project: string): { projectsDir: string; workspace?: string } {
-  const workspaces = repo.workspaces ?? [];
-  if (workspaces.length === 0) return { projectsDir: requireProjectsDir(repo) };
-  // The folder decides, as in the resolver: a name two workspaces hold is a conflict even if only one has a project.md.
-  const holders = workspaces.filter((workspace) => {
-    try {
-      return statSync(join(workspace.projectsDir, project)).isDirectory();
-    } catch {
-      return false;
-    }
-  });
-  if (holders.length > 1) throw new CommandError(new ProjectConflictError(project, holders.map((workspace) => workspace.name)).message);
-  if (holders.length === 0) return { projectsDir: requireProjectsDir(repo) };
-  return { projectsDir: holders[0].projectsDir, workspace: holders[0].name };
+/** Where a named project lives; one no workspace holds gets the context's own folder, so that the caller refuses it. */
+function holderOf(repo: RepoContext, asked: string): { project: string; projectsDir: string; workspace?: string; isFound: boolean } {
+  const inWorkspaces = (repo.workspaces?.length ?? 0) > 0;
+  try {
+    const { project, holders } = projectAmong(asked, inWorkspaces ? "" : requireProjectsDir(repo), repo.workspaces);
+    if (holders.length > 1) throw new ProjectConflictError(project, holders.map((folder) => folder.workspace ?? "main"));
+    return holders.length === 1 ? { project, ...holders[0], isFound: true } : { project, projectsDir: requireProjectsDir(repo), isFound: false };
+  } catch (error) {
+    if (isProjectNameRefusal(error)) throw new CommandError(error.message);
+    throw error;
+  }
 }
+
+const notFoundIn = (repo: RepoContext, project: string): string => projectNotFound(project, repo.workspaces?.length ? repo.workspaces : [{ projectsDir: requireProjectsDir(repo) }]);
 
 function requireProject(args: Record<string, unknown>): string {
   const project = args.project;
@@ -262,6 +260,8 @@ const recall: ReadOnlyCommand = {
 
     // Workspace mode: every mounted workspace's index, each under a heading naming the workspace and
     // its boundary, scoped against the projects of all workspaces. Legacy mode is the code below.
+    const asked = args.project === undefined || repo.projectsDir === undefined ? undefined : holderOf(repo, requireProject(args));
+    const unknown = asked === undefined || asked.isFound ? "" : `${notFoundIn(repo, asked.project)}\nWhat follows holds for every project.\n\n`;
     if (repo.workspaces && repo.workspaces.length > 0) {
       const { dirname, relative, sep } = await import("node:path");
       const { renderWorkspaceRecall, renderWorkspaceTitles } = await import("../recall.js");
@@ -291,7 +291,7 @@ const recall: ReadOnlyCommand = {
         });
       }
       if (args.titles === true) return renderWorkspaceTitles(sections, slugs, titleBudget);
-      return renderWorkspaceRecall(sections, slugs, args.project as string | undefined);
+      return unknown + renderWorkspaceRecall(sections, slugs, asked?.project);
     }
 
     // The same header the SessionStart hook has always printed; recall now decides
@@ -332,8 +332,8 @@ const recall: ReadOnlyCommand = {
         },
       ], titleBudget);
     }
-    const selected = selectPointers(pointers, slugs, args.project as string | undefined);
-    return [...header, ...selected.map((pointer) => pointer.line)].join("\n");
+    const selected = selectPointers(pointers, slugs, asked?.project);
+    return unknown + [...header, ...selected.map((pointer) => pointer.line)].join("\n");
   },
 };
 
@@ -377,8 +377,7 @@ export function detectReport(
 const validate: ReadOnlyCommand = {
   name: "validate",
   async run(repo, args) {
-    const project = requireProject(args);
-    const { projectsDir, workspace } = holderOf(repo, project);
+    const { project, projectsDir, workspace } = holderOf(repo, requireProject(args));
 
     // node:fs rather than utils/files, for the reason `recall` gives above: that module reaches the
     // repo config, and this core answers from the root it was handed.
@@ -390,7 +389,7 @@ const validate: ReadOnlyCommand = {
     } catch {
       // The command's own refusal, word for word: a row that names a project this repo does not have
       // must read as a missing project, not as a project with nothing wrong.
-      throw new CommandError(`Project "${project}" not found`);
+      throw new CommandError(notFoundIn(repo, project));
     }
 
     // In workspace mode the projects folder is not at the legacy depth, so the root travels with it.
@@ -441,14 +440,13 @@ const milestones: ReadOnlyCommand = {
       return { projects };
     }
 
-    const project = requireProject(args);
-    const { projectsDir, workspace } = holderOf(repo, project);
+    const { project, projectsDir, workspace } = holderOf(repo, requireProject(args));
 
     try {
       await access(join(projectsDir, project, "project.md"));
     } catch {
       // The command's own refusal, word for word.
-      throw new CommandError(`Project "${project}" not found`);
+      throw new CommandError(notFoundIn(repo, project));
     }
 
     const options = workspace === undefined ? { projectsDir } : { projectsDir, rootDir: repo.rootDir };
@@ -510,15 +508,25 @@ const reviewPlanCommand: ReadOnlyCommand = {
       return content === null ? planNotFound(fixture) : reviewPlanContent(fixture, content, null);
     }
 
-    const project = requireProject(args);
+    const asked = requireProject(args);
     const plan = args.plan;
     if (typeof plan !== "string" || plan === "") throw new CommandError("Missing required: project, plan");
-    const { projectsDir } = holderOf(repo, project);
+    const { project, projectsDir } = holderOf(repo, asked);
     // The command's own refusal, word for word.
     const projectMd = await readIfPresent(join(projectsDir, project, "project.md"));
-    if (projectMd === null) throw new CommandError(`Project "${project}" not found`);
+    if (projectMd === null) throw new CommandError(notFoundIn(repo, project));
     const content = await readIfPresent(join(projectsDir, project, "plans", plan));
     return content === null ? planNotFound(plan) : reviewPlanContent(plan, content, projectMd);
+  },
+};
+
+/** One question in plain words, answered with the passages of the records that bear on it. */
+const findCommand: ReadOnlyCommand = {
+  name: "find",
+  async run(repo, args) {
+    const { find } = await import("../find/find.js");
+    const { question, project, budget } = args as { question: string; project?: string; budget?: number };
+    return find({ ...repo, projectsDir: requireProjectsDir(repo) }, { question, project, budget });
   },
 };
 
@@ -537,7 +545,7 @@ const reviewPlanCommand: ReadOnlyCommand = {
  * because it happened to sound harmless.
  */
 export const READ_ONLY_COMMANDS: ReadonlyMap<string, ReadOnlyCommand> = new Map(
-  [activity, recall, timeline, validate, milestones, reviewPlanCommand].map((command) => [command.name, command]),
+  [activity, recall, timeline, validate, milestones, reviewPlanCommand, findCommand].map((command) => [command.name, command]),
 );
 
 /** The allowlist as a sorted, printable list — what a refusal names so the reader sees the whole set. */

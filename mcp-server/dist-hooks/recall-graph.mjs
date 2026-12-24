@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // UserPromptSubmit entry: read the harness's JSON from stdin, write the hook's JSON to stdout.
 //
-// Deliberately thin. All the behaviour lives in the tested module at src/graph/hook.ts; this file
+// Deliberately thin. All the behaviour lives in the tested module at src/find/message.ts, which gives
+// what the records say on the message; the file keeps its first name, since installs name it. This file
 // exists because the harness invokes a script, not a function. It is checked in (unlike dist/, which
 // is not) so a fresh clone has the entry point even before the first build, and every failure it can
 // have — an unbuilt dist, an unreadable stdin, anything — produces the same valid empty output the
@@ -12,9 +13,14 @@ const EMPTY = JSON.stringify({
 
 let output = EMPTY;
 try {
+  try {
+    (await import("node:module")).enableCompileCache?.();
+  } catch {
+    // Without the cache the hook is slower, never off.
+  }
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
-  const { runHook } = await import("../dist/graph/hook.js");
+  const { runMessageHook } = await import("../dist/find/message.js");
 
   let input = "";
   try {
@@ -26,7 +32,7 @@ try {
   // The repo root as the harness knows it, falling back to this file's own location so the hook
   // works when invoked directly.
   const rootDir = process.env.CLAUDE_PROJECT_DIR || fileURLToPath(new URL("../../", import.meta.url));
-  output = runHook(input, { rootDir });
+  output = await runMessageHook(input, { rootDir });
 } catch {
   output = EMPTY;
 }

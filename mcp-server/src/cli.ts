@@ -156,6 +156,9 @@ Commands:
   record-funnel   Record a proposal-funnel event (requires: event, proposalType, dedupKey, date; optional telemetryDb) — creates the telemetry DB on first use
   record-question Record one operator question a session answered, with how well it was served (requires: question, date; optional timestamp, answeredBy, quality good|partial|poor|unanswered, project, note, sourceKind knowledge|code|none, gap true|false, closesGap ts of the gap it resolves) — appends to the personal questions store
   knowledge-scaffold Scaffold a project's knowledge base: knowledge/INDEX.md and _template.md when absent, plus a page and an index bullet per named topic (requires: project; optional topics[] of kebab-case names) — additive only, never overwrites a file; returns created, kept and updated
+  knowledge-propose Save the pages a session wrote of what it learned, for one yes of the person's, writing nothing into the knowledge base (requires: project, pages[] of topic, answer, facts[] of says and source, optional title, aliases[], confusions[], remove[], changed; optional leaveOut[] of topics, about for a new index): checks each page's form, that each source exists, that no text has the form of a secret and that no statement stands twice, and answers as proposal-save does; without pages it names up to five topics the knowledge base lacks, from the project's newest decisions
+  brief           Make the text to hand to a subagent, at most 6,000 characters (requires: task, in words, or project, plan and taskId; optional role, the name of a persona): the role's brief, the task, the facts and skills that bear on it by the weighing of find, the conventions, the guide on writing for a text, the proof, and that it starts no agents — read-only, no model, printed as text
+  find            Answer a question in plain words with the passages of the records that decide it, best first, each with file, line, kind, date and workspace (requires: question; optional project, budget default 3000 characters) — read-only, no model, reads the files as they are now
   knowledge-search Search knowledge pages by text and alias, ranked: hits with topic, title, page path, verified date and up to three matching Current truth or Common confusions lines (requires: query; optional project, absent searches every project with knowledge/, limit default 3, budget default 1500 characters) — read-only, no model, compact JSON within the budget
   knowledge-drift Report which knowledge pages are stale against their repositories' git history since each page's verified commit: per page fresh, stale, untracked or unverifiable, per repository the commits and files that touched the page's paths (capped at 10, with a count), a missing repository or unknown commit as a status (requires: project) — read-only, git read commands only, no model; exit 1 only for a missing project
   benchmark-run   Plan, then run, a harness benchmark round (tasks[] of ids or a set name such as smoke, configs[], optional repeats default 3) — without planId it validates, writes the round plan with a token estimate (unknown until records exist) and the confirm line, and starts no agent; with the planId from that plan it runs every run in order against its configuration and writes one immutable record per run under assistant/benchmarks/runs/ with an instance file (domains/it/benchmarks/runs/ without one), the plan going to the benchmarks folder of the workspace holding its tasks, spending model tokens (requires: tasks, configs for a plan, or planId for a run); a configuration may start from a prepared folder (start), and compare {side, against, margin} writes into the plan which side has to win and by how many tasks; exit 1 on a missing or stale plan, unknown tasks or configurations, or a runs root under a repository — start only on the operator's explicit request
@@ -288,6 +291,9 @@ function fail(message: string, details?: unknown): never {
   process.exit(1);
 }
 
+/** Named one by one, since a root may name no engine and its folder is then an error to read. */
+const briefPlaces = (config: typeof import("./config.js").config): import("./brief/bearing.js").BriefPlaces => ({ rootDir: config.rootDir, projectsDir: config.projectsDir, engineDir: engineDirForReading(config), instance: config.instance });
+
 /**
  * Answer through a read-only command core, turning its refusal into the CLI's `fail`.
  *
@@ -295,13 +301,14 @@ function fail(message: string, details?: unknown): never {
  * operator's own command prints rather than a second implementation of it. See commands/read-only.ts.
  */
 async function readOnly(name: string, data: unknown): Promise<unknown> {
+  const { findPlacesOf } = await import("./brief/bearing.js");
   const { config } = await import("./config.js");
   const { runReadOnly } = await import("./commands/read-only.js");
   const { fixtureDirs } = await import("./workspaces/evals-dirs.js");
   try {
     return await runReadOnly(
       name,
-      { rootDir: config.rootDir, projectsDir: config.projectsDir, ...workspaceContext(config.instance), evalsDirs: fixtureDirs(config.instance, engineDirForReading(config)) },
+      { ...(await findPlacesOf(briefPlaces(config))), evalsDirs: fixtureDirs(config.instance, engineDirForReading(config)) },
       (data ?? {}) as Record<string, unknown>,
     );
   } catch (error) {
@@ -1641,6 +1648,27 @@ async function cmdKnowledgeScaffold(data: any): Promise<void> {
   }
 }
 
+/** Save the pages a session wrote for the person's one yes, or, given no pages, name the topics the knowledge base lacks; neither writes into it. */
+async function cmdKnowledgePropose(data: any): Promise<void> {
+  if (!data.project) fail("Missing required: project");
+  const { config } = await import("./config.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  try {
+    const roots = await knowledgeRoots(String(data.project));
+    if (data.pages === undefined) {
+      const { lackingTopics } = await import("./knowledge/topics.js");
+      succeed({ project: data.project, lacks: await lackingTopics(roots, String(data.project)) });
+    }
+    const { proposeKnowledge } = await import("./knowledge/propose.js");
+    const { savedAnswer } = await import("./rules/keep.js");
+    const found = findProject(config.instance, String(data.project));
+    const place = found === null || config.instance.mode !== "instance" ? "this install" : `the workspace ${found.workspace} (${found.boundary})`;
+    succeed(savedAnswer({ kind: "knowledge", input: await proposeKnowledge(data, { ...roots, place }) }, config));
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
 /**
  * Search knowledge pages by text and alias, no model. Printed compact rather than indented: the
  * budget is measured on the serialised hits, and this output lands in an asking agent's context.
@@ -2876,6 +2904,21 @@ async function cmdPromote(data: any): Promise<void> {
   }
 }
 
+/** The text to hand to a subagent, printed as it stands. */
+async function cmdBrief(data: any): Promise<void> {
+  const { config } = await import("./config.js");
+  const { briefFor } = await import("./brief/brief.js");
+  try {
+    console.log(await briefFor(data ?? {}, briefPlaces(config)));
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+async function cmdFind(data: any): Promise<void> {
+  console.log(JSON.stringify(await readOnly("find", data)));
+}
+
 async function cmdSkillsMap(data: any): Promise<void> {
   const { config } = await import("./config.js");
   const { join } = await import("node:path");
@@ -3742,6 +3785,7 @@ async function main(): Promise<void> {
     "record-funnel": cmdRecordFunnel,
     "record-question": cmdRecordQuestion,
     "knowledge-scaffold": cmdKnowledgeScaffold,
+    "knowledge-propose": cmdKnowledgePropose,
     "knowledge-search": cmdKnowledgeSearch,
     "knowledge-drift": cmdKnowledgeDrift,
     "knowledge-gaps": cmdKnowledgeGaps,
@@ -3790,6 +3834,8 @@ async function main(): Promise<void> {
     "usage-report": cmdUsageReport,
     "review-data-point": cmdReviewDataPoint,
     "unblacklist": cmdUnblacklist,
+    "find": cmdFind,
+    "brief": cmdBrief,
     "recall": cmdRecall,
     "record-use": cmdRecordUse,
     "promote": cmdPromote,
@@ -3858,7 +3904,20 @@ async function main(): Promise<void> {
     if (isBlocked(state, command)) fail(gateMessage(command));
   }
 
-  await handler(data);
+  await handler(await withFolderName(command, data));
+}
+
+/** The input with its project under the folder's own name; one without a project is not looked at, so that a command needing no instance runs without one. */
+async function withFolderName(command: string, data: unknown): Promise<unknown> {
+  if (typeof (data as { project?: unknown } | null)?.project !== "string") return data;
+  const { config } = await import("./config.js");
+  const { withProjectName } = await import("./workspaces/commands.js");
+  try {
+    return withProjectName(config.instance, command, data);
+  } catch (error) {
+    if (error instanceof CommandError) fail(error.message);
+    throw error;
+  }
 }
 
 main().catch((err) => {

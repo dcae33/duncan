@@ -54,6 +54,10 @@ root="${CLAUDE_PROJECT_DIR:-.}"
 source "$(dirname "${BASH_SOURCE[0]}")/engine-dir.sh" 2>/dev/null || exit 0
 index="$root/assistant/memory/MEMORY.md"
 cli="$engine/mcp-server/dist/cli.js"
+# A compacted conversation holds no rule and no passage it was given, so each may be given again.
+if [[ "${started_as:-}" == compact ]]; then
+  printf '%s' "$input" | NODE_OPTIONS= node "$engine/mcp-server/dist-hooks/memory-reminder.mjs" >/dev/null 2>&1 || true
+fi
 instance="$root/instance.yaml"
 budget=9000
 core_limit=3000

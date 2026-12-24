@@ -1,15 +1,12 @@
 #!/usr/bin/env bash
-# UserPromptSubmit adapter: inject knowledge-graph facts before the model wakes.
+# UserPromptSubmit adapter: give what the records say on a message, before the model wakes.
 #
-# The repo derives a queryable index of its own structured fields (implements, blockedBy, specRef,
-# wikilinks, ledger outcomes) into assistant/graph/graph.db. This hook queries that index with the
-# prompt itself and injects the ranked facts as additional context: no tool call, no model
-# involvement in retrieval, and no schema in the prompt. DERIVED, not authoritative: the files stay
-# canonical and the index is rebuilt by `refresh-graph`.
+# Up to two passages of `find` that match the message strongly, else nothing: no tool call and no model
+# in the retrieval. The files are read as they are now. The hook keeps its first name, from when it gave
+# facts of the knowledge graph, since installs name it in their settings.
 #
-# This runs on every prompt, so it is written to be impossible to trip over. An install that has
-# never derived a graph, an unbuilt dist, an absent node, a corrupted database — every one of them
-# passes the prompt through untouched.
+# This runs on every prompt, so it is written to be impossible to trip over: a root with no records, an
+# unbuilt dist, an absent node, each passes the prompt through untouched.
 set -euo pipefail
 
 # The project folder the host names (CLAUDE_PROJECT_DIR) stays the root; the engine is found from here.

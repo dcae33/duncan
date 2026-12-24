@@ -32,7 +32,9 @@ The map is `mcp-server/src/layers.ts`: one line for each folder of the source an
 | Folder | What it does |
 |---|---|
 | `activity/` | Keeps the log of events and reads working time and timelines from it |
+| `brief/` | Makes the text a subagent is handed, and what a claim gives of the records |
 | `commands/` | Holds the steps of the workflow that the command line and the console share |
+| `find/` | Answers a question with the passages of the records that decide it |
 | `governor/` | Measures how full a session's context is and warns |
 | `heavy/` | Runs test suites and builds one after another, fitted to the free memory |
 | `knowledge/` | Finds, checks and scaffolds the pages of a project's knowledge base |
@@ -123,6 +125,6 @@ Run the test from `mcp-server`: `npx jest --config jest.config.cjs src/__tests__
 
 ## What is not solved
 
-- Inside the core, 19 of its folders and the files `config-root.ts` and `config.ts` use each other in a circle. None of them can be taken out or understood quite alone.
+- Inside the core, 21 of its folders and the files `config-root.ts` and `config.ts` use each other in a circle. None of them can be taken out or understood quite alone.
 - Every release still holds every part. An engine lacks one only when somebody takes its folder out of `mcp-server/dist`, and the skills of that part are still offered.
 - Which parts deserve to be in the core is open. `knowledge`, `self-improving`, `activity`, `posture` and `governor` are there for now.

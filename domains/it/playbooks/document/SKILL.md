@@ -1,6 +1,6 @@
 ---
 name: document
-description: Generate scoped documentation for a completed milestone — a changelog entry, API delta, or architecture note — from what actually changed (the milestone's plan task files, its spec, and summary.md). Read-only; the operator curates the final prose.
+description: Use after a milestone to write its changelog entry, API delta or architecture note; read-only
 argument-hint: "[project] [milestone] [changelog|api|architecture]"
 classification: recall
 classification-reason: Renders what a completed milestone changed from its plan, spec and summary; the operator curates the prose.

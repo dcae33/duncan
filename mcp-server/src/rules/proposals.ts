@@ -9,6 +9,7 @@ import { readRule, type Rule } from "./record.js";
 import { repositoryHookText, type RepositoryHookInput } from "./repository.js";
 import { parseSetInput, rulesSet, type SetInput } from "./set.js";
 import { RULES_SETTINGS_FILE } from "./settings.js";
+import { knowledgeText, type KnowledgeInput, type ProposedFile } from "../knowledge/proposed.js";
 import { looksText, type Look, type LooksInput } from "../tasks/waiting.js";
 
 /**
@@ -20,8 +21,8 @@ import { looksText, type Look, type LooksInput } from "../tasks/waiting.js";
 
 export const PROPOSALS_FOLDER = "assistant/rules/proposals";
 
-/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move, a repository's hook and the looks of a plan, the one that saves it, since no other keeps one. */
-export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete" } as const;
+/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move, a repository's hook, the looks of a plan and pages of knowledge, the one that saves it, since no other keeps one. */
+export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete", knowledge: "knowledge-propose" } as const;
 export type ProposalKind = keyof typeof PROPOSAL_KINDS;
 /** The kinds that change the memory of a place; the owner's switch of the rule on the memory speaks of these alone. */
 export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule", "rules-move", "rules-move-back"] as const;
@@ -78,7 +79,8 @@ export type ProposalContent =
   | { kind: "rules-move-back"; input: MoveBack }
   | { kind: "rules-settings"; input: SetInput }
   | { kind: "repository-hook"; input: RepositoryHookInput }
-  | { kind: "plan-looks"; input: LooksInput };
+  | { kind: "plan-looks"; input: LooksInput }
+  | { kind: "knowledge"; input: KnowledgeInput };
 
 export interface SavedProposal {
   name: string;
@@ -152,6 +154,12 @@ export function contentOf(kind: unknown, data: unknown): ProposalContent {
       const isLook = (look: unknown): look is Look => isFields(look) && ["outcome", "open", "see"].every((field) => typeof look[field] === "string") && Object.keys(look).length === 3;
       if (!Array.isArray(looks) || looks.length === 0 || !looks.every(isLook)) throw new ProposalFault("A proposal of the kind plan-looks needs looks as a list of outcome, open and see.");
       return { kind, input: { ...(input as Omit<LooksInput, "looks">), looks } };
+    }
+    case "knowledge": {
+      const { files, ...input } = fieldsOf(kind, data, ["project", "place", "date"], [], ["files"]);
+      const isFile = (file: unknown): file is ProposedFile => isFields(file) && typeof file.file === "string" && typeof file.text === "string" && ["string", "undefined"].includes(typeof file.was) && Object.keys(file).every((field) => ["file", "text", "was"].includes(field));
+      if (!Array.isArray(files) || files.length === 0 || !files.every(isFile)) throw new ProposalFault("A proposal of the kind knowledge needs files as a list of file, text and was.");
+      return { kind, input: { ...(input as Omit<KnowledgeInput, "files">), files } };
     }
     default:
       throw new ProposalFault(`No kind of proposal is named ${String(kind)} (the kinds: ${Object.keys(PROPOSAL_KINDS).join(", ")}).`);
@@ -258,6 +266,8 @@ export function proposalText(content: ProposalContent, places: RulesPlaces, rule
       return repositoryHookText(content.input, places.rootDir);
     case "plan-looks":
       return looksText(content.input);
+    case "knowledge":
+      return knowledgeText(content.input);
   }
 }
 
@@ -276,6 +286,8 @@ function aboutOf(content: ProposalContent): string {
       return targetName(content.input.proposal.target);
     case "plan-looks":
       return `${content.input.project}-${content.input.milestone}`;
+    case "knowledge":
+      return content.input.project;
     default:
       return targetName(content.input.target);
   }

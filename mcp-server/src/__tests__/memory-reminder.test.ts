@@ -114,11 +114,23 @@ describe("how often", () => {
     await memory("topic_commits.md", topic(COMMIT_RULE, [], ["commit"]));
   });
 
-  it("says a rule once, again after the repeat time, and separately per session", () => {
+  it("says a rule once in a conversation, again after a compaction, and separately per session", () => {
+    const start = (source: string, session = "s1"): string => JSON.stringify({ hook_event_name: "SessionStart", session_id: session, source });
     expect(run(prompt("commit"))).not.toBe("");
     expect(run(prompt("commit"), NOW + 60_000)).toBe("");
     expect(run(prompt("commit", "other"), NOW + 60_000)).not.toBe("");
+    expect(run(prompt("commit"), NOW + REPEAT_AFTER_MS)).toBe("");
+    expect(run(start("startup"))).toBe("");
+    expect(run(prompt("commit"), NOW + REPEAT_AFTER_MS)).toBe("");
+    expect(run(start("compact"))).toBe("");
     expect(run(prompt("commit"), NOW + REPEAT_AFTER_MS)).not.toBe("");
+    expect(run(prompt("commit", "other"), NOW + REPEAT_AFTER_MS)).toBe("");
+  });
+
+  it("says a rule again only after a time where the host names no conversation", () => {
+    expect(run(prompt("commit", ""))).not.toBe("");
+    expect(run(prompt("commit", ""), NOW + 60_000)).toBe("");
+    expect(run(prompt("commit", ""), NOW + REPEAT_AFTER_MS)).not.toBe("");
   });
 
   it("logs each saying for the use counts, and leaves the memory file alone", async () => {

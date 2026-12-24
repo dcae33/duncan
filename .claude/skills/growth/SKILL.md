@@ -1,6 +1,6 @@
 ---
 name: growth
-description: Review and update personal growth goals, track skill development progress
+description: Use to review and update personal growth goals and skill progress
 argument-hint: "[add|review|log] [details]"
 source: domains/it/playbooks/growth/SKILL.md
 ---

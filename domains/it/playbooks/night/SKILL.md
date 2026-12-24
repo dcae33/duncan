@@ -1,6 +1,6 @@
 ---
 name: night
-description: Work the night shift with the operator by queuing a confirmed benchmark plan for tonight, skipping a night, setting the weekly override, showing tonight's plan through a dry run, and reading the last morning report
+description: Use to queue work for the night shift, skip a night, change its limit or read its last report
 argument-hint: "[queue | skip | override | plan | report | status]"
 classification: judgement
 classification-reason: Maps a free-form request to the one night action it means, and checks that a plan to queue was confirmed by the operator and that a ceiling to set was named by them.

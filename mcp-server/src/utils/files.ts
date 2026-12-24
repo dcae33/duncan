@@ -106,13 +106,18 @@ export function projectWorkspace(project: string): ProjectRef | null {
   return config.instance === undefined ? null : findProject(config.instance, project);
 }
 
+/** The folder name an asked project name means; a name no workspace holds stays as it was written. */
+function folderNameOf(project: string): string {
+  return projectWorkspace(project)?.project ?? project;
+}
+
 /**
  * Resolve a path within a project's context directory, in whichever workspace holds the project.
  * E.g. projectPath("my-app", "specs", "auth.md") -> {projects folder of my-app's workspace}/my-app/specs/auth.md
  * (legacy mode: {projectsDir}/my-app/specs/auth.md).
  */
 export function projectPath(project: string, ...segments: string[]): string {
-  return join(projectsDirFor(project), project, ...segments);
+  return join(projectsDirFor(project), folderNameOf(project), ...segments);
 }
 
 /**

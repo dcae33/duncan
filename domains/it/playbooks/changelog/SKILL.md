@@ -1,6 +1,6 @@
 ---
 name: changelog
-description: Assemble a human-readable changelog from completed milestones — newest-first, grouped by milestone, derived from task names and summary.md. Completed milestones only; read-only.
+description: Use to put together a readable changelog from completed milestones; read-only
 argument-hint: "[project] [since-date]"
 classification: recall
 classification-reason: Assembles entries from completed milestones' task names and summary.md; nothing is decided, only gathered and ordered.

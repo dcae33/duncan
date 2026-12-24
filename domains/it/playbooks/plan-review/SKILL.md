@@ -1,6 +1,6 @@
 ---
 name: plan-review
-description: Pre-finalize review of a draft plan — proofs that can fail, each part of done with the way it is seen, which work keeps behaviour, describe-not-prescribe (no code in actions), structural integrity (delegated to validate), and consistency with past plans in the project. Read-only; produces findings or a "ready" verdict.
+description: "Use before a drafted plan is worked on: finds weak proofs, gaps and conflicts; read-only"
 argument-hint: "[project] [plan-file]"
 classification: judgement
 classification-reason: Judges whether a draft plan's proofs can fail and show what done means, and whether its actions are free of prescribed code.

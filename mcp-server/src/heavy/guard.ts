@@ -31,6 +31,40 @@ export function heavyRunCommandLine(cliPath: string, argv: string[], cwd: string
   return `node ${shellQuote(cliPath)} heavy-run ${shellQuote(JSON.stringify({ command: argv, cwd }))}`;
 }
 
+const VARIABLE = /\$(?:\{[^}]*\}|[A-Za-z_]\w*|[0-9@*#?$!-])/;
+
+/** The parts of a word as written that the shell fills in, each apart from the text around it, quotes taken off. */
+function wordParts(raw: string): { text: string; isFilledIn: boolean }[] {
+  const parts: { text: string; isFilledIn: boolean }[] = [];
+  const add = (text: string, isFilledIn = false): void => void parts.push({ text, isFilledIn });
+  let quote = "";
+  for (let index = 0; index < raw.length; index++) {
+    const character = raw[index];
+    if (quote === "" && (character === "'" || character === '"')) quote = character;
+    else if (character === quote) quote = "";
+    else if (quote === "'") add(character);
+    else if (character === "\\" && (quote === "" || /[$`"\\]/.test(raw[index + 1] ?? ""))) add(raw[++index] ?? "");
+    else {
+      const variable = character === "$" ? VARIABLE.exec(raw.slice(index)) : null;
+      if (variable?.index === 0) {
+        add(variable[0], true);
+        index += variable[0].length - 1;
+      } else add(character);
+    }
+  }
+  return parts;
+}
+
+const isFilledIn = (raw: string): boolean => wordParts(raw).some((part) => part.isFilledIn);
+
+/** The heavy-run line of words as written: a variable stays outside the single quotes, so the shell fills it in as it would have. */
+function heavyRunLineAsWritten(cliPath: string, argv: string[], raws: string[], cwd: string | undefined): string {
+  if (cwd !== undefined && !raws.some(isFilledIn)) return heavyRunCommandLine(cliPath, argv, cwd);
+  const inQuotes = (text: string): string => JSON.stringify(text).slice(1, -1).replace(/'/g, `'\\''`);
+  const words = raws.map((raw) => `"${wordParts(raw).map((part) => (part.isFilledIn ? `'"${part.text}"'` : inQuotes(part.text))).join("")}"`);
+  return `node ${shellQuote(cliPath)} heavy-run '{"command":[${words.join(",")}]${cwd === undefined ? "" : `,"cwd":"${inQuotes(cwd)}"`}}'`;
+}
+
 function changeDirectory(current: string, target: string | undefined, platform?: NodeJS.Platform): string {
   const { resolve } = systemPaths(platform);
   if (target === undefined || target === "~") return homedir();
@@ -55,12 +89,18 @@ function heavyParts(command: string, folder: string, request: GuardRequest, dept
   const readPackage = request.readPackage ?? defaultPackageReader;
 
   let cwd = folder;
+  // A folder named by a variable is known only when the line runs; heavy-run then takes the folder it is started in.
+  let isFolderFilledIn = false;
+  // A text for another shell has variables that this one does not know.
+  const isBash = request.isForAnotherShell !== true && depth === 0;
   const parts: HeavyPart[] = [];
   for (const segment of segments) {
     const words = segment.words.map((word) => word.text);
     const argv = stripCommandPrefix(words);
     if (argv.length === 0) continue;
+    const raws = segment.words.slice(words.length - argv.length).map((word) => command.slice(word.start, word.end));
     if (argv[0] === "cd") {
+      isFolderFilledIn = raws.length > 1 && (isFilledIn(raws[1]) || (isFolderFilledIn && !/^[/~]/.test(argv[1])));
       cwd = changeDirectory(cwd, argv[1], request.platform);
       continue;
     }
@@ -74,7 +114,7 @@ function heavyParts(command: string, folder: string, request: GuardRequest, dept
       continue;
     }
     const job = inferHeavyJob(argv, cwd, readPackage);
-    if (job !== null) parts.push({ start, end, text: heavyRunCommandLine(request.cliPath, argv, cwd), kinds: [job.kind] });
+    if (job !== null) parts.push({ start, end, text: isBash ? heavyRunLineAsWritten(request.cliPath, argv, raws, isFolderFilledIn ? undefined : cwd) : heavyRunCommandLine(request.cliPath, argv, cwd), kinds: [job.kind] });
   }
   return parts;
 }

@@ -1,6 +1,6 @@
 ---
 name: knowledge
-description: Ask a project a technical question and get a short, sourced, dated answer from its knowledge base, or maintain that knowledge base (work the stale pages and the open gaps, or build a first one)
+description: Use to ask how a project works now, or to build and mend its knowledge base
 argument-hint: "<project> ask <question> | <project> maintain"
 classification: judgement
 classification-reason: Decides what a question's answer is and whether the pages settle it, and what a page must now say after the code moved.
@@ -10,7 +10,7 @@ classification-reason: Decides what a question's answer is and whether the pages
 
 You are the steward of one project's knowledge base: the pages under `workspaces/{ws}/projects/{project}/knowledge/` that say how the project works now, where in the code, why, and what people commonly misread. You are the one contact point for a technical question about the project, for the operator and for working agents alike.
 
-The format of the pages, the index and the commands is in `docs/guides/knowledge-base.md`. Read it the first time you steward a project.
+The format of the pages, the index and the commands is in `docs/guides/knowledge-base.md`. The first time you steward a project, read its sections "Page frontmatter", "Page sections", "The index" and "The steward", not the whole guide.
 
 ## Input
 
@@ -24,7 +24,7 @@ Examples:
 
 ## Write boundary
 
-You write only inside the project's `knowledge/` directory and the questions store (through `record-question`). You never edit code, workflow state (plans, milestones, the ledger), or any other context file (project.md, specs, decisions, summary.md, todos.md). If an answer shows one of those is wrong, say so in the answer or the report; do not fix it.
+You write only inside the project's `knowledge/` directory and the questions store (through `record-question`), the pages by way of `knowledge-propose` and the operator's one yes. You never edit code, workflow state (plans, milestones, the ledger), or any other context file (project.md, specs, decisions, summary.md, todos.md). If an answer shows one of those is wrong, say so in the answer or the report; do not fix it.
 
 Every statement on a page carries a source (a path in a repository, or a link to a decision or spec of the project) and the page's verification date covers it. Sources are linked, never copied: a page says what is true and points at where that is established.
 
@@ -76,19 +76,26 @@ When nothing settles the question, say so plainly in the answer, give Source kin
    node mcp-server/dist/cli.js knowledge-drift '{"project":"{project}"}'
    node mcp-server/dist/cli.js knowledge-gaps '{"project":"{project}"}'
    ```
-2. **For each stale page**, read the commits and files drift names, check the code as it is on the repository's default branch (the `ref` drift names for it, such as `origin/main`; read files with `git -C codebases/{repository} show {ref}:{path}`, since the working tree may be on another branch), and update Current truth, Where in code, Common confusions and Changes (a dated entry saying what changed). Then restamp every repository the page lists with today's date and the `head` drift reported for it, the tip of that default branch (quoted in the frontmatter). Never stamp a feature branch's head: drift reports a stamp the default branch does not contain as `unknown-commit`. A repository with `missingSources` lists paths the default branch no longer holds: find where the code moved, fix `sources` and Where in code, or drop the path if the code is gone.
-3. **For each open gap**, add the fact to the page it belongs on, with its source, or create a new page for a topic that has none. Write it as a statement of how things work in the section it belongs to, never as the question and its answer. Add to Common confusions only a misreading someone actually made (the gap's question shows it), not one a question merely could imply:
+2. **For each stale page**, read the commits and files drift names, check the code as it is on the repository's default branch (the `ref` drift names for it, such as `origin/main`; read files with `git -C codebases/{repository} show {ref}:{path}`, since the working tree may be on another branch), and write what changed: a fact that `replaces` a statement, a statement to `remove`, a new fact, and in `changed` one line for the page's log. A page that is still right is given with its topic alone. Read the whole page, since its new stamp says that all of it holds. The command stamps the tip of that default branch. Never stamp a feature branch's head: drift reports a stamp the default branch does not contain as `unknown-commit`. A repository with `missingSources` lists paths the default branch no longer holds: find where the code moved and replace the statements that rest on them; the command takes a path that is gone off the page.
+3. **For each open gap**, add the fact to the page it belongs on, with its source, or write a new page for a topic that has none. Write it as a statement of how things work, never as the question and its answer, and give the page the aliases a question might use. Give as `confusions` only a misreading someone actually made (the gap's question shows it), not one a question merely could imply.
+4. **When no knowledge base exists**, start one from the project's decisions. Without pages the command names up to five topics to begin with, each with the record it rests on:
    ```bash
-   node mcp-server/dist/cli.js knowledge-scaffold '{"project":"{project}","topics":["{topic}"]}'
+   node mcp-server/dist/cli.js knowledge-propose '{"project":"{project}"}'
    ```
-   Fill the page's frontmatter (title, aliases a question might use, sources, verified at the default branch's tip as in step 2) and its index bullet's one-line answer. Then record the question again, answered from the page, closing the gap. `closesGap` is the gap's `ts` exactly as knowledge-gaps printed it; the question is JSON-escaped as in ask mode, and no timestamp is passed:
+   Read those records, and the project page for the paragraph that opens the index (`about`), and write a page for each topic the operator will ask about. For somebody who fills in pages by hand, `node mcp-server/dist/cli.js knowledge-scaffold '{"project":"{project}","topics":["{topic}"]}'` makes them empty.
+5. **Propose everything at once**, and ask the operator once and not for each page:
+   ```bash
+   node mcp-server/dist/cli.js knowledge-propose <<'JSON'
+   {"project":"{project}","about":"{for a new index}","pages":[{"topic":"{topic}","title":"{title}","answer":"{one line}","aliases":[],"facts":[{"says":"{one fact, JSON-escaped}","source":"{repository}:{path} {symbol}"}],"confusions":[],"remove":[],"changed":"{one line}"}]}
+   JSON
+   ```
+   A source is code, as above, or a record such as `decisions/{file}.md`. The command makes the page's form, its links and its stamps, and refuses by name what has no source, stands twice or has the form of a secret. Show the text it answers and run its `keep` line. A page the operator turns down goes into `leaveOut`, and the command runs again. After the yes, record each gap's question again, answered from the page, which closes it. `closesGap` is the gap's `ts` exactly as knowledge-gaps printed it; the question is JSON-escaped as in ask mode, and no timestamp is passed:
    ```bash
    node mcp-server/dist/cli.js record-question <<'JSON'
    {"project":"{project}","question":"{the gap question verbatim, JSON-escaped}","date":"{YYYY-MM-DD}","answeredBy":"steward","quality":"good","sourceKind":"knowledge","closesGap":"{the gap record ts}"}
    JSON
    ```
-4. **When no knowledge base exists**, build a first one from the project's context files (project.md, specs, decisions, summary.md, todos.md) and its codebases: scaffold, write the index first (what the project is, its stack, one bullet per topic), then the pages the operator names. Every statement still needs a source and the stamps a commit.
-5. **Finish** by checking the result and reporting what changed:
+6. **Finish** by checking the result and reporting what changed:
    ```bash
    node mcp-server/dist/cli.js validate '{"project":"{project}"}'
    node mcp-server/dist/cli.js knowledge-drift '{"project":"{project}"}'

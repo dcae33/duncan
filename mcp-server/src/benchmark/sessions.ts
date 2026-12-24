@@ -64,6 +64,7 @@ const recordOf = (run: AgentRun, continues: ContinuedConversation | undefined): 
   ...(run.sessionId === undefined ? {} : { sessionId: run.sessionId }),
   ...(continues !== undefined ? { isContinued: true as const } : {}),
   tokens: run.tokens,
+  helperAgents: run.helperAgents,
   wallMs: run.wallMs,
   contextAtFirstAnswer: contextAtFirstAnswer(run.events, continues?.events),
   ...(run.transcriptPath === undefined ? {} : { transcriptPath: run.transcriptPath }),

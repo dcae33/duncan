@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { matchesStar, subcommandOf } from "./checks.js";
 import { readCommand, type CommandReading } from "./command.js";
@@ -10,7 +10,10 @@ import { isShellTool, shellLineOf } from "./powershell.js";
 import type { Moment } from "./record.js";
 import { readRulesSettings } from "./settings.js";
 import { clearOldSlips, dropSlips, readSlips, type Slip } from "./slips.js";
+import { cleanId, listenerOf, readSaid, saidFile } from "./told.js";
 import { systemPaths } from "../utils/windows.js";
+
+export { forgetSaid, listenerOf } from "./told.js";
 
 /**
  * Which rules a moment calls: a prompt, or a step an agent is about to take. A command is read for
@@ -19,7 +22,7 @@ import { systemPaths } from "../utils/windows.js";
  * name and file, so that none is dropped without a word.
  */
 
-/** A long session forgets too, so a rule may be said again after this long. */
+/** Where the host names no conversation, nothing tells of a new one, so a rule is said again after this long. */
 export const REPEAT_AFTER_MS = 30 * 60 * 1000;
 /** Where the sayings of the memory files of today are logged, for their use counts. */
 export const REMINDER_USE_LOG = "assistant/self-improving/reminder-uses.jsonl";
@@ -296,20 +299,6 @@ function slipSaying(context: MomentContext, listener: string): string {
   }
 }
 
-function readSaid(path: string): Record<string, number> {
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf-8")) as unknown;
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, number>) : {};
-  } catch {
-    return {};
-  }
-}
-
-const cleanId = (value: string): string => value.replace(/[^A-Za-z0-9-]/g, "").slice(0, 80);
-
-/** Who is told: a session, or one of its subagents, which has heard nothing of what its session was told. */
-export const listenerOf = (session: string, agent?: string): string => `${cleanId(session) || "no-session"}${agent === undefined || cleanId(agent) === "" ? "" : `-${cleanId(agent)}`}`;
-
 /** The file that keeps the whole list of the rules a listener's last step called, when they did not all fit. */
 export const calledFile = (rootDir: string, listener: string): string => join(rootDir, CALLED_FOLDER, `${cleanId(listener) || "no-session"}.json`);
 
@@ -324,9 +313,19 @@ export function readCalled(rootDir: string, listener: string): { at: string; rul
   }
 }
 
+/** A step was refused, so the rules that speak of it were not heeded and are said at the next one. */
+export function forgetCalled(event: MomentEvent, context: MomentContext): void {
+  const file = saidFile(listenerOf(context.session, context.agent), context.stateDir);
+  const heard = readSaid(file);
+  if (Object.keys(heard).length === 0) return;
+  const called = calledRules(event, context).filter((rule) => rule.file in heard);
+  if (called.length === 0) return;
+  for (const rule of called) delete heard[rule.file];
+  writeFileSync(file, JSON.stringify(heard), "utf-8");
+}
+
 /**
- * What to say at a moment, said again only after the time the reminders keep, for a session and for
- * each of its subagents apart. Each rule said is a line in the record of events, and the sayings of
+ * What to say at a moment, once in a conversation, for a session and for each of its subagents apart. Each rule said is a line in the record of events, and the sayings of
  * memory files of today are logged for their use counts. At a prompt, what the last messages broke
  * stands first.
  */
@@ -335,11 +334,11 @@ export function momentSaying(event: MomentEvent, context: MomentContext): Moment
   const opening = context.opening ?? ("prompt" in event ? slipSaying(context, listener) : "");
   const called = calledRules(event, context);
   if (called.length === 0) return { said: [], named: [], unnamed: [], text: opening };
-  const statePath = join(context.stateDir ?? tmpdir(), `duncan-reminders-${listener}.json`);
+  const statePath = saidFile(listener, context.stateDir);
   const heard = readSaid(statePath);
   const fresh = called.filter((rule) => {
     const last = heard[rule.file];
-    return typeof last !== "number" || context.now - last >= REPEAT_AFTER_MS;
+    return typeof last !== "number" || (context.session === "" && context.now - last >= REPEAT_AFTER_MS);
   });
   const separator = opening === "" ? "" : "\n\n";
   const answer = sayingOf(fresh, listener, HOOK_TEXT_LIMIT - opening.length - separator.length);

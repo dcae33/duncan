@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: On-demand self-improvement pass — surface improvement proposals, decay candidates, and the loop-health digest as one operator-reviewed batch
+description: Use to go through proposed improvements, stale items and the health of the loop in one batch
 argument-hint: "[scope]"
 classification: judgement
 classification-reason: Decides what the substrate should learn, what it should forget, and whether the loop is helping.

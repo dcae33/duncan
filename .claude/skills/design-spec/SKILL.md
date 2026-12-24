@@ -1,6 +1,6 @@
 ---
 name: design-spec
-description: Create a design spec — the conceptual "why and how" before implementation specs
+description: Use before a spec, to settle why something is built and how it should work
 argument-hint: <project> <name> [description]
 source: domains/it/playbooks/design-spec/SKILL.md
 ---

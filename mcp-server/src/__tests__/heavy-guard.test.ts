@@ -79,6 +79,35 @@ describe("a compound command", () => {
   });
 });
 
+describe("the command a refusal gives, run as it stands", () => {
+  let folder: string;
+  beforeEach(async () => {
+    folder = await mkdtemp(join(tmpdir(), "heavy given-"));
+    mkdirSync(join(folder, "api two"));
+    writeFileSync(join(folder, "cli.mjs"), "console.log(JSON.stringify({ input: JSON.parse(process.argv[3]), folder: process.cwd(), ci: process.env.CI }));\n");
+  });
+  afterEach(() => rm(folder, { recursive: true, force: true }));
+  const given = (command: string): { input: { command: string[]; cwd?: string }; folder: string; ci?: string } => {
+    const decision = decideHeavyGuard({ command, cwd: folder, cliPath: join(folder, "cli.mjs"), readPackage: () => ({ test: "jest" }) });
+    if (decision.decision !== "deny") throw new Error(`let through: ${command}`);
+    return JSON.parse(execFileSync("bash", ["-c", decision.wrapped], { cwd: folder, encoding: "utf-8" }));
+  };
+
+  it("keeps quotes, spaces and the folder", () => {
+    expect(given(`cd "api two" && CI=1 npx jest -t 'it'"'"'s "so"' src/a.ts`)).toEqual({ input: { command: ["npx", "jest", "-t", `it's "so"`, "src/a.ts"], cwd: join(folder, "api two") }, folder: join(folder, "api two"), ci: "1" });
+  });
+
+  it("lets the shell fill in a variable where the line did, and nowhere else", () => {
+    expect(given(`NAME='two words'; npx jest "$NAME" "src/\${NAME}.ts" '$NAME'`).input.command).toEqual(["npx", "jest", "two words", "src/two words.ts", "$NAME"]);
+  });
+
+  it("leaves the folder to the line when a variable names it", () => {
+    const { input, folder: where } = given(`DIR="api two"; cd "$DIR" && npx jest`);
+    expect(input).toEqual({ command: ["npx", "jest"] });
+    expect(where).toBe(join(folder, "api two"));
+  });
+});
+
 describe("allowed commands", () => {
   it.each([
     ["git status"],

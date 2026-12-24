@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
 import { secretDenials } from "../secrets/list.js";
+import { LAUNCHER_FILE } from "../self-improving/launcher.js";
 import { git } from "../utils/run-git.js";
 import { BENCHMARK_RUNS_DIR_ENV } from "../workspaces/part-settings.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
@@ -183,6 +184,9 @@ async function listEntries(dir: string, base = ""): Promise<string[]> {
   return entries;
 }
 
+/** Leave out of a run directory what no run may have and what its task leaves out. Returns the entries removed. */
+export const leaveOut = (runDir: string, omit: string[]): Promise<string[]> => removeMatching(runDir, [...ALWAYS_OMITTED, ...omit]);
+
 /** Remove everything the patterns name from the run directory, a removed directory taking its contents with it. Returns the entries removed. */
 async function removeMatching(runDir: string, patterns: string[]): Promise<string[]> {
   if (patterns.length === 0) return [];
@@ -281,6 +285,39 @@ export function moneyDenials(installRoot?: string): string[] {
   return [...LIMIT_DENIALS, ...[...new Set(resolved)].map((file) => `Edit(/${resolve(file)})`)];
 }
 
+const RUNNER_COMMAND = "benchmark-run";
+
+/** The signs a command line is written with: the printable ones, the tab and the line break. */
+const COMMAND_SIGNS = ["\t", "\n", ...Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index))];
+
+/** How much of a folder's name after the command's is told from it: the default folder goes on with an s and a slash. */
+const TOLD_SIGNS = 2;
+
+/** A denial of every command that holds a text, whose signs with a meaning in a pattern, then in a rule, stand for themselves. */
+const denialOf = (text: string, end: "" | "*"): string => `Bash(*${text.replace(/[\\*]/g, "\\$&").replace(/[\\()]/g, "\\$&")}${end})`;
+
+/** The denials of any command that names the runner. A rule cannot make an exception, so where the run's own path holds the name, each way it can go on is denied but the path's. */
+export function runnerDenials(runDir: string): string[] {
+  const goesOnWith = `${resolve(runDir)}/`.split(RUNNER_COMMAND).slice(1).map((rest) => rest.slice(0, TOLD_SIGNS));
+  if (goesOnWith.length === 0) return [denialOf(RUNNER_COMMAND, "*")];
+  const isOfPath = (text: string): boolean => goesOnWith.some((rest) => rest.startsWith(text));
+  const parted = [...new Set(["", ...goesOnWith.flatMap((rest) => Array.from(rest, (_, length) => rest.slice(0, length)))])];
+  return parted.flatMap((start) => [
+    denialOf(`${RUNNER_COMMAND}${start}`, ""),
+    ...COMMAND_SIGNS.filter((sign) => !isOfPath(`${start}${sign}`)).map((sign) => denialOf(`${RUNNER_COMMAND}${start}${sign}`, "*")),
+  ]);
+}
+
+/** The rules for a side's own command line, in the two ways its pages name it. */
+function commandLineRules(runDir: string): string[] {
+  const enginesDir = join(runDir, "engine");
+  const engines = existsSync(enginesDir) ? readdirSync(enginesDir).map((version) => `engine/${version}/mcp-server/dist/cli.js`) : [];
+  return [
+    ...(existsSync(join(runDir, LAUNCHER_FILE)) ? [`Bash(./${LAUNCHER_FILE}:*)`] : []),
+    ...engines.filter((path) => existsSync(join(runDir, path))).map((path) => `Bash(node ${path}:*)`),
+  ];
+}
+
 export function buildRunSettings(
   baseSettings: JsonObject,
   runDir: string,
@@ -309,7 +346,7 @@ export function buildRunSettings(
         "Bash(node mcp-server/dist/cli.js:*)",
         ...allowCommands,
       ])],
-      deny: ["Bash(*benchmark-run*)", "Bash(git push:*)", ...moneyDenials(installRoot), ...secretDenials(installRoot), ...(keepsCommandDenials ? commandRules(harnessRules?.deny) : [])],
+      deny: [...runnerDenials(runDir), "Bash(git push:*)", ...moneyDenials(installRoot), ...secretDenials(installRoot), ...(keepsCommandDenials ? commandRules(harnessRules?.deny) : [])],
     },
   };
 }
@@ -481,8 +518,7 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
 
   const off = offPillars(request.configuration, request.pillars);
   const removedHooks = off.flatMap((pillar) => pillar.hooks);
-  const removed = await removeMatching(runDir, [
-    ...ALWAYS_OMITTED,
+  const removed = await leaveOut(runDir, [
     ...(request.side === undefined ? [] : OMITTED_FROM_A_SIDE),
     ...(request.omit ?? []),
     ...off.flatMap((pillar) => pillar.paths),
@@ -511,7 +547,7 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     off.flatMap((pillar) => (pillar.setting === undefined ? [] : [[pillar.setting.key, pillar.setting.off] as const])),
   );
   await mkdir(dirname(settingsPath), { recursive: true });
-  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, request.allowCommands, request.installRoot, request.side !== undefined), null, 2)}\n`);
+  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, [...(request.side === undefined ? [] : commandLineRules(runDir)), ...(request.allowCommands ?? [])], request.installRoot, request.side !== undefined), null, 2)}\n`);
 
   const author = {
     GIT_AUTHOR_NAME: "benchmark",

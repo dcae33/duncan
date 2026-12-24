@@ -1,5 +1,5 @@
 /**
- * The UserPromptSubmit hook: query the index and put the facts in front of the model before it wakes.
+ * A UserPromptSubmit hook that puts the graph's facts in front of the model. No shipped hook calls it: find/message.ts answers messages.
  *
  * Two properties are the whole of this module, and everything else is in service of them.
  *

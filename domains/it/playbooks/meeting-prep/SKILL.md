@@ -1,6 +1,6 @@
 ---
 name: meeting-prep
-description: Prepare talking points and context for an upcoming meeting
+description: Use before a meeting, for talking points and context
 argument-hint: <project|topic> [meeting-type]
 classification: recall
 classification-reason: Gathers the project context and open questions a meeting will need and lays them out.

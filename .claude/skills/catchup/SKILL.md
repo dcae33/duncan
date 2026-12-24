@@ -1,6 +1,6 @@
 ---
 name: catchup
-description: Get caught up on a project you haven't touched recently
+description: Use to get caught up on a project not touched recently
 argument-hint: <project> [timeframe]
 source: domains/it/playbooks/catchup/SKILL.md
 ---

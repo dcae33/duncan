@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { LEGACY_PLACE, workspaceFolders } from "../workspaces/folders.js";
 import { momentOfTriggers, readRule, type Moment, type Rule, type RuleFault } from "./record.js";
+
+export { workspaceFolders } from "../workspaces/folders.js";
 
 /**
  * The rules in force on a root: the engine's first, then each mounted workspace's in the instance's
@@ -12,7 +15,6 @@ import { momentOfTriggers, readRule, type Moment, type Rule, type RuleFault } fr
 export const RULES_FOLDER = "rules";
 /** The place of the rules the product ships. */
 export const ENGINE_PLACE = "engine";
-const LEGACY_PLACE = "main";
 
 export interface RuleSource {
   /** "engine", or the workspace's name. */
@@ -43,29 +45,6 @@ export interface RulesPlaces {
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-/** Each mounted workspace's folder, from the instance's list; with no instance file, the legacy root's personal folder. */
-export function workspaceFolders(rootDir: string): { place: string; dir: string; legacy: boolean }[] {
-  let text: string;
-  try {
-    text = readFileSync(join(rootDir, "instance.yaml"), "utf-8");
-  } catch {
-    return [{ place: LEGACY_PLACE, dir: join(rootDir, "assistant"), legacy: true }];
-  }
-  let rows: unknown;
-  try {
-    rows = record(parseYaml(text))?.workspaces;
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(rows)) return [];
-  return rows.flatMap((row) => {
-    const name = record(row)?.name;
-    const path = record(row)?.path;
-    if (typeof name !== "string" || typeof path !== "string" || path.startsWith("/") || path.split("/").includes("..")) return [];
-    return [{ place: name, dir: join(rootDir, path), legacy: false }];
-  });
 }
 
 /** The rules folder of each mounted workspace, or of the legacy root's memory. */

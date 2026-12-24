@@ -1,6 +1,6 @@
 ---
 name: digest
-description: Generate a daily digest of work activity and priorities across all projects, including a cross-project priority signal that surfaces stalled/neglected projects. File-based (no database).
+description: Use for a daily digest of activity and priorities across all projects, stalled ones included
 argument-hint: "[yesterday|today|YYYY-MM-DD]"
 model-tier: light
 classification: recall

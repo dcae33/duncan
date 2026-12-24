@@ -1,5 +1,6 @@
 import { listKnowledgeProjects, projectExists, readKnowledgeBase, repoRelative, type KnowledgeRoots, type LoadedPage } from "./layout.js";
 import { oldestVerified } from "./page.js";
+import { STOP_WORDS, stem, tokens } from "./words.js";
 import { ProjectConflictError, foldersToWalk } from "../workspaces/resolve.js";
 
 /**
@@ -58,31 +59,7 @@ export interface SearchOptions {
   budget?: number;
 }
 
-const STOP_WORDS = new Set([
-  "the", "and", "for", "are", "but", "not", "you", "all", "any", "can", "has", "have", "had", "was",
-  "were", "does", "did", "what", "which", "who", "whom", "how", "why", "when", "where", "this",
-  "that", "these", "those", "with", "from", "into", "about", "there", "their", "them", "they",
-  "its", "our", "your", "than", "then", "also", "just", "only", "more", "much", "many", "some",
-  "should", "would", "could", "will", "shall", "may", "might", "must", "being", "been", "here",
-  "mean", "means", "still", "yet", "very", "one", "per", "out", "use", "used",
-]);
-
-/** Fold case and accents, then split into alphanumeric tokens. */
-function tokens(text: string): string[] {
-  return text
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token !== "");
-}
-
-/** A light plural fold, so "roles" meets "role" and "permissions" meets "permission". */
-function stem(token: string): string {
-  return token.length > 4 && token.endsWith("s") && !token.endsWith("ss") ? token.slice(0, -1) : token;
-}
-
-/** The words that carry meaning: three letters or more, not a stop word, plural-folded. */
+/** The words that carry meaning: three letters or more, not a stop word, folded to the form they share. */
 function meaningful(text: string): Set<string> {
   return new Set(tokens(text).filter((token) => token.length >= 3 && !STOP_WORDS.has(token)).map(stem));
 }

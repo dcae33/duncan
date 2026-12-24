@@ -2,6 +2,6 @@
 
 # start-here
 
-The first-run initialization journey — set up this repo for your LLM(s), configured and personalized, while learning how it works by using it
+Use first on a new install: sets Duncan up for you while showing how it works
 
 Read `domains/it/playbooks/start-here/SKILL.md` and follow it as the instructions for this command. Treat `domains/it/playbooks/start-here/` as the base directory. Any text after the command is the argument.

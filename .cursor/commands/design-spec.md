@@ -2,6 +2,6 @@
 
 # design-spec
 
-Create a design spec — the conceptual "why and how" before implementation specs
+Use before a spec, to settle why something is built and how it should work
 
 Read `domains/it/playbooks/design-spec/SKILL.md` and follow it as the instructions for this command. Treat `domains/it/playbooks/design-spec/` as the base directory. Any text after the command is the argument.

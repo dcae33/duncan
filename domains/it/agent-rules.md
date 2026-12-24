@@ -101,23 +101,18 @@ The phrasings are illustrative, not a whitelist: match the intent, and when the 
 
 ## Knowledge Graph
 
-The repo's entities and their relationships — specs, FRs, plans, tasks, milestones, decisions, memories, conventions and the edges between them — are derived into a queryable index. For lookup-shaped questions, query the graph before reading files. File archaeology for "which plans implement FR-003" or "what constrains this milestone" wastes tokens the index answers in milliseconds; judgement-shaped work (reviewing, designing, deciding) stays with the model — the graph only retrieves.
+The repo's entities and their relationships (specs, FRs, plans, tasks, milestones, decisions, memories, conventions) are derived into a queryable index. What decides a question is asked of `find`; how things hang together, "which plans implement FR-003" or "what constrains this milestone", is asked of the graph before files are read. Judgement-shaped work stays with the model.
 
 ### Commands
 
-- `node mcp-server/dist/cli.js refresh-graph` — derive/refresh the index (no args; optional `dryRun`, `force`). No-op when no source drifted; names what moved when one has. The index is regenerable working data, never committed.
-- `node mcp-server/dist/cli.js query-graph '{"question":"..."}'` — ranked facts with sources and validity (optional `hops`, `topK`, `asOf`). Ranking is path-membership between seeds; an unanswerable question returns an honest no-match, never a guess.
-
-### The temporal vocabulary
-
-Every fact carries a validity interval derived from the ledger: `asOf` a date answers what was true then — a reverted milestone's facts read live inside their window and closed after, with the cause attached. Supersession closes intervals; nothing is deleted.
+- `node mcp-server/dist/cli.js refresh-graph` — derive/refresh the index (no args; optional `dryRun`, `force`). No-op when no source drifted. The index is regenerable working data, never committed.
+- `node mcp-server/dist/cli.js query-graph '{"question":"..."}'` — ranked facts with sources and validity (optional `hops`, `topK`, `asOf`); an unanswerable question returns an honest no-match. Knowledge topics are in the graph: naming one gives its page's one-line answer, path and date first.
 
 ### Boundaries
 
-- The graph is derived deterministically from structured fields; no LLM writes to it, and its facts are only as current as the last refresh — when state changed this session, refresh before querying.
-- Facts are also injected automatically at prompt time via the UserPromptSubmit hook when the index exists; absence of the index means silent pass-through, so a missing injection is a signal to refresh, not an error.
-- Knowledge topics are in the graph: a question naming a topic gets that page's one-line answer, path and verified date first, from the hook and `query-graph` alike, within the same injection bound.
-- The graph never overrides the files: sources stay canonical, and a graph/file disagreement means the index is stale.
+- Every fact carries a validity interval from the ledger: `asOf` a date answers what was true then. Supersession closes intervals; nothing is deleted.
+- The graph is derived from structured fields and no LLM writes to it. It is as current as its last refresh: when state changed this session, refresh first. The files stay canonical.
+- On Claude Code a person's message brings up to two passages of `find` when they match strongly. None does not mean the records are silent: ask.
 
 ## Knowledge Base
 
@@ -127,7 +122,7 @@ A project may hold a `knowledge/` directory: a one-screen `INDEX.md` and one pag
 - **Slimming existing files to this rule is operator-gated per project, never automatic.** No agent rewrites a project's summary, todos or project.md to fit it unasked.
 - **A technical question about a project goes to the steward** (`/knowledge {project} ask ...`, or `domains/it/playbooks/knowledge/SKILL.md`), the one contact point, rather than a dig through summary.md, todos.md or other history files.
 - **In the console**, `serve` renders a project's index at `/knowledge/{slug}`, each page at `/knowledge/{slug}/{topic}` with stale pages marked, and search at `/knowledge/{slug}?q=`.
-- **Act on the knowledge line.** When `complete` or a phase-closing `update-status` returns a `knowledge` field, update the pages it names before stopping, while the context of the change is still held.
+- **Act on the knowledge line.** When `complete` or a phase-closing `update-status` returns a `knowledge` field, write what its pages now say and what it lacks, and propose it with `knowledge-propose`, once, when the work ends.
 
 ## Workflow Evals
 
@@ -198,7 +193,7 @@ Sub-agent spawns cost 15–30k tokens of overhead before any work, and delegatio
 - **A plan's phases run in one context.** When a phase closes, update-status adds a `handoff` line telling the agent to save its notes with `checkpoint` and carry on. Reset only at the soft cap or on operator call: add pending notes to your part of the notes file, run `checkpoint` with `handoff: true`, and continue in a fresh session from the `resumePrompt` it returns; that session's first call is the `resume` the prompt names. The notes file is what makes resets cheap.
 - **The context-budget line**: past the soft cap the host may inject one line saying so (Claude Code's PostToolUse hook, once per 100k step, only where `contextBudgetWarning` switches it on: off by default, `subagents` or `on`); follow it as a reset: the same notes, `checkpoint` with `handoff: true`, and the `resumePrompt` to the operator.
 - **Implementer context budget (operator-directed 2026-09-28; moved to the soft cap 2026-10-16; no run-on 2026-10-28)**: an implementer sub-agent works within the soft cap of context (`contextSoftCap`, default 300k; an install sets its own in `config.json` at its root, and only a root that holds the engine uses `mcp-server/config.json`). The cap is its handover point: before it reaches the cap it adds its progress to its part of the working-notes file, runs `checkpoint` with `handoff: true` and stops. The orchestrator then retires it and spawns a fresh implementer briefed with the resume prompt. The notes file is the handoff; nothing carries over through the conversation.
-- **The order to a builder** is the goal, what done means, the proofs, the limits and what must not be touched, with pointers to the files, enough for the builder to find its own way: how to get there is the builder's. Never diagnosis dumps or step-by-step recipes.
+- **The order to a builder** comes from `brief`: role, facts, skills, conventions. Add the goal, what done means, the proofs, the limits and what must not be touched: how to get there is the builder's. Never diagnosis dumps or step-by-step recipes.
 - **Model**: prefer a strong coding model for implementation; a prompted override is honored. No concrete model is named here on purpose — model quality shifts faster than rules should.
 
 ## Plan & Task Conventions
@@ -223,6 +218,15 @@ Sub-agent spawns cost 15–30k tokens of overhead before any work, and delegatio
 
 Spec-first cycle: `create-spec` → `create-plan` → `/plan-review` (gate) → `next-tasks` → `claim-task` → execute → `update-status` → `complete`.
 
+## Starting, Skills and Conventions
+
+- **Ask before you search.** `find '{"question":"..."}'` gives the passages that decide, out of decisions, specs, notes, knowledge, memory and skills; one marked `replacedBy` no longer holds. Ask again in other words before you search by hand.
+- **The command line is the preferred surface**: `node mcp-server/dist/cli.js <command> '<json>'`. Exit 0 is success, the answer on stdout; exit 1 an error, on stderr.
+- **The host LLM is a swappable loader.** Context, memory and conventions are the repo's and travel with it, so nothing is kept in a host's own store.
+- **Skills are playbooks.** Their wrappers in `.claude/skills/`, `.gemini/commands/` and `.cursor/commands/` are made with `sync-wrappers`, never by hand.
+- **Memory at the start** is the titles of each index, a long one cut to its subject; `recall '{"project":"{name}"}'` gives a project's own.
+- **Conventions**: the base `domains/it/conventions.md` first, then the workspace's `conventions.md`, which alone takes a new one.
+
 ## Self-Improving Loop
 
 The repo improves with use — operator-approved at every step (confirm-before-persist); nothing self-modifies silently. `/wrap-up` proposes improvements from a session; `/reflect` runs the whole loop on demand. The loop-internal CLI commands (producer/approval, usage→permanence, skill hygiene, measure & curate) are invoked by those skills — you rarely call them directly. Telemetry is a scoped `node:sqlite` store (personal, gitignored; needs Node ≥ 22.5). Learned content is provenance-tagged. Contracts + detail: `mcp-server/src/self-improving/README.md`; per-command reference: `mcp-server/TOOLS.md`.
@@ -243,7 +247,7 @@ Knowledge lives in workspaces. Operations live in the instance.
 
 Each workspace is the operator's external brain for its sphere: profile, memory, decisions, growth, tasks, inbox, journal, reports and areas. A fresh clone has none until `/start-here` creates the first workspace. When acting as the assistant, read the profile of every mounted workspace first (`workspaces/{ws}/profile.md`).
 
-- **Reading:** the session-start hook injects the titles from each workspace's memory index under a heading naming the workspace and its boundary. When a title bears on the task, find its line in that workspace's `memory/MEMORY.md` and read its file; a host cuts longer hook output down to a short preview, so the full lines do not reach a session on their own. `recall` and the knowledge graph cover the memory and decisions of all workspaces and record which workspace each came from. Read individual memory files under `workspaces/{ws}/memory/` on demand.
+- **Reading:** the start gives the titles of each workspace's memory index under a heading with its boundary. When one bears on the task, find its line in that workspace's `memory/MEMORY.md` and read its file. `find`, `recall` and the graph cover the memory and decisions of all workspaces and say which workspace each came from.
 - **Writing:** a new decision, growth entry, task, inbox item, journal entry, report or memory fact goes to one workspace: the one the operator names, else the workspace of the project in hand, else the default. Content about a never-leaves workspace's projects never goes into a may-sync workspace. A proposal of the kind `learned` takes an optional `project` and `workspace` to pick the target, and `scan-stale` an optional `workspace`. A note names an engine file as `engine/{path}`, without its version.
 - **The memory is guarded.** A workspace's `memory/` folder (its `rules/` among it), its `profile.md` and its `conventions.md`, and in a legacy root `assistant/memory/`, `assistant/profile.md` and `domains/it/conventions.md`, are written by no tool and no shell command of an agent: the rules guard refuses it (`memory-needs-a-yes`) and names the way. Whatever you keep there goes two steps. Save it with `proposal-save`, show the person the `text` it answers as it stands, then run the `keep` line it answers, one such command a line: on Claude Code that stops and asks the person with the same text, and the yes there is the one that counts. Do not ask for a yes in the conversation first and again at the question; on a host that runs no hooks nothing stops a write, so there the yes in the conversation is the one, and `keep` still asks for `approved`. `workspace-init` and an upgrade stop the same way. The old forms, `apply-proposal`, `promote`, `retire` and `rules-set` with their whole input, are refused to you and name these two steps. A proposal refused because it changed is saved again and its new text shown. `memory-compact-apply`, `memory-fold` and `record-use` keep their agreed way.
 - **A correction that is a rule becomes one record.** When the person corrects you or states how something is to be done from now on, propose it with `rules-propose`, without being told to. First look whether a rule says it already (`rules-status`, and the answer names one that is much alike): then propose a change of that one with `changes`. Choose the strongest level that can hold it: `checked` where code can tell a step that breaks it, `moment` where it matters at a command, a file, a step or a project, `always` only where it needs judgement in every answer. Give the reason in the person's words. Show the text, with what the rule would have caught, and run its `keep` line; the person answers there, once. Never write a rule's file, and never put a rule into a memory file or the conventions instead. A no ends it: change what the person names, or leave it.
@@ -256,14 +260,9 @@ Each workspace is the operator's external brain for its sphere: profile, memory,
 
 ## Direct File Reads (no tool call needed)
 
-- Workspaces and their projects: `node mcp-server/dist/cli.js workspaces '{}'`, or `ls workspaces/*/projects/`
-- Where one project lives: `node mcp-server/dist/cli.js where '{"project":"{name}"}'`, or the glob `workspaces/*/projects/{name}/`
-- Project context: `workspaces/{ws}/projects/{name}/project.md`
-- Project state: `workspaces/{ws}/projects/{name}/state/meta.yaml` — active milestones
-- Milestone state: `workspaces/{ws}/projects/{name}/state/milestones/{milestone}.yaml`
+- Workspaces and their projects: `workspaces '{}'`, or `ls workspaces/*/projects/`; one project: `where '{"project":"{name}"}'`
+- In a project's folder: `project.md`, `state/meta.yaml` (active milestones), `state/milestones/{milestone}.yaml`, `{roadmap,summary,todos}.md`, `{specs,plans}/`
 - Personas: shipped ones in `domains/it/personas/{name}.md` are the base; an install's own go in `workspaces/{ws}/personas/{name}.md`, and one there with a shipped name is the one to read (`layers` shows which file wins)
-- Roadmap/summary/todos: `workspaces/{ws}/projects/{name}/{roadmap,summary,todos}.md`
-- Specs / plans: `workspaces/{ws}/projects/{name}/{specs,plans}/`
 - Personal files, per workspace: `workspaces/{ws}/profile.md`, `workspaces/{ws}/tasks.md`, `workspaces/{ws}/growth/goals.md` and the folders `workspaces/{ws}/{memory,decisions,inbox,journal,reports}/`
 - Reading state across projects (for skills/reports): `domains/it/reading-project-state.md` — canonical file-based patterns that cover every workspace. No per-task timestamps exist.
 

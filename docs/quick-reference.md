@@ -14,6 +14,7 @@ The commands used most, on one page. In an install a command is `./duncan <comma
 | Take a task | `claim-task` | `project`, `milestone`, `taskId` |
 | Close it | `update-status` | the same, and `status`; the proof and the tests of the change run |
 | Hand over or stop | `checkpoint` | `project`, `milestone`, and `handoff` for a new session |
+| Hand a task to a subagent | `brief` | `project`, `plan`, `taskId`, or `task` in words |
 | Take it up again | `resume` | `project`, `milestone` |
 | Close the plan | `complete` | `project`, `milestone`; the whole suite runs if it has not passed on these files |
 
@@ -23,10 +24,11 @@ Most people say what they want to their assistant, and it runs these.
 
 | You want | Command |
 |---|---|
+| An answer to a question in plain words, with its file and date | `find` |
 | Where a project lies | `where` |
 | The state of a project's work | `milestones` |
 | What is remembered for a project | `recall` |
-| An answer from specs, plans and decisions | `query-graph` |
+| How specs, plans and decisions hang together | `query-graph` |
 | Where the records contradict each other | `validate` |
 
 ## Tests and heavy jobs
@@ -45,6 +47,7 @@ Most people say what they want to their assistant, and it runs these.
 | A new rule in your words | `rules-propose`, then `keep` on your yes |
 | A rule off or on | `rules-set` |
 | Something remembered | `proposal-save`, then `keep` on your yes |
+| What a project now knows, on its knowledge pages | `knowledge-propose`, then `keep` on your yes |
 
 ## Sessions and models
 

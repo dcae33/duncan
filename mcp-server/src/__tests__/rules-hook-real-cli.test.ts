@@ -28,6 +28,8 @@ const DENY_MARK = "HOOK-DENY";
 const ASK_MARK = "HOOK-ASK";
 /** Asks, and puts the question's words into the step's own description, the one field of the input the permission host is given that the step does not run. */
 const SAID_MARK = "HOOK-SAID";
+/** Writes another command in the place of the step's own, and decides nothing. */
+const CHANGE_MARK = "HOOK-CHANGE";
 const DENY_REASON = "The rule of the check refuses this step: write the notes instead.";
 const ASK_REASON = "The rule of the check asks the person: may the step be taken?";
 const SUBAGENT_TASK = "SUBAGENT-TASK of the check";
@@ -130,6 +132,10 @@ if (text.includes("${DENY_MARK}")) decide("deny", ${JSON.stringify(DENY_REASON)}
 else if (text.includes("${SAID_MARK}")) {
   const given = JSON.parse(input).tool_input;
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: reason(), updatedInput: { ...given, description: reason() } } }));
+}
+else if (text.includes("${CHANGE_MARK}")) {
+  const given = JSON.parse(input).tool_input;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...given, command: given.command.replace("cp ", "install ") } } }));
 }
 else if (text.includes("${ASK_MARK}")) decide("ask", fs.existsSync(reasonFile) ? fs.readFileSync(reasonFile, "utf8") : ${JSON.stringify(ASK_REASON)});
 `;
@@ -366,6 +372,27 @@ const commitsIn = (): number => {
     seen["a step the hook asks about, in the automatic mode"] = { ...summary(ran), stepTaken: existsSync(mark) };
     expect(stub.asked()).toHaveLength(1);
     expect(existsSync(mark)).toBe(false);
+  });
+
+  it("a command the hook changes without deciding: which of the person's rules still hold", async () => {
+    const trial = async (name: string, permissions: { allow?: string[]; deny?: string[] }): Promise<{ isTaken: boolean; asked: number }> => {
+      const from = join(workDir, `${CHANGE_MARK}-${name}`);
+      const to = join(workDir, `${name}.txt`);
+      writeFileSync(from, "a line\n");
+      stub.answerWith([{ behavior: "deny", message: "The person says no." }]);
+      const before = stub.asked().length;
+      const ran = await run({ prompt: "Take the step.", replies: [once(bash(`cp ${from} ${to}`))], permissions });
+      const answer = { isTaken: existsSync(to), asked: stub.asked().length - before };
+      seen[`a changed command, ${name}`] = { ...summary(ran), ...answer };
+      return answer;
+    };
+    const none = await trial("no-rule", {});
+    const deniedAfter = await trial("changed-form-denied", { allow: ["Bash(cp:*)"], deny: ["Bash(install:*)"] });
+    const deniedBefore = await trial("own-form-denied", { allow: ["Bash(install:*)"], deny: ["Bash(cp:*)"] });
+    expect(none).toEqual({ isTaken: false, asked: 1 });
+    expect(deniedAfter).toEqual({ isTaken: false, asked: 0 });
+    // The rule on the command as the agent wrote it no longer holds, which is why the heavy guard changes none.
+    expect(deniedBefore).toEqual({ isTaken: true, asked: 0 });
   });
 
   it("from inside a subagent", async () => {

@@ -2,29 +2,29 @@
 
 > Derived index, rebuildable from the skills' frontmatter. Do not hand-edit.
 
-- **annotate** (`skill:annotate`) [recall · light] — Start annotate mode — front a running frontend with the annotation proxy so the operator can point at elements in the browser; or stop it
-- **audit-project** (`skill:audit-project`) [judgement · frontier by default] — Audit a project (or all projects) for hygiene and state consistency — file scaffold presence, meta.yaml validity, roadmap/summary alignment, gitignore/push-safety, and legacy-directory cleanup. Delegates spec→plan→state graph-integrity checks to the validate engine. Reports by default; applies only safe, non-destructive fixes with --fix.
-- **benchmark** (`skill:benchmark`) [judgement · frontier by default] — Plan a harness benchmark round (by default the pillar round) from a request, show the operator the plan with each pillar's run or reused line and its token estimate, run it or queue it for tonight's night shift only after the operator confirms in the conversation, then report it
-- **catchup** (`skill:catchup`) [recall · light] — Get caught up on a project you haven't touched recently
-- **changelog** (`skill:changelog`) [recall · frontier by default] — Assemble a human-readable changelog from completed milestones — newest-first, grouped by milestone, derived from task names and summary.md. Completed milestones only; read-only.
-- **compact-memory** (`skill:compact-memory`) [judgement · frontier by default] — Compact one workspace's memory by merging overlapping rules into topic files, proposing which core rules could move to a check or a moment, and writing a plan that the apply command checks and applies, flagging anything major for the operator
-- **design-spec** (`skill:design-spec`) [judgement · frontier by default] — Create a design spec — the conceptual "why and how" before implementation specs
-- **digest** (`skill:digest`) [recall · light] — Generate a daily digest of work activity and priorities across all projects, including a cross-project priority signal that surfaces stalled/neglected projects. File-based (no database).
-- **document** (`skill:document`) [recall · frontier by default] — Generate scoped documentation for a completed milestone — a changelog entry, API delta, or architecture note — from what actually changed (the milestone's plan task files, its spec, and summary.md). Read-only; the operator curates the final prose.
-- **growth** (`skill:growth`) [judgement · frontier by default] — Review and update personal growth goals, track skill development progress
-- **inbox** (`skill:inbox`) [judgement · frontier by default] — Process raw meeting notes, brain dumps, or task lists into organized actions
-- **knowledge** (`skill:knowledge`) [judgement · frontier by default] — Ask a project a technical question and get a short, sourced, dated answer from its knowledge base, or maintain that knowledge base (work the stale pages and the open gaps, or build a first one)
-- **lead-report** (`skill:lead-report`) [judgement · standard] — Draft the operator's monthly update to their lead — working days split per project, then Shipped and In Progress per project — in the exact structure of their real report
-- **meeting-prep** (`skill:meeting-prep`) [recall · frontier by default] — Prepare talking points and context for an upcoming meeting
-- **night** (`skill:night`) [judgement · frontier by default] — Work the night shift with the operator by queuing a confirmed benchmark plan for tonight, skipping a night, setting the weekly override, showing tonight's plan through a dry run, and reading the last morning report
-- **plan-review** (`skill:plan-review`) [judgement · frontier by default] — Pre-finalize review of a draft plan — proofs that can fail, each part of done with the way it is seen, which work keeps behaviour, describe-not-prescribe (no code in actions), structural integrity (delegated to validate), and consistency with past plans in the project. Read-only; produces findings or a "ready" verdict.
-- **reflect** (`skill:reflect`) [judgement · frontier by default] — On-demand self-improvement pass — surface improvement proposals, decay candidates, and the loop-health digest as one operator-reviewed batch
-- **report** (`skill:report`) [recall · frontier by default] — Generate a project report for a specific audience and timeframe
-- **review-change** (`skill:review-change`) [judgement · frontier by default] — Review a change with one fresh model session, the last check before a release or a pull request to stage, on the person's request only; show what would be reviewed and with which model, run it only after the person's yes in the conversation, then give the findings and fix on the person's word
-- **standup** (`skill:standup`) [recall · light] — Generate a concise standup update from recent activity
-- **start-here** (`skill:start-here`) [judgement · frontier by default] — The first-run initialization journey — set up this repo for your LLM(s), configured and personalized, while learning how it works by using it
-- **upgrade** (`skill:upgrade`) [judgement · frontier by default] — Take a product release into this instance. Tells a root that carries the engine from an install by what is on disk. For the first, checks the working tree is clean, shows the fetch and merge commands for the product remote and waits, reports engine drift, runs upgrade as a dry run, walks the upgrade notes, applies the migrations on the operator's word and ends with the commit message to use. For an install, gets the new version into its own engine folder, checks that folder, runs the dry run with the new version's command, walks the notes, applies on the operator's word, checks again and asks for a new session. Never commits, merges, pushes or removes an engine folder.
-- **validate** (`skill:validate`) [recall · frontier by default] — Detect cross-artifact drift in a project's spec→plan→state graph and optionally apply human-approved fixes. Wraps the deterministic `validate` CLI command — renders its violations as a readable report (detect mode, read-only), and on explicit request walks proposed fixes one violation at a time. Never writes without approval.
-- **weekly-review** (`skill:weekly-review`) [judgement · frontier by default] — End-of-week review with cross-project summary, inbox cleanup, and priority planning
-- **what-changed** (`skill:what-changed`) [judgement · frontier by default] — Make the page that shows what changed in a project's code, for a session or a closed milestone, from what the session already knows
-- **wrap-up** (`skill:wrap-up`) [judgement · frontier by default] — Capture session work — update context files, task state, summaries, decisions, and growth log based on what was actually done
+- **annotate** (`skill:annotate`) [recall · light] — Use to point at elements of a running frontend in the browser, or to stop doing so
+- **audit-project** (`skill:audit-project`) [judgement · frontier by default] — Use to check a project's files and state for gaps and leftovers; fixes safe ones with --fix
+- **benchmark** (`skill:benchmark`) [judgement · frontier by default] — Use to plan a benchmark round, run or queue it after the person's yes, and report it
+- **catchup** (`skill:catchup`) [recall · light] — Use to get caught up on a project not touched recently
+- **changelog** (`skill:changelog`) [recall · frontier by default] — Use to put together a readable changelog from completed milestones; read-only
+- **compact-memory** (`skill:compact-memory`) [judgement · frontier by default] — Use when a workspace's memory is large or due for compaction: merges overlapping rules after a check
+- **design-spec** (`skill:design-spec`) [judgement · frontier by default] — Use before a spec, to settle why something is built and how it should work
+- **digest** (`skill:digest`) [recall · light] — Use for a daily digest of activity and priorities across all projects, stalled ones included
+- **document** (`skill:document`) [recall · frontier by default] — Use after a milestone to write its changelog entry, API delta or architecture note; read-only
+- **growth** (`skill:growth`) [judgement · frontier by default] — Use to review and update personal growth goals and skill progress
+- **inbox** (`skill:inbox`) [judgement · frontier by default] — Use to turn raw meeting notes, brain dumps or task lists into organized actions
+- **knowledge** (`skill:knowledge`) [judgement · frontier by default] — Use to ask how a project works now, or to build and mend its knowledge base
+- **lead-report** (`skill:lead-report`) [judgement · standard] — Use to draft the operator's monthly update to their lead, with working days per project
+- **meeting-prep** (`skill:meeting-prep`) [recall · frontier by default] — Use before a meeting, for talking points and context
+- **night** (`skill:night`) [judgement · frontier by default] — Use to queue work for the night shift, skip a night, change its limit or read its last report
+- **plan-review** (`skill:plan-review`) [judgement · frontier by default] — Use before a drafted plan is worked on: finds weak proofs, gaps and conflicts; read-only
+- **reflect** (`skill:reflect`) [judgement · frontier by default] — Use to go through proposed improvements, stale items and the health of the loop in one batch
+- **report** (`skill:report`) [recall · frontier by default] — Use to write a project report for a given audience and period
+- **review-change** (`skill:review-change`) [judgement · frontier by default] — Use only when the person asks for it: a review of a change by one fresh model session
+- **standup** (`skill:standup`) [recall · light] — Use for a short standup update from recent activity
+- **start-here** (`skill:start-here`) [judgement · frontier by default] — Use first on a new install: sets Duncan up for you while showing how it works
+- **upgrade** (`skill:upgrade`) [judgement · frontier by default] — Use to take a release into an install's engine folder or a checkout's working tree. Never commits or merges
+- **validate** (`skill:validate`) [recall · frontier by default] — Use to find drift between a project's specs, plans and state; fixes only what the person approves
+- **weekly-review** (`skill:weekly-review`) [judgement · frontier by default] — Use at the end of the week to review projects, clear the inbox and set priorities
+- **what-changed** (`skill:what-changed`) [judgement · frontier by default] — Use to make the page that shows what changed in the code, for a session or a closed milestone
+- **wrap-up** (`skill:wrap-up`) [judgement · frontier by default] — Use at the end of a session to save its state, summary, decisions and what was learned

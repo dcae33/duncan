@@ -1,6 +1,6 @@
 ---
 name: standup
-description: Generate a concise standup update from recent activity
+description: Use for a short standup update from recent activity
 argument-hint: "[project] [timeframe]"
 source: domains/it/playbooks/standup/SKILL.md
 ---
