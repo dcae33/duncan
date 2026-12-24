@@ -275,7 +275,10 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
     // The tree's own packages are installed from the lock file, so what is built is what was locked.
     const environment = withoutHookVariables(process.env);
     const mcpDir = join(exportDir, "mcp-server");
-    for (const [step, args] of [["install", ["ci", "--no-audit", "--no-fund"]], ["build", ["run", "build"]]] as const) {
+    // The tests are run with no check of types, so a package that names one has it run here with the build.
+    const scripts = (JSON.parse(readFileSync(join(mcpDir, "package.json"), "utf-8")) as { scripts?: Record<string, string> }).scripts ?? {};
+    const types = scripts["test:types"] === undefined ? [] : ([["types", ["run", "test:types"]]] as const);
+    for (const [step, args] of [["install", ["ci", "--no-audit", "--no-fund"]], ["build", ["run", "build"]], ...types] as const) {
       const result = run("npm", [...args], { cwd: mcpDir, env: environment });
       if (result.status !== 0) stop(step, `npm ${args.join(" ")} failed.\n${lastLines(result.stderr || result.stdout)}`);
     }

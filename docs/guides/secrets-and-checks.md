@@ -25,7 +25,7 @@ Agents cannot write the record: the generated settings deny it, and only the jud
 
 ## Checks when a plan closes
 
-`complete` runs the whole suite of the project's codebase once, after every task is done, which is after the review and its fixes, and only for a plan that names files under `codebases/{project}/`. It does not run again when the files have not changed since the whole suite passed. A failure refuses the close and names the failing tests, those the picks had missed among them. A plan that changes no code, and one closed as superseded, close as before.
+`complete` runs the whole suite of the project's codebase once, after every task is done, which is after the review and its fixes, and only for a plan that names files under `codebases/{project}/`. It does not run again when the files have not changed since the whole suite passed. Where the test map says `wholeSuite: at-night-and-release`, the close runs the tests of the plan's change in its place and says when the whole suite last passed (`docs/guides/targeted-tests.md`). A failure refuses the close and names the failing tests, those the picks had missed among them. A plan that changes no code, and one closed as superseded, close as before.
 
 ## Sent back by the host
 

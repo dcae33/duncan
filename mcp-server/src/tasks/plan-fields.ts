@@ -61,8 +61,8 @@ export interface TaskBehaviour {
 }
 
 /**
- * What a task does to behaviour: its own declaration, else new behaviour or the mending of a fault, as
- * for every plan made before the field. A value that is no kind reads as unsaid. Every reader asks here.
+ * What a task does to behaviour: its own declaration, else new behaviour, as for every plan made before
+ * the field. A value that is no kind reads as unsaid. Every reader asks here.
  */
 export function resolveBehaviour(planContent: string, taskId: string): TaskBehaviour {
   const block = taskBlock(planContent, taskId) ?? "";

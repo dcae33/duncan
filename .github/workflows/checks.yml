@@ -42,4 +42,6 @@ jobs:
           sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      # The tests are run with no check of types, so their types are checked here, once for all files.
+      - run: npm run test:types
       - run: npm test

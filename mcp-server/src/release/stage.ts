@@ -33,7 +33,7 @@ const HOST_DISCOVERED = [
  * list of the lock file, the init files and command wrappers a host would find in the engine folder, and
  * the skill for whoever changes Duncan.
  */
-export const LEFT_OUT = [".git", "mcp-server/src", "mcp-server/tsconfig.json", "mcp-server/jest.config.cjs", "mcp-server/.claude", PACKAGES_FOLDER, ...HOST_DISCOVERED];
+export const LEFT_OUT = [".git", "mcp-server/src", "mcp-server/tsconfig.json", "mcp-server/tsconfig.tests.json", "mcp-server/jest.config.cjs", "mcp-server/jest.sequencer.cjs", "mcp-server/.claude", PACKAGES_FOLDER, ...HOST_DISCOVERED];
 
 /** Whether a path from the tree's top, forward slashes, is one the archive leaves out. */
 export function isLeftOut(path: string): boolean {

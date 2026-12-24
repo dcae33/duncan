@@ -304,8 +304,8 @@ describe("the proof without the work at a task's close", () => {
     const request = { project: project.name, milestone: "m1", taskId: "P1.1", verify: "npm run check" };
     const plain = await checkTask(request, depsFor(project, runners));
     expect(plain.message).toBe("Task P1.1 closes: verify and tests passed.");
-    const proven = await checkTask({ ...request, behaviour: { kind: "new", declared: false }, claimed: { at: "", once: "the project has no codebase at codebases/x" } }, depsFor(project, stubs([ok], [ok])));
-    expect(proven).toMatchObject({ closes: true, proof: { kind: "new", parts: [{ shown: "once-only" }] } });
+    const proven = await checkTask({ ...request, behaviour: { kind: "fix", declared: true }, claimed: { at: "", once: "the project has no codebase at codebases/x" } }, depsFor(project, stubs([ok], [ok])));
+    expect(proven).toMatchObject({ closes: true, proof: { kind: "fix", parts: [{ shown: "once-only" }] } });
     expect(proven.message).toBe("Task P1.1 closes: verify and tests passed. How it was proven: the proof: proven once only, the project has no codebase at codebases/x.");
   });
 });

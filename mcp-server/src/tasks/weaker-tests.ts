@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { git } from "../knowledge/git.js";
-import { type ClaimedState, treeOfFiles } from "./claimed-state.js";
+import { type ClaimedState, keptFolder, treeOfFiles } from "./claimed-state.js";
 
 /**
  * The tests made weaker since a task was claimed, read by code from the change and with no model: a test
@@ -109,7 +109,7 @@ export async function weakerSinceClaim(claimed: ClaimedState | undefined, codeba
   if (claimed === undefined || "once" in claimed) return [];
   const found: WeakerTest[] = [];
   for (const kept of claimed.repositories) {
-    const dir = join(codebasesDir, kept.path);
+    const dir = keptFolder(codebasesDir, kept);
     const now = await treeOfFiles(dir);
     if (now !== null && now !== kept.tree) found.push(...(await weakerBetween(dir, kept.tree, now, `${kept.path}/`)));
   }

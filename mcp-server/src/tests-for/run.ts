@@ -3,7 +3,7 @@ import { type HeavyRunDeps, formatSummary, runHeavy } from "../heavy/run.js";
 import { type PackageAnswer, type PackagePlan, type TestsForAnswer, type TestsForContext, type TestsForPlan, answerFor, parseTestsForInput, planTestsFor, runCommand } from "./command.js";
 import { filesChangedSince } from "./judge.js";
 import { type MissedTests, findMissed, missedLine } from "./missed.js";
-import { updatePassed } from "./passed.js";
+import { updatePassed, withOwn, withPass } from "./passed.js";
 import { STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE } from "./send-back.js";
 import { buildIsDue, clearedLine, modifiedTime, rememberWholePass } from "./whole-pass.js";
 
@@ -60,10 +60,13 @@ export interface RunOutcome {
  */
 export const HOOK_VARIABLES = ["CLAUDE_PROJECT_DIR", ROOT_OVERRIDE_ENV, STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE] as const;
 
+/** Set by the night for its free jobs: when the job has to have ended. A test run does not inherit it. */
+export const NIGHT_ENDS_VARIABLE = "DUNCAN_NIGHT_ENDS";
+
 /** An environment as given, less the hook's variables. */
 export function withoutHookVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const kept = { ...env };
-  for (const name of HOOK_VARIABLES) delete kept[name];
+  for (const name of [...HOOK_VARIABLES, NIGHT_ENDS_VARIABLE]) delete kept[name];
   return kept;
 }
 
@@ -88,7 +91,11 @@ export async function runPackage(plan: PackagePlan, project: string, context: Ru
   const now = context.now ?? (() => new Date());
   const head = { package: plan.path };
   const toRun = plan.toRun;
-  if (toRun === null) return { outcome: { ...head, ran: "nothing", build: "none", exitCode: 0, passed: true }, output: "" };
+  if (toRun === null) {
+    // Everything picked was proven elsewhere on these files, which is a pass of the change like a run here.
+    if (plan.proven !== undefined) await rememberPicks(plan, project, context, true);
+    return { outcome: { ...head, ran: "nothing", build: "none", exitCode: 0, passed: true }, output: "" };
+  }
 
   let build: PackageOutcome["build"] = plan.map?.build === undefined ? "none" : "fresh";
   if (plan.map?.build !== undefined && (await buildIsDue(plan, context.modifiedAt ?? modifiedTime))) {
@@ -96,7 +103,7 @@ export async function runPackage(plan: PackagePlan, project: string, context: Ru
     const built = await context.runJob(plan.map.build, plan.packageDir, "build");
     // The build is remembered from when it started, so a file changed while it ran is built again.
     if (built.exitCode === 0) {
-      await updatePassed(context.rootDir, project, plan.path, (memory) => ({ ...memory, builtAt: startedAt }));
+      await updatePassed(context.rootDir, project, plan.path, (memory) => withOwn(memory, plan.copy, { builtAt: startedAt }));
       build = "built";
     } else {
       await rememberPicks(plan, project, context, false);
@@ -130,11 +137,11 @@ async function rememberPicks(plan: PackagePlan, project: string, context: RunCon
   const counts = passed && plan.coversChange && (!whole || (await filesChangedSince(plan.repositoryDir, plan.state))?.length === 0);
   const picked = plan.picks?.picks.map((entry) => entry.test) ?? (Array.isArray(plan.toRun) ? plan.toRun : []);
   const state = { at, files: plan.state, ...(Object.keys(plan.withoutVersion).length === 0 ? {} : { withoutVersion: plan.withoutVersion }) };
-  if (counts && whole) return rememberWholePass(context.rootDir, project, plan.path, state);
+  if (counts && whole) return rememberWholePass(context.rootDir, project, plan.path, state, plan.copy);
   await updatePassed(context.rootDir, project, plan.path, (memory) => {
     const since = [...new Set([...memory.picksSinceWhole, ...picked])].sort();
-    const next = { ...memory, lastPicks: plan.toRun === "all" ? null : plan.toRun, picksSinceWhole: since };
-    return counts ? { ...next, passed: state } : next;
+    const next = { ...withOwn(memory, plan.copy, { lastPicks: plan.toRun === "all" ? null : plan.toRun }), picksSinceWhole: since };
+    return counts ? withPass(next, state) : next;
   });
   return [];
 }
@@ -144,7 +151,7 @@ export async function runPlan(plan: TestsForPlan, context: RunContext): Promise<
   const packages: PackageOutcome[] = [];
   const outputs = new Map<string, string>();
   for (const entry of plan.packages) {
-    context.say?.(`tests-for: ${entry.path}: ${answerFor(entry, context.cliPath).message}`);
+    context.say?.(`tests-for: ${entry.path}${entry.copy === undefined ? "" : ` in ${entry.copy}`}: ${answerFor(entry, context.cliPath).message}`);
     const { outcome, output } = await runPackage(entry, plan.project, context);
     packages.push(outcome);
     outputs.set(entry.path, output);

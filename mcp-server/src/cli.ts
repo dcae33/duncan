@@ -176,7 +176,7 @@ Commands:
   night-report   Print a night's morning report (optional date YYYY-MM-DD, default the latest night; format text|json, default text) — first any change outside the night's own files from the before-and-after snapshots, then the usage at the start and the end, each job with kind, start and end, outcome, tokens, cost (notional only on the subscription) and the change in five-hour and weekly use, the skips with their rules, and the queue left; recomputed from the records, read-only (the runner writes the same into report.md and report.json); exit 1 only for a night with no record
   night-shift-install Print the Windows Task Scheduler commands for the night shift (no input) — create: a daily task named "duncan night shift" at 00:55 that runs wsl.exe -d <WSL_DISTRO_NAME> -- bash -l '<root>/scripts/night-shift.sh', the script that runs night-shift-run and appends its output to nights/runner-launch.log (in an install the action names the launcher at the root instead: bash -l '<root>/duncan' night, and the launcher hands night over to the script of the engine version in use), and delete: the matching remove; the action is kept under the scheduler's 261-character cap or the command refuses; paste into cmd, not PowerShell; runs nothing and creates no task; exit 1 when WSL_DISTRO_NAME is not set
   heavy-run      Run a heavy job (test suite, build, type-check, lint) sized to the memory left (requires: command as an argv array; optional cwd, kind test|build|typecheck|lint|other, timeoutMinutes default 30, format text|json): a Jest or Vitest run is split into shards that fit and run one at a time, any other job waits until its estimated peak fits and runs whole; every running job is entered in the machine-wide registry; the job's output passes through and a summary follows; it always runs what it is given, and a whole suite of a project's package that passes is remembered as tests-for remembers its own, which a line on stderr says, or why not; exit is the job's own code, 75 when the wait timed out or the job can never fit
-  tests-for      Pick the tests of a project's change, each with its reason, and with run run them (requires: project; optional files as paths from the project's codebases folder, since a commit, all, run, again): per package, the test files that changed, that reach a changed file through imports as the package's own Jest tells, that name a changed file nothing imports, or that a line of the project's test-map.yaml picks, how many of how many test files that is, the changed files no test was found for, and the heavy-run command line that runs them; the whole suite is picked when the map marks a changed file as shared, the configuration of the tests or the packages changed, more than half of the test files are picked, or all is given; the change is what differs from the files as they were when their tests last passed through this command, or from the last commit the first time; with run the picks go through heavy-run's own function, after the build the map names when a file it builds from is newer than the last build made here, and the exit code is the tests'; a pass keeps the state of the files, so the next call says what passed and when and runs nothing, unless again is given, which runs the last picks once more; a failure keeps the earlier state; a runner other than Jest is named and nothing is picked; a wrong map, an unknown project or one with no codebase is refused by name; the project's repository is only read
+  tests-for      Pick the tests of a project's change, each with its reason, and with run run them (requires: project; optional files as paths from the project's codebases folder, since a commit, all, run, again, folder: a working copy to read, else the copies the tasks in progress name, else codebases; seen true alone marks the failed whole runs of the night as seen, on the person's word; started by the night, a run of all takes every working copy without a remembered whole pass, newest work first, inside the job's time): per package, the test files that changed, that reach a changed file through imports as the package's own Jest tells, that name a changed file nothing imports, or that a line of the project's test-map.yaml picks, how many of how many test files that is, the changed files no test was found for, and the heavy-run command line that runs them; the whole suite is picked when the map marks a changed file as shared, the configuration of the tests or the packages changed, more than half of the test files are picked, or all is given; the change is what differs from the files as they were when their tests last passed through this command, or from the last commit the first time; with run the picks go through heavy-run's own function, after the build the map names when a file it builds from is newer than the last build made here, and the exit code is the tests'; a pass keeps the state of the files, so the next call says what passed and when and runs nothing, unless again is given, which runs the last picks once more; a failure keeps the earlier state; a runner other than Jest is named and nothing is picked; a wrong map, an unknown project or one with no codebase is refused by name; the project's repository is only read
   env-names      The names an env file defines, and the host of a value that is an address, never a value (requires: project, file as a path from the project's codebase): a file outside the codebase, one that does not exist and one that does not parse as an env file are refused by name, a line that cannot be read by its number alone
   what-changed   Make the page that shows what changed in a project's code (requires: project, name kebab-case, title that states the outcome, lead of one to three sentences, repositories as a list of {folder, from, optional to} where folder is the codebases folder or one below it and from is the commit the change starts from, stops as one to seven of {title, before, now, code: a list of {file, from, to, optional repository, notes as a list of {line, say}, leftOut}}): the change is read from git, from the starting commit up to the ending one or, with none, up to the files as they are now (staged, unstaged and new files that are not ignored); any problem with the input (a file or lines that are not in the change, a note on a line the piece does not show, a stop without its before or now, words that name a task, requirement, criterion or milestone by its identifier) is reported at once and nothing is written; on success writes index.html and record.json under assistant/what-changed/{project}/{name}/ (replacing a page of that name) and answers with their paths, the counts of files and lines and of stops; reads git and never writes it, starts no model run, needs no network
   housekeeping   Inventory a project's leftovers for cleanup (requires: project; optional fetch default false, defaultBranch the branch to judge worktrees against before the usual candidates, format json|text default json): every worktree of every repository under codebases/<project> with a verdict (removable, contained, in-use, unmerged-work, unknown) and the exact git commands for the operator, merged local branches with no worktree, listening ports and Docker containers working from the project with their stop commands, and the Test data entries of the active milestones' notes; format text gives the cleanup list the wrap-up shows; read-only, runs none of the commands, and fetches only with fetch true
@@ -1908,7 +1908,8 @@ async function cmdHeavyRun(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
   const { findProject } = await import("./workspaces/resolve.js");
   const { parseHeavyRunInput, runHeavy, formatSummary } = await import("./heavy/run.js");
-  const { HOOK_VARIABLES } = await import("./tests-for/run.js");
+  const { HOOK_VARIABLES, NIGHT_ENDS_VARIABLE } = await import("./tests-for/run.js");
+  delete process.env[NIGHT_ENDS_VARIABLE];
   const { runAndRemember } = await import("./tests-for/whole-pass.js");
   let parsed: ReturnType<typeof parseHeavyRunInput>;
   try {
@@ -1947,8 +1948,11 @@ async function cmdHeavyRun(data: unknown): Promise<void> {
 async function cmdTestsFor(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
   const { findProject } = await import("./workspaces/resolve.js");
-  const { testsForListing, TestsForRefusal } = await import("./tests-for/command.js");
-  const { heavyJobRunner, testsForRun } = await import("./tests-for/run.js");
+  const { testsForListing, parseTestsForInput, TestsForRefusal } = await import("./tests-for/command.js");
+  const { NIGHT_ENDS_VARIABLE, heavyJobRunner, testsForRun } = await import("./tests-for/run.js");
+  // Taken out of the environment at once, so that no job started from here reads itself as the night's.
+  const nightEnds = Date.parse(process.env[NIGHT_ENDS_VARIABLE] ?? "");
+  delete process.env[NIGHT_ENDS_VARIABLE];
   const context = {
     rootDir: config.rootDir,
     codebasesDir: config.codebasesDir,
@@ -1956,11 +1960,22 @@ async function cmdTestsFor(data: unknown): Promise<void> {
     cliPath: fileURLToPath(import.meta.url),
   };
   try {
+    const input = parseTestsForInput(data ?? {});
+    if (input.seen === true) {
+      const { markNightFailuresSeen } = await import("./tests-for/night-failed.js");
+      succeed({ project: input.project, seen: await markNightFailuresSeen(config.rootDir, input.project) });
+    }
     if ((data as { run?: unknown } | null)?.run !== true) succeed(await testsForListing(data ?? {}, context));
     const runJob = heavyJobRunner(
       { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates },
       (text) => void process.stdout.write(text),
     );
+    if (!Number.isNaN(nightEnds) && input.all === true && input.folder === undefined) {
+      const { runNight } = await import("./tests-for/night-run.js");
+      const night = await runNight(input.project, context, { runJob, say: (line) => console.log(line) }, nightEnds);
+      process.stdout.write(`${night.lines.join("\n")}\n`);
+      process.exit(night.exitCode);
+    }
     const answer = await testsForRun(data ?? {}, context, { runJob, say: (line) => console.log(line) });
     process.stdout.write(`${JSON.stringify(answer, null, 2)}\n`);
     process.exit(answer.exitCode);

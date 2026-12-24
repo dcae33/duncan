@@ -87,7 +87,8 @@ describe("a trial keeps the workflow", () => {
     expect(spawnSync("node", ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "heavy-run", JSON.stringify({ command: ["node", "-e", "process.exit(0)"], cwd: fixture.root })], {
       cwd: tmpdir(),
       encoding: "utf-8",
-      env: { ...fixture.environment(), DUNCAN_ROOT: fixture.root, PATH: trialPath },
+      // Its own registry and no headroom: the machine's would have it wait behind the suite that runs this test.
+      env: { ...fixture.environment(), DUNCAN_ROOT: fixture.root, PATH: trialPath, AI_HEAVY_JOBS_DIR: join(fixture.base, "heavy-jobs"), AI_HEAVY_HEADROOM_MB: "0" },
       timeout: 120_000,
     }).status).toBe(0);
   }, 120_000);

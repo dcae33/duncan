@@ -10,7 +10,9 @@ import { pickTests } from "../tests-for/pick.js";
 import type { JobRunner, RunnerResult } from "../tests-for/run.js";
 import { heavyRunOf } from "../validation/verify-quality.js";
 import { SECOND_READER } from "../validation/schemas.js";
-import { type ClaimedState, type KeptRepository, treeOfFiles } from "./claimed-state.js";
+import { signOfPath } from "../validation/risk-signs.js";
+import { type ClaimedState, type KeptRepository, keptFolder, treeOfFiles } from "./claimed-state.js";
+import { type Copies, inCopy } from "../tests-for/copies.js";
 import type { TaskBehaviour } from "./plan-fields.js";
 
 /**
@@ -28,6 +30,8 @@ export type Shown =
   | "fails-without"
   /** The code from the claim did not build with the tests of now: the weaker sign. */
   | "fails-without-build"
+  /** No second run was asked for, so nothing here says the proof would have noticed. */
+  | "not-asked"
   /** It could not be tried a second time. */
   | "once-only"
   /** The tests from before pass on both sides. */
@@ -62,7 +66,12 @@ export interface ProofRequest {
   projectDir: string;
   verify: string;
   claimed: ClaimedState | undefined;
+  /** The working copies the task's work is in. */
+  copies?: Copies;
   behaviour: TaskBehaviour;
+  /** The task's posture when it stands above standard, and the files the plan names for it. */
+  posture?: "review" | "driver";
+  files?: string[];
   saidAtClose?: string;
   scratchDir: string;
 }
@@ -143,9 +152,26 @@ async function buildCopy(deps: ProofDeps, entry: MapRepository | undefined, pack
 
 interface Repositories {
   kept: KeptRepository;
+  /** The folder the work is in, and the repository's own folder under codebases, which the map names. */
   dir: string;
+  home: string;
   now: string;
 }
+
+/**
+ * Why the proof of new behaviour is run a second time on the code from the claim, or null when it is not
+ * asked for: a mended fault, a posture above standard, a sign of a risky boundary among the files, or a
+ * project that has it for every task.
+ */
+export function secondRunAsked(task: { kind: TaskBehaviour["kind"]; posture?: string; files: readonly string[]; map: readonly MapRepository[] }): string | null {
+  if (task.kind === "fix") return "it mends a fault";
+  if (task.posture === "review" || task.posture === "driver") return `its posture is ${task.posture}`;
+  const risky = task.files.find((file) => signOfPath(file) !== null);
+  if (risky !== undefined) return `it touches ${risky}`;
+  return task.map.some((entry) => entry.secondProof !== undefined) ? "the project's test map asks it of every task" : null;
+}
+
+const NOT_ASKED: ProofPart = { part: "new", shown: "not-asked", evidence: "no fault is mended, the posture is not above standard, no file is at a risky boundary and the test map does not ask it" };
 
 /** New behaviour: the verify run in a copy with the tests of now and the rest from the claim, where it has to fail. */
 async function secondRun(request: ProofRequest, deps: ProofDeps, changed: Repositories[], map: MapRepository[]): Promise<ProofPart | ProofOutcome> {
@@ -158,12 +184,13 @@ async function secondRun(request: ProofRequest, deps: ProofDeps, changed: Reposi
   const repository = changed.find((entry) => within(entry.dir, cwd));
   if (repository === undefined) return once("the work changed nothing in the repository its verify runs in");
 
-  const entry = packageOf(map, request.codebasesDir, cwd);
+  const atHome = (folder: string): string => join(repository.home, relative(repository.dir, folder));
+  const entry = packageOf(map, request.codebasesDir, atHome(cwd));
   const copy = await makeCopy(request, repository.dir, repository.kept.tree, { from: "now" }, cwd);
   if (copy === null) return once(`the files kept at the claim could not be taken out of git in ${repository.kept.path}`);
   try {
     const cwdInCopy = join(copy.folder, relative(repository.dir, cwd));
-    const built = await buildCopy(deps, entry, join(copy.folder, relative(repository.dir, join(request.codebasesDir, entry?.path ?? repository.kept.path))));
+    const built = await buildCopy(deps, entry, join(copy.folder, relative(repository.home, join(request.codebasesDir, entry?.path ?? repository.kept.path))));
     if (built === EXIT_WAIT_FAILED) return { closes: false, reason: CANNOT_START, notStarted: true };
     if (built !== null && built !== 0) return { part: "new", shown: "fails-without-build", evidence: "the code from the claim does not build with the tests of now, so the proof could not run there: a weaker sign than a failing test" };
     const ran = await deps.runJob(target.command, cwdInCopy, target.command.some((word) => /jest|vitest|test/.test(word)) ? "test" : "build");
@@ -184,11 +211,11 @@ async function keptTests(request: ProofRequest, deps: ProofDeps, changed: Reposi
     const diff = listOf(await git(repository.dir, ["diff", "--name-status", "--no-renames", "-z", repository.kept.tree, repository.now]));
     const change = { added: [] as string[], changed: [] as string[], removed: [] as string[], basis: "named-files" as const };
     for (let at = 0; at + 1 < diff.length; at += 2) (diff[at] === "D" ? change.removed : diff[at] === "A" ? change.added : change.changed).push(diff[at + 1]);
-    const packages = map.filter((entry) => within(repository.dir, join(request.codebasesDir, entry.path)));
+    const packages = map.filter((entry) => within(repository.home, join(request.codebasesDir, entry.path)));
     const before = new Set(await filesOfTree(repository.dir, repository.kept.tree));
     const testsChanged = [...change.added, ...change.changed, ...change.removed].some((path) => TEST_PATH.test(path));
     for (const entry of packages.length > 0 ? packages : [undefined]) {
-      const packageDir = entry === undefined ? repository.dir : join(request.codebasesDir, entry.path);
+      const packageDir = entry === undefined ? repository.dir : join(repository.dir, relative(repository.home, join(request.codebasesDir, entry.path)));
       const picks = await pickTests({ repository: repository.dir, packageDir, change, ...(entry === undefined ? {} : { map: entry }) });
       if (picks.unsupported) continue;
       const fromTop = (test: string): string => relative(repository.dir, join(packageDir, test));
@@ -225,24 +252,33 @@ const isOutcome = (value: ProofPart | ProofOutcome): value is ProofOutcome => "c
 export async function proveWithout(request: ProofRequest, deps: ProofDeps): Promise<ProofOutcome> {
   const { kind } = request.behaviour;
   const base = { kind, ...(request.saidAtClose === undefined ? {} : { saidAtClose: request.saidAtClose }) };
-  const onceOnly = (evidence: string, ranOn: string): ProofOutcome => ({ closes: true, record: { ...base, ranOn, parts: [{ part: kind === "keeps" ? "keeps" : "new", shown: "once-only", evidence }] } });
+  const map = (await readTestMap(request.projectDir).catch(() => null))?.repositories ?? [];
+  const isNew = kind === "new" || kind === "fix" || kind === "both";
+  const askedOf = (files: readonly string[]): string | null => secondRunAsked({ kind, ...(request.posture === undefined ? {} : { posture: request.posture }), files: [...(request.files ?? []), ...files], map });
+  const onceOnly = (evidence: string, ranOn: string): ProofOutcome => {
+    if (kind !== "keeps" && kind !== "both" && askedOf([]) === null) return { closes: true, record: { ...base, ranOn, parts: [NOT_ASKED] } };
+    return { closes: true, record: { ...base, ranOn, parts: [{ part: kind === "keeps" ? "keeps" : "new", shown: "once-only", evidence }] } };
+  };
   if (request.claimed === undefined) return onceOnly("the task was claimed before its state was kept", "");
   if ("once" in request.claimed) return onceOnly(request.claimed.once, "");
 
   const changed: Repositories[] = [];
   for (const kept of request.claimed.repositories) {
-    const dir = join(request.codebasesDir, kept.path);
+    const home = join(request.codebasesDir, kept.path);
+    const dir = keptFolder(request.codebasesDir, kept);
+    if (dir !== resolve(inCopy(home, request.copies))) return onceOnly(`the files of ${kept.path} were kept at the claim from another folder than the work is in`, "");
     const now = await treeOfFiles(dir);
     if (now === null) return onceOnly(`the files of ${kept.path} could not be read into git at the close`, "");
-    if (now !== kept.tree) changed.push({ kept, dir, now });
+    if (now !== kept.tree) changed.push({ kept, dir, home, now });
   }
   const ranOn = changed.map((entry) => `${entry.kept.path}:${entry.kept.tree}:${entry.now}`).join("\n");
   if (changed.length === 0) return onceOnly("the work changed nothing in the project's repositories", ranOn);
 
-  const map = (await readTestMap(request.projectDir).catch(() => null))?.repositories ?? [];
   const parts: ProofPart[] = [];
-  if (kind === "new" || kind === "both") {
-    const part = await secondRun(request, deps, changed, map);
+  if (isNew) {
+    const touched: string[] = [];
+    for (const repository of changed) touched.push(...listOf(await git(repository.dir, ["diff", "--name-only", "--no-renames", "-z", repository.kept.tree, repository.now])));
+    const part = askedOf(touched) === null ? NOT_ASKED : await secondRun(request, deps, changed, map);
     if (isOutcome(part)) return part;
     parts.push(part);
   }
@@ -263,7 +299,9 @@ export async function proveWithout(request: ProofRequest, deps: ProofDeps): Prom
 
 /** The line of a close's answer that says how the proof was shown. */
 export function describeProof(record: ProofRecord): string {
-  const parts = record.parts.map((part) => `${part.part === "new" ? "the proof" : "the tests from before"}: ${part.shown === "once-only" ? `proven once only, ${part.evidence}` : part.evidence}`);
+  const said = (part: ProofPart): string =>
+    part.shown === "once-only" ? `proven once only, ${part.evidence}` : part.shown === "not-asked" ? `the second run was not asked for: ${part.evidence}` : part.evidence;
+  const parts = record.parts.map((part) => `${part.part === "new" ? "the proof" : "the tests from before"}: ${said(part)}`);
   const aim = record.aim === "second reader" ? "; its aim waits for the second reader" : record.aim === "command" ? "; its aim's command passes" : "";
   return `${parts.join("; ")}${aim}${record.saidAtClose === undefined ? "" : `; said at the close to ${record.kind === "keeps" ? "keep behaviour" : `be of kind ${record.kind}`}: ${record.saidAtClose}`}.`;
 }

@@ -14,6 +14,9 @@
  * across all of a spec's plans is a project-level concern, not a draft review.
  */
 
+import { signOfPath } from "./risk-signs.js";
+import { readCommand } from "../rules/command.js";
+import { readTestMap } from "../tests-for/map.js";
 import { resolveTextWork } from "../tasks/plan-fields.js";
 import { projectPath, readMarkdown, fileExists } from "../utils/files.js";
 import {
@@ -26,7 +29,7 @@ import {
   type PlanPosture,
   type PlanTask,
 } from "../tools/get-next-tasks.js";
-import { assessProof, assessInvariants } from "./verify-quality.js";
+import { assessProof, assessInvariants, heavyRunOf } from "./verify-quality.js";
 import { tasksSharingOneProof } from "./decomposition.js";
 import { parseStackRules, suggestVerify } from "./stack-rules.js";
 import { parseDoneWhen, type DoneWhenEntry } from "../templates/plan.js";
@@ -101,29 +104,6 @@ export interface PostureSign {
   /** The task and the file, for a sign read from a path. */
   task?: string;
   file?: string;
-}
-
-/** The two lists of paths, matched on the folders and on the name without its last ending, so auth.config.ts is no sign. */
-const DATA_SHAPE_FOLDERS = new Set(["migration", "migrations", "schema", "schemas"]);
-const DATA_SHAPE_NAMES = new Set(["schema", "schemas"]);
-const DATA_SHAPE_FILE = /(\.(sql|prisma|proto|graphql)$)|(^(openapi|swagger))/;
-const BOUNDARY_WORDS = new Set(["auth", "secret", "secrets", "credential", "credentials", "permission", "permissions"]);
-const BOUNDARY_FOLDERS = new Set([...BOUNDARY_WORDS, "deploy", "infra", "terraform", "k8s"]);
-const BOUNDARY_FILE = /^(\.env|dockerfile)/;
-/** A test or a document is never a sign, in whatever folder it stands. */
-const NEVER_A_SIGN_FOLDERS = new Set(["test", "tests", "__tests__"]);
-const NEVER_A_SIGN_FILE = /(\.(test|spec)\.[^.]+$)|(\.(md|mdx|txt)$)/;
-
-function signOfPath(path: string): PostureSignKind | null {
-  const parts = path.toLowerCase().split("/").filter((part) => part !== "");
-  const name = parts.pop() ?? "";
-  const lastEnding = name.lastIndexOf(".");
-  const stem = lastEnding > 0 ? name.slice(0, lastEnding) : name;
-  if (parts.some((folder) => NEVER_A_SIGN_FOLDERS.has(folder)) || NEVER_A_SIGN_FILE.test(name)) return null;
-  if (parts.some((folder) => DATA_SHAPE_FOLDERS.has(folder)) || DATA_SHAPE_NAMES.has(stem) || DATA_SHAPE_FILE.test(name)) return "data-shape";
-  const inWorkflows = parts.some((folder, index) => folder === ".github" && parts[index + 1] === "workflows");
-  if (inWorkflows || parts.some((folder) => BOUNDARY_FOLDERS.has(folder)) || BOUNDARY_WORDS.has(stem) || BOUNDARY_FILE.test(name)) return "boundary";
-  return null;
 }
 
 /** What a plan touches, read from its Contracts section and its tasks' paths, never its words; a task at review or driver gives none. */
@@ -265,7 +245,20 @@ export async function reviewPlan(project: string, planFileName: string): Promise
   const content = await readMarkdown(planPath);
   const projectMdPath = projectPath(project, "project.md");
   const projectMd = (await fileExists(projectMdPath)) ? await readMarkdown(projectMdPath) : null;
-  return reviewPlanContent(planFileName, content, projectMd);
+  const testMap = await readTestMap(projectPath(project)).catch(() => null);
+  return reviewPlanContent(planFileName, content, projectMd, { wholeSuiteElsewhere: testMap?.repositories.some((entry) => entry.wholeSuite !== undefined) ?? false });
+}
+
+/** Whether a command line runs a whole suite: `npm test`, or jest with no test named. */
+export function runsWholeSuite(command: string): boolean {
+  return readCommand(command.trim(), "/").list.some((part) => {
+    if (part.run === undefined) return false;
+    const heavy = heavyRunOf(part.run);
+    const [program, ...words] = heavy === null ? [part.run.program, ...part.run.arguments] : heavy.command;
+    if (program === "npm") return words.filter((word) => word !== "--prefix").slice(-1)[0] === "test";
+    if (program !== "npx" || words[0] !== "jest") return false;
+    return words.slice(1).every((word, at, all) => word.startsWith("-") || all[at - 1] === "--config" || all[at - 1] === "-c");
+  });
 }
 
 /**
@@ -273,7 +266,7 @@ export async function reviewPlan(project: string, planFileName: string): Promise
  * core shares with the CLI, so an eval row measures the command's own checks rather than a copy.
  * `projectMd` feeds the stack-appropriate verify suggestion; null when there is none.
  */
-export function reviewPlanContent(planFileName: string, content: string, projectMd: string | null): ReviewResult {
+export function reviewPlanContent(planFileName: string, content: string, projectMd: string | null, map: { wholeSuiteElsewhere?: boolean } = {}): ReviewResult {
   const findings: ReviewFinding[] = [];
   const tasks: PlanTask[] = parsePlanTasks(content);
 
@@ -396,6 +389,17 @@ export function reviewPlanContent(planFileName: string, content: string, project
           `plan declares "uiWork: ${uiWork}" but no Done When entry names a rendered observation — UI work ` +
           `is judged by looking at it. Name what the operator will see rendered: the route to open, the ` +
           `screen or state, and the widths. Once the render loop ships, name its capture.`,
+      });
+    }
+  }
+
+  if (map.wholeSuiteElsewhere === true) {
+    const commands = [...tasks.map((task) => ({ taskId: task.task, command: task.verify })), ...doneWhen.map((entry) => ({ taskId: undefined, command: entry.command ?? "" })), ...parsePlanInvariants(content).map((command) => ({ taskId: undefined, command }))];
+    for (const { taskId, command } of commands.filter((entry) => runsWholeSuite(entry.command))) {
+      advisories.push({
+        rule: "whole-suite-run",
+        ...(taskId === undefined ? {} : { taskId }),
+        message: `"${command}" runs the whole suite, which this project's test map runs at night and at a release: name the tests of the plan's change in its place. A remark; it holds nothing back.`,
       });
     }
   }

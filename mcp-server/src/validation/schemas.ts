@@ -137,11 +137,11 @@ const textWorkSchema = z.enum(TEXT_WORK_LEVELS, {
 });
 
 /**
- * What a task does to behaviour. Unsaid, it makes new behaviour or mends a fault, and its proof has to
- * fail without the work. `keeps` is a refactor, a clean-up or the update of a package: the tests that
+ * What a task does to behaviour. Unsaid, it makes new behaviour. `fix` mends a fault, and its proof is
+ * run a second time on the code from before, where it has to fail. `keeps` is a refactor, a clean-up or the update of a package: the tests that
  * were there pass before and after, and the task names its aim apart. `both` does each and proves each.
  */
-export const BEHAVIOUR_KINDS = ["new", "keeps", "both"] as const;
+export const BEHAVIOUR_KINDS = ["new", "fix", "keeps", "both"] as const;
 export type BehaviourKind = (typeof BEHAVIOUR_KINDS)[number];
 /** The words that leave a task's aim to the second reader's look, in place of a command. */
 export const SECOND_READER = "second reader";

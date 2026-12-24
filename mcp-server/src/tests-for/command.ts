@@ -1,11 +1,13 @@
-import { readdir, stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { heavyRunCommandLine } from "../heavy/guard.js";
 import { git } from "../knowledge/git.js";
-import { type Change, ChangeError, type ChangeRequest, readChange, readState, versionlessState, versionOnlyFiles } from "./change.js";
+import { type Copies, findRepositories, inCopy, isWithin, openPlaces, workingCopyOf } from "./copies.js";
+import { type Change, ChangeError, type ChangeRequest, diffStates, readChange, readState, versionlessState, versionOnlyFiles } from "./change.js";
+import { treeOfFiles } from "../tasks/claimed-state.js";
 import { MapError, type MapRepository, type TestMap, checkRepositoryAgainstFiles, readTestMap } from "./map.js";
-import { type FileState, type PackageMemory, type Passed, emptyMemory, readPassed } from "./passed.js";
+import { type FileState, type PackageMemory, type Passed, emptyMemory, memoryFor, readPassed } from "./passed.js";
 import { type Picks, type Reason, detectRunner, listAllTests, pickTests } from "./pick.js";
 
 /**
@@ -21,6 +23,8 @@ export const testsForInputSchema = z.strictObject({
   all: z.boolean().optional(),
   run: z.boolean().optional(),
   again: z.boolean().optional(),
+  folder: z.string().min(1).optional(),
+  seen: z.boolean().optional(),
 });
 
 export type TestsForInput = z.infer<typeof testsForInputSchema>;
@@ -40,12 +44,21 @@ export interface TestsForContext {
   /** The built command that the answer's command lines run heavy-run through. */
   cliPath: string;
   now?: () => Date;
+  /** The working copies to read, as a close takes them from the plan; without them those of the tasks in progress. */
+  copies?: Copies;
+  /**
+   * For each repository folder, the tree of its files at a plan's first claim: where the map runs the whole
+   * suite at night and at a release, a close picks the tests of what differs from it in place of all.
+   */
+  since?: ReadonlyMap<string, string>;
 }
 
 /** One package, with everything read for it before anything is run. */
 export interface PackagePlan {
-  /** The package's folder below the codebases folder. */
+  /** The package's folder below the codebases folder, which names it in every copy. */
   path: string;
+  /** The top of the working copy it is read in, when that is not codebases. */
+  copy?: string;
   packageDir: string;
   repositoryDir: string;
   map?: MapRepository;
@@ -63,8 +76,12 @@ export interface PackagePlan {
   toRun: string[] | "all" | null;
   /** Whether a pass of these picks says the change passed: not when files or a commit were named, nor for the last picks run again. */
   coversChange: boolean;
+  /** The picked test files that something else ran and passed on the same files, so they are left out of the run. */
+  proven?: string[];
   /** Set when nothing changed: since the tests last passed on that day, or null since the last commit. */
   nothingChanged: { since: string | null } | null;
+  /** Set where the whole suite was asked for and only the plan's change is picked, as the map says. */
+  planChange?: true;
 }
 
 export interface TestsForPlan {
@@ -84,6 +101,9 @@ export function parseTestsForInput(data: unknown): TestsForInput {
   if (input.all === true && (input.files !== undefined || input.since !== undefined)) {
     throw new TestsForRefusal("Invalid tests-for input: all asks for the whole suite and takes no files or since");
   }
+  if (input.seen === true && Object.keys(input).some((key) => key !== "project" && key !== "seen")) {
+    throw new TestsForRefusal("Invalid tests-for input: seen only marks the night's failed runs as seen and takes nothing beside the project");
+  }
   if (input.again === true && (input.files !== undefined || input.since !== undefined)) {
     throw new TestsForRefusal("Invalid tests-for input: again runs the last picks and takes no files or since");
   }
@@ -101,19 +121,7 @@ async function repositoryTop(directory: string): Promise<string | null> {
   return top === null ? null : top.trim();
 }
 
-/** The repositories under a project's codebases folder: the folder itself when it is one, else the folders in it that are. */
-export async function findRepositories(codebase: string): Promise<string[]> {
-  const own = await repositoryTop(codebase);
-  if (own !== null && resolve(own) === resolve(codebase)) return [codebase];
-  const found: string[] = [];
-  for (const entry of await readdir(codebase, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "node_modules") continue;
-    const folder = join(codebase, entry.name);
-    const top = await repositoryTop(folder);
-    if (top !== null && resolve(top) === resolve(folder)) found.push(folder);
-  }
-  return found;
-}
+export { findRepositories };
 
 /** The repositories of the packages a project's test map names, one nested in another among them; none without a map. */
 export async function mappedRepositories(project: string, context: Pick<TestsForContext, "codebasesDir" | "projectDir">): Promise<string[]> {
@@ -132,29 +140,36 @@ async function packageFolders(repository: string): Promise<string[]> {
 
 interface Target {
   path: string;
+  copy?: string;
   packageDir: string;
   repositoryDir: string;
   map?: MapRepository;
 }
 
 async function targetsOf(input: Pick<TestsForInput, "project">, codebase: string, context: TestsForContext, map: TestMap | null): Promise<Target[]> {
+  const copyHolding = (folder: string): { copy?: string } => {
+    const found = [...(context.copies ?? [])].find(([, copy]) => isWithin(copy, folder));
+    return found === undefined ? {} : { copy: found[1] };
+  };
   if (map !== null) {
     const targets: Target[] = [];
     const problems: string[] = [];
     for (const repository of map.repositories) {
-      const packageDir = join(context.codebasesDir, repository.path);
+      const packageDir = inCopy(join(context.codebasesDir, repository.path), context.copies);
       const top = (await isDirectory(packageDir)) ? await repositoryTop(packageDir) : null;
       const testFiles = top !== null && detectRunner(packageDir) === "jest" ? await listAllTests(packageDir) : null;
       problems.push(...checkRepositoryAgainstFiles(repository, top !== null, testFiles));
-      if (top !== null) targets.push({ path: repository.path, packageDir, repositoryDir: top, map: repository });
+      if (top !== null) targets.push({ path: repository.path, ...copyHolding(packageDir), packageDir, repositoryDir: top, map: repository });
     }
     if (problems.length > 0) throw new TestsForRefusal(`The map of ${input.project} is wrong: ${problems.join("; ")}`, problems);
     return targets;
   }
   const targets: Target[] = [];
-  for (const repositoryDir of await findRepositories(codebase)) {
+  for (const home of await findRepositories(codebase)) {
+    const repositoryDir = inCopy(home, context.copies);
     for (const packageDir of await packageFolders(repositoryDir)) {
-      targets.push({ path: asPath(relative(context.codebasesDir, packageDir)), packageDir, repositoryDir });
+      const path = asPath(relative(context.codebasesDir, join(home, relative(repositoryDir, packageDir))));
+      targets.push({ path, ...copyHolding(packageDir), packageDir, repositoryDir });
     }
   }
   return targets;
@@ -164,14 +179,17 @@ export interface FoundPackage extends Target {
   project: string;
 }
 
-/** The package of a project of a mounted workspace that a folder is, or null when it is none. */
+/** The package of a project of a mounted workspace that a folder is, in codebases or in a working copy, or null when it is none. */
 export async function findPackage(folder: string, context: TestsForContext): Promise<FoundPackage | null> {
-  const project = asPath(relative(context.codebasesDir, folder)).split("/")[0];
+  const found = await workingCopyOf(folder, context);
+  const project = found?.project ?? asPath(relative(context.codebasesDir, folder)).split("/")[0];
   if (project === "" || project === ".." || isAbsolute(project)) return null;
   const projectDir = context.projectDir(project);
   if (projectDir === null) return null;
-  const targets = await targetsOf({ project }, join(context.codebasesDir, project), context, await readTestMap(projectDir));
-  const target = targets.find((candidate) => resolve(candidate.packageDir) === resolve(folder));
+  const copies: Copies = found === null ? new Map() : new Map([[found.repository, found.copy]]);
+  const targets = await targetsOf({ project }, join(context.codebasesDir, project), { ...context, copies }, await readTestMap(projectDir));
+  const real = await realpath(folder).catch(() => resolve(folder));
+  const target = targets.find((candidate) => resolve(candidate.packageDir) === resolve(folder) || resolve(candidate.packageDir) === real);
   return target === undefined ? null : { ...target, project };
 }
 
@@ -206,15 +224,40 @@ export async function planTestsFor(input: TestsForInput, context: TestsForContex
     if (error instanceof MapError) throw new TestsForRefusal(`The map of ${input.project} is wrong: ${error.problems.join("; ")}`, error.problems);
     throw error;
   }
-  const targets = await targetsOf(input, codebase, context, map);
   const passed = await readPassed(context.rootDir, input.project);
+  const packages: PackagePlan[] = [];
+  for (const copies of await placesAsked(input, context)) {
+    packages.push(...(await planPlace(input, codebase, { ...context, copies }, map, passed)));
+  }
+  return { project: input.project, packages, passed };
+}
+
+/** The sets of working copies a call reads: the one named, those a close takes from its plan, or those of the tasks in progress. */
+async function placesAsked(input: TestsForInput, context: TestsForContext): Promise<Copies[]> {
+  if (input.folder !== undefined) {
+    const folder = resolve(context.rootDir, input.folder);
+    const found = await workingCopyOf(folder, context, input.project);
+    if (found !== null) return [new Map([[found.repository, found.copy]])];
+    if (isWithin(join(context.codebasesDir, input.project), folder)) return [new Map()];
+    throw new TestsForRefusal(`${input.folder} is no working copy of a repository of "${input.project}"`);
+  }
+  return context.copies === undefined ? openPlaces(input.project, context) : [context.copies];
+}
+
+async function planPlace(input: TestsForInput, codebase: string, context: TestsForContext, map: TestMap | null, passed: Passed): Promise<PackagePlan[]> {
+  const targets = await targetsOf(input, codebase, context, map);
   const packages: PackagePlan[] = [];
 
   for (const target of targets) {
-    const memory = passed[target.path] ?? emptyMemory();
     const state = await readState(target.repositoryDir);
+    const memory = memoryFor(passed[target.path] ?? emptyMemory(), state, target.copy);
+    const tree = input.all === true && target.map?.wholeSuite !== undefined ? context.since?.get(target.repositoryDir) : undefined;
+    if (tree !== undefined) {
+      packages.push(await planSince(tree, target, context, { state, memory }));
+      continue;
+    }
     const request: ChangeRequest = { current: state };
-    if (input.files !== undefined) request.files = input.files.map((file) => resolve(codebase, file)).filter((file) => !relative(target.repositoryDir, file).startsWith(".."));
+    if (input.files !== undefined) request.files = input.files.map((file) => inCopy(resolve(codebase, file), context.copies)).filter((file) => !relative(target.repositoryDir, file).startsWith(".."));
     else if (input.since !== undefined) request.since = input.since;
     else if (input.all === true && memory.whole !== undefined) request.passed = memory.whole.files;
     else if (input.all !== true && memory.passed !== undefined) request.passed = memory.passed.files;
@@ -234,7 +277,7 @@ export async function planTestsFor(input: TestsForInput, context: TestsForContex
       change.basis === "named-files" ? []
       : change.basis === "passed" ? await versionOnlyFiles(target.repositoryDir, target.packageDir, change, { kept })
       : await versionOnlyFiles(target.repositoryDir, target.packageDir, change, { commit: input.since ?? "HEAD" });
-    const base = { coversChange, path: target.path, packageDir: target.packageDir, repositoryDir: target.repositoryDir, ...(target.map === undefined ? {} : { map: target.map }), memory, state, withoutVersion, versionOnly, change, runner };
+    const base = { coversChange, path: target.path, ...(target.copy === undefined ? {} : { copy: target.copy }), packageDir: target.packageDir, repositoryDir: target.repositoryDir, ...(target.map === undefined ? {} : { map: target.map }), memory, state, withoutVersion, versionOnly, change, runner };
     if (input.again === true && input.all !== true) {
       const last = memory.lastPicks;
       packages.push({ ...base, picks: null, toRun: last === undefined ? null : last === null ? "all" : last, nothingChanged: null });
@@ -253,7 +296,40 @@ export async function planTestsFor(input: TestsForInput, context: TestsForContex
     const toRun: string[] | "all" | null = picks.unsupported ? null : picks.whole !== null ? "all" : picks.picks.length > 0 ? picks.picks.map((entry) => entry.test) : null;
     packages.push({ ...base, picks, toRun, nothingChanged: null });
   }
-  return { project: input.project, packages, passed };
+  return packages;
+}
+
+/** The picks of what differs from the tree of a plan's first claim; a pass of them is no pass of the change since any other. */
+async function planSince(tree: string, target: Target, context: TestsForContext, read: { state: FileState; memory: PackageMemory }): Promise<PackagePlan> {
+  const now = await treeOfFiles(target.repositoryDir);
+  const listing = now === null ? null : await git(target.repositoryDir, ["diff", "--name-status", "--no-renames", "-z", tree, now]);
+  if (listing === null) throw new TestsForRefusal(`The files of ${target.path} could not be compared with the plan's first claim`);
+  const change: Change = { added: [], changed: [], removed: [], basis: "named-files" };
+  const parts = listing.split("\0").filter((part) => part !== "");
+  for (let at = 0; at + 1 < parts.length; at += 2) (parts[at] === "D" ? change.removed : parts[at] === "A" ? change.added : change.changed).push(parts[at + 1]);
+  const withoutVersion = await versionlessState(target.repositoryDir, target.packageDir);
+  const versionOnly = await versionOnlyFiles(target.repositoryDir, target.packageDir, change, { commit: tree });
+  const base = {
+    ...read,
+    coversChange: false,
+    planChange: true as const,
+    path: target.path,
+    ...(target.copy === undefined ? {} : { copy: target.copy }),
+    packageDir: target.packageDir,
+    repositoryDir: target.repositoryDir,
+    ...(target.map === undefined ? {} : { map: target.map }),
+    withoutVersion,
+    versionOnly,
+    change,
+    runner: detectRunner(target.packageDir),
+  };
+  const wholeStands = read.memory.whole !== undefined && Object.values(diffStates(read.memory.whole.files, read.state)).every((paths) => paths.length === 0);
+  if (wholeStands || change.added.length + change.changed.length + change.removed.length === 0) {
+    return { ...base, picks: null, toRun: null, nothingChanged: { since: wholeStands ? (read.memory.whole?.at ?? null) : null } };
+  }
+  const picks = await pickTests({ repository: target.repositoryDir, packageDir: target.packageDir, change, map: target.map, versionOnly });
+  const toRun: string[] | "all" | null = picks.unsupported ? null : picks.whole !== null ? "all" : picks.picks.length > 0 ? picks.picks.map((entry) => entry.test) : null;
+  return { ...base, picks, toRun, nothingChanged: null };
 }
 
 /** The reason as it is printed. */
@@ -287,6 +363,8 @@ export function runCommand(plan: PackagePlan): string[] | null {
 
 export interface PackageAnswer {
   package: string;
+  /** The working copy the package was read in, when that is not codebases. */
+  copy?: string;
   runner: string;
   status: "picked" | "whole" | "nothing-to-run" | "nothing-changed" | "unsupported" | "again";
   message: string;
@@ -305,7 +383,7 @@ export interface PackageAnswer {
 export function answerFor(plan: PackagePlan, cliPath: string): PackageAnswer {
   const argv = runCommand(plan);
   const command = argv === null ? undefined : heavyRunCommandLine(cliPath, argv, plan.packageDir);
-  const head = { package: plan.path, runner: plan.runner };
+  const head = { package: plan.path, ...(plan.copy === undefined ? {} : { copy: plan.copy }), runner: plan.runner };
   if (plan.nothingChanged !== null) {
     const { since } = plan.nothingChanged;
     return {

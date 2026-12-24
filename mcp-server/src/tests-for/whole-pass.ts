@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HeavyRunRequest, RememberedPass, RunSummary } from "../heavy/run.js";
 import { type ProgramRun, readCommand } from "../rules/command.js";
@@ -10,7 +10,9 @@ import { type FoundPackage, type PackagePlan, type TestsForContext, findPackage 
 import { filesChangedSince } from "./judge.js";
 import { clearKnownFailures } from "./known-failures.js";
 import { matchesAny, readTestMap } from "./map.js";
-import { type FileState, type PackageMemory, emptyMemory, readPassed, updatePassed } from "./passed.js";
+import { type FileState, type PackageMemory, emptyMemory, memoryFor, readPassed, updatePassed, withOwn, withWhole } from "./passed.js";
+import { workingCopyOf } from "./copies.js";
+import { answerNightFailures } from "./night-failed.js";
 import { detectRunner } from "./pick.js";
 
 /**
@@ -83,6 +85,59 @@ export function suiteRunOf(command: string, rootDir: string, wholePassed: readon
   return folder === undefined ? undefined : wholePassed.find((packageDir) => resolve(packageDir) === folder);
 }
 
+/** What a command ran of a package's tests: every test file, or those it names, from the package's folder. */
+export interface CommandTests {
+  folder: string;
+  tests: "all" | string[];
+}
+
+/** The words that run jest, and what is given to it. */
+function jestWordsOf(given: { words: string[]; folder: string }): { words: string[]; folder: string } | null {
+  const [program, ...words] = given.words;
+  if (program === "npx" && words[0] === "jest") return { words: words.slice(1), folder: resolve(given.folder) };
+  if (program === "jest") return { words, folder: resolve(given.folder) };
+  if (program !== "npm") return null;
+  const prefixed = words[0] === "--prefix" && words.length > 2;
+  const [verb, ...rest] = prefixed ? words.slice(2) : words;
+  const folder = resolve(given.folder, prefixed ? words[1] : ".");
+  if (verb !== "test" || (rest.length > 0 && rest[0] !== "--") || !testScriptIsTheSuite(folder)) return null;
+  return { words: rest.slice(1), folder };
+}
+
+/** The test files the words name, "all" for none, or null when an option may change which tests run. */
+function testsNamed(words: readonly string[], folder: string): "all" | string[] | null {
+  const named: string[] = [];
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index];
+    if (PLAIN_JEST_OPTIONS.test(word) || word === "--ci" || word === "--runTestsByPath") continue;
+    const config = word === "--config" || word === "-c" ? words[++index] : /^--config=(.+)$/.exec(word)?.[1];
+    if (config !== undefined) {
+      if (!JEST_CONFIG_NAMES.has(basename(config)) || dirname(resolve(folder, config)) !== folder) return null;
+      continue;
+    }
+    if (word.startsWith("-")) return null;
+    named.push(relative(folder, resolve(folder, word)).split("\\").join("/"));
+  }
+  return named.length === 0 ? "all" : named;
+}
+
+/**
+ * The tests a command ran and passed, when it ended well: only of runs joined by `&&` on a line that can
+ * be read whole, so that what cannot be read counts as not run.
+ */
+export function testsRunBy(command: string, rootDir: string): CommandTests[] {
+  const reading = readCommand(command.trim(), rootDir);
+  if (reading.unreadable.length > 0 || reading.redirections.length > 0 || Object.keys(reading.values).length > 0) return [];
+  if (reading.list.some((part) => part.negated || part.keywords !== undefined || part.run === undefined || (part.operator !== null && part.operator !== "&&"))) return [];
+  return reading.list.flatMap((part) => {
+    const run = part.run === undefined ? null : testRunOf(part.run, rootDir);
+    const jest = run === null ? null : jestWordsOf(run);
+    if (jest === null) return [];
+    const tests = testsNamed(jest.words, jest.folder);
+    return tests === null ? [] : [{ folder: jest.folder, tests }];
+  });
+}
+
 /** The newest change time of a file, or null when it cannot be read. */
 export const modifiedTime = async (path: string): Promise<number | null> => stat(path).then((entry) => entry.mtimeMs, () => null);
 
@@ -108,8 +163,9 @@ export async function buildIsDue(plan: Pick<PackagePlan, "map" | "memory" | "sta
  * Keep a whole run that passed: the state stands for the change and for the suite, no pick is left to
  * compare with, and the package's known failures are taken off; the answer is the test files taken off.
  */
-export async function rememberWholePass(rootDir: string, project: string, packagePath: string, state: NonNullable<PackageMemory["whole"]>): Promise<string[]> {
-  await updatePassed(rootDir, project, packagePath, (memory) => ({ ...memory, lastPicks: null, passed: state, whole: state, picksSinceWhole: [] }));
+export async function rememberWholePass(rootDir: string, project: string, packagePath: string, state: NonNullable<PackageMemory["whole"]>, copy?: string): Promise<string[]> {
+  await updatePassed(rootDir, project, packagePath, (memory) => ({ ...withOwn(withWhole(memory, state), copy, { lastPicks: null }), picksSinceWhole: [] }));
+  await answerNightFailures(rootDir, project, packagePath, copy ?? "", state.files);
   return clearKnownFailures(rootDir, project, packagePath);
 }
 
@@ -137,7 +193,7 @@ async function beforeSuite(request: HeavyRunRequest, context: HeavyDoorContext):
   const runner = detectRunner(found.packageDir);
   const state = await readState(found.repositoryDir);
   const withoutVersion = await versionlessState(found.repositoryDir, found.packageDir);
-  const memory = (await readPassed(context.rootDir, found.project))[found.path] ?? emptyMemory();
+  const memory = memoryFor((await readPassed(context.rootDir, found.project))[found.path] ?? emptyMemory(), state, found.copy);
   const refusal =
     runner !== "jest" ? `the package runs ${runner}, which tests-for does not run`
     : context.hookVariables.length > 0 ? `${context.hookVariables.join(", ")} is set, which a hook sets and a person's terminal does not`
@@ -162,14 +218,18 @@ async function changedWhileRunning(repositoryDir: string, state: FileState): Pro
   return changed.length === 0 ? undefined : `${changed.length} file${changed.length === 1 ? "" : "s"} changed while the tests ran, among them ${changed[0]}`;
 }
 
-/** The package whose map names this very command as its build, run in the package's folder. */
-async function builtPackage(request: HeavyRunRequest, context: HeavyDoorContext): Promise<{ project: string; path: string } | null> {
-  const project = relative(context.codebasesDir, resolve(request.cwd)).split(/[\\/]/)[0];
+/** The package whose map names this very command as its build, run in the package's folder, in codebases or in a working copy. */
+async function builtPackage(request: HeavyRunRequest, context: HeavyDoorContext): Promise<{ project: string; path: string; copy?: string } | null> {
+  const cwd = resolve(request.cwd);
+  const found = await workingCopyOf(cwd, context);
+  const home = found === null ? cwd : join(found.repository, relative(found.copy, await realpath(cwd)));
+  const project = relative(context.codebasesDir, home).split(/[\\/]/)[0];
   if (project === "" || project === ".." || isAbsolute(project)) return null;
   const projectDir = context.projectDir(project);
   const map = projectDir === null ? null : await readTestMap(projectDir);
-  const entry = map?.repositories.find((repository) => resolve(context.codebasesDir, repository.path) === resolve(request.cwd));
-  return entry?.build !== undefined && JSON.stringify(entry.build) === JSON.stringify(request.command) ? { project, path: entry.path } : null;
+  const entry = map?.repositories.find((repository) => resolve(context.codebasesDir, repository.path) === home);
+  if (entry?.build === undefined || JSON.stringify(entry.build) !== JSON.stringify(request.command)) return null;
+  return { project, path: entry.path, ...(found === null ? {} : { copy: found.copy }) };
 }
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -186,7 +246,7 @@ export async function runAndRemember(request: HeavyRunRequest, run: () => Promis
   if (built !== null) {
     const summary = await run();
     if (summary.outcome === "ran" && summary.exitCode === 0) {
-      await updatePassed(context.rootDir, built.project, built.path, (memory) => ({ ...memory, builtAt: startedAt })).catch((error: unknown) => context.say(`heavy-run: the build was not remembered: ${reasonOf(error)}`));
+      await updatePassed(context.rootDir, built.project, built.path, (memory) => withOwn(memory, built.copy, { builtAt: startedAt })).catch((error: unknown) => context.say(`heavy-run: the build was not remembered: ${reasonOf(error)}`));
     }
     return summary;
   }
@@ -204,7 +264,7 @@ export async function runAndRemember(request: HeavyRunRequest, run: () => Promis
   if (reason === undefined) {
     const passed = { at: now().toISOString(), files: state, ...(Object.keys(withoutVersion).length === 0 ? {} : { withoutVersion }) };
     try {
-      cleared = await rememberWholePass(context.rootDir, found.project, found.path, passed);
+      cleared = await rememberWholePass(context.rootDir, found.project, found.path, passed, found.copy);
     } catch (error) {
       reason = `the record could not be written: ${reasonOf(error)}`;
     }

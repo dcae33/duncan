@@ -67,13 +67,36 @@ Patterns are written from the package's folder, with `*` inside a folder, `**` a
 
 ## When the whole suite runs
 
-The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`; a version changed alone does not count), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once when a plan that changes code closes, after every task is done, and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Picking never replaces that run.
+The command picks the whole suite when the map marks a changed file as `shared`, when the configuration of the tests or the packages changed (the Jest configuration, `package.json`, the lock file, `tsconfig`; a version changed alone does not count), when more than half of the test files are picked, or when you ask with `"all":true`. The answer says which. The whole suite also runs once when a plan that changes code closes, after every task is done, and every night, and a whole run is not repeated on files that have not changed since it passed, unless `again` is given too. Where the project's map says so, a plan's close leaves it to the night and the release (below).
 
 Whichever way the whole suite ran, one pass is enough. A pass by `tests-for`, by `heavy-run` of the package's test script, by the hook at a turn's end or by the close of a task or a plan is written into one record, and `tests-for`, the hook and the closes read it. None of them runs the suite again on the same tree. The tree is the same when git lists the same files, each with the same content, the same target for a link and the same executable bit. When one byte differs, the tests run.
 
 A whole run in which a test failed is not written, also when the failure is judged not to be the change's. The turn or the task may then end well, and the next close still runs the suite.
 
 A task whose work changed nothing in the repositories since its claim closes on its verify, without tests. Git settings that turn line ends or hide the executable bit take this away, since git then cannot tell that nothing changed.
+
+### Two lines of the map that say what runs when
+
+Both are optional, and both stand beside `path` in a repository's entry:
+
+```yaml
+repositories:
+  - path: shop/api
+    wholeSuite: at-night-and-release   # a plan's end runs the tests of its change, not the whole suite
+    secondProof: every-task            # every task's proof is run a second time on the code from before
+```
+
+With `wholeSuite`, closing a plan runs the tests of everything changed since its first claim, then the commands of its Done When and its invariants, and says when the whole suite last passed and whether that was on these files. What you give up: a test that only the whole suite would fail is found the next night or at the release, not at the plan's end. Set it only where one of the two really runs. Without the line the plan's end runs the whole suite. A plan claimed before the line was there runs it too, and says why.
+
+A release built with `release-build` runs the whole suite always.
+
+### Working copies
+
+A git worktree of a repository under `codebases/{project}` is that project's work too, wherever it lies. A close, the state kept at a claim and the hook at a turn's end read the worktree that the plan's tasks name in their files. `tests-for` reads those of the tasks in progress, or the one you give as `folder`. A pass belongs to the content of the files, so it stands in every copy with the same content; what was built is remembered for each folder.
+
+### The night
+
+A night job that runs `tests-for` with `all` and `run` takes the checkout and every worktree whose files have no remembered whole pass, the newest work first, inside the job's time. Its report says which it tested and which it left; a worktree with no installed modules is left. Where the package has a script `test:types`, it runs too. A failed run is named at the start of each session until a whole run there passes, or you say it is seen: `tests-for` with `"seen":true`.
 
 ## The gate
 
@@ -94,7 +117,7 @@ A miss is a test that fails in a whole run and that no pick since the last whole
 ## What it does not do
 
 - It does not start a model, and does not change a file of the project.
-- It does not replace the whole suite when a plan closes or at night.
+- It does not replace the whole suite at night, nor when a plan closes unless the map says the night and the release run it.
 - It does not know a test that only a runtime fact connects to a change, such as a test that depends on the date or on another test's data: a miss shows those.
 - It does not run another runner than Jest.
 - It does not decide that a document or a template needs a test; it says that none was found.

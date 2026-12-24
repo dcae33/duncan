@@ -29,9 +29,11 @@ When the plan said nothing, the builder may say the kind when the task closes, w
 
 When a task is claimed, Duncan keeps the state of the files as they are, without a commit and without touching the repository's index, branches or stash.
 
-When the task is marked done, Duncan runs its verify and the tests of the change. Then it runs the proof a second time, in a copy, on the code as it was at the claim with the tests as they are now:
+When the task is marked done, Duncan runs its verify and the tests of the change. A test that the task's command ran and passed on the same files is not run again, and the answer names it.
 
-- for new behaviour the proof has to fail there; if it passes, the task stays open, and the answer says that the proof does not notice the work;
+Then, where it matters, it runs the proof a second time, in a copy, on the code as it was at the claim with the tests as they are now. It matters when the task mends a fault (its plan says `behaviour: fix`), when its posture is `review` or `driver`, when it touches a risky boundary (guards, secrets, releases, the shape of stored data, deployment), or when the project's test map says `secondProof: every-task`. Otherwise the close says that the second run was not asked for, which is no proof that the check would have noticed.
+
+- where it is asked for, the proof has to fail there; if it passes, the task stays open, and the answer says that the proof does not notice the work;
 - for work that keeps behaviour, the tests from before have to pass on both sides; if none of them reaches the changed code, the close says that their pass says nothing about it.
 
 The second run takes about as long as the verify itself, plus taking the old code out of git and building it: on the tasks of the plan that brought this in, eight to nine seconds each. Where it cannot be tried, as for a document or a project whose verify is not one test run, the close says so and records the task as proven once only.
@@ -40,17 +42,17 @@ The close also compares the tests with their state at the claim and names what g
 
 ## The round at the end
 
-When every task of the plan is done, closing the plan runs the whole suite once, then each command of the Done When and each invariant of the plan once on the finished work. A task in the plan that nobody claimed is not done, and the close names it. A command that only runs a package's tests again, after the suite ran them whole on the same work, is not run a second time, and the answer says so. One that fails keeps the plan open.
+When every task of the plan is done, closing the plan runs the whole suite once (or, where the test map leaves it to the night and the release, the tests of the plan's change), then each command of the Done When and each invariant of the plan once on the finished work. A task in the plan that nobody claimed is not done, and the close names it. A command that only runs a package's tests again, after the suite ran them whole on the same work, is not run a second time, and the answer says so. One that fails keeps the plan open.
 
 Before the plan closes, someone who did not build it reads each part of done against its proof, with two questions: does this command show this outcome, and what could be broken while it still passes? That is normally the session that ordered the work. The close names who read the proofs and what they found, or says that nobody else did.
 
 If the Done When has looks, the plan is then built and not yet done. The answer lists each look with what to open and what to see there, and the start of each session and the project's page in the console name the plan until you answer. You do not have to stop the work for it: whatever builds on the plan goes on, and a release built meanwhile names what nobody has looked at. When you want something changed, it becomes a task of the same plan, is proven at its close, and the looks are shown to you again. Your yes, given at the question Duncan puts to you, makes the plan done that day. No agent can give it for you.
 
-The answer that closes the plan lists each part of done with what proved it, the tasks proven once only and why, the kinds said at a close, the tests made weaker, and the aims left to the second reader.
+The answer that closes the plan lists each part of done with what proved it, the tasks proven once only and why, those whose proof was not run a second time, the kinds said at a close, the tests made weaker, and the aims left to the second reader.
 
 ## What is not caught
 
-A proof that fails without the work can still test the wrong thing. The second run shows that the proof notices the change, not that the change is right; that is what the second reader and your looks are for.
+Where no second run was asked for, nothing shows that the proof notices the work. A proof that fails without the work can still test the wrong thing. The second run shows that the proof notices the change, not that the change is right; that is what the second reader and your looks are for.
 
 The list of commands that cannot fail is a closed list. A command Duncan cannot read is let through, and the review of the plan says so.
 

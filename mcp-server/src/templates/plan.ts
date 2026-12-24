@@ -19,7 +19,7 @@ export interface TaskData {
   uiWork?: string;
   /** Optional text-work declaration for this task (none|text) */
   textWork?: string;
-  /** What the task does to behaviour (new|keeps|both); unsaid it is new */
+  /** What the task does to behaviour (new|fix|keeps|both); unsaid it is new */
   behaviour?: string;
   /** What work that keeps behaviour is for */
   aim?: string;

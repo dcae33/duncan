@@ -16,7 +16,7 @@ The commands used most, on one page. In an install a command is `./duncan <comma
 | Hand over or stop | `checkpoint` | `project`, `milestone`, and `handoff` for a new session |
 | Hand a task to a subagent | `brief` | `project`, `plan`, `taskId`, or `task` in words |
 | Take it up again | `resume` | `project`, `milestone` |
-| Close the plan | `complete` | `project`, `milestone`; the whole suite runs if it has not passed on these files |
+| Close the plan | `complete` | `project`, `milestone`; the whole suite runs if it has not passed on these files, or the tests of the plan's change where the test map leaves the suite to the night and the release |
 
 Most people say what they want to their assistant, and it runs these.
 

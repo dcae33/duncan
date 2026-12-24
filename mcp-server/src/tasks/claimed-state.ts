@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { git, resolveCommit } from "../knowledge/git.js";
 import { findRepositories, mappedRepositories, type TestsForContext } from "../tests-for/command.js";
+import { type Copies, inCopy } from "../tests-for/copies.js";
 
 /**
  * The files of a project's repositories as they were when a task was claimed, so that its close can run
@@ -17,6 +18,8 @@ import { findRepositories, mappedRepositories, type TestsForContext } from "../t
 export interface KeptRepository {
   /** The repository's folder, from the codebases folder. */
   path: string;
+  /** The working copy its files were read in, from the codebases folder, when that was not the repository. */
+  copy?: string;
   tree: string;
   /** The commit it stood on, or null in a repository with none. */
   commit: string | null;
@@ -46,8 +49,11 @@ export async function treeOfFiles(repository: string): Promise<string | null> {
   }
 }
 
-/** Keep the state of a project's repositories under the codebases folder. */
-export async function keepClaimedState(codebasesDir: string, project: string, now: Date = new Date()): Promise<ClaimedState> {
+/** The folder a kept repository's files were read in. */
+export const keptFolder = (codebasesDir: string, kept: KeptRepository): string => resolve(codebasesDir, kept.copy ?? kept.path);
+
+/** Keep the state of a project's repositories, each read in its working copy where one is given. */
+export async function keepClaimedState(codebasesDir: string, project: string, now: Date = new Date(), copies?: Copies): Promise<ClaimedState> {
   const at = now.toISOString();
   const codebase = join(codebasesDir, project);
   if (!(await stat(codebase).then((entry) => entry.isDirectory(), () => false))) return { at, once: `the project has no codebase at codebases/${project}`, noCodebase: true };
@@ -55,9 +61,11 @@ export async function keepClaimedState(codebasesDir: string, project: string, no
   if (found.length === 0) return { at, once: `codebases/${project} holds no git repository` };
   const repositories: KeptRepository[] = [];
   for (const repository of found) {
-    const tree = await treeOfFiles(repository);
-    if (tree === null) return { at, once: `the files of ${relative(codebasesDir, repository)} could not be read into git` };
-    repositories.push({ path: relative(codebasesDir, resolve(repository)), tree, commit: await resolveCommit(repository, "HEAD") });
+    const folder = inCopy(repository, copies);
+    const tree = await treeOfFiles(folder);
+    if (tree === null) return { at, once: `the files of ${relative(codebasesDir, folder)} could not be read into git` };
+    const copy = folder === repository ? {} : { copy: relative(codebasesDir, folder) };
+    repositories.push({ path: relative(codebasesDir, resolve(repository)), ...copy, tree, commit: await resolveCommit(folder, "HEAD") });
   }
   return { at, repositories };
 }
@@ -100,7 +108,7 @@ async function treeShowsEveryDifference(repository: string): Promise<boolean> {
  * repository nested in one is left out, as the rule leaves it out, unless the tests of the project run in
  * it: the claim kept no tree of that one, so nothing is certain.
  */
-export async function unchangedSinceClaim(claimed: ClaimedState | undefined, context: Pick<TestsForContext, "codebasesDir" | "projectDir">, project: string): Promise<boolean> {
+export async function unchangedSinceClaim(claimed: ClaimedState | undefined, context: Pick<TestsForContext, "codebasesDir" | "projectDir" | "copies">, project: string): Promise<boolean> {
   if (claimed === undefined || "once" in claimed || claimed.repositories.length === 0) return false;
   const { codebasesDir } = context;
   const found = await findRepositories(join(codebasesDir, project)).catch(() => []);
@@ -109,7 +117,9 @@ export async function unchangedSinceClaim(claimed: ClaimedState | undefined, con
   const tested = await mappedRepositories(project, context).catch(() => null);
   if (tested === null || tested.some((repository) => !paths.includes(relative(codebasesDir, repository)))) return false;
   for (const kept of claimed.repositories) {
-    const repository = join(codebasesDir, kept.path);
+    const repository = keptFolder(codebasesDir, kept);
+    // A claim read in another folder than the work is in says nothing of the work.
+    if (repository !== resolve(inCopy(join(codebasesDir, kept.path), context.copies))) return false;
     if (!(await treeShowsEveryDifference(repository))) return false;
     const now = await treeOfFiles(repository);
     if (now === null || (await git(repository, ["diff-tree", "-r", "--quiet", "--ignore-submodules=all", kept.tree, now])) === null) return false;

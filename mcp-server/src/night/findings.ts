@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseTestOutput } from "../heavy/results.js";
 import { type MissedTests, readMissedLines } from "../tests-for/missed.js";
+import { readNightLines } from "../tests-for/night-run.js";
 import { JOBS_DIR } from "./paths.js";
 import type { JobRecord } from "./records.js";
 
@@ -48,6 +49,8 @@ export interface JobFindings {
     partial?: boolean;
   };
   tests?: { passed: number; failed: number; total: number; failingTests: string[] };
+  /** The folders the night's whole runs tested and left, each with how it went or why. */
+  places?: string[];
   /** Failing test files of a whole run that the picks had left out, as the tests-for command reports them. */
   missed?: MissedTests[];
   /** The headline figures of a usage report in JSON. */
@@ -172,13 +175,15 @@ export function findingsOf(record: JobRecord, output: string): JobFindings {
   // A usage report lists shell commands, which must not read as a test run.
   const tests = usage === undefined ? parseTestOutput(output) : { counts: null, failingTests: [] };
   if (tests.counts !== null) findings.tests = { ...tests.counts, failingTests: tests.failingTests };
+  const places = readNightLines(output);
+  if (places.length > 0) findings.places = places;
   const missed = readMissedLines(output);
   if (missed.length > 0) findings.missed = missed;
   if ((typeof record.exitCode === "number" && record.exitCode !== 0) || record.outcome === "failed") {
     const source = stderr.trim() === "" ? stdout : stderr;
     findings.errorLines = source.trimEnd().split(/\r?\n/).slice(-ERROR_LINES);
   }
-  if (findings.validate === undefined && findings.tests === undefined && findings.usage === undefined && findings.fold === undefined && findings.errorLines === undefined && findings.missed === undefined) {
+  if (findings.validate === undefined && findings.tests === undefined && findings.usage === undefined && findings.fold === undefined && findings.errorLines === undefined && findings.missed === undefined && findings.places === undefined) {
     findings.unparsed = true;
   }
   return findings;
@@ -207,6 +212,7 @@ export function renderFindings(findings: readonly JobFindings[]): string[] {
       lines.push(`tests: ${job.tests.passed} passed, ${job.tests.failed} failed, ${job.tests.total} total.`);
       for (const name of job.tests.failingTests) lines.push(`- failing: ${name}`);
     }
+    for (const place of job.places ?? []) lines.push(`- ${place}`);
     for (const missed of job.missed ?? []) {
       lines.push(`missed by the picks, in ${missed.package}: ${missed.tests.length === 1 ? "1 test file" : `${missed.tests.length} test files`} failed that no pick since the last whole run that passed had chosen.`);
       for (const test of missed.tests.slice(0, MAX_LISTED_VIOLATIONS)) lines.push(`- missed: ${test}`);

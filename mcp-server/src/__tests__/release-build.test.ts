@@ -148,6 +148,24 @@ describe("release-build", () => {
     expect(existsSync(target)).toBe(false);
   });
 
+  it("checks the types of the tests where the package names a script for it, and stops when it fails", async () => {
+    put("mcp-server/package.json", '{"name":"fixture","version":"1.2.3","scripts":{"test:types":"tsc -p tsconfig.tests.json"}}');
+    git("add", "--all");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "types");
+    git("tag", "--force", "v1.2.3");
+    const asked: string[] = [];
+    const stubbed = stubbedRunner();
+    const run: typeof stubbed = (program, args, options) => {
+      asked.push([program, ...args].join(" "));
+      return args.includes("test:types") ? { status: 2, stdout: "", stderr: "error TS2322" } : stubbed(program, args, options);
+    };
+
+    const error = await failure(build({}, { run }));
+
+    expect(error.step).toBe("types");
+    expect(asked).toEqual(expect.arrayContaining(["npm run build", "npm run test:types"]));
+  });
+
   it("refuses an uncommitted change and names it, in a dry run as would-refuse", async () => {
     put("README.md", "changed\n");
     const error = await failure(build());

@@ -54,7 +54,7 @@ It returns `{ plan, findings: [{ rule, taskId?, message }], advisories, ready }`
 **The proofs (judgment).** The CLI reads the shape of a proof; whether it proves the right thing is yours to read. For each task and each entry of Done When:
 - Does this command show this outcome? A test file that exists before the work, or a word the work does not add, passes without it.
 - What could be broken while it still passes? Name it as a finding when it is likely.
-- Which work keeps behaviour? A refactor, a clean-up or the update of a package says `behaviour: keeps` (or `both` with new work), with its `aim` and `aimSeen`: a command that tells old from new, or `second reader`. A task that changes code and says nothing is new behaviour, and its verify has to fail without the work; where it plainly keeps behaviour, say so as a finding.
+- Which work keeps behaviour? A refactor, a clean-up or the update of a package says `behaviour: keeps` (or `both` with new work), with its `aim` and `aimSeen`: a command that tells old from new, or `second reader`. A task that changes code and says nothing is new behaviour; where it mends a fault it says `behaviour: fix`, so that its verify is run on the code from before and has to fail there. Where it plainly keeps behaviour or mends a fault and does not say so, say so as a finding.
 - Is each look something only the person can judge, with what to open and what to see there? A look that a command could prove is a finding.
 
 ### 2. Structural integrity (delegated to validate)
@@ -74,7 +74,7 @@ Compare the draft against existing plans in the project's `plans/` directory:
 - Task-id scheme (`P{phase}.{task}`), owner roles, and file-path conventions match the project's norm.
 - `verify` style is consistent with how sibling plans verify similar work.
 Note deviations as findings; these are advisory.
-- A task whose `verify` runs the whole suite is a finding unless it is the plan's last task: the whole suite runs once, in the last task, and every task before it names the tests that prove it.
+- A task whose `verify` runs the whole suite is a finding unless it is the plan's last task: the whole suite runs once, in the last task, and every task before it names the tests that prove it. Where the project's test map runs the whole suite at night and at a release, no task runs it, the last neither: `review-plan` remarks it (`whole-suite-run`).
 
 ### 5. Verdict
 - If there are no findings: report **`ready`**.

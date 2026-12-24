@@ -114,7 +114,7 @@ Sessions Duncan starts use Claude's command line, and `models-setup` picks how i
 ### Check a change
 
 - **`tests-for`** runs the tests that exercise what you changed, says why each was picked, and remembers what passed. It picks Jest tests. Guide: [`docs/guides/targeted-tests.md`](docs/guides/targeted-tests.md).
-- **Checks at close**: a task closes only when its verify command and the tests of its change pass, and a plan closes only when the whole suite passes. A failure the change did not cause is told apart and does not block it. Guide: [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md).
+- **Checks at close**: a task closes only when its verify command and the tests of its change pass, and a plan closes only when the whole suite passes, or, where you set it to run at night and at a release, the tests of the plan's change. A failure the change did not cause is told apart and does not block it. Guide: [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md).
 - **`heavy-run`** runs a test suite, a build or a type-check fitted to the memory left on the machine.
 - **A fresh review**: `/review-change` has one new model session, which has not seen the work, read a change and report findings. It starts only when you ask and confirm its plan, and needs the sandbox. Guide: [`docs/guides/review.md`](docs/guides/review.md).
 

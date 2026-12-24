@@ -309,14 +309,16 @@ export async function claimTaskCore(data: any, deps: CoreDeps = {}): Promise<any
 
   // A task claimed again keeps the state of its first claim, which its close compares against.
   const { keepClaimedState, triedOnceOnly } = await import("../tasks/claimed-state.js");
-  const kept = read.tasks[taskId]?.claimed ?? (await keepClaimedState((await import("../config.js")).config.codebasesDir, project));
+  const kept = read.tasks[taskId]?.claimed ?? (await keptAtClaim(project, task, planContent, keepClaimedState));
   const { takeBackBuild } = await import("../tasks/waiting.js");
   const { stampStartDate, todayDate } = await import("../utils/history.js");
+  const keepsSince = await wholeSuiteElsewhere(project);
   const claimed = await changeMilestoneState(msPath, milestone, (msState) => {
     refuseClaim(msState, taskId, task);
     msState.plan ??= planRef;
     const first = msState.tasks[taskId]?.claimed ?? kept;
     msState.tasks[taskId] = { status: "in_progress", claimed: first };
+    if (keepsSince && "repositories" in first) keepFirst(msState, first.repositories);
     takeBackBuild(msState);
     stampStartDate(msState, todayDate());
     return first;
@@ -420,6 +422,50 @@ async function planTasksOf(project: string, milestone: string, planRef: string |
   return parsePlanTasks(await readMarkdown(planFile));
 }
 
+/** Whether the project's test map runs a whole suite at night and at a release; a map that cannot be read does not. */
+async function wholeSuiteElsewhere(project: string): Promise<boolean> {
+  const { projectPath } = await import("../utils/files.js");
+  const { readTestMap } = await import("../tests-for/map.js");
+  return (await readTestMap(projectPath(project)).catch(() => null))?.repositories.some((entry) => entry.wholeSuite !== undefined) ?? false;
+}
+
+/** Keeps beside the tasks the state of each folder at the plan's first claim of it, which lasts until the plan closes. */
+function keepFirst(msState: any, repositories: import("../tasks/claimed-state.js").KeptRepository[]): void {
+  const since: typeof repositories = msState.since ?? [];
+  const added = repositories.filter((kept) => !since.some((earlier) => earlier.path === kept.path && earlier.copy === kept.copy));
+  if (added.length > 0) msState.since = [...since, ...added];
+}
+
+/** What of a task asks for a second run of its proof: a posture above standard, and the files at a risky boundary the plan names. */
+async function riskOf(project: string, milestone: string, planRef: string | undefined, task: PlanTask | undefined, taskId: string): Promise<{ posture?: "review" | "driver"; files?: string[] }> {
+  const { projectPath, readMarkdown } = await import("../utils/files.js");
+  const { resolveTaskPosture } = await import("../tools/get-next-tasks.js");
+  const content = (await planContentOf(project, milestone, planRef)) ?? "";
+  const level = resolveTaskPosture(content, taskId, await readMarkdown(projectPath(project, "project.md")).catch(() => ""))?.level;
+  const { signOfPath } = await import("../validation/risk-signs.js");
+  const files = (task?.files ?? []).filter((file) => signOfPath(file) !== null);
+  return { ...(level === "review" || level === "driver" ? { posture: level } : {}), ...(files.length === 0 ? {} : { files }) };
+}
+
+/** The working copies the plan's tasks name, for one task or for the whole plan; absent when codebases is read. */
+async function copiesNamed(project: string, tasks: PlanTask[], task?: PlanTask): Promise<{ copies?: import("../tests-for/copies.js").Copies[] }> {
+  const { config } = await import("../config.js");
+  const { projectPath } = await import("../utils/files.js");
+  const { placesOfTask } = await import("../tests-for/copies.js");
+  const all = tasks.flatMap((entry) => entry.files ?? []);
+  const context = { rootDir: config.rootDir, codebasesDir: config.codebasesDir, projectDir: () => projectPath(project) };
+  const sets = await placesOfTask(project, task === undefined ? [] : (task.files ?? []), all, context);
+  return sets.some((copies) => copies.size > 0) ? { copies: sets } : {};
+}
+
+/** The state a claim keeps, read in the working copy the plan's tasks name, else in codebases. */
+async function keptAtClaim(project: string, task: PlanTask | undefined, planContent: string, keep: typeof import("../tasks/claimed-state.js").keepClaimedState): Promise<import("../tasks/claimed-state.js").ClaimedState> {
+  const { config } = await import("../config.js");
+  const { parsePlanTasks } = await import("../tools/get-next-tasks.js");
+  const { copies } = await copiesNamed(project, parsePlanTasks(planContent), task);
+  return keep(config.codebasesDir, project, new Date(), copies?.[0]);
+}
+
 /** The tasks of the plan that the state does not hold: never claimed, so never built nor proven. */
 async function unclaimedTasks(project: string, milestone: string, planRef: string | undefined, tasks: Record<string, unknown>): Promise<string[]> {
   return (await planTasksOf(project, milestone, planRef)).map((task) => task.task).filter((id) => tasks[id] === undefined);
@@ -447,7 +493,7 @@ async function behaviourAtClose(project: string, milestone: string, planRef: str
   }
   const given = (field: "aim" | "aimSeen"): boolean => typeof data[field] === "string" && data[field].trim() !== "";
   // Held as a plan saying the kind is held: work that keeps behaviour names its aim and how it is seen.
-  const missing = data.kind === "new" ? [] : (["aim", "aimSeen"] as const).filter((field) => !given(field));
+  const missing = data.kind === "new" || data.kind === "fix" ? [] : (["aim", "aimSeen"] as const).filter((field) => !given(field));
   if (missing.length > 0) {
     throw new CommandError(`Missing required: ${missing.join(", ")}. A task said at the close to keep behaviour names its aim and how it is seen (aimSeen: a command that tells old from new, or "${SECOND_READER}").`);
   }
@@ -514,11 +560,15 @@ export async function updateStatusCore(data: any, deps: CoreDeps = {}): Promise<
   let weakened: unknown;
   if (status === "done" && deps.checks !== undefined) {
     const behaviour = await behaviourAtClose(project, milestone, planRef, taskId, data);
+    const tasksOfPlan = await planTasksOf(project, milestone, planRef);
+    const closing = tasksOfPlan.find((task) => task.task === taskId);
     const checked = await deps.checks.task({
       project,
       milestone,
       taskId,
-      verify: (await planTasksOf(project, milestone, planRef)).find((task) => task.task === taskId)?.verify ?? "",
+      verify: closing?.verify ?? "",
+      ...(await copiesNamed(project, tasksOfPlan, closing)),
+      ...(await riskOf(project, milestone, planRef, closing, taskId)),
       claimed: read.tasks[taskId]?.claimed,
       projectDir: projectPath(project),
       ...behaviour,
@@ -765,7 +815,8 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   }
   if (outcome !== "superseded" && deps.checks !== undefined && settledOn === undefined) {
     const prefix = `codebases/${project}/`;
-    const files = (await planTasksOf(project, milestone, msState.plan)).flatMap((task) => task.files ?? []).filter((file) => file.startsWith(prefix));
+    const tasksOfPlan = await planTasksOf(project, milestone, msState.plan);
+    const files = tasksOfPlan.flatMap((task) => task.files ?? []).filter((file) => file.startsWith(prefix));
     const { parsePlanInvariants: invariantsOf } = await import("../tools/get-next-tasks.js");
     const commands =
       !saysHowSeen || planned === null
@@ -774,7 +825,7 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
             ...doneWhenAtClose.flatMap((entry) => (entry.command === undefined ? [] : [{ check: "done-when" as const, command: entry.command }])),
             ...invariantsOf(planned).map((command) => ({ check: "invariant" as const, command })),
           ];
-    const checked = await deps.checks.milestone({ project, milestone, files: files.map((file) => file.slice(prefix.length)), ...(commands.length === 0 ? {} : { commands }) });
+    const checked = await deps.checks.milestone({ project, milestone, files: files.map((file) => file.slice(prefix.length)), ...(await copiesNamed(project, tasksOfPlan)), ...((await wholeSuiteElsewhere(project)) ? { projectDir: projectPath(project), since: (msState as any).since ?? [] } : {}), ...(commands.length === 0 ? {} : { commands }) });
     if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
     checks = { ...checked.checks, message: checked.message };
   }

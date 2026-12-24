@@ -22,6 +22,8 @@
 #
 # When a workspace's memory is due for compaction, one line says so. Nothing here starts a model.
 #
+# A whole suite that failed in the night is named in a line until it is answered.
+#
 # Each plan built whose looks wait for the person is named in one line, within its own limit; the
 # plans past it are counted in a last line, never dropped without a word.
 #
@@ -62,6 +64,7 @@ instance="$root/instance.yaml"
 budget=9000
 core_limit=3000
 waiting_limit=1500
+night_limit=800
 # What a hook's text may hold, less the words before and after the sheet.
 sheet_limit=9000
 
@@ -81,6 +84,16 @@ print_waiting_lines() {
   [[ -f "$cli" ]] || return 0
   lines="$(node "$cli" looks "{\"startLines\":true,\"limit\":$waiting_limit}" 2>/dev/null || true)"
   [[ -n "$lines" ]] || return 0
+  printf '%s\n\n' "$lines"
+  budget=$((budget - ${#lines} - 2))
+}
+
+# Name each project whose whole suite failed in the night and was not answered, as the night wrote it.
+print_night_lines() {
+  local lines
+  lines="$(cat "$root"/assistant/tests/*/night-failed.line 2>/dev/null || true)"
+  [[ -n "$lines" ]] || return 0
+  lines="${lines:0:$night_limit}"
   printf '%s\n\n' "$lines"
   budget=$((budget - ${#lines} - 2))
 }
@@ -257,6 +270,7 @@ fi
 
 print_rules_status
 print_waiting_lines
+print_night_lines
 
 # Workspace mode: instance.yaml lists the workspaces.
 if [[ -f "$instance" ]]; then

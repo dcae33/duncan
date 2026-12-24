@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inferHeavyJob } from "../heavy/infer.js";
+import { NIGHT_ENDS_VARIABLE } from "../tests-for/run.js";
 import { apiKeyVariablesSet } from "../secrets/key-variables.js";
 import { installInterruptHandlers, interruption } from "../utils/process-group.js";
 import { runProcess } from "../utils/run-program.js";
@@ -194,7 +195,9 @@ async function runFreeJob(run: NightRun, job: StandingJob): Promise<void> {
   const started = context.now();
   await run.log(`${jobId} started: ${command.join(" ")}`);
   await run.setCurrent({ jobId, kind: "free", cwd, startedAt: started.toISOString() });
-  const execution = await runProcess(command, cwd, context.freeJobTimeoutMs ?? freeJobTimeoutMs(job, started), context.environment, run.currentGroupFile);
+  const timeout = context.freeJobTimeoutMs ?? freeJobTimeoutMs(job, started);
+  const environment = { ...context.environment, [NIGHT_ENDS_VARIABLE]: new Date(started.getTime() + timeout).toISOString() };
+  const execution = await runProcess(command, cwd, timeout, environment, run.currentGroupFile);
   await run.setCurrent(null);
 
   const output = execution.stderr === "" ? execution.stdout : `${execution.stdout}${STDERR_MARKER}${execution.stderr}`;

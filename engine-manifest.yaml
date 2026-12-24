@@ -40,7 +40,9 @@ engine:
   - "mcp-server/package.json"
   - "mcp-server/package-lock.json"
   - "mcp-server/tsconfig.json"
+  - "mcp-server/tsconfig.tests.json"
   - "mcp-server/jest.config.cjs"
+  - "mcp-server/jest.sequencer.cjs"
 
   # The skill for whoever changes Duncan. It stays in the repository; an archive leaves it out.
   - "mcp-server/.claude/skills/**"

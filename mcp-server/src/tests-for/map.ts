@@ -30,6 +30,10 @@ export interface MapRepository {
   build?: string[];
   /** Patterns of the files the build reads; every file of the package when absent. */
   from: string[];
+  /** Set where the whole suite runs at night and at a release, not at a plan's end. */
+  wholeSuite?: "at-night-and-release";
+  /** Set where each task's proof is run a second time, whatever the task is. */
+  secondProof?: "every-task";
   line: number;
 }
 
@@ -81,6 +85,8 @@ const repositorySchema = z.strictObject({
   shared: patternList(true).optional(),
   build: z.array(z.string().min(1)).min(1).optional(),
   from: patternList(false).min(1).optional(),
+  wholeSuite: z.literal("at-night-and-release").optional(),
+  secondProof: z.literal("every-task").optional(),
 });
 
 const mapSchema = z.strictObject({ repositories: z.array(repositorySchema).min(1) });
@@ -125,6 +131,8 @@ export function parseTestMap(text: string, source: string = MAP_FILE): TestMap {
       shared: repository.shared ?? [],
       ...(repository.build === undefined ? {} : { build: repository.build }),
       from: repository.from ?? ["**"],
+      ...(repository.wholeSuite === undefined ? {} : { wholeSuite: repository.wholeSuite }),
+      ...(repository.secondProof === undefined ? {} : { secondProof: repository.secondProof }),
       line: repositoryLine,
     };
   });

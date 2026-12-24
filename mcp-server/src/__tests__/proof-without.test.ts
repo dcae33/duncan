@@ -58,8 +58,9 @@ const runCommand = async (command: string, cwd: string) => {
 
 const verifyOf = (name: string, script: string): string => `./duncan heavy-run '{"command":["bash","${script}"],"cwd":"codebases/${name}"}'`;
 
+// These are the second run itself, so each request is of a task that asks for it.
 function request(claimed: ClaimedState, verify: string, behaviour: Partial<TaskBehaviour> = {}): ProofRequest {
-  return { rootDir: ROOT, codebasesDir: CODEBASES, projectDir: join(ROOT, "project"), verify, claimed, behaviour: { kind: "new", declared: false, ...behaviour }, scratchDir: join(ROOT, ".ai", "scratch") };
+  return { rootDir: ROOT, codebasesDir: CODEBASES, projectDir: join(ROOT, "project"), verify, claimed, posture: "review", behaviour: { kind: "new", declared: false, ...behaviour }, scratchDir: join(ROOT, ".ai", "scratch") };
 }
 
 /** Stand-in for the picks of tests-for: the scripts under test/ that the change does not leave out. */

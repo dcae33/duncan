@@ -31,9 +31,9 @@ const errorsOf = (tasks: TaskData[]) => validatePlan({ phases: [{ name: "One", t
 const keeps: Partial<TaskData> = { behaviour: "keeps", aim: "the old reader is called nowhere", aimSeen: "! grep -rq readOrderOld src" };
 
 describe("the kind of work a task does", () => {
-  it("has three kinds, and a value that is none of them is refused", () => {
-    expect(BEHAVIOUR_KINDS).toEqual(["new", "keeps", "both"]);
-    expect(errorsOf([task({ behaviour: "tidy" })]).join(" ")).toMatch(/behaviour must be one of: new, keeps, both/);
+  it("has four kinds, and a value that is none of them is refused", () => {
+    expect(BEHAVIOUR_KINDS).toEqual(["new", "fix", "keeps", "both"]);
+    expect(errorsOf([task({ behaviour: "tidy" })]).join(" ")).toMatch(/behaviour must be one of: new, fix, keeps, both/);
   });
 
   it("asks work that keeps behaviour for its aim and how that is seen, a command or the second reader", () => {

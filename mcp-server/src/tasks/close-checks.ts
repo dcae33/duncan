@@ -4,14 +4,18 @@ import { join, relative } from "node:path";
 import { CHECK_KIND, type HeavyJobEntry, listJobsOf, registerJob, removeJob, startHeartbeat, withRegistryLock } from "../heavy/registry.js";
 import { EXIT_WAIT_FAILED, type HeavyRunDeps } from "../heavy/run.js";
 import { parseTestOutput } from "../heavy/results.js";
-import { type TestsForContext, type TestsForInput, TestsForRefusal, planTestsFor } from "../tests-for/command.js";
+import { type PackagePlan, type TestsForContext, type TestsForInput, TestsForRefusal, answerFor, findPackage, planTestsFor } from "../tests-for/command.js";
+import { type Copies, openPlaces } from "../tests-for/copies.js";
 import { type JudgeDeps, type Verdict, isOutsideTask, judgeFailures } from "../tests-for/judge.js";
 import type { KnownFailureDoor } from "../tests-for/known-failures.js";
 import { failingTestFiles } from "../tests-for/missed.js";
 import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../tests-for/run.js";
-import { suiteRunOf } from "../tests-for/whole-pass.js";
+import { type CommandTests, buildIsDue, modifiedTime, suiteRunOf, testsRunBy } from "../tests-for/whole-pass.js";
+import { readState, diffStates } from "../tests-for/change.js";
+import { emptyMemory, memoryFor, readPassed, updatePassed, withOwn, type FileState } from "../tests-for/passed.js";
 import { bashStart } from "../utils/windows.js";
-import { type ClaimedState, unchangedSinceClaim } from "./claimed-state.js";
+import { type ClaimedState, type KeptRepository, keptFolder, unchangedSinceClaim } from "./claimed-state.js";
+import { readTestMap } from "../tests-for/map.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
 import type { TaskBehaviour } from "./plan-fields.js";
 import { type ProofOutcome, type ProofRecord, describeProof, proveWithout } from "./proof-without.js";
@@ -24,7 +28,8 @@ import { type WeakerTest, describeWeaker, weakerSinceClaim } from "./weaker-test
  * Nothing here decides alone: the runners and the judgement are passed in, so a test stands in for
  * them. A runner that cannot start leaves the close open, since a close is never unchecked. A check
  * holds an entry in the registry of heavy jobs for its whole length, so no moment between its runs
- * reads as free, and a second check of the same codebase does not start beside it.
+ * reads as free, and a second check of the same folder does not start beside it. The folder is the
+ * working copy the plan's tasks name, else codebases.
  */
 
 export type CheckKind = "verify" | "tests" | "suite" | "done-when" | "invariant";
@@ -35,6 +40,8 @@ export interface CheckedCommand {
   command: string;
   /** Why it passed without being run: what ran the same on the same work. */
   provenBy?: string;
+  /** The test files left out of this run, which the task's command ran and passed on the same files. */
+  leftOut?: string[];
 }
 
 export interface FailedCheck extends CheckedCommand {
@@ -60,6 +67,8 @@ export interface ChecksField {
   outside: OutsideFailure[];
   /** Why nothing could be checked, when the runner could not start or the tests could not be picked. */
   notStarted?: string;
+  /** Where the map runs the whole suite at night and at a release: what was not run here, and when it last passed. */
+  wholeSuite?: string;
   /** The files that changed while the tests ran, which kept the judgement from giving a verdict. */
   changedWhileRunning?: string[];
   /** The test files a whole run that passed took off the known failures, with their package. */
@@ -89,6 +98,11 @@ export interface TaskChecksRequest {
   saidAtClose?: string;
   /** The project's folder, where its test map lies. */
   projectDir?: string;
+  /** The working copies the plan's tasks name for this task; without them codebases is read. */
+  copies?: Copies[];
+  /** The task's posture when it stands above standard, and the files the plan names for it. */
+  posture?: "review" | "driver";
+  files?: string[];
 }
 
 export interface MilestoneChecksRequest {
@@ -96,8 +110,14 @@ export interface MilestoneChecksRequest {
   milestone: string;
   /** The files the plan's tasks name in the project's codebase, from its folder. */
   files: string[];
+  /** The working copies the plan's tasks name; without them codebases is read. */
+  copies?: Copies[];
   /** The commands of the plan's Done When and its invariants, run once each after the suite. */
   commands?: PlanCommand[];
+  /** The project's folder, where its test map lies. */
+  projectDir?: string;
+  /** The files of each repository as they were at the plan's first claim of them. */
+  since?: KeptRepository[];
 }
 
 export interface PlanCommand {
@@ -131,7 +151,17 @@ const isUnchanged = (entry: CheckedCommand): boolean => entry.provenBy === UNCHA
 
 const emptyChecks = (): ChecksField => ({ ran: [], passed: [], failed: [], outside: [] });
 
-const testsForCommand = (deps: CloseChecksDeps, input: TestsForInput): string => `node ${deps.context.cliPath} tests-for ${JSON.stringify({ ...input, run: true })}`;
+const inPlace = (deps: CloseChecksDeps, copies: Copies): CloseChecksDeps => ({ ...deps, context: { ...deps.context, copies } });
+
+/** The folders a check of a project works in, and holds while it does. */
+const foldersOf = (deps: CloseChecksDeps, project: string): string[] =>
+  deps.context.copies === undefined || deps.context.copies.size === 0 ? [join(deps.context.codebasesDir, project)] : [...deps.context.copies.values()];
+
+const testsForCommand = (deps: CloseChecksDeps, input: TestsForInput): string => {
+  const copy = [...(deps.context.copies?.values() ?? [])][0];
+  const folder = copy === undefined ? {} : { folder: relative(deps.context.rootDir, copy) || "." };
+  return `node ${deps.context.cliPath} tests-for ${JSON.stringify({ ...input, ...folder, run: true })}`;
+};
 
 async function hasCodebase(deps: CloseChecksDeps, project: string): Promise<boolean> {
   return stat(join(deps.context.codebasesDir, project)).then((entry) => entry.isDirectory(), () => false);
@@ -139,41 +169,90 @@ async function hasCodebase(deps: CloseChecksDeps, project: string): Promise<bool
 
 const describeCheck = (entry: HeavyJobEntry): string => `${entry.argv.join(" ")}, started at ${entry.startedAt}`;
 
-/** The check's own entry for its codebase, or the entry of another check already running there. */
-function holdCheck(registryDir: string, codebase: string, argv: string[]): { held: HeavyJobEntry } | { running: HeavyJobEntry } {
+/** The check's own entry for each folder it works in, or the entry of another check already running in one. */
+function holdCheck(registryDir: string, folders: string[], argv: string[]): { held: HeavyJobEntry[] } | { running: HeavyJobEntry; folder: string } {
   return withRegistryLock(registryDir, () => {
-    const running = listJobsOf(registryDir, codebase).find((entry) => entry.kind === CHECK_KIND);
-    if (running !== undefined) return { running };
-    return { held: registerJob(registryDir, { argv, cwd: codebase, kind: CHECK_KIND, estimatedPeakMb: 0, shard: null }) };
+    for (const folder of folders) {
+      const running = listJobsOf(registryDir, folder).find((entry) => entry.kind === CHECK_KIND && entry.cwd === folder);
+      if (running !== undefined) return { running, folder };
+    }
+    return { held: folders.map((folder) => registerJob(registryDir, { argv, cwd: folder, kind: CHECK_KIND, estimatedPeakMb: 0, shard: null })) };
   });
 }
 
-/** Runs a part of a check under the check's own entry for the codebase, which is removed on every way out; the entry of another check, when one runs there. */
-async function holding<T>(deps: CloseChecksDeps, project: string, label: string, run: () => Promise<T>): Promise<{ done: T } | { running: HeavyJobEntry }> {
+/** Runs a part of a check under the check's own entries, which are removed on every way out; the entry of another check, when one runs there. */
+async function holding<T>(deps: CloseChecksDeps, project: string, label: string, run: () => Promise<T>): Promise<{ done: T } | { running: HeavyJobEntry; where: string }> {
   if (deps.registryDir === undefined) return { done: await run() };
   const registryDir = deps.registryDir;
-  const hold = holdCheck(registryDir, join(deps.context.codebasesDir, project), [label]);
-  if ("running" in hold) return hold;
-  const stopHeartbeat = startHeartbeat(registryDir, () => [hold.held]);
+  const hold = holdCheck(registryDir, foldersOf(deps, project), [label]);
+  if ("running" in hold) return { running: hold.running, where: relative(deps.context.rootDir, hold.folder) };
+  const stopHeartbeat = startHeartbeat(registryDir, () => hold.held);
   try {
     return { done: await run() };
   } finally {
     stopHeartbeat();
-    removeJob(registryDir, hold.held.id);
+    for (const entry of hold.held) removeJob(registryDir, entry.id);
+  }
+}
+
+/** What a task's command is about to run: for each package, the tests it names and the files as they are before it. */
+type Covered = Map<string, { tests: CommandTests["tests"]; state: FileState }>;
+
+/**
+ * Reads what the command will run, and builds first where the map asks for a build that is due, so that
+ * what the command runs is run on the work and not on an old build.
+ */
+async function prepareCovered(command: string, deps: CloseChecksDeps): Promise<Covered> {
+  const covered: Covered = new Map();
+  for (const run of testsRunBy(command, deps.context.rootDir)) {
+    const found = await findPackage(run.folder, deps.context).catch(() => null);
+    if (found === null) continue;
+    let state = await readState(found.repositoryDir);
+    const memory = memoryFor((await readPassed(deps.context.rootDir, found.project))[found.path] ?? emptyMemory(), state, found.copy);
+    if (found.map?.build !== undefined && (await buildIsDue({ ...found, state, memory }, modifiedTime))) {
+      const startedAt = (deps.context.now ?? (() => new Date()))().toISOString();
+      if ((await deps.runJob(found.map.build, found.packageDir, "build")).exitCode !== 0) continue;
+      await updatePassed(deps.context.rootDir, found.project, found.path, (before) => withOwn(before, found.copy, { builtAt: startedAt }));
+      state = await readState(found.repositoryDir);
+    }
+    const earlier = covered.get(found.packageDir);
+    const tests = run.tests === "all" || earlier?.tests === "all" ? "all" : [...(earlier?.tests ?? []), ...run.tests];
+    covered.set(found.packageDir, { tests, state });
+  }
+  return covered;
+}
+
+/** Takes out of each package's run what the command ran and passed, where the files are still those it ran on. */
+async function leaveOutCovered(packages: PackagePlan[], covered: Covered): Promise<void> {
+  for (const plan of packages) {
+    const ran = covered.get(plan.packageDir);
+    if (ran === undefined || plan.toRun === null) continue;
+    const { added, changed, removed } = diffStates(ran.state, plan.state);
+    if (added.length + changed.length + removed.length > 0 || (await buildIsDue(plan, modifiedTime))) continue;
+    if (ran.tests === "all") {
+      plan.proven = plan.picks?.picks.map((pick) => pick.test) ?? [];
+      plan.toRun = null;
+    } else if (plan.toRun !== "all") {
+      const proven = plan.toRun.filter((test) => ran.tests.includes(test));
+      if (proven.length === 0) continue;
+      const rest = plan.toRun.filter((test) => !ran.tests.includes(test));
+      plan.proven = proven;
+      plan.toRun = rest.length === 0 ? null : rest;
+    }
   }
 }
 
 /** Runs the tests under the check's entry; the folders of the packages whose whole suite passed, or stood on files unchanged since it passed. */
-async function runTests(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField): Promise<string[]> {
-  const held = await holding(deps, input.project, `the ${check} of ${task === undefined ? input.project : `task ${task}`}`, () => runAndJudge(check, input, door, task, deps, checks));
+async function runTests(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField, covered: Covered = new Map()): Promise<string[]> {
+  const held = await holding(deps, input.project, `the ${check} of ${task === undefined ? input.project : `task ${task}`}`, () => runAndJudge(check, input, door, task, deps, checks, covered));
   if (!("running" in held)) return held.done;
-  checks.notStarted = `the tests were not run because a check is already running in codebases/${input.project}: ${describeCheck(held.running)}`;
+  checks.notStarted = `the tests were not run because a check is already running in ${held.where}: ${describeCheck(held.running)}`;
   return [];
 }
 
 /** Runs the package's picks or the whole suite, judges what failed, and adds the result to the checks. */
-async function runAndJudge(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField): Promise<string[]> {
-  const entry: CheckedCommand = { check, command: testsForCommand(deps, input) };
+async function runAndJudge(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField, covered: Covered): Promise<string[]> {
+  let entry: CheckedCommand = { check, command: testsForCommand(deps, input) };
   let plan: Awaited<ReturnType<typeof planTestsFor>>;
   try {
     plan = await planTestsFor(input, deps.context);
@@ -182,6 +261,13 @@ async function runAndJudge(check: "tests" | "suite", input: TestsForInput, door:
     checks.notStarted = error.message;
     return [];
   }
+  // Where only the plan's change is picked, the check is the tests', and its own command line runs them again.
+  const planChange = plan.packages.length > 0 && plan.packages.every((candidate) => candidate.planChange === true && candidate.toRun !== "all");
+  if (planChange) entry = { check: "tests", command: plan.packages.flatMap((candidate) => answerFor(candidate, deps.context.cliPath).command ?? []).join(" && ") || entry.command };
+  await leaveOutCovered(plan.packages, covered);
+  const leftOut = plan.packages.flatMap((candidate) => candidate.proven ?? []);
+  const provenBy = `the task's command ran ${leftOut.join(", ")} and passed on the same files`;
+  if (leftOut.length > 0 && plan.packages.some((candidate) => candidate.toRun !== null)) entry.leftOut = leftOut;
   const outcome = await runPlan(plan, { rootDir: deps.context.rootDir, cliPath: deps.context.cliPath, runJob: deps.runJob, say: deps.say });
   const cleared = outcome.packages.flatMap((candidate) => (candidate.cleared ?? []).map((test) => `${candidate.package}: ${test}`));
   if (cleared.length > 0) checks.cleared = cleared;
@@ -189,7 +275,8 @@ async function runAndJudge(check: "tests" | "suite", input: TestsForInput, door:
     input.all !== true ? [] : plan.packages.filter((candidate, at) => outcome.packages[at]?.passed === true && (candidate.toRun === "all" || candidate.nothingChanged?.since != null)).map((candidate) => candidate.packageDir);
   // Nothing ran: when the files are unchanged since the tests passed, that pass stands.
   if (outcome.packages.every((candidate) => candidate.ran === "nothing" && candidate.passed)) {
-    if (plan.packages.some((candidate) => candidate.nothingChanged?.since != null)) checks.passed.push(entry);
+    if (leftOut.length > 0) checks.passed.push({ ...entry, provenBy });
+    else if (plan.packages.some((candidate) => candidate.nothingChanged?.since != null)) checks.passed.push(entry);
     return wholePassed;
   }
   checks.ran.push(entry);
@@ -259,19 +346,26 @@ function answer(subject: string, checks: ChecksField): CloseChecked {
   }
   const ran = checks.passed.filter((entry) => !isUnchanged(entry));
   const what = ran.length === 0 ? "nothing to run" : `${[...new Set(ran.map((entry) => entry.check))].join(" and ")} passed`;
-  return { closes: true, checks, message: `${subject} closes: ${what}.${describeOutside(checks)}${describeProvenBy(checks)}${describeCleared(checks)}` };
+  const elsewhere = checks.wholeSuite === undefined ? "" : ` ${checks.wholeSuite}`;
+  return { closes: true, checks, message: `${subject} closes: ${what}.${describeOutside(checks)}${describeProvenBy(checks)}${describeCleared(checks)}${elsewhere}` };
 }
 
 const describeProvenBy = (checks: ChecksField): string =>
   checks.passed
-    .filter((entry) => entry.provenBy !== undefined)
-    .map((entry) => isUnchanged(entry) ? ` The tests were not run: ${UNCHANGED_SINCE_CLAIM}.` : ` The ${entry.check} command ${entry.command} was not run again: ${entry.provenBy}.`)
+    .filter((entry) => entry.provenBy !== undefined || entry.leftOut !== undefined)
+    .map((entry) => {
+      if (entry.leftOut !== undefined) return ` Not run again: ${entry.leftOut.join(", ")}, which the task's command ran and passed on the same files.`;
+      return isUnchanged(entry) ? ` The tests were not run: ${UNCHANGED_SINCE_CLAIM}.` : ` The ${entry.check} command ${entry.command} was not run again: ${entry.provenBy}.`;
+    })
     .join("");
 
 export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDeps): Promise<CloseChecked> {
   const subject = `Task ${request.taskId}`;
   const checks = emptyChecks();
+  let places: Copies[] = request.copies ?? [new Map()];
+  let covered: Covered = new Map();
   if (request.verify.trim() !== "") {
+    if (await hasCodebase(deps, request.project)) covered = await prepareCovered(request.verify, deps);
     const entry: CheckedCommand = { check: "verify", command: request.verify };
     checks.ran.push(entry);
     const result = await deps.runVerify(request.verify, deps.context.rootDir);
@@ -281,8 +375,12 @@ export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDep
   }
   if (await hasCodebase(deps, request.project)) {
     const input = { project: request.project };
-    if (await unchangedSinceClaim(request.claimed, deps.context, request.project)) checks.passed.push({ check: "tests", command: testsForCommand(deps, input), provenBy: UNCHANGED_SINCE_CLAIM });
-    else await runTests("tests", input, "task", request.taskId, deps, checks);
+    for (const copies of places) {
+      const there = inPlace(deps, copies);
+      if (await unchangedSinceClaim(request.claimed, there.context, request.project)) checks.passed.push({ check: "tests", command: testsForCommand(there, input), provenBy: UNCHANGED_SINCE_CLAIM });
+      else await runTests("tests", input, "task", request.taskId, there, checks, covered);
+      if (checks.notStarted !== undefined) break;
+    }
   }
   const checked = answer(subject, checks);
   if (!checked.closes || request.behaviour === undefined) return checked;
@@ -295,14 +393,17 @@ export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDep
         projectDir: request.projectDir ?? deps.context.rootDir,
         verify: request.verify,
         claimed: request.claimed,
+        copies: places[0],
+        ...(request.posture === undefined ? {} : { posture: request.posture }),
+        ...(request.files === undefined ? {} : { files: request.files }),
         behaviour: request.behaviour as TaskBehaviour,
         scratchDir: deps.scratchDir,
         ...(request.saidAtClose === undefined ? {} : { saidAtClose: request.saidAtClose }),
       },
       { runJob: deps.runJob, runCommand: (command, cwd) => deps.runVerify(command, cwd) },
     );
-  const held = await holding(deps, request.project, `the proof without the work of task ${request.taskId}`, proving);
-  if ("running" in held) return answer(subject, { ...checks, notStarted: `the proof was not run without the work because a check is already running in codebases/${request.project}: ${describeCheck(held.running)}` });
+  const held = await holding(inPlace(deps, places[0]), request.project, `the proof without the work of task ${request.taskId}`, proving);
+  if ("running" in held) return answer(subject, { ...checks, notStarted: `the proof was not run without the work because a check is already running in ${held.where}: ${describeCheck(held.running)}` });
   const proof = held.done;
   if (!proof.closes) return { closes: false, checks, message: `${subject} stays open: ${proof.reason}.` };
   const weakened = await weakerSinceClaim(request.claimed, deps.context.codebasesDir);
@@ -314,6 +415,8 @@ export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDep
 export interface PlanProofs {
   entries: { outcome: string; provenBy: string }[];
   onceOnly: { task: string; why: string }[];
+  /** Tasks whose proof was not run a second time, since nothing asked for it. */
+  notAsked?: string[];
   saidAtClose: { task: string; kind: string; reason: string }[];
   weakened: (WeakerTest & { task: string })[];
   /** Tasks whose aim waits for the second reader's look. */
@@ -337,8 +440,10 @@ export function planProofs(doneWhen: readonly DoneWhenEntry[], tasks: Record<str
           : "names no command and no look (a plan from before): judged by the person",
   }));
   const closed = Object.entries(tasks).filter(([, entry]) => entry.proof !== undefined || entry.weakened !== undefined);
+  const notAsked = closed.flatMap(([task, entry]) => ((entry.proof?.parts ?? []).some((part) => part.shown === "not-asked") ? [task] : []));
   return {
     entries,
+    ...(notAsked.length === 0 ? {} : { notAsked }),
     onceOnly: closed.flatMap(([task, entry]) => (entry.proof?.parts ?? []).filter((part) => part.shown === "once-only").map((part) => ({ task, why: part.evidence }))),
     saidAtClose: closed.flatMap(([task, entry]) => (entry.proof?.saidAtClose === undefined ? [] : [{ task, kind: entry.proof.kind, reason: entry.proof.saidAtClose }])),
     weakened: closed.flatMap(([task, entry]) => (entry.weakened ?? []).map((weaker) => ({ task, ...weaker }))),
@@ -349,14 +454,51 @@ export function planProofs(doneWhen: readonly DoneWhenEntry[], tasks: Record<str
 /** The tests of a project's change, as at a close but with no task: what a hook runs before an agent reports. */
 export async function checkChange(project: string, deps: CloseChecksDeps): Promise<CloseChecked> {
   const checks = emptyChecks();
-  if (await hasCodebase(deps, project)) await runTests("tests", { project }, "hook", undefined, deps, checks);
+  if (await hasCodebase(deps, project)) {
+    for (const copies of deps.context.copies === undefined ? await openPlaces(project, deps.context) : [deps.context.copies]) {
+      await runTests("tests", { project }, "hook", undefined, inPlace(deps, copies), checks);
+      if (checks.notStarted !== undefined) break;
+    }
+  }
   return answer(`The change of ${project}`, checks);
+}
+
+/** What a plan's end says where the map runs the whole suite elsewhere: whether it ran now, and when it last passed. */
+async function saidOfWholeSuite(project: string, since: ReadonlyMap<string, string>, deps: CloseChecksDeps): Promise<string> {
+  const plan = await planTestsFor({ project, all: true }, deps.context).catch(() => null);
+  if (plan === null) return "When the whole suite last passed could not be read.";
+  const said: string[] = [];
+  for (const candidate of plan.packages) {
+    if (candidate.map?.wholeSuite === undefined) continue;
+    const passes = [candidate.memory.whole, ...(plan.passed[candidate.path]?.wholes ?? []), plan.passed[candidate.path]?.whole].filter((state) => state !== undefined);
+    const last = passes.sort((a, b) => b.at.localeCompare(a.at))[0];
+    const onThis = passes.some((state) => Object.values(diffStates(state.files, candidate.state)).every((paths) => paths.length === 0));
+    const when = last === undefined ? "it has never passed on record" : onThis ? `it passed on this state, last on ${last.at}` : `it last passed on ${last.at}, on an earlier state`;
+    if (!since.has(candidate.repositoryDir)) {
+      said.push(`${candidate.path}: the state at the plan's first claim was not kept, so the whole suite was asked for here; ${when}.`);
+    } else {
+      said.push(`${candidate.path}: the whole suite runs at night and at a release, not at this close, which ran the tests of the plan's change; ${when}.`);
+    }
+  }
+  return said.join(" ");
 }
 
 export async function checkMilestone(request: MilestoneChecksRequest, deps: CloseChecksDeps): Promise<CloseChecked> {
   const subject = `Milestone ${request.milestone}`;
   const checks = emptyChecks();
-  const wholePassed = request.files.length > 0 && (await hasCodebase(deps, request.project)) ? await runTests("suite", { project: request.project, all: true }, "plan", undefined, deps, checks) : [];
+  const wholePassed: string[] = [];
+  if (await hasCodebase(deps, request.project)) {
+    const lined = request.projectDir === undefined ? false : ((await readTestMap(request.projectDir).catch(() => null))?.repositories.some((entry) => entry.wholeSuite !== undefined) ?? false);
+    const since = new Map((request.since ?? []).map((kept) => [keptFolder(deps.context.codebasesDir, kept), kept.tree]));
+    for (const copies of request.copies ?? [new Map<string, string>()]) {
+      if (request.files.length === 0 && copies.size === 0) continue;
+      const there = inPlace(deps, copies);
+      if (lined) there.context.since = since;
+      wholePassed.push(...(await runTests("suite", { project: request.project, all: true }, "plan", undefined, there, checks)));
+      if (lined) checks.wholeSuite = await saidOfWholeSuite(request.project, since, there);
+      if (checks.notStarted !== undefined) break;
+    }
+  }
   if (checks.notStarted !== undefined || checks.failed.length > 0) return answer(subject, checks);
   // A command that an entry and an invariant share runs once, on the same finished work.
   const once = (request.commands ?? []).filter((entry, index, all) => all.findIndex((other) => other.command.trim() === entry.command.trim()) === index);

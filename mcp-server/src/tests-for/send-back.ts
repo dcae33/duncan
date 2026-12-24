@@ -97,6 +97,7 @@ export async function sendBackFromHook(input: string, env: Record<string, string
   const { join } = await import("node:path");
   const { readState } = await import("./change.js");
   const { listJobsOf } = await import("../heavy/registry.js");
+  const { openPlaces } = await import("./copies.js");
   const { PASSED_FOLDER } = await import("./passed.js");
   const context = {
     rootDir: config.rootDir,
@@ -122,15 +123,30 @@ export async function sendBackFromHook(input: string, env: Record<string, string
   };
   const snapshotOf = async (): Promise<Record<string, Record<string, string>>> => {
     const snapshot: Record<string, Record<string, string>> = {};
-    for (const repository of await repositories()) snapshot[repository] = await readState(repository).catch(() => ({}));
+    const copies = (await Promise.all((await projects()).map((project) => openPlaces(project, context)))).flat().flatMap((place) => [...place.values()]);
+    for (const repository of new Set([...(await repositories()), ...copies])) snapshot[repository] = await readState(repository).catch(() => ({}));
     return snapshot;
   };
   const startsFolder = join(config.rootDir, PASSED_FOLDER, "sub-agents");
   const startFile = (agentId: string): string => join(startsFolder, `${agentId.replace(/[^A-Za-z0-9_-]/g, "_")}.json`);
+  // The folders that changed since a sub-agent started, when its start was noted.
+  let changed: Set<string> | undefined;
   return decideSendBack(input, env, {
     projects,
-    check: (project) => checkChange(project, deps),
-    runningJob: async (project) => listJobsOf(config.heavyJobsDir, join(config.codebasesDir, project))[0],
+    check: async (project) => {
+      const answers = [];
+      for (const copies of await openPlaces(project, context)) {
+        // Another session's copy that this agent did not touch is not its to answer for.
+        if (copies.size > 0 && changed !== undefined && ![...copies.values()].some((copy) => changed?.has(copy))) continue;
+        answers.push(await checkChange(project, { ...deps, context: { ...context, copies } }));
+      }
+      const open = answers.find((answer) => !answer.closes);
+      return open ?? answers[0] ?? { closes: true, message: "", checks: { ran: [], passed: [], failed: [], outside: [] } };
+    },
+    runningJob: async (project) => {
+      const folders = (await openPlaces(project, context)).flatMap((copies) => (copies.size === 0 ? [join(config.codebasesDir, project)] : [...copies.values()]));
+      return folders.flatMap((folder) => listJobsOf(config.heavyJobsDir, folder))[0];
+    },
     recordStart: async (agentId) => {
       await mkdir(startsFolder, { recursive: true });
       await writeFile(startFile(agentId), JSON.stringify(await snapshotOf()));
@@ -139,7 +155,9 @@ export async function sendBackFromHook(input: string, env: Record<string, string
       const text = await readFile(startFile(agentId), "utf-8").catch(() => null);
       if (text === null) return undefined;
       await rm(startFile(agentId), { force: true });
-      return JSON.stringify(JSON.parse(text)) !== JSON.stringify(await snapshotOf());
+      const [before, after] = [JSON.parse(text) as Record<string, Record<string, string>>, await snapshotOf()];
+      changed = new Set(Object.keys({ ...before, ...after }).filter((folder) => JSON.stringify(before[folder]) !== JSON.stringify(after[folder])));
+      return changed.size > 0;
     },
   });
 }
