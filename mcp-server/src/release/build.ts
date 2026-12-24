@@ -9,8 +9,8 @@ import { diffStates, readState } from "../tests-for/change.js";
 import { withoutHookVariables } from "../tests-for/run.js";
 import { archiveName, packArchive, runProgram, type Runner } from "./archive.js";
 import type { ReleaseRecord } from "./record.js";
-import { smokeArchive, type SmokeReport } from "./smoke.js";
 import { stageTree } from "./stage.js";
+import { walkArchive, type WalkReport } from "./walk.js";
 
 /**
  * release-build: one command builds the archive from a product tree into a target folder outside that
@@ -85,8 +85,8 @@ export interface ReleaseBuildDeps {
   run?: Runner;
   /** Runs the suite on the exported tree; default through the heavy job runner. */
   suite?: (exportDir: string) => Promise<SuiteFigures>;
-  /** Unpacks the archive into a temporary install and uses it once; default the smoke step. */
-  smoke?: (archivePath: string, version: string) => Promise<SmokeReport>;
+  /** Uses the archive once as a newcomer would; default the walk. */
+  walk?: (archivePath: string) => Promise<WalkReport>;
 }
 
 export interface BuildStep {
@@ -110,7 +110,7 @@ export interface ReleaseBuildReport {
   files?: number;
   suite?: SuiteFigures;
   scanFindings?: number;
-  smoke?: SmokeReport;
+  walk?: WalkReport;
   /** The working folder, kept when the build stopped so it can be looked at. */
   workDir?: string;
   /** The commands a person runs to publish the two files; empty for a trial. */
@@ -127,7 +127,7 @@ const STEPS: BuildStep[] = [
   { step: "suite", writes: "nothing in the target: the suite runs on the exported tree as one heavy job" },
   { step: "stage", writes: "the staged archive content in the working folder" },
   { step: "archive", writes: "release.yaml, the archive and its checksum file in the working folder" },
-  { step: "smoke", writes: "a temporary install in the system's temporary folder, removed afterwards; only when it passes are the archive and its checksum file copied into the target" },
+  { step: "walk", writes: "a temporary install in the system's temporary folder, removed afterwards; only when every step is right are the archive and its checksum file copied into the target" },
 ];
 
 function lastLines(text: string): string {
@@ -296,12 +296,14 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
     const node = lowestNode(readFileSync(join(mcpDir, "package-lock.json"), "utf-8"));
     const packed = await packArchive(stageDir, join(workDir, "archive"), { version, commit, node, trial, suite, scan: { findings: scanFindings } }, run);
 
-    let smoke!: SmokeReport;
+    let walk!: WalkReport;
     try {
-      smoke = await (deps.smoke ?? ((archive, smokeVersion) => smokeArchive({ archivePath: archive, version: smokeVersion, run })))(packed.archivePath, version);
+      walk = await (deps.walk ?? ((archive) => walkArchive({ archivePath: archive })))(packed.archivePath);
     } catch (error) {
-      stop("smoke", (error as Error).message);
+      stop("walk", (error as Error).message);
     }
+    const faults = faultsOf(walk);
+    if (faults.length > 0) stop("walk", `${faults.length === 1 ? "one step" : `${faults.length} steps`} of the walk did not go right.\n${faults.join("\n")}`, walk);
 
     await mkdir(target, { recursive: true });
     await copyFile(packed.archivePath, archivePath);
@@ -320,7 +322,7 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
       files: packed.record.files.length + 1,
       suite,
       scanFindings,
-      smoke,
+      walk,
       publish: trial ? [] : publishCommands(version, archivePath, `${archivePath}.sha256`),
       ...waiting,
     };
@@ -328,6 +330,14 @@ export async function releaseBuild(options: ReleaseBuildOptions, deps: ReleaseBu
     // The folder is removed however the run ends, so a failed run leaves nothing in the temporary folder; a folder the caller gave is theirs.
     if (options.workDir === undefined) await rm(workDir, { recursive: true, force: true });
   }
+}
+
+/** What of a walk stops the build: each wrong step, and each step not tried though this system has what it takes. */
+function faultsOf(walk: WalkReport): string[] {
+  return walk.steps.flatMap((step) => {
+    if (step.outcome === "wrong") return [`${step.name} is wrong. Expected: ${step.expects}. What came: ${step.came}`];
+    return step.outcome === "not-tried" && step.because !== "system" ? [`${step.name} was not tried: ${step.reason}.`] : [];
+  });
 }
 
 /** What a person runs to publish the two files. The build runs none of it. */

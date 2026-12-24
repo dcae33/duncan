@@ -59,10 +59,13 @@ export async function packArchive(stageDir: string, targetDir: string, details: 
   return { archivePath, checksumPath, record };
 }
 
+/** On Windows the system's own tar, since the one of Git Bash takes the letter of a drive for another machine. */
+const TAR = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+
 /** Lay an archive down into a folder that is empty or does not exist yet. */
 export async function unpackArchive(archivePath: string, folder: string, run: Runner = runProgram): Promise<void> {
   if (existsSync(folder) && readdirSync(folder).length > 0) throw new Error(`${folder} is not empty, so the archive is not unpacked into it.`);
   await mkdir(folder, { recursive: true });
-  const unpacked = run("tar", ["--extract", "--gzip", "--file", archivePath, "--directory", folder]);
+  const unpacked = run(TAR, ["--extract", "--gzip", "--file", archivePath, "--directory", folder]);
   if (unpacked.status !== 0) throw new Error(`tar failed unpacking ${archivePath}: ${unpacked.stderr.trim()}`);
 }

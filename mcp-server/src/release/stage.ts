@@ -30,9 +30,10 @@ const HOST_DISCOVERED = [
 /**
  * What an archive leaves out of a built tree, as paths from the tree's top: the source with its tests,
  * the compiler and test settings, git's own folder, the package folder, which is rebuilt from the production
- * list of the lock file, and the init files and command wrappers a host would find in the engine folder.
+ * list of the lock file, the init files and command wrappers a host would find in the engine folder, and
+ * the skill for whoever changes Duncan.
  */
-export const LEFT_OUT = [".git", "mcp-server/src", "mcp-server/tsconfig.json", "mcp-server/jest.config.cjs", PACKAGES_FOLDER, ...HOST_DISCOVERED];
+export const LEFT_OUT = [".git", "mcp-server/src", "mcp-server/tsconfig.json", "mcp-server/jest.config.cjs", "mcp-server/.claude", PACKAGES_FOLDER, ...HOST_DISCOVERED];
 
 /** Whether a path from the tree's top, forward slashes, is one the archive leaves out. */
 export function isLeftOut(path: string): boolean {

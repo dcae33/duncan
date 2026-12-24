@@ -82,7 +82,7 @@ function parseArgs(): { command: string; data: unknown } {
     process.exit(1);
   }
 
-  if (command === "--help" || command === "-h") {
+  if (command === "--help" || command === "-h" || command === "help") {
     printUsage();
     process.exit(0);
   }
@@ -191,7 +191,7 @@ Commands:
   browser-check   Say whether the one supported browser driver (playwright-core) will start a browser in a workspace (optional: workspace, default the default workspace): the driver's presence and version in the workspace's node_modules, each browser build the driver's own installer names in its dry run with its folder and whether the folder exists, ready (the driver is installed and every build is present) and next, the command lines that make it ready (the tools-install line when the driver is missing, the browser-install line when a build is missing); reads only, writes nothing and starts nothing but the driver's dry run; exit 1 for an unknown workspace
   browser-install Fetch the browser builds of the workspace's copy of the driver, by the driver's own installer (optional: workspace, default the default workspace; dryRun, default true): the dry run answers the driver, the builds and the command line, and starts no install; with dryRun false it starts the installer once from the workspace's node_modules and answers as browser-check does; the download goes to the driver's own cache, never into the workspace; refuses an unknown workspace and a workspace without the driver (the message gives the tools-install line), exit 1 with the installer's last lines when it fails; nothing else ever starts it, and it needs the network
   workspaces      List the mounted workspaces (no input): mode instance|legacy, the default, and per workspace its sphere, boundary, path and project count, plus any project name held by two workspaces, and the engine in use (its folder, version and layout root|own-folder, and the release version and commit its release.yaml names when it has one); read-only
-  release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and smoke (the archive is unpacked into a temporary install and used from the command inside its own engine folder: install-init, workspaces, setup, a project, both generators, the launcher and a night dry run, with the network off where the system allows, and engine-verify must find the engine folder unchanged); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer carries a review field (no review on record, or the last review and whether the files of the tree are the ones it read; it never stops a build), a waiting field when plans of the tree's project wait for the person's looks (it never stops a build either) and ends with the commands to publish the two files; needs the package registry, and nothing it produces does
+  release-build  Build the release archive from a product tree into a target folder outside it (requires: target; optional tree, default the root, dryRun default true, trial default false, workDir; or walk, the path of an archive, optional keep: that archive is used once in a temporary install as a newcomer would, from install-init to a finished plan, and the exit code is 1 when a step is wrong): the steps are gates, each stopping the build and naming itself: tree (no uncommitted change, and the current commit carries the tag v plus the version of mcp-server/package.json), export (export-product with the personal data scan, the deny list being this instance's), install (npm ci) and build in a working folder, suite (the exported tree's tests as one heavy job through heavy-run), stage (the built command and the production packages in, the source and the development packages out), then release.yaml, duncan-{version}.tar.gz and its .sha256 file in the working folder, and walk (the archive is used once in that way, with the network off where the system allows, and engine-verify must find the engine folder unchanged; a wrong step stops the build, and so does one not tried that this system could try); only a passing archive and its checksum file are copied into the target; trial skips the tag and clean-tree checks and names the archive and the record as a trial; a dry run lists the steps and what each writes and writes nothing; reads git and never writes it, never tags, commits, pushes or uploads; the answer carries a review field (no review on record, or the last review and whether the files of the tree are the ones it read; it never stops a build), a waiting field when plans of the tree's project wait for the person's looks (it never stops a build either) and ends with the commands to publish the two files; needs the package registry, and nothing it produces does
   install-init    Make the folder that holds this engine an install (requires: name kebab-case, boundary never-leaves|may-sync; optional sphere, default the name, and description): run from the command inside engine/{version}/ of a folder with no instance.yaml, it writes instance.yaml with the engine version and every shipped migration recorded, the first workspace, config.json from the engine's template, the folders the product ships empty, a .gitignore for an install, a setup state marked incomplete so the first-run steps apply, and the generated files of every supported host; refuses a folder that holds an instance.yaml or an mcp-server folder and a command that does not sit in engine/{version}/; writes nothing inside the engine folder, runs no git and prints the git command that would make the folder a repository
   migrate-instance  Turn an instance with the engine at its root into an install in a new folder (requires: from, the old root, or a staging copy of it; optional dryRun default true, check, placements, report, livedAt, the absolute path the instance lived at when the source is a copy, keepName, true when the new folder keeps its own name at the switch): run from the command inside engine/{version}/ of the new folder, which holds an unpacked release archive and no instance.yaml; the default is a dry run that gives every file of the old root one answer (engine, changed engine, left by the release's rule, generated, copied or carried to its destination, left behind with its reason), lists the trees copied whole, the content written new, the changed engine files by folder, the placements and the conflicts, and writes nothing; a file that matches no rule stops the plan and is named; refuses a new folder that already holds an instance.yaml unless the receipt of its own unfinished run lies there, an old root that is not an instance with the engine at its root, a new folder inside the old root or the other way round, a livedAt that is not an absolute path or that lies inside the new folder or holds it, a keepName that is not true or false, and an engine folder with no release record; placements are a list of {path, destination} or {path, leave} (a reason) or {settingsEntry, leave}; report names a file outside the old root that receives the full plan; reads the old root and never writes it, never writes inside the engine folder, runs no git
   engine-verify   Compare an engine folder with the release record at its top, release.yaml (no input): the folder the command sits in when it lies in the root's engine folder (so a later version is checked before the upgrade), the folder in use otherwise; reports the folder, inUse (whether it is the one instance.yaml records), recorded (that version, in an install), the version and commit the record names and the missing, changed and added files, exit 0 when the folder equals the record and 1 when it does not; where the engine folder has no record (the engine is the root, or a checkout) it says there is nothing to compare with and exits 0; read-only
@@ -2253,13 +2253,30 @@ async function cmdExportProduct(data: unknown): Promise<void> {
   }
 }
 
+/** Walk one archive by hand, a path read from the folder the command was started in, and end badly when a step is wrong. */
+async function walkOneArchive({ walk, keep, ...others }: Record<string, unknown>): Promise<void> {
+  if (typeof walk !== "string" || walk.trim() === "") fail("Invalid release-build input: walk must be the path of an archive");
+  if (keep !== undefined && typeof keep !== "boolean") fail("Invalid release-build input: keep must be true or false");
+  if (Object.keys(others).length > 0) fail(`Invalid release-build input: walk stands alone or with keep, and not with ${Object.keys(others).join(", ")}`);
+  const { resolve } = await import("node:path");
+  const { walkArchive } = await import("./release/walk.js");
+  try {
+    const report = await walkArchive({ archivePath: resolve(walk), keep });
+    if (report.wrong.length > 0) fail(`The walk went wrong at ${report.wrong.length === 1 ? "one step" : `${report.wrong.length} steps`}: ${report.wrong.join(", ")}`, report);
+    succeed(report);
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
 /**
  * Build the release archive from a product tree into a target folder outside it. A dry run by default.
  * The deny list is the one of this instance; the tree is a path relative to the root. Reads git and
  * never writes it: no tag, no commit, no push, no upload.
  */
 async function cmdReleaseBuild(data: unknown): Promise<void> {
-  const input = onlyFields(data, "release-build", ["tree", "target", "dryRun", "trial", "workDir"]);
+  const input = onlyFields(data, "release-build", ["tree", "target", "dryRun", "trial", "workDir", "walk", "keep"]);
+  if (input.walk !== undefined || input.keep !== undefined) return walkOneArchive(input);
   if (typeof input.target !== "string" || input.target.trim() === "") fail("Missing required: target (a folder outside the tree for the archive and its checksum file)");
   for (const field of ["tree", "workDir"]) {
     if (input[field] !== undefined && typeof input[field] !== "string") fail(`Invalid release-build input: ${field} must be a string`);
@@ -3883,9 +3900,8 @@ async function main(): Promise<void> {
 
   const handler = handlers[command];
   if (!handler) {
-    console.error(`Unknown command: "${command}"`);
-    printUsage();
-    process.exit(1);
+    const { nearestNames } = await import("./workspaces/resolve.js");
+    fail(`Unknown command: "${command}". The nearest names: ${nearestNames(command, Object.keys(handlers)).join(", ")}. The word help in its place lists every command.`);
   }
 
   const refusal = leftOut(command);

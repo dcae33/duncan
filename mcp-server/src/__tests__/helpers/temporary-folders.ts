@@ -13,7 +13,7 @@ export function watchReleaseFolders(): () => string[] {
   const made: string[] = [];
   files.mkdtemp = (async (prefix: string) => {
     const folder = await original(prefix);
-    if (/^duncan-(release|smoke)-/.test(basename(folder))) made.push(folder);
+    if (/^duncan-(release|walk)-/.test(basename(folder))) made.push(folder);
     return folder;
   }) as FilePromises["mkdtemp"];
   return () => {

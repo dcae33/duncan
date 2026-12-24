@@ -42,6 +42,9 @@ engine:
   - "mcp-server/tsconfig.json"
   - "mcp-server/jest.config.cjs"
 
+  # The skill for whoever changes Duncan. It stays in the repository; an archive leaves it out.
+  - "mcp-server/.claude/skills/**"
+
   # Scripts and shared entry-point templates the generators read.
   - "scripts/**"
   - "shared/**"

@@ -105,14 +105,6 @@ function isDirectoryEntry(dir: string, entry: Dirent): boolean {
   }
 }
 
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 /** The project folder names directly under a projects folder, sorted; a missing folder holds none. */
 function projectNamesIn(projectsDir: string): string[] {
   let entries: Dirent[];
@@ -135,7 +127,8 @@ export function foldProjectName(name: string): string {
 /** The exact name wins, and two names that fold to the asked one are refused, so that none is picked by chance. */
 function folderNamed<Folder extends { projectsDir: string }>(folders: readonly Folder[], asked: string): { project: string; holders: Folder[] } {
   if (!isProjectName(asked)) return { project: asked, holders: [] };
-  const holding = (project: string): Folder[] => folders.filter((folder) => isDirectory(join(folder.projectsDir, project)));
+  // Read from the folder's list: on Windows and on a Mac a folder is found under any case of its name.
+  const holding = (project: string): Folder[] => folders.filter((folder) => projectNamesIn(folder.projectsDir).includes(project));
   const exact = holding(asked);
   if (exact.length > 0) return { project: asked, holders: exact };
   const wanted = foldProjectName(asked);
@@ -159,19 +152,24 @@ function lettersApart(from: string, to: string): number {
 
 const NEAREST_SHOWN = 3;
 
-/** What is said of a project no folder holds: that it was not found, and the nearest names there are. */
-export function projectNotFound(asked: string, folders: readonly { projectsDir: string }[]): string {
+/** The few of the names that are nearest to the one asked for, the nearest first. */
+export function nearestNames(asked: string, names: readonly string[]): string[] {
   const wanted = foldProjectName(asked);
-  const distance = (project: string): number => {
-    const folded = foldProjectName(project);
+  const distance = (name: string): number => {
+    const folded = foldProjectName(name);
     const isPart = wanted !== "" && (folded.includes(wanted) || wanted.includes(folded));
     return isPart ? 0 : lettersApart(wanted, folded) / Math.max(wanted.length, folded.length);
   };
-  const nearest = [...new Set(folders.flatMap((folder) => projectNamesIn(folder.projectsDir)))]
-    .map((project) => ({ project, distance: distance(project) }))
-    .sort((a, b) => a.distance - b.distance || a.project.localeCompare(b.project))
+  return names
+    .map((name) => ({ name, distance: distance(name) }))
+    .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
     .slice(0, NEAREST_SHOWN)
-    .map(({ project }) => project);
+    .map(({ name }) => name);
+}
+
+/** What is said of a project no folder holds: that it was not found, and the nearest names there are. */
+export function projectNotFound(asked: string, folders: readonly { projectsDir: string }[]): string {
+  const nearest = nearestNames(asked, [...new Set(folders.flatMap((folder) => projectNamesIn(folder.projectsDir)))]);
   return `Project "${asked}" not found${nearest.length === 0 ? "" : `. The nearest names: ${nearest.join(", ")}`}`;
 }
 

@@ -84,7 +84,7 @@ If you use a different agent, the skills are plain Markdown — read `domains/it
 
 ## 6. Try the workflow
 
-Create a spec, then a plan, then mark tasks done as you ship. Each part of done and each task names its proof: a command that fails while the work is missing and passes once it is there. The guide `docs/guides/working-by-proof.md` says how the workflow judges work by those proofs.
+Create a spec, then a plan, then mark tasks done as you ship. Each part of done and each task names its proof: a command that fails while the work is missing and passes once it is there. The commands run from Duncan's root and not from your code, so a proof names the folder of the code, as `npm --prefix codebases/my-app` does below. The guide `docs/guides/working-by-proof.md` says how the workflow judges work by those proofs.
 
 ```bash
 # Spec: what you want
@@ -110,7 +110,7 @@ node mcp-server/dist/cli.js create-plan '{
   "specRef": "user-auth.md",
   "overview": "Sign-in endpoint, session middleware, login form.",
   "doneWhen": [
-    { "outcome": "A user with a valid password gets a session cookie", "meets": ["SC-001"], "command": "npm test -- sign-in" }
+    { "outcome": "A user with a valid password gets a session cookie", "meets": ["SC-001"], "command": "npm --prefix codebases/my-app test -- sign-in" }
   ],
   "phases": [
     {
@@ -123,13 +123,16 @@ node mcp-server/dist/cli.js create-plan '{
           "owner": "backend",
           "implements": ["FR-001"],
           "action": "Implement POST /sign-in returning a session cookie.",
-          "verify": "npm test -- sign-in",
+          "verify": "npm --prefix codebases/my-app test -- sign-in",
           "done": "Endpoint returns 200 with Set-Cookie header on valid creds."
         }
       ]
     }
   ]
 }'
+
+# Before work starts, have the plan reviewed (/plan-review); this is the part a command can check, with the plan's file name:
+node mcp-server/dist/cli.js review-plan '{ "project": "my-app", "plan": "{date}-user-auth.md" }'
 
 # Before you start a task, claim it; when you mark it done, its verify and the tests of the change run first:
 node mcp-server/dist/cli.js claim-task '{ "project": "my-app", "milestone": "user-auth", "taskId": "P1.1" }'
@@ -141,6 +144,9 @@ node mcp-server/dist/cli.js update-status '{
   "taskId": "P1.1",
   "status": "done"
 }'
+
+# When its tasks are done, end the plan; what done means is run once more:
+node mcp-server/dist/cli.js complete '{ "project": "my-app", "milestone": "user-auth" }'
 ```
 
 ## 7. Generate your first report

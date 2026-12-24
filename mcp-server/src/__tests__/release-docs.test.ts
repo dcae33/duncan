@@ -37,8 +37,11 @@ describe("the release commands' documentation", () => {
 
   it("documents release-build's fields, every gate, that it never writes git and that it needs the registry", () => {
     const build = section("release-build");
-    for (const field of ["`target`", "`tree`", "`dryRun`", "`trial`", "`workDir`"]) expect(build).toContain(field);
-    for (const gate of ["**tree**", "**export**", "**scan**", "**install**", "**build**", "**suite**", "**stage**", "**archive**", "**smoke**"]) expect(build).toContain(gate);
+    for (const field of ["`target`", "`tree`", "`dryRun`", "`trial`", "`workDir`", "`walk`", "`keep`"]) expect(build).toContain(field);
+    for (const gate of ["**tree**", "**export**", "**scan**", "**install**", "**build**", "**suite**", "**stage**", "**archive**", "**walk**"]) expect(build).toContain(gate);
+    const guide = read("docs", "guides", "releasing.md");
+    for (const phrase of ["- **walk**:", "### Walk an archive by hand", "walk the archive on Windows too"]) expect(guide).toContain(phrase);
+    expect(`${build}${guide}`).not.toMatch(/smoke/i);
     for (const phrase of ["no tag, no commit, no push, no upload", "package registry", "`heavy-run`", "`publish`"]) expect(build).toContain(phrase);
     for (const phrase of ["never tags", "dry run", "trial", "package registry"]) expect(helpOf("release-build")).toContain(phrase);
   });

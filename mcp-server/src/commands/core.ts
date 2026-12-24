@@ -297,7 +297,12 @@ export async function claimTaskCore(data: any, deps: CoreDeps = {}): Promise<any
     uiWork = resolveUiWork(planContent, taskId);
     isTextWork = resolveTextWork(planContent, taskId) === "text";
     designSystemOverride = resolveDesignSystemOverride(planContent, taskId);
-    task = parsePlanTasks(planContent).find((t) => t.task === taskId);
+    const planTasks = parsePlanTasks(planContent);
+    task = planTasks.find((t) => t.task === taskId);
+    // A plan in a form whose tasks cannot be read, and a task the state holds already, are claimed as before.
+    if (task === undefined && planTasks.length > 0 && read.tasks[taskId] === undefined) {
+      throw new CommandError(`Task "${taskId}" is not in the plan ${planRef}. Its tasks: ${planTasks.map((t) => t.task).join(", ")}`);
+    }
   }
   refuseClaim(read, taskId, task);
   const posture = resolveTaskPosture(planContent, taskId, await readMarkdown(projectPath(project, "project.md")).catch(() => ""));
@@ -496,13 +501,18 @@ export async function updateStatusCore(data: any, deps: CoreDeps = {}): Promise<
     );
   }
 
+  // A second close would drop the proof the first one recorded and make a finished milestone active again.
+  if (status === "done" && read.tasks[taskId]?.status === "done") {
+    return { project, milestone, taskId, status, message: `Task ${taskId} was done already, so nothing was changed.`, detect: await detectSummary(project) };
+  }
+
   const { isTerminalTaskStatus, stampStartDate, todayDate } = await import("../utils/history.js");
 
   // The checks run on no lock: the state is read again under it when the result is written.
   let checks: Record<string, unknown> | undefined;
   let proof: unknown;
   let weakened: unknown;
-  if (status === "done" && read.tasks[taskId]?.status !== "done" && deps.checks !== undefined) {
+  if (status === "done" && deps.checks !== undefined) {
     const behaviour = await behaviourAtClose(project, milestone, planRef, taskId, data);
     const checked = await deps.checks.task({
       project,
@@ -839,7 +849,9 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     `**Notes**: ${summaryNotes || "No additional notes."}`, "",
   ].join("\n");
 
-  await writeMarkdown(summaryPath, existing + block);
+  // A plan ended again with nothing new to say keeps the entry it has, whatever day it is.
+  const withoutDay = (text: string): string => text.replace(/^\*\*Completed\*\*: .*$/gm, "");
+  if (!withoutDay(existing).includes(withoutDay(block).trim())) await writeMarkdown(summaryPath, existing + block);
 
   const { recordMilestone } = await import("../utils/history.js");
   const { parsePlanTasks, parsePlanInvariants, INVARIANTS_REMINDER } = await import("../tools/get-next-tasks.js");

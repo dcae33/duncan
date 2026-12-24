@@ -98,10 +98,12 @@ function noting(folders: string[], inner: Runner = stubbedRunner()): Runner {
 }
 
 const passingSuite: ReleaseBuildDeps["suite"] = async () => figures;
-const passingSmoke: ReleaseBuildDeps["smoke"] = async () => ({ network: "off", commands: ["stand-in"] });
+type Walked = Awaited<ReturnType<NonNullable<ReleaseBuildDeps["walk"]>>>;
+const walked = (...steps: Walked["steps"]) => async (): Promise<Walked> => ({ archive: "a", version: "1.2.3", system: "linux", network: "off", right: 1, wrong: [], notTried: [], steps: [{ name: "install-init", expects: "an install", outcome: "right" }, ...steps], seconds: 1 });
+const passingWalk = walked();
 
 const build = (overrides: Partial<ReleaseBuildOptions> = {}, deps: ReleaseBuildDeps = {}) =>
-  releaseBuild({ tree, target, dryRun: false, denyList: DENY, ...overrides }, { run: stubbedRunner(), suite: passingSuite, smoke: passingSmoke, ...deps });
+  releaseBuild({ tree, target, dryRun: false, denyList: DENY, ...overrides }, { run: stubbedRunner(), suite: passingSuite, walk: passingWalk, ...deps });
 
 async function failure(promise: Promise<unknown>): Promise<ReleaseBuildError> {
   try {
@@ -140,7 +142,7 @@ describe("release-build", () => {
     const before = fingerprint(base);
     const report = await releaseBuild({ tree, target, denyList: DENY }, { run: stubbedRunner(), suite: passingSuite });
     expect(report).toMatchObject({ dryRun: true, trial: false, version: "1.2.3" });
-    expect(report.steps.map((step) => step.step)).toEqual(["tree", "export", "install", "build", "suite", "stage", "archive", "smoke"]);
+    expect(report.steps.map((step) => step.step)).toEqual(["tree", "export", "install", "build", "suite", "stage", "archive", "walk"]);
     expect(report.steps.every((step) => step.writes !== "" && step.status === "would-run")).toBe(true);
     expect(fingerprint(base)).toEqual(before);
     expect(existsSync(target)).toBe(false);
@@ -202,11 +204,25 @@ describe("release-build", () => {
     expect(existsSync(target)).toBe(false);
   });
 
-  it("fails at the smoke step when the unpacked archive does not run, naming the command, and leaves no archive in the target", async () => {
-    const error = await failure(build({}, { smoke: async () => Promise.reject(new Error("workspaces failed with 1: Cannot find package")) }));
-    expect(error.step).toBe("smoke");
-    expect(error.message).toContain("workspaces failed");
+  it("stops at the walk with every wrong step and what came, also a step not tried without a reason of the system, and leaves nothing in the target", async () => {
+    const walk = walked(
+      { name: "init", expects: "a project", outcome: "wrong", came: "exit 1: Cannot find package" },
+      { name: "find", expects: "an answer", outcome: "wrong", came: "exit 0: nothing" },
+      { name: "complete", expects: "the end", outcome: "not-tried", because: "version", reason: "version 1.2.3 has no command complete" },
+      { name: "git-missing", expects: "a start", outcome: "not-tried", because: "system", reason: "git is not on this machine" },
+    );
+    const error = await failure(build({}, { walk }));
+    expect(error.step).toBe("walk");
+    for (const part of ["3 steps", "init is wrong", "Cannot find package", "find is wrong", "complete was not tried: version 1.2.3 has no command complete"]) expect(error.message).toContain(part);
+    expect(error.message).not.toContain("git-missing");
     expect(existsSync(target)).toBe(false);
+  });
+
+  it("builds when all that was not tried is what this system lacks, and shows it with its reason", async () => {
+    const skipped = { name: "bubblewrap-missing", expects: "a trial", outcome: "not-tried", because: "system", reason: "bwrap is not on this machine" } as const;
+    const report = await build({}, { walk: walked(skipped) });
+    expect(report.walk?.steps).toContainEqual(skipped);
+    expect(readdirSync(target)).toHaveLength(2);
   });
 
   it("fails at the install when the package tool fails, naming it", async () => {
@@ -227,8 +243,10 @@ describe("release-build", () => {
     const suiteFailure = await failure(build({}, { run: noting(folders), suite: async () => Promise.reject(new Error("2 tests failed")) }));
     expect(suiteFailure.message).toContain("2 tests failed");
 
-    const smokeFailure = await failure(build({}, { run: noting(folders), smoke: async () => Promise.reject(new Error("workspaces failed with 1")) }));
-    expect(smokeFailure.message).toContain("workspaces failed");
+    const walkFailure = await failure(build({}, { run: noting(folders), walk: undefined }));
+    // The walk itself, on an archive whose command line is no program.
+    expect(walkFailure.step).toBe("walk");
+    expect(walkFailure.message).toContain("install-init is wrong");
 
     expect(new Set(folders).size).toBe(3);
     for (const folder of new Set(folders)) expect(existsSync(folder)).toBe(false);
@@ -281,7 +299,7 @@ describe("release-build", () => {
     const report = await build({}, { run: stubbedRunner(calls) });
 
     expect(readdirSync(target).sort()).toEqual(["duncan-1.2.3.tar.gz", "duncan-1.2.3.tar.gz.sha256"]);
-    expect(report).toMatchObject({ suite: figures, scanFindings: 0, trial: false, commit: head, smoke: { network: "off" } });
+    expect(report).toMatchObject({ suite: figures, scanFindings: 0, trial: false, commit: head, walk: { network: "off" } });
     expect(report.publish).toEqual([
       "git push origin v1.2.3",
       `gh release create v1.2.3 '${join(target, "duncan-1.2.3.tar.gz")}' '${join(target, "duncan-1.2.3.tar.gz.sha256")}' --title "Duncan 1.2.3" --generate-notes`,

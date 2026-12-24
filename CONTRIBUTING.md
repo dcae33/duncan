@@ -52,6 +52,7 @@ From there `./duncan <command> '<json>'` runs your build. Start your assistant i
 ## What a change needs
 
 - **A test that fails without it.** For work that should change no behaviour, the tests from before passing as they are.
+- **It was used, and not only tested.** [`mcp-server/.claude/skills/verify/SKILL.md`](mcp-server/.claude/skills/verify/SKILL.md) says how to use your change as a person would, try to break it and have an archive walked. Claude Code offers it as a skill; with any other assistant, or none, read the file.
 - **The text that goes with it:** `mcp-server/TOOLS.md` when a command changes, the guide when a person would notice.
 - **Nothing personal.** No names, addresses or paths of your machine, in the code, the tests or the examples.
 - **No new package without asking.** The product runs on three, and each one more is something every user has to trust.

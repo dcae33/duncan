@@ -32,7 +32,7 @@ The build needs the package registry. Nothing it produces does.
 
 ### What each gate checks
 
-Each step is a gate. A failure stops the build and names the step. The working folder the build made and the temporary install of the smoke step are removed however the run ends; a working folder you gave with `workDir` stays as it was.
+Each step is a gate. A failure stops the build and names the step. The working folder the build made and the temporary install of the walk are removed however the run ends; a working folder you gave with `workDir` stays as it was.
 
 - **tree**: no uncommitted change, and the current commit carries the tag of the version.
 - **export**: the product tree is exported with `export-product`, which ends with the personal data scan. Any finding fails the build, naming the files and patterns.
@@ -40,11 +40,25 @@ Each step is a gate. A failure stops the build and names the step. The working f
 - **suite**: the exported tree's tests run as one heavy job through `heavy-run`, with capped workers. A failing test fails the build.
 - **stage**: the built command and the production packages go in. The source with its tests, the compiler and test settings, and the development packages stay out. The production packages are read from the lock file.
 - **archive**: `release.yaml` is written with the version, the commit, the lowest Node version, the suite's figures, the scan's result and the SHA-256 of every other file. The folder is packed with the system's `tar`, and a checksum file is written beside the archive. It holds no build time, so two builds of one commit list the same files with the same checksums.
-- **smoke**: the archive is unpacked into a temporary install and used once from the command inside its own engine folder: `install-init`, `workspaces`, `setup`, a project, both generators, the launcher and a night dry run, with the network off where the system allows. Then `engine-verify` must find the engine folder unchanged. Only a passing archive is copied into the target.
+- **walk**: the archive is used once as a newcomer would, in a temporary install with the network off where the system allows. It goes from `install-init` to a finished plan with the examples of the archive's own guide, does on the way what people do wrongly, and calls the hooks as the host does. Then `engine-verify` must find the engine folder unchanged. It starts no model. One wrong step stops the build, and so does a step that was not tried although this machine could have tried it. The answer names every one of them. Only a passing archive is copied into the target.
+
+### Walk an archive by hand
+
+```bash
+node mcp-server/dist/cli.js release-build '{"walk":"/path/to/duncan-1.0.0.tar.gz"}'
+```
+
+This builds nothing. It walks that one archive, of this version or an older one, and gives each step with what was expected and what came. The exit code is 1 when a step is wrong. A step that this machine cannot try is named as not tried, and never as right.
+
+Before you publish, walk the archive on Windows too where you have a machine at hand: the same command, with the Node of Windows and Git for Windows. The build does not wait for it, since it runs on one system only.
+
+A fault that somebody finds in use becomes a step of the walk, so that the next release is asked about it.
+
+### What a build leaves
 
 A clean run leaves two files in the target, `duncan-{version}.tar.gz` and `duncan-{version}.tar.gz.sha256`, and changes nothing in the product tree. Its report ends with the commands to publish them.
 
-The answer holds the version and the commit, the steps, the archive and its checksum file, the suite's figures, the scan's findings, what the smoke step ran, the commands to publish and a review field. The review field says that no review is on record, or the time and model of the last review of the project whose codebase holds the tree, how many findings it had, how many of them were proven and how many shown, and whether the files of the tree are the ones it read; when they are not, it gives how many differ and the first five names. It is there in a dry run too. It never stops a build, and the record inside the archive does not hold it. How a review is asked for and what it leaves is in [`review.md`](review.md).
+The answer holds the version and the commit, the steps, the archive and its checksum file, the suite's figures, the scan's findings, what the walk found, the commands to publish and a review field. The review field says that no review is on record, or the time and model of the last review of the project whose codebase holds the tree, how many findings it had, how many of them were proven and how many shown, and whether the files of the tree are the ones it read; when they are not, it gives how many differ and the first five names. It is there in a dry run too. It never stops a build, and the record inside the archive does not hold it. How a review is asked for and what it leaves is in [`review.md`](review.md).
 
 ## 4. Publish on GitHub
 

@@ -32,7 +32,7 @@ describe("the proofs the documents show", () => {
 
   it("are found, the beginner's example among them", () => {
     expect(shown.length).toBeGreaterThanOrEqual(3);
-    expect(shown.filter(({ file }) => file === "docs/getting-started.md").map(({ proof }) => proof)).toEqual(["npm test -- sign-in", "npm test -- sign-in"]);
+    expect(shown.filter(({ file }) => file === "docs/getting-started.md").map(({ proof }) => proof)).toEqual(["npm --prefix codebases/my-app test -- sign-in", "npm --prefix codebases/my-app test -- sign-in"]);
   });
 
   it("each pass the check that a plan's proofs meet", () => {

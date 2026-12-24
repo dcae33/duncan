@@ -6,7 +6,7 @@ Duncan judges work by its proof and not by its size. Before the work starts, the
 
 A plan's Done When lists the outcomes you will judge the work by, each tied to a success criterion of the spec. Each entry says how it is seen, in one of two ways:
 
-- a command, whose exit code shows the outcome, such as `npm test -- sign-in`;
+- a command, whose exit code shows the outcome, such as `npm --prefix codebases/my-app test -- sign-in`. It runs from Duncan's root, so it names the folder of the code;
 - a look, for what no command can judge: what you open and what you see there when it is right, such as how a page looks or whether a text reads well.
 
 A plan whose entries say neither is refused when it is made. Plans made before this rule are read and closed as they were.
