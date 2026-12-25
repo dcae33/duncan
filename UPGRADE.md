@@ -2,6 +2,27 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.26 (2026-12-25)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.26 and has nothing else to apply.
+- **The sandbox of the console's sessions is tighter.** The change notes say what it holds now and what a session can no longer do.
+- **Git that Duncan runs by itself leaves out programs that a repository's own settings name,** such as a filter. Your own git settings hold as before.
+
+### What you need to do
+
+- **End all sessions of the console and stop it before you start the new one.** While the old console runs, start no session of the new version on the same install: the two do not see each other's lock, and a session could then write in a folder that is meant to be closed to it. The old sandbox is in use until you have started the new console.
+- **If sessions of the console have worked in your codebases, look once at what git would run there.** In each repository, `git config --local --list --show-origin` lists the settings, and `.git/hooks` holds the hooks; those that end in `.sample` never run. There should be no hook, no program and no other folder that you do not know. A file named `commondir` directly in `.git` does not belong there.
+- **Start a new agent session,** as after every upgrade.
+
+### Good to know
+
+- **A filter that only a repository names,** as git-lfs or git-crypt set up for one repository, is no longer used by Duncan's own git. Where that matters, Duncan refuses and gives the lines that allow it in your own git settings.
+- **A session of the console needs a home folder it can write.** Duncan keeps a lock in `~/.local/state/duncan` of your account. Before, `/var/tmp` was enough.
+- **A session starts a little slower:** about half a second on an install with 50 repositories.
+- **Going back to 1.0.25** brings the old sandbox back. Do not start sessions from the console or a phone there.
+
 ## 1.0.25 (2026-12-24)
 
 ### What changed

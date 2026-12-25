@@ -2,6 +2,32 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.26 (2026-12-25)
+
+A release for safety. If you start sessions from the console or a phone, take it before you go on using them.
+
+### Safety
+- **The sandbox of the console's sessions holds what it promised.** In the versions before, a session that was led astray, by a text it read for example, could get round it: make a program of its own run later outside the sandbox, through git, or see a folder outside the install. It needed such a session; nobody on the network could do it. No case of it is known.
+- **Git is held in every repository of the install, at any depth.** Its hooks, its settings and what sends it elsewhere are read-only for a session, and nothing that holds them can be moved. Commits, branches, merges, rebases, stashes, fetches, pushes and new worktrees go on as before.
+- **Links and closed folders a session leaves behind open nothing** to a later one, and stop neither it nor the console.
+- **Git that Duncan runs by itself obeys your git settings and no program a repository names.** Where it could not look, it says so, and no check counts that as passed.
+- **Duncan writes to no file outside through a link** that stands where a session can write.
+- **The end of one session takes no protection off another** that is still running.
+- **A session that cannot start ends alone.** A full disk, a folder that cannot be written or a connection broken off at the wrong moment ended the console before, with every session in it. Now that one session fails and says why.
+
+### Changes
+- **You are told of a repository a session made,** with its hooks and the settings that run a program, so that you can look before you use git there.
+- **A session cannot rename or remove a repository or a worktree that was there when it began.** In a worktree or a nested repository, a merge that changes files under `.claude`, `.gemini` or `.cursor` leaves the old files there: such a merge is yours to make. In a codebase itself it was so already.
+- **`git clean -d` in a session ends with a failure** after it has removed the rest, since it cannot remove the folders that are held.
+
+### Known and open
+- The benchmark still runs the code of a finished run outside the sandbox when it grades it. Until that is changed, run a benchmark only on tasks and texts you trust.
+- On a subscription, a session can read the sign-in file of the vendor's command line, since that program needs it to work. A session reaches no network but the vendor's, so the file does not leave by itself; do not let a session write it anywhere.
+- What a session wrote into a codebase, such as scripts and the settings of your tools, is its ordinary work and not held: read it before you run it.
+
+### Guides and reference
+- `docs/guides/sandbox.md` says what is held, what that costs and how you allow a program to git. `docs/guides/host-sessions.md` and `docs/guides/secrets-and-checks.md` have their parts of it.
+
 ## 1.0.25 (2026-12-24)
 
 Your phone can steer sessions at home, each release is used once before it goes out, and tests run less often without being left out.
