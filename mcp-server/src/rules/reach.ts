@@ -1,10 +1,11 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { CODEBASES_FOLDER } from "../config-root.js";
 import { shellQuote } from "../heavy/shell.js";
 import { HOST_SETTINGS_FILE } from "../self-improving/host-folders.js";
 import { askGit, isThere, realOf, textAt } from "./repository.js";
 import { SHEET_FILE } from "./sheet.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The pointers: what leads a session started in a folder below the root to the rules. One file runs the
@@ -184,7 +185,7 @@ function keepOutOfGit(folder: string, files: string[]): void {
   const text = textAt(list.path) ?? "";
   const before = text === "" || text.endsWith("\n") ? text : `${text}\n`;
   mkdirSync(dirname(list.path), { recursive: true });
-  writeFileSync(list.path, `${before}${text.includes(IGNORE_HEADING) ? "" : `${IGNORE_HEADING}\n`}${seen.map((file) => `${list.lineOf(file)}\n`).join("")}`, "utf-8");
+  writePlain(list.path, `${before}${text.includes(IGNORE_HEADING) ? "" : `${IGNORE_HEADING}\n`}${seen.map((file) => `${list.lineOf(file)}\n`).join("")}`);
 }
 
 /** Take the lines out again, unless another worktree of the repository, which shares the list, still has pointers. */
@@ -195,7 +196,7 @@ function giveBackToGit(folder: string): void {
   const worktrees = (askGit(folder, "worktree", "list", "--porcelain") ?? "").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
   if (worktrees.some((worktree) => textAt(join(worktree, INSTRUCTIONS_FILE))?.includes(BLOCK_START))) return;
   const own = [IGNORE_HEADING, ...[INSTRUCTIONS_FILE, LOCAL_SETTINGS_FILE].map(list.lineOf)];
-  writeFileSync(list.path, text.split("\n").filter((line) => !own.includes(line)).join("\n"), "utf-8");
+  writePlain(list.path, text.split("\n").filter((line) => !own.includes(line)).join("\n"));
 }
 
 function write(folder: string, changes: Map<string, string | undefined>): void {
@@ -203,7 +204,7 @@ function write(folder: string, changes: Map<string, string | undefined>): void {
     const path = join(folder, file);
     if (text !== undefined) {
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text, "utf-8");
+      writePlain(path, text);
       continue;
     }
     rmSync(path);

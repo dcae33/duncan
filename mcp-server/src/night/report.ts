@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageReading } from "../utils/claude-output.js";
 import { consoleAddress } from "../dashboard/port.js";
@@ -8,7 +8,8 @@ import { MONEY_FILE, type NightMoney } from "./gating.js";
 import { NightError, type NightPaths } from "./paths.js";
 import { pendingEntries } from "./queue.js";
 import { nightDates, readNightRecords, type CompactionFigures, type CostBasis, type JobKind, type JobOutcome, type JobRecord, type JobSandbox, type NightPlan } from "./records.js";
-import { compareSnapshots, type RepositoryChange, type Snapshot } from "./snapshot.js";
+import { compareSnapshots, saidOfSnapshots, type RepositoryChange, type Snapshot } from "./snapshot.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The morning report, recomputed from the night's records: what changed outside the night's own files
@@ -82,6 +83,9 @@ export interface NightReport {
   skipped?: { reason?: string };
   /** What changed outside the night's own files, from the two snapshots; null when they were not both taken. */
   changes: RepositoryChange[] | null;
+  /** Repositories whose files were not looked at, and those whose own settings were not all obeyed. */
+  notLooked?: { repository: string; reason: string }[];
+  switchedOff?: { repository: string; reason: string }[];
   /** Set on a key and a gateway, which have no usage windows. */
   money?: MoneyFigures;
   usage: { start: UsageFigures | null; end: UsageFigures | null; fiveHourChange?: number; sevenDayChange?: number };
@@ -211,8 +215,14 @@ export async function buildNightReport(paths: NightPaths, date: string): Promise
   const money = signIn === undefined || signIn === "subscription" ? undefined : moneyFigures(await readJson<NightMoney>(join(directory, MONEY_FILE)), jobs);
   const sessions = sessionsOf(jobs);
 
+  const pictures = [before, after].filter((picture) => picture !== null);
+  const notLooked = saidOfSnapshots("notLooked", ...pictures);
+  const switchedOff = saidOfSnapshots("switchedOff", ...pictures);
+
   return {
     date,
+    ...(notLooked.length === 0 ? {} : { notLooked }),
+    ...(switchedOff.length === 0 ? {} : { switchedOff }),
     ...(signIn === undefined ? {} : { signIn }),
     ...(sessions === undefined ? {} : { sessions }),
     ...(plan.skipped === undefined ? {} : { skipped: plan.skipped }),
@@ -339,8 +349,10 @@ export function renderNightReportText(report: NightReport): string {
 
   lines.push("## Changes outside the night's own files");
   if (report.changes === null) lines.push("Not checked: the night did not take both snapshots.");
-  else if (report.changes.length === 0) lines.push("Clean: nothing changed outside the night's own files.");
+  else if (report.changes.length === 0) lines.push(report.notLooked === undefined ? "Clean: nothing changed outside the night's own files." : "No change in what was looked at.");
   else lines.push(`CHANGED: ${report.changes.length === 1 ? "1 repository differs" : `${report.changes.length} repositories differ`} from before the night.`, ...report.changes.flatMap(changeLines));
+  lines.push(...(report.notLooked ?? []).map(({ repository, reason }) => `Not looked at: ${repository}. ${reason}`));
+  lines.push(...(report.switchedOff ?? []).map(({ repository, reason }) => `Settings not obeyed in ${repository}: ${reason}`));
   lines.push("");
 
   if (report.skipped !== undefined) {
@@ -422,7 +434,7 @@ export async function latestNightDate(paths: NightPaths): Promise<string | undef
 export async function writeNightReport(paths: NightPaths, date: string): Promise<string> {
   const report = await buildNightReport(paths, date);
   const markdown = join(paths.nightDir(date), "report.md");
-  await writeFile(markdown, renderNightReportText(report));
-  await writeFile(join(paths.nightDir(date), "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  writePlain(markdown, renderNightReportText(report));
+  writePlain(join(paths.nightDir(date), "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   return markdown;
 }

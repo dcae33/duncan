@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { SECRET_RULES, scanText } from "../product/scan.js";
@@ -11,6 +11,7 @@ import { INDEX_FILE, isGitTopLevel, knowledgeDir, listPageTopics, projectExists,
 import { PAGE_SECTIONS, bulletStatements, parseIndex, parsePage, type PageSection } from "./page.js";
 import { knowledgeText, type KnowledgeInput, type ProposedFile } from "./proposed.js";
 import { indexBullet, renderIndex, titleFromTopic, withBullets } from "./scaffold.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /** The pages a session wrote of what it learned, checked and made into the files that one yes of the person's keeps. */
 
@@ -335,12 +336,12 @@ export function keepKnowledge({ project, files }: KnowledgeInput, rootDir: strin
     mkdirSync(folder, { recursive: true });
     for (const target of targets) {
       begun.push(target);
-      writeFileSync(target.path, target.text, "utf-8");
+      writePlain(target.path, target.text);
     }
   } catch (error) {
     for (const { path, was } of begun) {
       if (was === undefined) rmSync(path, { force: true });
-      else writeFileSync(path, was, "utf-8");
+      else writePlain(path, was);
     }
     if (isNewFolder && existsSync(folder)) rmdirSync(folder);
     throw new KnowledgeFault(`Nothing was kept: ${(error as Error).message}`);

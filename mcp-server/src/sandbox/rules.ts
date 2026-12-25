@@ -1,5 +1,5 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { mkdir, open, readdir, rmdir, stat } from "node:fs/promises";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";
+import { mkdir, open, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { ENGINE_FOLDER, loadSettings, CODEBASES_FOLDER } from "../config-root.js";
@@ -7,11 +7,14 @@ import { HEAVY_JOBS_DIR_ENV, resolveHeavyJobsDir } from "../heavy/settings.js";
 import type { SignIn, WorkspaceFolder } from "../workspaces/model-setting.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME } from "../self-improving/host-folders.js";
 import { AFTER_FOLDER } from "../rules/after.js";
+import { readPlain } from "../utils/plain-read.js";
+import { appendPlain } from "../utils/plain-write.js";
 import { RULES_EVENTS_FILE } from "../rules/events.js";
 import { RULES_NOTES_FILE } from "../rules/follow.js";
 import { CALLED_FOLDER } from "../rules/moments.js";
 import { PROPOSALS_FOLDER } from "../rules/proposals.js";
 import { SLIPS_FOLDER } from "../rules/slips.js";
+import { Unguardable, findRepositories, gitPlaces, lookedAt, standing, type GitPlaces } from "./git-names.js";
 
 /**
  * What a sandboxed session may see and write, stated once as data. Nothing here knows the tool that
@@ -37,8 +40,12 @@ export interface SandboxPath {
   made?: true;
   /** With made: the path is a file, which the starter creates empty when it is not there. */
   file?: true;
+  /** With file and placed: what the file is made with. */
+  content?: string;
   /** A place that was not there: the starter makes the folder at the path itself for the run, and takes it away after while it is still empty and its own. */
   placed?: true;
+  /** A folder laid on itself, which adds nothing to what may be written there: it is there so that the folder cannot be renamed or removed. */
+  pin?: true;
 }
 
 /** A folder the starter made at a placed path, told from one made later at the same path by its device and inode. */
@@ -46,6 +53,10 @@ export interface PlacedFolder {
   path: string;
   device: number;
   inode: number;
+  /** When the file system says the thing was made, which outlasts the disk's number over a restart. */
+  born?: number;
+  /** Set for a placed file: what it was made with. */
+  content?: string;
 }
 
 /** A link inside, standing where a program is looked for or where the system keeps a folder under another name. */
@@ -69,6 +80,16 @@ export interface SandboxDescription {
   links: SandboxLink[];
   /** Files inside visible folders that read as nothing and cannot be written. */
   hidden: string[];
+  /** What no link with a listed name may blank, since it guides or runs every session: folders, and the files directly in one folder. */
+  spared?: { folders: string[]; filesOf?: string };
+  /** For a session of the host, the folders it shares with others that run, which may change while its sandbox is built. */
+  written?: string[];
+  /** For a session of the host, the repositories it may write in, each of which can be shown read-only as a whole. */
+  repositories?: string[];
+  /** For a session of the host, the folders shown read-only as a whole. */
+  whole?: string[];
+  /** What the person is told about this run's view, one sentence each. */
+  notes?: string[];
   home: string;
   workingFolder: string;
   temporaryFolder: string;
@@ -244,6 +265,15 @@ interface Candidate extends SandboxPath {
 const RANK = { readOnly: 0, writable: 1, guarded: 2, kept: 3, own: 4 } as const;
 
 /** One entry per path, the one of higher rank; an entry that adds nothing to the one that holds it is left out; each is given what holds it. */
+/** What is laid at a path or at the nearest folder above it, the top of the file system aside. */
+function nearest<T>(byPath: ReadonlyMap<string, T>, path: string): T | undefined {
+  for (let folder = path; folder !== dirname(folder); folder = dirname(folder)) {
+    const found = byPath.get(folder);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 function ordered(candidates: Candidate[]): SandboxPath[] {
   const byPath = new Map<string, Candidate>();
   for (const candidate of candidates) {
@@ -253,6 +283,7 @@ function ordered(candidates: Candidate[]): SandboxPath[] {
   const depth = (path: string): number => (path === "/" ? 0 : path.split(sep).length);
   const sorted = [...byPath.values()].sort((first, second) => depth(first.path) - depth(second.path) || first.path.localeCompare(second.path));
   const kept: SandboxPath[] = [];
+  const keptByPath = new Map<string, SandboxPath>();
   for (const candidate of sorted) {
     const entry: SandboxPath = {
       path: candidate.path,
@@ -260,12 +291,16 @@ function ordered(candidates: Candidate[]): SandboxPath[] {
       ...(candidate.from === undefined ? {} : { from: candidate.from }),
       ...(candidate.made === undefined ? {} : { made: candidate.made }),
       ...(candidate.file === undefined ? {} : { file: candidate.file }),
+      ...(candidate.content === undefined ? {} : { content: candidate.content }),
       ...(candidate.placed === undefined ? {} : { placed: candidate.placed }),
+      ...(candidate.pin === undefined ? {} : { pin: candidate.pin }),
     };
-    const holder = [...kept].reverse().find((outer) => isWithin(entry.path, outer.path));
-    const isRedundant = holder !== undefined && holder.from === undefined && entry.from === undefined && entry.made === undefined && holder.access === entry.access;
+    const holder = nearest(keptByPath, entry.path);
+    const isRedundant = holder !== undefined && holder.from === undefined && entry.from === undefined && entry.made === undefined && entry.pin === undefined && holder.access === entry.access;
     if (isRedundant) continue;
-    kept.push(holder === undefined ? entry : { ...entry, within: holder.path });
+    const laid = holder === undefined ? entry : { ...entry, within: holder.path };
+    kept.push(laid);
+    keptByPath.set(laid.path, laid);
   }
   return kept;
 }
@@ -312,56 +347,145 @@ function hookRecords(install: SandboxInstall | undefined, workingFolder: string)
 /** The folders of settings and hooks the product generates for the hosts it supports, as their top folders. */
 const HOSTS_FOLDERS: readonly string[] = [...new Set([HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME, GEMINI_COMMANDS_HOME, CURSOR_COMMANDS_HOME].map((path) => path.split("/")[0]))];
 
-/** What of a repository's git runs later outside, whoever runs git there. */
-const GIT_RUN_LATER: readonly string[] = [join(".git", "hooks"), join(".git", "config")];
-
 const SCRATCH_FOLDER = join(".ai", "scratch");
 
-/** The folders in a folder, a link to a folder among them. */
+/** The folders in a folder, a link to a folder among them; an entry that cannot be looked at is left out by itself. */
 const childFolders = (folder: string): string[] => {
+  let names: string[];
   try {
-    return readdirSync(folder)
-      .map((name) => join(folder, name))
-      .filter((path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true);
+    names = readdirSync(folder);
   } catch {
     return [];
   }
+  return names.map((name) => join(folder, name)).filter((path) => isFolder(path));
 };
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+const errorCode = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code;
+
+/** Why nothing can be laid over a place in a repository, as the person is told it. */
+function whyWhole(repository: string, { path, target, kind }: Unguardable): string {
+  if (target === undefined) return `${path} could not be looked at, so ${path === repository ? "it" : repository} is read-only for this run.`;
+  const instead = kind === "file" ? "A real file there makes the repository writable again." : "A real folder there makes the repository writable again; the files in that folder may be links.";
+  return `${repository} is read-only for this run: ${path} is a link to ${target}, which the session could put something else in place of. ${instead}`;
+}
+
+/** The hosts' folders and what of git is held in a repository, and what is placed where one is absent. A repository where that cannot be done answers with the reason. */
+function guardsOf(repository: string, written: readonly string[], takesGit: boolean): GitPlaces | string {
+  try {
+    const places = gitPlaces(repository, written);
+    for (const name of HOSTS_FOLDERS) {
+      const path = join(repository, name);
+      if (standing(path, "folder") === undefined) places.absent.push({ path, name, kind: "folder" });
+      else places.held.push(path);
+    }
+    // A repository with no git at all could be given one whole.
+    const git = join(repository, ".git");
+    if (takesGit && lookedAt(git) === "absent") places.absent.push({ path: git, name: ".git", kind: "folder" });
+    return places;
+  } catch (error) {
+    if (error instanceof Unguardable) return whyWhole(repository, error);
+    throw error;
+  }
+}
+
+interface Codebases {
+  folders: string[];
+  notes: string[];
+  /** Set when the folder of codebases itself cannot be listed. */
+  isClosed: boolean;
+}
+
+/** The codebases to guard. A link there stands where a session writes, so it is followed only to a folder inside what a session writes. */
+function codebasesOf(codebases: string, written: readonly string[], shown: readonly string[]): Codebases {
+  const closed: Codebases = { folders: [], notes: [`${codebases} could not be looked at, so it is read-only for this run.`], isClosed: true };
+  let names: string[];
+  try {
+    names = readdirSync(codebases);
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? { folders: [], notes: [], isClosed: false } : closed;
+  }
+  const folders: string[] = [];
+  const notes: string[] = [];
+  for (const name of names) {
+    const path = join(codebases, name);
+    const found = lookedAt(path);
+    if (found === "closed") return closed;
+    if (found === "absent") continue;
+    if (found.isDirectory()) folders.push(path);
+    if (!found.isSymbolicLink()) continue;
+    try {
+      const target = realpathSync(path);
+      if (!statSync(target).isDirectory()) continue;
+      if (written.some((area) => target !== area && isWithin(target, area))) folders.push(target);
+      else if (!shown.some((folder) => isWithin(target, folder))) notes.push(`The session cannot see ${path}: it is a link to ${readlinkSync(path)}, outside the install. A checkout or a worktree inside ${codebases} can be seen.`);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") notes.push(`${path}, a link to ${readlinkSync(path)}, could not be looked at, so the session does not follow it.`);
+    }
+  }
+  return { folders, notes, isClosed: false };
+}
 
 const EMPTY_FOLDER = "empty";
 
-/** Where a repository has no hosts' folder or no git hooks, the places a session could make them: a repository with no git at all could be given one whole. A git that is a file, a linked worktree's, is left as it is. */
-function absentPlaces(repository: string): string[] {
-  const hosts = HOSTS_FOLDERS.map((name) => join(repository, name)).filter((path) => !existsSync(path));
-  const git = join(repository, ".git");
-  const gitKind = lstatSync(git, { throwIfNoEntry: false });
-  if (gitKind === undefined) return [...hosts, git];
-  const hooks = join(git, "hooks");
-  return gitKind.isDirectory() && !existsSync(hooks) ? [...hosts, hooks] : hosts;
-}
+/** The session's own files a placed file is shown from, one for each content. */
+const placedFrom = (sessionFolder: string, content: string): string => join(sessionFolder, content === "" ? "placed-empty" : "placed-dot");
 
 /**
  * A host's session writes the workspaces, the codebases and the scratch folder, as a person at the root
  * does; the root itself, and with it assistant and the files at its top, stays read-only. Laid over what
- * it writes, and read-only whatever folder a link leads to: the engine, and in each workspace and codebase
- * the hosts' folders and what of git runs later outside; where one of these is absent, an empty folder of
- * the session's own is shown there, so that nothing can be made in its place.
+ * it writes, and read-only: the engine, and in every repository there, at any depth, the hosts' folders
+ * and the names that send git elsewhere; where one of these is absent, something of the session's own
+ * that changes nothing is shown there, so that nothing can be made in its place. A repository where
+ * that cannot be laid is read-only whole.
  */
-function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): Candidate[] {
+function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): { candidates: Candidate[]; notes: string[]; written: string[]; repositories: string[]; whole: string[] } {
   const root = realPathOf(install.rootDir);
-  const codebases = join(root, CODEBASES_FOLDER);
+  const codebases = realPathOf(join(root, CODEBASES_FOLDER));
   const workspaces = install.workspaces.map((workspace) => realPathOf(workspace.dir));
-  const repositories = [...workspaces, ...childFolders(codebases)];
+  const written = [...workspaces, codebases, realPathOf(join(root, SCRATCH_FOLDER))];
+  const found = codebasesOf(codebases, written, [root, ...workspaces]);
   const engines = childFolders(join(root, ENGINE_FOLDER)).map(realPathOf);
-  const guarded = [...engines, ...repositories.flatMap((repository) => [...HOSTS_FOLDERS, ...GIT_RUN_LATER].map((name) => join(repository, name)))];
-  // A repository the engine is seen through is read-only whole, so nothing is placed in it.
-  const placeable = repositories.map(realPathOf).filter((repository) => !engines.some((engine) => isWithin(repository, engine)));
-  return [
-    ...[...workspaces, ...(existsSync(codebases) ? [codebases] : [])].map((path): Candidate => ({ path: realPathOf(path), access: "writable", rank: RANK.writable })),
+  const inEngine = (folder: string): boolean => engines.some((engine) => isWithin(folder, engine));
+  const whole: string[] = found.isClosed ? [codebases] : [];
+  const walked = findRepositories(written, (folder) => inEngine(folder) || whole.includes(folder));
+  // The workspaces and the first level of codebases are guarded whether or not there is a git in them.
+  const first = new Set([...workspaces, ...found.folders]);
+  const notes = [...found.notes];
+  const guards: GitPlaces[] = [];
+  const guardable: string[] = [];
+  // A repository the engine is seen through is read-only whole, so nothing is guarded or placed in it. Outer before inner, so that what a whole one holds is not looked at.
+  for (const repository of [...new Set([...first, ...walked.repositories])].filter((folder) => !inEngine(folder)).sort((one, other) => one.length - other.length || one.localeCompare(other))) {
+    if (whole.some((folder) => isWithin(repository, folder))) continue;
+    const places = guardsOf(repository, written, first.has(repository));
+    if (typeof places === "string") {
+      notes.push(places);
+      whole.push(repository);
+      continue;
+    }
+    guards.push(places);
+    guardable.push(repository);
+  }
+  for (const folder of walked.closed) {
+    if (whole.some((other) => isWithin(folder, other))) continue;
+    notes.push(`${folder} could not be looked at, so it is read-only for this run.`);
+    whole.push(folder);
+  }
+  const absent = guards.flatMap((places) => places.absent);
+  const candidates: Candidate[] = [
+    ...[...workspaces, ...(existsSync(codebases) ? [codebases] : [])].map((path): Candidate => ({ path, access: "writable", rank: RANK.writable })),
     { path: join(root, SCRATCH_FOLDER), access: "writable", made: true, rank: RANK.writable },
-    ...guarded.filter((path) => existsSync(path)).map((path): Candidate => ({ path: realPathOf(path), access: "read-only", rank: RANK.guarded })),
-    ...placeable.flatMap(absentPlaces).map((path): Candidate => ({ path, access: "read-only", from: join(sessionFolder, EMPTY_FOLDER), made: true, placed: true, rank: RANK.guarded })),
+    ...[...engines, ...whole, ...guards.flatMap((places) => places.held)].map((path): Candidate => ({ path, access: "read-only", rank: RANK.guarded })),
+    ...absent.map(({ path, kind, content = "" }): Candidate => ({ path, access: "read-only", from: kind === "folder" ? join(sessionFolder, EMPTY_FOLDER) : placedFrom(sessionFolder, content), made: true, placed: true, ...(kind === "folder" ? {} : { file: true, content }), rank: RANK.guarded })),
   ];
+  return { candidates, notes, written, repositories: guardable, whole };
 }
 
 /** The sandbox a session gets, from the install, the session's request and the machine's facts. Its hidden files are added by the search for secrets files. */
@@ -380,6 +504,8 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
   const ownCliFolder = join(request.sessionFolder, "cli");
   const ownTemporary = join(request.sessionFolder, "tmp");
 
+  const hostSession = isHostSession ? hostSessionCandidates(install, request.sessionFolder) : undefined;
+
   const candidates: Candidate[] = [
     ...facts.systemFolders.map(readOnly),
     ...facts.programs.map((program) => readOnly(programFolder(program.realPath))),
@@ -389,7 +515,7 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
     ...(request.settingsFile === undefined ? [] : [readOnly(dirname(request.settingsFile))]),
     writesWorkingFolder ? writable(workingFolder) : readOnly(workingFolder),
     ...(writesWorkingFolder ? STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => existsSync(path)).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })) : []),
-    ...(isHostSession ? hostSessionCandidates(install, request.sessionFolder) : []),
+    ...(hostSession?.candidates ?? []),
     ...hookRecords(seenInstall, workingFolder),
     ...(request.withoutInstall === true ? [] : [{ path: heavyJobsFolder, access: "writable" as const, made: true as const, rank: RANK.writable }]),
     ...(request.writable ?? []).map(writable),
@@ -405,10 +531,22 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
   };
   const programLinks = facts.programs.filter((program) => program.foundAt !== program.realPath && !isSeen(program.foundAt)).map((program) => ({ path: program.foundAt, target: program.realPath }));
 
-  return {
+  const root = install === undefined ? undefined : realPathOf(install.rootDir);
+  const host = facts.host;
+  const spared = [
+    ...facts.systemFolders,
+    ...facts.programs.map((program) => programFolder(program.realPath)),
+    ...(host === undefined ? [] : host.files.kept.map((name) => realPathOf(join(host.folder, name)))),
+    ...(root === undefined ? [] : [...childFolders(join(root, ENGINE_FOLDER)).map(realPathOf), ...[...HOSTS_FOLDERS, ".ai"].map((name) => join(root, name))]),
+  ];
+
+  return holdFolders({
     paths,
     links: [...facts.systemLinks, ...programLinks],
     hidden: [],
+    spared: { folders: spared, ...(root === undefined ? {} : { filesOf: root }) },
+    notes: hostSession?.notes ?? [],
+    ...(hostSession === undefined ? {} : { written: hostSession.written, repositories: hostSession.repositories, whole: hostSession.whole }),
     home: facts.home,
     workingFolder,
     temporaryFolder: TEMPORARY_FOLDER,
@@ -416,7 +554,141 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
     // Named so that a heavy job inside counts itself where the starter's registry is, whatever the environment of the starter was.
     environment: { ...request.environment, [HEAVY_JOBS_DIR_ENV]: heavyJobsFolder, HOME: facts.home, TMPDIR: TEMPORARY_FOLDER, ...(facts.host === undefined ? {} : { [facts.host.files.folderVariable]: facts.host.folder }) },
     doors: [...(request.doors ?? [])],
+  }, []);
+}
+
+/** The most mounts a sandbox is given: bubblewrap takes some 2,900, and the time it takes grows with the square of their number, 1.6 seconds at 1,500. */
+export const MOUNT_BOUND = 1500;
+
+/** The folders between the tops of what is written and each thing laid over it, where the session may write them. */
+function foldersAbove(paths: readonly SandboxPath[], targets: readonly string[], written: readonly string[]): string[] {
+  const entries = new Map(paths.map((entry) => [entry.path, entry.access]));
+  const folders = new Set<string>();
+  for (const target of targets) {
+    for (let folder = dirname(target); written.some((top) => folder !== top && isWithin(folder, top)); folder = dirname(folder)) {
+      if (!entries.has(folder) && nearest(entries, folder) === "writable") folders.add(folder);
+    }
+  }
+  return [...folders];
+}
+
+/** The entries with every folder on the way to a guard or a hidden file laid on itself. */
+function pinned(entries: readonly SandboxPath[], hidden: readonly string[], written: readonly string[]): SandboxPath[] {
+  const overlaid = entries.filter((entry) => entry.access === "read-only").map((entry) => entry.path);
+  const pins = foldersAbove(entries, [...overlaid, ...hidden], written).map((path): Candidate => ({ path, access: "writable", pin: true, rank: RANK.writable }));
+  return ordered([...entries.map((entry): Candidate => ({ ...entry, rank: RANK.writable })), ...pins]);
+}
+
+/** The mounts that are left, by their paths in order, so that those within a folder lie together. */
+class Mounts {
+  private readonly paths: string[];
+  private readonly gone = new Set<string>();
+  count: number;
+
+  constructor(laid: readonly SandboxPath[], besides: number) {
+    this.paths = laid.map((entry) => entry.path).sort();
+    this.count = this.paths.length + besides;
+  }
+
+  within(folder: string): string[] {
+    let low = 0;
+    let high = this.paths.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.paths[middle] < folder) low = middle + 1;
+      else high = middle;
+    }
+    const found: string[] = [];
+    for (let at = low; at < this.paths.length && this.paths[at].startsWith(folder); at += 1) if (isWithin(this.paths[at], folder) && !this.gone.has(this.paths[at])) found.push(this.paths[at]);
+    return found;
+  }
+
+  /** One mount in place of all those within a folder; the first of them, the folder's own where it has one, stands for it. */
+  stepDown(within: readonly string[]): void {
+    for (const path of within.slice(1)) this.gone.add(path);
+    this.count -= within.length - 1;
+  }
+}
+
+const NAMED_FOLDERS = 3;
+
+/** Which repositories and folders are read-only as a whole so that the mounts stay within the bound, and what the person is told of it. */
+function steppedDown(description: SandboxDescription, laid: readonly SandboxPath[], hidden: number, written: readonly string[]): { folders: Set<string>; notes: string[] } {
+  const mounts = new Mounts(laid, hidden);
+  const byPath = new Map(laid.map((entry) => [entry.path, entry]));
+  const depth = (path: string): number => path.split(sep).length;
+  const isPlain = (folder: string): boolean => {
+    if (written.includes(folder)) return false;
+    const inside = mounts.within(folder).filter((path) => byPath.get(path)?.pin !== true);
+    return inside.length > 0 && inside.every((path) => byPath.get(path)?.placed === true);
   };
+  const deepestFirst = [...(description.repositories ?? [])].sort((first, second) => depth(second) - depth(first) || first.localeCompare(second));
+  // A folder that holds only what was placed for the run, with no git and no hosts' folder of its own, is the least to lose.
+  const plain = new Set(deepestFirst.filter(isPlain));
+  const folders = new Set<string>();
+  const areas: string[] = [];
+  const stepDown = (repositories: Iterable<string>): void => {
+    for (const repository of repositories) {
+      if (mounts.count <= MOUNT_BOUND) return;
+      const within = mounts.within(repository);
+      if (within.length < 2) continue;
+      mounts.stepDown(within);
+      folders.add(repository);
+    }
+  };
+  // Where one mount each is still too many, the folder that holds the most of them is read-only as a whole.
+  const stepDownHolding = (): void => {
+    while (mounts.count > MOUNT_BOUND) {
+      const held = new Map<string, number>();
+      for (const folder of folders) held.set(dirname(folder), (held.get(dirname(folder)) ?? 0) + 1);
+      const [area] = [...held].sort((first, second) => second[1] - first[1])[0] ?? [];
+      if (area === undefined || !written.some((top) => isWithin(area, top))) return;
+      const within = mounts.within(area);
+      if (within.length < 2) return;
+      mounts.stepDown(within);
+      for (const folder of folders) if (isWithin(folder, area)) folders.delete(folder);
+      folders.add(area);
+      areas.push(area);
+    }
+  };
+  stepDown(plain);
+  stepDownHolding();
+  stepDown(deepestFirst.filter((folder) => !plain.has(folder) && !areas.some((area) => isWithin(folder, area))));
+  stepDownHolding();
+  const whole = [...folders].filter((folder) => !areas.includes(folder));
+  const empty = whole.filter((folder) => plain.has(folder)).sort();
+  const named = `${empty.slice(0, NAMED_FOLDERS).join(", ")}${empty.length > NAMED_FOLDERS ? ` and ${empty.length - NAMED_FOLDERS} more` : ""}`;
+  return {
+    folders,
+    notes: [
+      ...areas.map((area) => `${area} is read-only for this run: it holds more folders than the sandbox takes mounts for. Remove the ones that are not needed.`),
+      ...(empty.length === 0 ? [] : [`${empty.length} folder(s) without a repository are read-only for this run: the sandbox would need more mounts than it takes. They are ${named}.`]),
+      ...whole.filter((folder) => !plain.has(folder)).map((folder) => `${folder} is read-only for this run: the sandbox would need more mounts than it takes.`),
+    ],
+  };
+}
+
+/**
+ * The description of a session of the host with every folder on the way to a guard, a placed folder or a
+ * hidden file laid on itself, writable, before what it holds: nothing above them can then be moved away
+ * and made anew. Where that would take more mounts than the bound, folders are shown read-only as a
+ * whole: those without a repository first, then repositories, the deepest first, and then what holds
+ * them. Any other description is answered as it is.
+ */
+export function holdFolders(description: SandboxDescription, hidden: readonly string[]): SandboxDescription {
+  const written = description.written;
+  if (written === undefined) return description;
+  const entries: SandboxPath[] = description.paths.filter((entry) => entry.pin === undefined);
+  const paths = pinned(entries, hidden, written);
+  const notes = description.notes ?? [];
+  if (paths.length + hidden.length <= MOUNT_BOUND) return { ...description, paths, notes: [...notes] };
+  const { folders, notes: said } = steppedDown(description, paths, hidden.length, written);
+  const isSteppedDown = (path: string): boolean => {
+    for (let folder = path; folder !== dirname(folder); folder = dirname(folder)) if (folders.has(folder)) return true;
+    return false;
+  };
+  const left = [...entries.filter((entry) => !isSteppedDown(entry.path)), ...[...folders].map((path): SandboxPath => ({ path, access: "read-only" }))];
+  return { ...description, paths: pinned(left, hidden, written), notes: [...notes, ...said] };
 }
 
 /** What a session may do with a path inside, as the description says once applied: the last path laid over it decides. */
@@ -426,37 +698,57 @@ export function accessOf(description: SandboxDescription, path: string): Access 
   return holder?.access ?? "absent";
 }
 
-/** The folders outside that a description needs before it can be applied; the answer is the placed folders this call made, which the starter takes away after the run. */
-export async function makeSandboxFolders(description: SandboxDescription): Promise<PlacedFolder[]> {
-  const placed: PlacedFolder[] = [];
+/** The folders and files outside that a description needs before it can be applied; the answer is the placed things this call made, which the starter takes away after the run. */
+export async function makeSandboxFolders(description: SandboxDescription, placed: PlacedFolder[] = []): Promise<PlacedFolder[]> {
   for (const entry of description.paths) {
     if (entry.made !== true) continue;
     const path = entry.from ?? entry.path;
     if (entry.file === true) {
       await mkdir(dirname(path), { recursive: true });
-      await (await open(path, "a")).close();
+      // A session may have left a pipe there, which a plain open would wait on.
+      appendPlain(path, entry.content ?? "");
     } else await mkdir(path, entry.from === undefined ? { recursive: true } : { recursive: true, mode: 0o700 });
     if (entry.placed !== true) continue;
+    // Several entries are shown from one file of the session's own, which holds its content once.
+    if (entry.content !== undefined) await writeFile(path, entry.content);
     try {
-      await mkdir(entry.path);
+      if (entry.file === true) await placeWhole(entry.path, entry.content ?? "");
+      else await mkdir(entry.path);
     } catch (error) {
-      // Made meanwhile by someone else: it is shown empty for the run and is not ours to take away.
+      // Made meanwhile by someone else: it is not ours to take away.
       if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
       throw error;
     }
     const made = await stat(entry.path);
-    placed.push({ path: entry.path, device: made.dev, inode: made.ino });
+    placed.push({ path: entry.path, device: made.dev, inode: made.ino, born: made.birthtimeMs, ...(entry.content === undefined ? {} : { content: entry.content }) });
   }
   return placed;
 }
 
-/** Take away the placed folders that are still the ones made and still empty; anything else at their path is left as it is. */
+/** A new file with its content, or none: half of one, as a full disk leaves it, would be read by git. */
+async function placeWhole(path: string, content: string): Promise<void> {
+  const file = await open(path, "wx");
+  try {
+    await file.writeFile(content);
+  } catch (error) {
+    await unlink(path).catch(() => {});
+    throw error;
+  } finally {
+    await file.close();
+  }
+}
+
+/** Take away the placed things that are still the ones made and still as they were made; anything else at their path is left as it is. */
 export async function removePlacedFolders(placed: readonly PlacedFolder[]): Promise<void> {
-  for (const folder of [...placed].reverse()) {
+  for (const thing of [...placed].reverse()) {
     try {
-      const present = await stat(folder.path);
-      if (present.dev !== folder.device || present.ino !== folder.inode || (await readdir(folder.path)).length > 0) continue;
-      await rmdir(folder.path);
+      const present = await stat(thing.path);
+      // A disk can come back from a restart under another number, so the time it was made stands in for that one.
+      const isSameDisk = present.dev === thing.device || (!!thing.born && present.birthtimeMs === thing.born);
+      if (present.ino !== thing.inode || !isSameDisk) continue;
+      if (thing.content !== undefined) {
+        if (readPlain(thing.path) === thing.content) await unlink(thing.path);
+      } else if ((await readdir(thing.path)).length === 0) await rmdir(thing.path);
     } catch {
       // Gone already, or not ours to judge.
     }

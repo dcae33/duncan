@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { SUPPORTED_TOOLS } from "../self-improving/init-files.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
@@ -22,6 +22,7 @@ import { resolveNamedItems } from "./layers.js";
 import { LARGEST_FILE, TEXT_FILE, findMovedMentions, recordFolder, type RecordKinds, type StaleMention, type StaleRecords } from "./moved-mentions.js";
 import { listProjects } from "./resolve.js";
 import { SETTINGS_FILE } from "./settings.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Retiring a workspace and bringing it back: workspace-unmount removes an entry from instance.yaml and
@@ -155,7 +156,7 @@ function readInstanceFile(rootDir: string): InstanceFile {
   }
 }
 
-const writeInstanceFile = (rootDir: string, instance: InstanceFile): Promise<void> => writeFile(join(rootDir, INSTANCE_FILE), serializeInstanceFile(instance), "utf-8");
+const writeInstanceFile = async (rootDir: string, instance: InstanceFile): Promise<void> => writePlain(join(rootDir, INSTANCE_FILE), serializeInstanceFile(instance));
 
 export interface UnmountInput {
   name: string;

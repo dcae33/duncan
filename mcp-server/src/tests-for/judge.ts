@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { EXIT_WAIT_FAILED } from "../heavy/run.js";
 import { git, resolveCommit } from "../knowledge/git.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { diffStates, readState } from "./change.js";
 import { jestCommand } from "./command.js";
 import { type KnownFailureDoor, readKnownFailures, recordKnownFailure } from "./known-failures.js";
@@ -82,7 +83,9 @@ export async function extractWithGit(repositoryDir: string, commit: string, fold
     if ((await git(repositoryDir, ["archive", "--format=tar", "-o", tarFile, commit])) === null) return false;
     await archive("tar", ["-xf", tarFile, "-C", folder]);
     return true;
-  } catch {
+  } catch (error) {
+    // Not taken out for a reason the person can end is no property of the commit.
+    if (error instanceof GitWithheld) throw error;
     return false;
   } finally {
     await rm(tarFile, { force: true });
@@ -218,6 +221,9 @@ async function judgeOnStartingCode(request: JudgeRequest, deps: JudgeDeps, commi
       );
     }
     return { started: true, commit, tests };
+  } catch (error) {
+    if (!(error instanceof GitWithheld)) throw error;
+    return { started: false, reason: error.message };
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { isKebabCase } from "../utils/naming.js";
@@ -13,6 +13,7 @@ import {
   type KnowledgeRoots,
 } from "./layout.js";
 import { parseIndex } from "./page.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Scaffold a project's knowledge base: the index, the page template, and a page per named topic.
@@ -153,7 +154,7 @@ export async function scaffoldKnowledge(roots: KnowledgeRoots, project: string, 
   let template = await readIfPresent(templatePath);
   if (template === null) {
     template = TEMPLATE;
-    await writeFile(templatePath, template, "utf-8");
+    writePlain(templatePath, template);
     result.created.push(relative(TEMPLATE_FILE));
   } else {
     result.kept.push(relative(TEMPLATE_FILE));
@@ -166,7 +167,7 @@ export async function scaffoldKnowledge(roots: KnowledgeRoots, project: string, 
       result.kept.push(relative(name));
       continue;
     }
-    await writeFile(join(dir, name), renderPage(template, topic), "utf-8");
+    writePlain(join(dir, name), renderPage(template, topic));
     result.created.push(relative(name));
     createdTopics.push(topic);
   }
@@ -174,13 +175,13 @@ export async function scaffoldKnowledge(roots: KnowledgeRoots, project: string, 
   const indexPath = join(dir, INDEX_FILE);
   const index = await readIfPresent(indexPath);
   if (index === null) {
-    await writeFile(indexPath, renderIndex(project, await listPageTopics(roots.projectsDir, project)), "utf-8");
+    writePlain(indexPath, renderIndex(project, await listPageTopics(roots.projectsDir, project)));
     result.created.unshift(relative(INDEX_FILE));
   } else {
     const listed = new Set(parseIndex(index).entries.map((entry) => entry.topic));
     const unlisted = createdTopics.filter((topic) => !listed.has(topic));
     if (unlisted.length > 0) {
-      await writeFile(indexPath, withBullets(index, unlisted.map((topic) => indexBullet(topic))), "utf-8");
+      writePlain(indexPath, withBullets(index, unlisted.map((topic) => indexBullet(topic))));
       result.updated.push(relative(INDEX_FILE));
     } else {
       result.kept.unshift(relative(INDEX_FILE));

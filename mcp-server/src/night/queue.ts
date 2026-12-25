@@ -8,6 +8,7 @@ import { localDateOf, minutesOfDay } from "./clock.js";
 import { NightError, type NightPaths } from "./paths.js";
 import { TERMINAL_OUTCOMES, latestReading, readAllRecords, type JobOutcome, type NightRecord } from "./records.js";
 import { parseQueueEntry, parseSkip, queueEntrySchema, type QueueEntry } from "./schema.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The commands the operator runs to shape tonight: queue a benchmark plan, skip a night, raise the
@@ -189,6 +190,6 @@ export async function nightWeeklyOverride(input: OverrideInput, context: NightFi
   const path = context.paths.overrideFile(reading.sevenDay.resetsAt);
   const file = { ceiling, setAt: now.toISOString() };
   await mkdir(context.paths.overridesDir, { recursive: true });
-  await writeFile(path, stringify(file));
+  writePlain(path, stringify(file));
   return { ...file, window: { resetsAt: reading.sevenDay.resetsAt }, path, note: "The override ends with its window." };
 }

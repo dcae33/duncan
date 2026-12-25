@@ -1,10 +1,11 @@
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { type TranscriptFile, listTranscriptFiles } from "../utils/claude-transcripts.js";
 import { type AgentEvent, dedupKeyOf } from "./agent-event.js";
 import { appendAgentEvents, monthOf, readAgentEvents } from "./agent-event-store.js";
 import { readDroppedDataPoints } from "./data-point-reviews.js";
 import { readTranscriptFile } from "./hosts/claude-transcripts.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The transcript import: walk the host's transcript root, read what is new, append it to the
@@ -247,7 +248,7 @@ export async function importTranscripts(options: ImportOptions): Promise<ImportR
   if (!dryRun && since === undefined) {
     try {
       await mkdir(storeDir, { recursive: true });
-      await writeFile(join(storeDir, IMPORT_CURSOR_FILE), `${JSON.stringify(next)}\n`, "utf-8");
+      writePlain(join(storeDir, IMPORT_CURSOR_FILE), `${JSON.stringify(next)}\n`);
     } catch (error) {
       result.unreadable.push({ path: join(storeDir, IMPORT_CURSOR_FILE), reason: reasonOf(error) });
     }

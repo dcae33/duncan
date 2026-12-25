@@ -4,9 +4,10 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node
 import { createServer as createHttpServer, type Server } from "node:http";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap";
+import { bubblewrapCommand, expectedMounts, makeEmptyFile } from "../sandbox/bubblewrap";
 import { sandboxEnvironment } from "../sandbox/environment";
-import { INSIDE_PROGRAM, insideArguments } from "../sandbox/inside";
+import { findHidden } from "../sandbox/hidden";
+import { CHANGED_FOLDER, INSIDE_PROGRAM, insideArguments } from "../sandbox/inside";
 import { describeSandbox, machineFacts, makeSandboxFolders, type SandboxDescription, type SandboxDoor } from "../sandbox/rules";
 import { assertBuildFresh } from "./helpers/built-command";
 import { itInSandbox, machineCheck, runAsync, sandboxTestRoot, type Ran } from "./helpers/sandbox-fixture";
@@ -162,4 +163,53 @@ describe("the program inside", () => {
     expect(ran.status).toBe(127);
     expect(ran.stderr).toContain("sandbox: /no/such/program could not be started");
   });
+});
+
+describe("what is mounted is what was meant", () => {
+  let host: string;
+  let elsewhere: string;
+  let other: string;
+
+  beforeEach(() => {
+    // A space in the paths, which the kernel's table writes another way.
+    host = join(root, "a host");
+    elsewhere = join(root, "a workspace elsewhere");
+    other = join(root, "other");
+    for (const folder of [join(host, "codebases", "app", ".claude"), join(host, "codebases", "app", ".git", "hooks"), elsewhere, other]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(host, "codebases", "app", ".env"), "SECRET-VALUE\n");
+    writeFileSync(join(elsewhere, "notes.md"), "of the workspace\n");
+  });
+
+  /** A command of a session of the host behind the real program inside, with another folder mounted at a place by hand when one is named. */
+  async function hostRun(mountedByHand?: string): Promise<Ran> {
+    const install = { rootDir: host, workspaces: [{ name: "main", dir: elsewhere }] };
+    const program = placeProgram(join(installRoot, "engine", "1.0.0", "mcp-server"));
+    const own = join(root, "session");
+    mkdirSync(own, { recursive: true });
+    const described = describeSandbox(install, { workingFolder: host, isHostSession: true, sessionFolder: own, signIn: "key", environment: sandboxEnvironment({ starter: { PATH: process.env.PATH } }), starterFiles: [program, join(installRoot, "engine", "1.0.0", "mcp-server", "package.json"), process.execPath] }, machineFacts({ PATH: process.env.PATH }, join(root, "home"), claudeAdapter.files));
+    await makeSandboxFolders(described);
+    const description = { ...described, hidden: findHidden(described) };
+    const emptyFile = makeEmptyFile(own);
+    const mountsFile = join(own, "mounts.json");
+    writeFileSync(mountsFile, JSON.stringify(expectedMounts(description, emptyFile)));
+    const script = `echo RAN; cat '${join(elsewhere, "notes.md")}' codebases/app/.env`;
+    const { argv, environment } = bubblewrapCommand(description, [process.execPath, ...insideArguments(program, [], ["/bin/bash", "-c", script], mountsFile)], { program: machineCheck.program ?? "bwrap", emptyFile, mountsFile });
+    if (mountedByHand !== undefined) argv.splice(argv.indexOf("--chdir"), 0, "--ro-bind", other, mountedByHand);
+    return runAsync(argv, environment);
+  }
+
+  itInSandbox("an honest session runs, with placed folders, a hidden file, a workspace from elsewhere and a space in its paths", async () => {
+    const ran = await hostRun();
+    expect(ran).toMatchObject({ status: 0, stderr: "" });
+    expect(ran.stdout).toBe("RAN\nof the workspace\n");
+  }, 30_000);
+
+  for (const place of [["codebases", "app", ".claude"], ["codebases", "app", ".git", "hooks"], ["codebases", "app", ".gemini"], ["codebases", "app"]]) {
+    itInSandbox(`another folder at ${place.join("/")} ends the start before the command runs`, async () => {
+      const ran = await hostRun(join(host, ...place));
+      expect(ran.status).toBe(125);
+      expect(ran.stdout).toBe("");
+      expect(ran.stderr.startsWith(`${CHANGED_FOLDER}${join(host, ...place)}`)).toBe(true);
+    }, 30_000);
+  }
 });

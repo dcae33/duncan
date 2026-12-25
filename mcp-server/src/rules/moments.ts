@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { matchesStar, subcommandOf } from "./checks.js";
@@ -12,6 +12,7 @@ import { readRulesSettings } from "./settings.js";
 import { clearOldSlips, dropSlips, readSlips, type Slip } from "./slips.js";
 import { cleanId, listenerOf, readSaid, saidFile } from "./told.js";
 import { systemPaths } from "../utils/windows.js";
+import { appendPlain, writePlain } from "../utils/plain-write.js";
 
 export { forgetSaid, listenerOf } from "./told.js";
 
@@ -321,7 +322,7 @@ export function forgetCalled(event: MomentEvent, context: MomentContext): void {
   const called = calledRules(event, context).filter((rule) => rule.file in heard);
   if (called.length === 0) return;
   for (const rule of called) delete heard[rule.file];
-  writeFileSync(file, JSON.stringify(heard), "utf-8");
+  writePlain(file, JSON.stringify(heard));
 }
 
 /**
@@ -346,7 +347,7 @@ export function momentSaying(event: MomentEvent, context: MomentContext): Moment
   const told = [...answer.said, ...answer.named];
   try {
     for (const rule of told) heard[rule.file] = context.now;
-    writeFileSync(statePath, JSON.stringify(heard), "utf-8");
+    writePlain(statePath, JSON.stringify(heard));
   } catch {
     // Without the record a rule may be said twice, which is the smaller failure.
   }
@@ -355,7 +356,7 @@ export function momentSaying(event: MomentEvent, context: MomentContext): Moment
     try {
       const file = calledFile(context.rootDir, listener);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify({ at, rules: fresh.map(({ name, line, file: ruleFile }) => ({ name, line, file: ruleFile })) }), "utf-8");
+      writePlain(file, JSON.stringify({ at, rules: fresh.map(({ name, line, file: ruleFile }) => ({ name, line, file: ruleFile })) }));
     } catch {
       // The count is still said; the command then says that no list was kept.
     }
@@ -373,7 +374,7 @@ export function momentSaying(event: MomentEvent, context: MomentContext): Moment
       mkdirSync(dirname(log), { recursive: true });
       const date = at.slice(0, 10);
       const hookEvent = "prompt" in event ? "UserPromptSubmit" : "PreToolUse";
-      appendFileSync(log, memories.map((rule) => `${JSON.stringify({ date, path: rule.file, event: hookEvent })}\n`).join(""), "utf-8");
+      appendPlain(log, memories.map((rule) => `${JSON.stringify({ date, path: rule.file, event: hookEvent })}\n`).join(""));
     } catch {
       // A missed count must not cost the saying.
     }

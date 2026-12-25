@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { git } from "../utils/run-git.js";
+import { notObeyed, ownGit } from "../utils/own-git.js";
 
 /**
  * A before-and-after picture of every repository a night could touch: the config root and each git
@@ -17,6 +17,10 @@ export interface RepositorySnapshot {
   stashes: string[];
   status: string[];
   worktrees: string[];
+  /** Why the status of the files could not be read, which an empty status would not say. */
+  notLooked?: string;
+  /** What of the repository's own settings was not obeyed. */
+  switchedOff?: string;
 }
 
 export interface Snapshot {
@@ -38,7 +42,7 @@ export interface RepositoryChange {
 
 const lines = (output: string): string[] => output.split("\n").filter((line) => line !== "");
 
-const attempt = async (directory: string, args: string[]): Promise<string | null> => git(directory, args).catch(() => null);
+const attempt = async (directory: string, args: string[]): Promise<string | null> => ownGit(directory, args).catch(() => null);
 
 const isRepository = (directory: string): boolean => existsSync(join(directory, ".git"));
 
@@ -69,13 +73,18 @@ function statusPath(line: string): string {
 }
 
 async function snapshotRepository(directory: string, ignoredPrefixes: string[]): Promise<RepositorySnapshot> {
-  const [head, branch, branches, stashes, status, worktrees] = await Promise.all([
+  let notLooked: string | undefined;
+  const [head, branch, branches, stashes, status, worktrees, switchedOff] = await Promise.all([
     attempt(directory, ["rev-parse", "HEAD"]),
     attempt(directory, ["symbolic-ref", "--short", "-q", "HEAD"]),
     attempt(directory, ["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"]),
     attempt(directory, ["stash", "list"]),
-    attempt(directory, ["status", "--porcelain", "--untracked-files=all"]),
+    ownGit(directory, ["status", "--porcelain", "--untracked-files=all"]).catch((error: Error) => {
+      notLooked = error.message;
+      return null;
+    }),
     attempt(directory, ["worktree", "list", "--porcelain"]),
+    notObeyed(directory).catch(() => undefined),
   ]);
   return {
     head: head?.trim() || null,
@@ -89,6 +98,8 @@ async function snapshotRepository(directory: string, ignoredPrefixes: string[]):
     stashes: lines(stashes ?? ""),
     status: lines(status ?? "").filter((line) => !ignoredPrefixes.some((prefix) => statusPath(line).startsWith(prefix))),
     worktrees: lines(worktrees ?? ""),
+    ...(notLooked === undefined ? {} : { notLooked }),
+    ...(switchedOff === undefined ? {} : { switchedOff }),
   };
 }
 
@@ -109,7 +120,17 @@ export async function takeSnapshot(rootDir: string, ignoredDirectories: string[]
   return { takenAt: now.toISOString(), repositories };
 }
 
-const FIELDS: (keyof RepositorySnapshot)[] = ["head", "branch", "branches", "stashes", "status", "worktrees"];
+const FIELDS: Exclude<keyof RepositorySnapshot, "notLooked" | "switchedOff">[] = ["head", "branch", "branches", "stashes", "status", "worktrees"];
+
+/** What the pictures say once for each repository: why it was not looked at, or what of its settings was not obeyed. */
+export function saidOfSnapshots(field: "notLooked" | "switchedOff", ...snapshots: Snapshot[]): { repository: string; reason: string }[] {
+  const said = new Map<string, string>();
+  for (const snapshot of snapshots) for (const [repository, entry] of Object.entries(snapshot.repositories)) {
+    const reason = entry[field];
+    if (reason !== undefined) said.set(repository, reason);
+  }
+  return [...said].sort(([one], [other]) => one.localeCompare(other)).map(([repository, reason]) => ({ repository, reason }));
+}
 
 /** Each repository whose snapshot differs, with the fields that differ; a repository that appeared or vanished is one change. */
 export function compareSnapshots(before: Snapshot, after: Snapshot): RepositoryChange[] {
@@ -121,7 +142,9 @@ export function compareSnapshots(before: Snapshot, after: Snapshot): RepositoryC
       changes.push({ repository, fields: [{ field: "repository", before: was === undefined ? "absent" : "present", after: is === undefined ? "absent" : "present" }] });
       continue;
     }
-    const fields = FIELDS.filter((field) => JSON.stringify(was[field]) !== JSON.stringify(is[field])).map((field) => ({ field, before: was[field], after: is[field] }));
+    // A status that was not read says nothing, so it is neither a change nor none.
+    const isUnread = was.notLooked !== undefined || is.notLooked !== undefined;
+    const fields = FIELDS.filter((field) => !(isUnread && field === "status") && JSON.stringify(was[field]) !== JSON.stringify(is[field])).map((field) => ({ field, before: was[field], after: is[field] }));
     if (fields.length > 0) changes.push({ repository, fields });
   }
   return changes;

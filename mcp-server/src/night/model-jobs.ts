@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runAgent, type AgentRun } from "../benchmark/agent.js";
 import { interruption } from "../utils/process-group.js";
@@ -29,6 +29,7 @@ import { readAllRecords, type JobOutcome, type JobRecord, type RunFigures } from
 import type { QueueEntry } from "./schema.js";
 import { buildCompactionSettings, writeNightSettings } from "./settings.js";
 import type { NightContext, NightRun } from "./runner.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The night's model work: a one-line probe that gives the gate its first usage reading, then each queued
@@ -459,10 +460,10 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
   const workDir = join(context.workRoot, run.date, jobId);
   const settingsPath = join(context.workRoot, run.date, `${jobId}.settings.json`);
   await mkdir(workDir, { recursive: true });
-  await writeFile(join(workDir, COMPACTION_SCAN_FILE), `${JSON.stringify(due.scan, null, 2)}\n`);
+  writePlain(join(workDir, COMPACTION_SCAN_FILE), `${JSON.stringify(due.scan, null, 2)}\n`);
   // Outside the working directory, so the job cannot edit the settings that fence it.
   const settings = buildCompactionSettings({ workDir, memoryDir: join(due.workspace.personalDir, "memory"), cliPath: compaction.cliPath, ...(context.install === undefined ? {} : { installRoot: context.install.rootDir }) });
-  await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  writePlain(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
 
   let instruction: string;
   try {

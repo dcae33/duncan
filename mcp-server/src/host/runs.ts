@@ -263,6 +263,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     const stop = new AbortController();
     stops.set(id, stop);
     const endWatch = approvals.watch(id, number);
+    let dropped: ReturnType<typeof endWatch> = [];
     const result = await startSession({
       argv: (values) => [...program, ...tools.arguments, ...(values.model === undefined ? [] : ["--model", values.model])],
       cwd: root,
@@ -279,10 +280,13 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       // The approval server writes what is asked from inside; the answers stay the host's alone.
       writable: [asking.asked],
       follow,
+      tell: (sentence) => appendEvent(root, id, { run: number, at: now().toISOString(), host: sentence }),
       stop: stop.signal,
+    }).finally(() => {
+      // Also when the starter throws: the watch is a timer that would go on for good.
+      stops.delete(id);
+      dropped = endWatch();
     });
-    stops.delete(id);
-    const dropped = endWatch();
 
     const { result: data } = parseAgentOutput(result.stdout, now().toISOString());
     const isInterrupted = result.notStarted === undefined && (isEnding || result.interrupted);

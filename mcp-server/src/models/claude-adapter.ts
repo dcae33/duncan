@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readPlain } from "../utils/plain-read.js";
 import { basename, join } from "node:path";
 import type { HostFiles } from "../sandbox/rules.js";
 import { readDenials } from "../secrets/vendor-files.js";
@@ -171,7 +171,7 @@ const FOLDER_SETTINGS = [join(".claude", "settings.json"), join(".claude", "sett
 
 function allowRulesOf(path: string): string[] {
   try {
-    const allow = (JSON.parse(readFileSync(path, "utf-8")) as { permissions?: { allow?: unknown } }).permissions?.allow;
+    const allow = (JSON.parse(readPlain(path, { follow: true })) as { permissions?: { allow?: unknown } }).permissions?.allow;
     return Array.isArray(allow) ? allow.filter((rule): rule is string => typeof rule === "string") : [];
   } catch {
     return [];

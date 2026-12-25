@@ -69,7 +69,7 @@ function fileOf(folder: string, id: string): string {
 /** Written beside and linked to its name, which fails when the name is taken: the file there stays whole and first. */
 function writeOnce(path: string, value: unknown): boolean {
   const next = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.next`;
-  writeFileSync(next, `${JSON.stringify(value, null, 2)}\n`);
+  writeFileSync(next, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
   try {
     linkSync(next, path);
     return true;

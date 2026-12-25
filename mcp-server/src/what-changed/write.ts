@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ChangeRefusal, readChanges, type Change } from "../utils/repository-change.js";
 import { editorLinks } from "./editor-link.js";
@@ -6,6 +6,7 @@ import { checkGiven, parseGiven, pieceView, type Given } from "./input.js";
 import { notDrawnReason, renderChangePage, totalsOf } from "./page.js";
 import { colourLines } from "./syntax.js";
 import { markWords } from "./words.js";
+import { writePlain } from "../utils/plain-write.js";
 
 export const RECORD_FORMAT = 1;
 export const PAGES_FOLDER = "assistant/what-changed";
@@ -83,7 +84,7 @@ async function replaceFolder(folder: string, files: Record<string, string>): Pro
   await rm(fresh, { recursive: true, force: true });
   await mkdir(fresh);
   try {
-    for (const [name, content] of Object.entries(files)) await writeFile(join(fresh, name), content, "utf-8");
+    for (const [name, content] of Object.entries(files)) writePlain(join(fresh, name), content);
   } catch (error) {
     await rm(fresh, { recursive: true, force: true });
     throw error;

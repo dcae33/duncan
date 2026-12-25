@@ -4,13 +4,14 @@
  * track of a rule is refused whole with no file changed, anything major is left unapplied and listed,
  * originals are archived and never deleted, and each run is a commit that can be reverted.
  */
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { placesOf } from "../config-root.js";
 import { SHEET_FILE, writeSheet } from "../rules/sheet.js";
 import { scanTree } from "../product/scan.js";
+import { GitWithheld, prepareGit } from "../utils/own-git.js";
 import { git } from "../utils/run-git.js";
 import { boundaryPatterns } from "../workspaces/boundary.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
@@ -30,6 +31,7 @@ import {
   type ArchiveMap,
   type CompactionRun,
 } from "./scan.js";
+import { writePlain } from "../utils/plain-write.js";
 
 const itemSchema = z.strictObject({
   kind: z.string().min(1),
@@ -251,10 +253,10 @@ async function boundaryRefusals(plan: CompactPlan, instance: LoadedInstance): Pr
   const directory = mkdtempSync(join(tmpdir(), "duncan-plan-"));
   try {
     for (const write of plan.writes) {
-      if (FILE_NAME.test(write.file)) writeFileSync(join(directory, write.file), write.content);
+      if (FILE_NAME.test(write.file)) writePlain(join(directory, write.file), write.content);
     }
-    if (plan.core !== undefined) writeFileSync(join(directory, CORE_FILE), plan.core.text);
-    writeFileSync(join(directory, "plan-notes.md"), [...plan.flags, ...plan.majors].map((item) => item.detail).join("\n"));
+    if (plan.core !== undefined) writePlain(join(directory, CORE_FILE), plan.core.text);
+    writePlain(join(directory, "plan-notes.md"), [...plan.flags, ...plan.majors].map((item) => item.detail).join("\n"));
     const patterns = await boundaryPatterns(instance);
     const report = await scanTree({ root: directory, denyList: { patterns } });
     return report.findings.filter((finding) => finding.kind === "deny-list").map((finding) => `${finding.file}:${finding.line}: matches boundary pattern ${finding.pattern}`);
@@ -351,7 +353,7 @@ function relink(memoryDir: string, redirect: Map<string, string>): void {
       const to = redirect.get(target.trim());
       return to === undefined ? whole : `[[${to}]]`;
     });
-    if (updated !== text) writeFileSync(path, updated);
+    if (updated !== text) writePlain(path, updated);
   }
 }
 
@@ -413,6 +415,11 @@ export async function refuseUnsafeRepository(directory: string): Promise<void> {
   if (ignored) throw new CompactRefused(["the memory folder is ignored by git, so a run could not be undone"]);
   const merging = await git(directory, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).then(() => true, () => false);
   if (merging) throw new CompactRefused(["the repository is in the middle of a merge"]);
+  // Asked before anything is written: where the commit would not be run, nothing could be put back either.
+  await prepareGit(directory, ["commit"], { checks: true }).catch((error: Error) => {
+    if (error instanceof GitWithheld) throw new CompactRefused([error.message]);
+    throw error;
+  });
 }
 
 /** The logged uses per file, following a file that moved into its absorber. */
@@ -430,8 +437,8 @@ export const statusOf = async (directory: string, path: string): Promise<string>
 
 /** Commit only these paths, so nothing else the operator has staged or changed in the repository goes with it. */
 export async function commitPaths(directory: string, paths: string[], message: string): Promise<void> {
-  await git(directory, ["add", "--", ...paths]);
-  await git(directory, ["commit", "-q", "-m", message, "--", ...paths]);
+  await git(directory, ["add", "--", ...paths], {}, { makes: true, checks: true });
+  await git(directory, ["commit", "-q", "-m", message, "--", ...paths], {}, { checks: true });
 }
 
 /**
@@ -474,24 +481,24 @@ export async function applyPlan(plan: CompactPlan, instance: LoadedInstance, wor
       renameSync(join(memoryDir, file), join(archiveDir, archived));
       mapAbsorbed[archived] = into;
     }
-    for (const write of effective.writes) writeFileSync(join(memoryDir, write.file), write.content);
-    if (coreChanged && effective.core !== undefined) writeFileSync(join(memoryDir, CORE_FILE), effective.core.text);
+    for (const write of effective.writes) writePlain(join(memoryDir, write.file), write.content);
+    if (coreChanged && effective.core !== undefined) writePlain(join(memoryDir, CORE_FILE), effective.core.text);
     relink(memoryDir, redirect);
 
     const counts = countUses(uses, moved);
     for (const [file, entry] of counts) {
       const path = join(memoryDir, file);
-      if (existsSync(path)) writeFileSync(path, withUseCounts(readFileSync(path, "utf-8"), entry.uses, entry.date));
+      if (existsSync(path)) writePlain(path, withUseCounts(readFileSync(path, "utf-8"), entry.uses, entry.date));
     }
 
     const indexPath = join(memoryDir, INDEX_FILE);
-    writeFileSync(indexPath, renderIndex(memoryDir, existsSync(indexPath) ? readFileSync(indexPath, "utf-8") : ""));
+    writePlain(indexPath, renderIndex(memoryDir, existsSync(indexPath) ? readFileSync(indexPath, "utf-8") : ""));
 
     const worthReporting = effective.absorptions.length > 0 || effective.writes.length > 0 || coreChanged || plan.flags.length > 0 || check.majors.length > 0;
     if (worthReporting) {
       mkdirSync(reportsDir, { recursive: true });
       reportName = freeReportName(reportsDir, date);
-      writeFileSync(join(reportsDir, reportName), reportText(date, plan, check, options.firstPass === true, coreChanged, applied));
+      writePlain(join(reportsDir, reportName), reportText(date, plan, check, options.firstPass === true, coreChanged, applied));
     }
 
     const run: CompactionRun = {
@@ -502,7 +509,7 @@ export async function applyPlan(plan: CompactPlan, instance: LoadedInstance, wor
       fingerprints: fingerprintsOf(memoryDir, memoryFileNames(memoryDir)),
       ...(reportName === undefined ? {} : { report: `reports/${reportName}` }),
     };
-    writeFileSync(join(archiveDir, MAP_FILE), `${JSON.stringify({ ...map, absorbed: mapAbsorbed, runs: [...(map.runs ?? []), run] }, null, 1)}\n`);
+    writePlain(join(archiveDir, MAP_FILE), `${JSON.stringify({ ...map, absorbed: mapAbsorbed, runs: [...(map.runs ?? []), run] }, null, 1)}\n`);
 
     const message = effective.absorptions.length > 0 ? `Merge ${effective.absorptions.length} memories into topics` : effective.writes.length > 0 || coreChanged ? "Update memory topics and core rules" : "Record a memory compaction run";
     await commitPaths(directory, reportName === undefined ? ["memory"] : ["memory", `reports/${reportName}`], message);
@@ -549,5 +556,5 @@ export function foldLog(rootDir: string, consumed: Set<number>): void {
   if (consumed.size === 0) return;
   const path = join(rootDir, REMINDER_USE_LOG);
   const lines = readFileSync(path, "utf-8").split("\n");
-  writeFileSync(path, lines.filter((_, index) => !consumed.has(index)).join("\n"));
+  writePlain(path, lines.filter((_, index) => !consumed.has(index)).join("\n"));
 }

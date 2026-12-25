@@ -1,9 +1,10 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readEvents, type RuleEvent } from "./events.js";
 import { loadRules, type LoadedRule, type RulesPlaces } from "./load.js";
 import type { CheckKind, RuleLevel } from "./record.js";
 import { readRulesSettings } from "./settings.js";
+import { appendPlain } from "../utils/plain-write.js";
 
 /**
  * Whether the rules are followed, as far as the record of events can say it: for each rule how often
@@ -130,7 +131,7 @@ export function noteRule(data: unknown, places: RulesPlaces, now = new Date()): 
   const note: RuleNote = { at: now.toISOString(), rule, place: named[0].source.place, what: what as NoteKind, session: typeof session === "string" ? session : null };
   const file = join(places.rootDir, RULES_NOTES_FILE);
   mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, `${JSON.stringify(note)}\n`, "utf-8");
+  appendPlain(file, `${JSON.stringify(note)}\n`);
   return note;
 }
 

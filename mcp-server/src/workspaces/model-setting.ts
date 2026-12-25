@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { readPlain } from "../utils/plain-read.js";
 import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -113,7 +114,8 @@ function readSharedPart(name: string, workspaces: readonly WorkspaceFolder[]): {
   const file = join(workspace.dir, MODULES_FILE);
   let content: unknown;
   try {
-    content = parseYaml(readFileSync(file, "utf-8"));
+    // A session writes the workspaces.
+    content = parseYaml(readPlain(file, { follow: true }));
   } catch (error) {
     // The parser's message can quote the file, so it is not passed on.
     return none(`${file}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "does not exist" : "cannot be read as YAML"}`);

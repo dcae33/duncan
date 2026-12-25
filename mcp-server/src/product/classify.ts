@@ -1,8 +1,7 @@
-import { execFile } from "node:child_process";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { compileManifest, normalizePath, type Classification, type Manifest, type PathClass } from "./manifest.js";
+import { ownGit } from "../utils/own-git.js";
 
 /**
  * The classifier command's core: list the files of a root, classify each through the manifest and
@@ -15,14 +14,12 @@ import { compileManifest, normalizePath, type Classification, type Manifest, typ
  * added, so the product still gets them.
  */
 
-const run = promisify(execFile);
-
 /** Folders never part of a tree's content, whether or not git is present. */
 const WALK_SKIPPED = new Set([".git", "node_modules", "dist"]);
 
 async function gitList(root: string, args: string[]): Promise<string[] | null> {
   try {
-    const { stdout } = await run("git", ["ls-files", "-z", ...args], { cwd: root, maxBuffer: 256 * 1024 * 1024 });
+    const stdout = await ownGit(root, ["ls-files", "-z", ...args], { maxBuffer: 256 * 1024 * 1024 });
     return stdout.split("\0").filter((entry) => entry.length > 0);
   } catch {
     return null;
@@ -32,7 +29,7 @@ async function gitList(root: string, args: string[]): Promise<string[] | null> {
 /** True when `root` is the top folder of a git work tree: `git rev-parse --show-prefix` prints nothing there. */
 async function isRepositoryTop(root: string): Promise<boolean> {
   try {
-    const { stdout } = await run("git", ["rev-parse", "--show-prefix"], { cwd: root });
+    const stdout = await ownGit(root, ["rev-parse", "--show-prefix"]);
     return stdout.trim() === "";
   } catch {
     return false;

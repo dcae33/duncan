@@ -1,7 +1,8 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { commitPaths, refuseUnsafeRepository } from "../memory/compact.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { git } from "../utils/run-git.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import type { RulesPlaces } from "./load.js";
@@ -11,6 +12,7 @@ import { allOf, backReport, keptGroups, keptReport, OLDER_ENGINE, reportFile, ty
 import { inForceIn, moveGroupOf, uncommittedIn, workspaceOf } from "./move.js";
 import { noteFault } from "./move-note.js";
 import { sheetMadeAgain } from "./sheet.js";
+import { replacePlain } from "../utils/plain-write.js";
 
 /**
  * The keeping of one group of a move, and its taking back: every file written and committed, or none.
@@ -51,14 +53,7 @@ const putBackFirst = (group: string | undefined): Pick<MoveKept, "putBack"> => (
 
 function writeWhole(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporary, text);
-    renameSync(temporary, path);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  replacePlain(path, text);
 }
 
 const put = (path: string, text: string | undefined): void => (text === undefined ? rmSync(path, { force: true }) : writeWhole(path, text));
@@ -79,7 +74,9 @@ async function undo(folder: string, changes: FileChange[]): Promise<void> {
   if (other !== undefined) throw new MoveFault(`A move of rules stopped halfway, and ${other.file} was changed since, so nothing is put back. Give the file the text it had before, which stands in ${UNDERWAY_FILE}, and run the command again.`);
   for (const { file, is, was } of standing) if (is !== was) put(join(folder, file), was);
   // Only the index: every one of these files was committed before the change began.
-  await git(folder, ["reset", "-q", "HEAD", "--", ...changes.map(({ file }) => file)]).catch(() => undefined);
+  await git(folder, ["reset", "-q", "HEAD", "--", ...changes.map(({ file }) => file)]).catch((error: unknown) => {
+    if (error instanceof GitWithheld) throw error;
+  });
 }
 
 /** Undo what a keeping that stopped halfway left; one that had committed left nothing. Answers the group that was put back, if any. */

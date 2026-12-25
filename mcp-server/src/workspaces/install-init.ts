@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { freshSetupState } from "../product/export.js";
 import { MANIFEST_FILE, parseManifest } from "../product/manifest.js";
@@ -13,6 +13,7 @@ import { ENGINE_FOLDER } from "../config-root.js";
 import { INSTANCE_FILE, loadInstance, serializeInstanceFile, type Boundary, type InstanceFile } from "./instance.js";
 import { gitInitCommand, initWorkspace } from "./init.js";
 import { resolveNamedItems } from "./layers.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Making a folder an install: the engine's own command, run from engine/{version}/ of a folder that
@@ -73,7 +74,7 @@ export async function installIgnoreText(engineDir: string): Promise<string> {
 async function writeIfAbsent(path: string, text: string): Promise<boolean> {
   if (existsSync(path)) return false;
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text, "utf-8");
+  writePlain(path, text);
   return true;
 }
 
@@ -86,7 +87,7 @@ async function writeIfAbsent(path: string, text: string): Promise<boolean> {
  */
 export async function layInstall(rootDir: string, engineDir: string, version: string, workspaces: InstanceFile["workspaces"], defaultWorkspace: string, setupState = true): Promise<string[]> {
   const instance: InstanceFile = { version: 1, default: defaultWorkspace, workspaces, engine: freshEngineState(version) };
-  await writeFile(join(rootDir, INSTANCE_FILE), serializeInstanceFile(instance), "utf-8");
+  writePlain(join(rootDir, INSTANCE_FILE), serializeInstanceFile(instance));
 
   const kept: string[] = [];
   const keepOrWrite = async (name: string, text: string): Promise<void> => {

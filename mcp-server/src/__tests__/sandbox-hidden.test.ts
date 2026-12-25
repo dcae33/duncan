@@ -123,3 +123,13 @@ describe("the search", () => {
     expect(withHidden(description(), install).hidden).toEqual([placed]);
   });
 });
+
+describe("the folders above a hidden file, for a session of the host", () => {
+  it("are each laid on themselves, so that none can be renamed", () => {
+    const hidden = file(join(install.rootDir, "codebases", "crm", "conf", "deep", ".env"));
+    const found = withHidden(describeSandbox(install, { workingFolder: install.rootDir, isHostSession: true, sessionFolder: join(root, "session"), signIn: "key" }, facts), install);
+    expect(found.hidden).toEqual([hidden]);
+    const pins = found.paths.filter((entry) => entry.pin === true).map((entry) => entry.path);
+    for (const path of ["codebases/crm", "codebases/crm/conf", "codebases/crm/conf/deep"]) expect(pins).toContain(join(install.rootDir, path));
+  });
+});

@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { refusalLine } from "./decide.js";
 import { recordEvents, type RuleEvent } from "./events.js";
 import { loadRules, type RulesPlaces } from "./load.js";
 import { readRulesSettings } from "./settings.js";
 import { judgeCommitMessage } from "./text-checks.js";
+import { ownGitSync } from "../utils/own-git.js";
 
 /**
  * What git itself can hold, whatever wrote it: the shape of a commit message. The repository's hook
@@ -16,7 +16,7 @@ import { judgeCommitMessage } from "./text-checks.js";
 const SCISSORS = /^\S+ -{24} >8 -{24}$/m;
 
 function askGit(words: string[], input?: string): string | undefined {
-  const ran = spawnSync("git", words, { encoding: "utf-8", ...(input === undefined ? {} : { input }) });
+  const ran = ownGitSync(process.cwd(), words, input === undefined ? {} : { input });
   return ran.status === 0 ? ran.stdout : undefined;
 }
 

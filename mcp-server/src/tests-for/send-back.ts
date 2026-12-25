@@ -1,5 +1,6 @@
 import type { HeavyJobEntry } from "../heavy/registry.js";
 import type { CloseChecked } from "../tasks/close-checks.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The decision of the send-back hook, for a host whose hooks can send an agent back to work (Claude
@@ -121,10 +122,10 @@ export async function sendBackFromHook(input: string, env: Record<string, string
     }
     return found;
   };
-  const snapshotOf = async (): Promise<Record<string, Record<string, string>>> => {
-    const snapshot: Record<string, Record<string, string>> = {};
+  const snapshotOf = async (): Promise<Record<string, Record<string, string> | null>> => {
+    const snapshot: Record<string, Record<string, string> | null> = {};
     const copies = (await Promise.all((await projects()).map((project) => openPlaces(project, context)))).flat().flatMap((place) => [...place.values()]);
-    for (const repository of new Set([...(await repositories()), ...copies])) snapshot[repository] = await readState(repository).catch(() => ({}));
+    for (const repository of new Set([...(await repositories()), ...copies])) snapshot[repository] = await readState(repository).catch(() => null);
     return snapshot;
   };
   const startsFolder = join(config.rootDir, PASSED_FOLDER, "sub-agents");
@@ -149,14 +150,15 @@ export async function sendBackFromHook(input: string, env: Record<string, string
     },
     recordStart: async (agentId) => {
       await mkdir(startsFolder, { recursive: true });
-      await writeFile(startFile(agentId), JSON.stringify(await snapshotOf()));
+      writePlain(startFile(agentId), JSON.stringify(await snapshotOf()));
     },
     changedSinceStart: async (agentId) => {
       const text = await readFile(startFile(agentId), "utf-8").catch(() => null);
       if (text === null) return undefined;
       await rm(startFile(agentId), { force: true });
-      const [before, after] = [JSON.parse(text) as Record<string, Record<string, string>>, await snapshotOf()];
-      changed = new Set(Object.keys({ ...before, ...after }).filter((folder) => JSON.stringify(before[folder]) !== JSON.stringify(after[folder])));
+      const [before, after] = [JSON.parse(text) as Record<string, Record<string, string> | null>, await snapshotOf()];
+      // A state that could not be read counts as changed.
+      changed = new Set(Object.keys({ ...before, ...after }).filter((folder) => before[folder] === null || after[folder] === null || JSON.stringify(before[folder]) !== JSON.stringify(after[folder])));
       return changed.size > 0;
     },
   });

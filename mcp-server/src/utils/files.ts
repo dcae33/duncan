@@ -1,10 +1,11 @@
-import { readFile, writeFile, rename, mkdir, access, readdir } from "node:fs/promises";
+import { readFile, rename, mkdir, access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { config } from "../config.js";
 import { lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
 import { legacyInstance, type LoadedInstance } from "../workspaces/instance.js";
 import { UnknownWorkspaceError, defaultWorkspace, findProject, projectsDirOf, workspaceByName, type ProjectRef } from "../workspaces/resolve.js";
+import { replacePlain } from "./plain-write.js";
 
 /**
  * Read a markdown (or any text) file and return its content.
@@ -17,9 +18,7 @@ export async function readMarkdown(filePath: string): Promise<string> {
  * Write content to a file using atomic write (write to .tmp, then rename).
  */
 export async function writeMarkdown(filePath: string, content: string): Promise<void> {
-  const tmpPath = `${filePath}.tmp`;
-  await writeFile(tmpPath, content, "utf-8");
-  await rename(tmpPath, filePath);
+  replacePlain(filePath, content);
 }
 
 /**
@@ -35,9 +34,7 @@ export async function readYaml<T>(filePath: string): Promise<T> {
  */
 export async function writeYaml(filePath: string, data: unknown): Promise<void> {
   const content = stringifyYaml(data, { indent: 2 });
-  const tmpPath = `${filePath}.tmp`;
-  await writeFile(tmpPath, content, "utf-8");
-  await rename(tmpPath, filePath);
+  replacePlain(filePath, content);
 }
 
 /**

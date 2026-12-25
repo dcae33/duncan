@@ -1,10 +1,11 @@
-import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../utils/run-git.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import { RULES_FOLDER } from "./load.js";
 import { CONVENTIONS, MEMORY, noteRefusal, type MoveFault, type Underway } from "./move-changes.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The check a note of a move under way passes before anything is put back from it. A move begins only
@@ -44,7 +45,7 @@ async function storedIds(folder: string, file: string, text: string): Promise<st
   const scratch = mkdtempSync(join(tmpdir(), "duncan-move-note-"));
   try {
     const textFile = join(scratch, "text");
-    writeFileSync(textFile, text);
+    writePlain(textFile, text);
     const ids = await Promise.all([git(folder, ["hash-object", `--path=${file}`, textFile]), git(folder, ["hash-object", "--no-filters", textFile])]);
     return ids.map((id) => id.trim());
   } finally {

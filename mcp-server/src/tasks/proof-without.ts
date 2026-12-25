@@ -2,6 +2,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { EXIT_WAIT_FAILED } from "../heavy/run.js";
 import { git } from "../knowledge/git.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { readCommand } from "../rules/command.js";
 import { jestCommand } from "../tests-for/command.js";
 import { extractWithGit, linkInstalled } from "../tests-for/judge.js";
@@ -136,7 +137,11 @@ async function makeCopy(request: ProofRequest, repository: string, tree: string,
   await mkdir(request.scratchDir, { recursive: true });
   const folder = await mkdtemp(join(request.scratchDir, "proof-"));
   const remove = (): Promise<void> => rm(folder, { recursive: true, force: true });
-  if (!(await copyOf(repository, tree, folder, tests))) {
+  const isMade = await copyOf(repository, tree, folder, tests).catch(async (error: unknown) => {
+    await remove();
+    throw error;
+  });
+  if (!isMade) {
     await remove();
     return null;
   }
@@ -250,6 +255,16 @@ const isOutcome = (value: ProofPart | ProofOutcome): value is ProofOutcome => "c
 
 /** Whether the task's proof notices its work, or for work that keeps behaviour, that the tests from before hold. */
 export async function proveWithout(request: ProofRequest, deps: ProofDeps): Promise<ProofOutcome> {
+  try {
+    return await prove(request, deps);
+  } catch (error) {
+    // Where git was not run there is no proof, and none that could be tried once only.
+    if (!(error instanceof GitWithheld)) throw error;
+    return { closes: false, reason: error.message, notStarted: true };
+  }
+}
+
+async function prove(request: ProofRequest, deps: ProofDeps): Promise<ProofOutcome> {
   const { kind } = request.behaviour;
   const base = { kind, ...(request.saidAtClose === undefined ? {} : { saidAtClose: request.saidAtClose }) };
   const map = (await readTestMap(request.projectDir).catch(() => null))?.repositories ?? [];

@@ -125,6 +125,6 @@ Run the test from `mcp-server`: `npx jest --config jest.config.cjs src/__tests__
 
 ## What is not solved
 
-- Inside the core, 21 of its folders and the files `config-root.ts` and `config.ts` use each other in a circle. None of them can be taken out or understood quite alone.
+- Inside the core, 22 of its folders and the files `config-root.ts` and `config.ts` use each other in a circle. None of them can be taken out or understood quite alone.
 - Every release still holds every part. An engine lacks one only when somebody takes its folder out of `mcp-server/dist`, and the skills of that part are still offered.
 - Which parts deserve to be in the core is open. `knowledge`, `self-improving`, `activity`, `posture` and `governor` are there for now.

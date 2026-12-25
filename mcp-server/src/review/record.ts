@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
+import { replacePlain } from "../utils/plain-write.js";
 
 /**
  * The record of a review: machine data under assistant/reviews/{project}/, never tracked, one file per
@@ -78,10 +79,7 @@ export async function writeReviewRecord(rootDir: string, record: ReviewRecord, n
   await mkdir(folder, { recursive: true });
   const chosen = name !== undefined && !existsSync(join(folder, name)) ? name : nextRecordName(rootDir, record.project, record.at);
   const file = join(folder, chosen);
-  // Written beside the file and renamed over it, so a reader never sees half of it.
-  const beside = `${file}.${process.pid}.tmp`;
-  await writeFile(beside, `${JSON.stringify(record, null, 1)}\n`);
-  await rename(beside, file);
+  replacePlain(file, `${JSON.stringify(record, null, 1)}\n`);
   return { name: chosen, file };
 }
 

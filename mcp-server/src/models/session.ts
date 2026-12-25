@@ -1,14 +1,19 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { currentBootId, lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
+// The folders of sandboxed sessions lie on disk, since a folder in memory would take from what this machine has to run on, and outside the system's temporary folder, which a session sees as its own.
+import { replacePlain } from "../utils/plain-write.js";
+import { isStarterGone, processSpaceOf, RUN_FILE, SESSION_FOLDER_PREFIX, SESSION_FOLDERS_PARENT, startTimeOf, whoseFolder, type OwnerOf } from "../utils/session-folders.js";
 import { runProcess, type OutputFollower, type ProcessResult } from "../utils/run-program.js";
-import { bubblewrapCommand, makeEmptyFile } from "../sandbox/bubblewrap.js";
+import { bubblewrapCommand, expectedMounts, makeEmptyFile } from "../sandbox/bubblewrap.js";
+import { lookAtRepositories, newSince, type RepositoryLook } from "../sandbox/git-names.js";
 import { sandboxEnvironment } from "../sandbox/environment.js";
 import { withHidden } from "../sandbox/hidden.js";
-import { INSIDE_PROGRAM, insideArguments } from "../sandbox/inside.js";
-import { describeSandbox, machineFacts, makeSandboxFolders, realPathOf, removePlacedFolders, type HostFiles, type PlacedFolder, type SandboxDoor } from "../sandbox/rules.js";
+import { CHANGED_FOLDER, INSIDE_PROGRAM, insideArguments } from "../sandbox/inside.js";
+import { describeSandbox, machineFacts, makeSandboxFolders, type SandboxDescription, realPathOf, removePlacedFolders, type HostFiles, type PlacedFolder, type SandboxDoor } from "../sandbox/rules.js";
 import { installStanding, trialSentence } from "../sandbox/setting.js";
 import { startVendorDoor, type VendorDoor } from "../sandbox/vendor-door.js";
 import { adapterFor, type HostAdapter, type SessionPass, type SignInFinding } from "./claude-adapter.js";
@@ -52,6 +57,15 @@ export interface ModelInstall {
   vendorAddress?: string;
   /** For the product's own tests only, which start a stand-in program on machines that may have no sandbox: set in code, never by a file, a setting or the environment. */
   outsideSandboxForTests?: boolean;
+  /** For the product's own tests only: where the run folders and the account's home are, and who is said to own a folder. Set in code alone, as the line above. */
+  foldersForTests?: RunFolders;
+}
+
+/** Where a run's folders lie; without them, where the product has them. */
+export interface RunFolders {
+  runs?: string;
+  home?: string;
+  ownerOf?: OwnerOf;
 }
 
 export interface SessionCommandValues {
@@ -93,6 +107,8 @@ export interface SessionRequest {
   isHostSession?: boolean;
   /** The folder that keeps the session's conversation, so that a later run can continue it. */
   conversationFolder?: string;
+  /** Told what the person should know of the run's view, before the session starts. */
+  tell?: (sentence: string) => void;
   /** Told each line of the output as it comes, with the credentials hidden. */
   follow?: (line: string) => void;
   /** Ends the run with its whole process group; its reason, when a sentence, is what the result says. */
@@ -118,6 +134,57 @@ export interface SessionResult extends ProcessResult {
   /** Each host the session asked the door for and was refused. */
   refusedHosts?: string[];
 }
+
+/** Told what could not be done after a run, or beside it: it is said once and changes nothing about how the run ended. */
+type Failed = (what: string, error: unknown) => void;
+
+/** A note that cannot be kept changes nothing about the run. */
+function say(request: SessionRequest, sentence: string): void {
+  try {
+    request.tell?.(sentence);
+  } catch {
+    // As above.
+  }
+}
+
+/** What did not go after the work was done, gathered so that it is said once. */
+function gathered(request: SessionRequest): { failed: Failed; after: (what: string, step: () => unknown) => Promise<void>; tellAll: () => void } {
+  const failures: string[] = [];
+  const failed: Failed = (what, error) => void failures.push(`${what} (${(error as Error).message})`);
+  return {
+    failed,
+    after: async (what, step) => {
+      try {
+        await step();
+      } catch (error) {
+        failed(what, error);
+      }
+    },
+    tellAll: () => {
+      if (failures.length > 0) say(request, `After this run: ${failures.join("; ")}.`);
+    },
+  };
+}
+
+/** Results of runs in which no program was started, so nothing was spent. */
+const neverStarted = new WeakSet<ProcessResult>();
+
+/** A start that a fault of this machine ended: a run that failed. */
+function failedStart(request: SessionRequest, error: unknown, sentence: string = startFault(error)): ProcessResult {
+  say(request, sentence);
+  const result = { stdout: "", stderr: (error as Error).message, exitCode: null, timedOut: false, interrupted: false, endedEarly: sentence };
+  neverStarted.add(result);
+  return result;
+}
+
+function startFault(error: unknown): string {
+  const { code, message } = error as NodeJS.ErrnoException;
+  const why = code === "ENOSPC" || code === "EDQUOT" ? `the disk is full: ${message}` : message;
+  return `The session did not start (${why}). The message can be sent again once that is mended.`;
+}
+
+/** What says the machine could not, as opposed to what a folder changing under the sandbox raises. */
+const MACHINE_FAULTS = new Set(["ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS", "EMFILE", "ENFILE", "EIO", "ENOMEM"]);
 
 class Refused extends Error {
   constructor(
@@ -235,43 +302,153 @@ function sessionEnvironment(adapter: HostAdapter, setting: ModelSetting, given: 
   return { ...added, ...Object.fromEntries(taken.map((name) => [name, undefined])), ...adapter.signInVariables(setting, given), ...(given === undefined ? {} : withoutProxy({ ...process.env, ...added })) };
 }
 
-/** Where the folders of sandboxed sessions are made: on disk, since a folder in memory would take from what this machine has to run on, and outside the system's temporary folder, which a session sees as its own. */
-const SESSION_FOLDERS_PARENT = "/var/tmp";
-
-const SESSION_FOLDER_PREFIX = "duncan-session-";
-
-/** The folders a run placed in the install, kept in its session folder so that the next start takes them away when the run was killed. */
+/**
+ * What a run stands on of the things placed in the install, what another run placed among them. It is
+ * kept in its session folder, where no session can write, so that a placed thing is taken away only by
+ * the last run that stands on it, and by the next start when a starter was killed.
+ */
 const PLACED_FILE = "placed.json";
 
-/** Take away what the run placed, as its session folder records it, before the folder itself goes. */
-async function removePlacedOf(sessionFolder: string): Promise<void> {
-  let placed: PlacedFolder[];
-  try {
-    placed = JSON.parse(await readFile(join(sessionFolder, PLACED_FILE), "utf-8")) as PlacedFolder[];
-  } catch {
-    return;
-  }
-  if (Array.isArray(placed)) await removePlacedFolders(placed);
+async function recordRun(description: SandboxDescription, sessionFolder: string): Promise<void> {
+  const written = description.written ?? description.paths.filter((entry) => entry.access === "writable" && entry.from === undefined).map((entry) => entry.path);
+  // Put in place whole, since a record read half written says that the run may write anything.
+  replacePlain(join(sessionFolder, RUN_FILE), JSON.stringify({ written, repositories: description.repositories ?? [], whole: description.whole ?? [], boot: currentBootId() }));
 }
 
-/** A process's start time in the kernel's own ticks: with its number it tells a process from another that took the number later. */
-export function startTimeOf(processNumber: number): string | undefined {
-  try {
-    const stat = readFileSync(`/proc/${processNumber}/stat`, "utf-8");
-    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-  } catch {
-    return undefined;
+/** What Duncan itself could not have, which keeps a run from starting. */
+class StartFault extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
   }
 }
 
-/** The kernel's name for the process-number space of this process, which a starter in another one cannot be judged from. */
-const processSpaceOf = (): string | undefined => {
+const lockFault = (error: unknown): StartFault => new StartFault(`Duncan's lock in the account's state folder could not be taken: ${(error as Error).message}`, (error as NodeJS.ErrnoException).code);
+
+/**
+ * The lock every install of the account shares, as they share the run folders: below the home the system names
+ * for the account, whatever a program is told, in a folder for the account alone that no session is shown.
+ */
+function readyLock(home: string | undefined): string {
   try {
-    return /\d+/.exec(readlinkSync("/proc/self/ns/pid"))?.[0];
-  } catch {
-    return undefined;
+    const at = home ?? userInfo().homedir;
+    if (!isAbsolute(at) || !statSync(at).isDirectory()) throw new Error(`the account's home ${at} is no folder`);
+    const folder = join(at, ".local", "state", "duncan");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const lock = join(folder, "placed.lock");
+    for (const path of [folder, lock]) {
+      const found = lstatSync(path, { throwIfNoEntry: false });
+      if (found !== undefined && (!found.isDirectory() || found.uid !== process.getuid?.())) throw new Error(`${path} is no folder of this account`);
+    }
+    if ((lstatSync(folder).mode & 0o077) !== 0) chmodSync(folder, 0o700);
+    return lock;
+  } catch (error) {
+    throw lockFault(error);
   }
-};
+}
+
+/** Keeps a run's look and record apart from another's removal. It is the engine's lock for files, taken by the registry's calls, since the module of the file helpers reads the install's settings as it loads. */
+async function underPlacedLock<T>(at: RunFolders, failed: Failed, action: (lock: string) => Promise<T>): Promise<T> {
+  const lock = readyLock(at.home);
+  const deadline = lockDeadline();
+  try {
+    while (!tryLock(lock, deadline)) await new Promise((wake) => setTimeout(wake, 20));
+  } catch (error) {
+    try {
+      releaseLock(lock);
+    } catch {
+      // What stopped the taking stops this too.
+    }
+    throw lockFault(error);
+  }
+  try {
+    return await action(lock);
+  } finally {
+    try {
+      releaseLock(lock);
+    } catch (error) {
+      failed("the lock could not be taken away", error);
+    }
+  }
+}
+
+async function recordedPlaced(sessionFolder: string): Promise<PlacedFolder[]> {
+  try {
+    const placed = JSON.parse(await readFile(join(sessionFolder, PLACED_FILE), "utf-8")) as PlacedFolder[];
+    return Array.isArray(placed) ? placed.filter((thing) => typeof thing?.path === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** What the runs beside this one stand on: those of this account whose session folders lie beside its own and whose starters are not gone. */
+async function placedByOthers(sessionFolder: string, ownerOf: OwnerOf | undefined): Promise<PlacedFolder[]> {
+  const parent = dirname(sessionFolder);
+  const others = readdirSync(parent).filter((name) => name.startsWith(SESSION_FOLDER_PREFIX) && name !== basename(sessionFolder));
+  const lists = others.map((name) => {
+    const folder = join(parent, name);
+    const whose = whoseFolder(folder, ownerOf);
+    if (whose === "unknown") throw new StartFault(`it could not be seen whose ${folder} is`);
+    return whose === "own" && !isStarterGone(parent, name) ? recordedPlaced(folder) : [];
+  });
+  return (await Promise.all(lists)).flat();
+}
+
+/** Makes the folders of a description and records what the run stands on, which the caller does under the lock. */
+async function makeAndRecord(description: SandboxDescription, sessionFolder: string, ownerOf: OwnerOf | undefined): Promise<void> {
+  await recordRun(description, sessionFolder);
+  const others = await placedByOthers(sessionFolder, ownerOf);
+  const made: PlacedFolder[] = [];
+  try {
+    await makeSandboxFolders(description, made);
+  } finally {
+    const shown = new Set(description.paths.map((entry) => entry.path));
+    const adopted = new Map(others.filter((placed) => shown.has(placed.path) && !made.some((own) => own.path === placed.path)).map((placed) => [placed.path, placed]));
+    // Outer before inner, so that the removal, which goes backwards, takes the inner first.
+    const relied = [...made, ...adopted.values()].sort((first, second) => first.path.length - second.path.length);
+    if (relied.length > 0) {
+      try {
+        await writeFile(join(sessionFolder, PLACED_FILE), JSON.stringify(relied));
+      } catch (error) {
+        // Unrecorded, it would never be taken away.
+        await removePlacedFolders(made);
+        throw error;
+      }
+    }
+  }
+}
+
+/** Take away what the run stood on that no other run stands on, before its folder goes. */
+async function removePlacedOf(sessionFolder: string, at: RunFolders, failed: Failed): Promise<void> {
+  // A run that stood on nothing needs no lock to go, and only its own starter writes what it stood on.
+  if ((await recordedPlaced(sessionFolder)).length === 0) return;
+  await underPlacedLock(at, failed, async () => {
+    const mine = await recordedPlaced(sessionFolder);
+    const held = new Set((await placedByOthers(sessionFolder, at.ownerOf)).map((placed) => placed.path));
+    await removePlacedFolders(mine.filter((placed) => !held.has(placed.path)));
+    await rm(join(sessionFolder, PLACED_FILE), { force: true });
+  });
+}
+
+/** Folders of runs of this process that have ended and could not be cleared away: the next start tries again. */
+const leftHere = new Set<string>();
+
+/** The end of a run's own folder. One that cannot go keeps no record of a run, since its run has ended. */
+async function clearRunFolder(folder: string, at: RunFolders, failed: Failed): Promise<void> {
+  try {
+    await removePlacedOf(folder, at, failed);
+    await rm(folder, { recursive: true, force: true });
+    leftHere.delete(folder);
+  } catch (error) {
+    leftHere.add(folder);
+    await rm(join(folder, RUN_FILE), { force: true }).catch(() => {});
+    failed("its folder could not be cleared away and is tried again at the next start", error);
+  }
+}
+
+export { startTimeOf };
 
 /** The prefix of a session folder: the starter's process space, number and start time, made with the folder so that no moment exists in which a folder cannot be told. */
 function sessionFolderPrefix(): string {
@@ -280,35 +457,24 @@ function sessionFolderPrefix(): string {
   return space === undefined || started === undefined ? SESSION_FOLDER_PREFIX : `${SESSION_FOLDER_PREFIX}${space}-${process.pid}-${started}-`;
 }
 
-/**
- * Remove the folders a starter that is gone left behind, where it can be told with no doubt: the name
- * says the process space, number and start time of the starter, the space is this one, the folder is
- * ours and no process of that number started at that time. A folder of any other name is left.
- */
-export async function removeLeftSessionFolders(parent: string = SESSION_FOLDERS_PARENT): Promise<void> {
-  const space = processSpaceOf();
-  if (space === undefined) return;
+/** Remove the folders a starter that is gone left behind, where they are ours; a folder of any other name is left. */
+export async function removeLeftSessionFolders(parent: string = SESSION_FOLDERS_PARENT, at: RunFolders = {}, failed: Failed = () => {}): Promise<void> {
   let names: string[];
   try {
     names = readdirSync(parent);
   } catch {
     return;
   }
-  for (const name of names) {
-    const match = new RegExp(`^${SESSION_FOLDER_PREFIX}${space}-(\\d+)-(\\d+)-[A-Za-z0-9]{6}$`).exec(name);
-    if (match === null) continue;
+  for (const name of names.filter((entry) => entry.startsWith(SESSION_FOLDER_PREFIX))) {
+    const folder = join(parent, name);
+    // A folder that cannot be judged stays.
+    if (whoseFolder(folder, at.ownerOf) !== "own" || !isStarterGone(parent, name)) continue;
     try {
-      const folder = join(parent, name);
-      const info = lstatSync(folder);
-      if (!info.isDirectory() || info.uid !== process.getuid?.()) continue;
-      const started = startTimeOf(Number(match[1]));
-      if (started === match[2]) continue;
-      // A process that is there but cannot be read is not judged gone; one with another start time took the number later.
-      if (started === undefined && existsSync(`/proc/${match[1]}`)) continue;
-      await removePlacedOf(folder);
+      if (!lstatSync(folder).isDirectory()) continue;
+      await removePlacedOf(folder, at, failed);
       await rm(folder, { recursive: true, force: true });
-    } catch {
-      // A folder that cannot be judged stays.
+    } catch (error) {
+      failed("a folder of an earlier run could not be cleared away", error);
     }
   }
 }
@@ -377,6 +543,8 @@ interface InsideRun {
   hostFiles?: HostFiles;
   follow?: OutputFollower;
   stop?: AbortSignal;
+  folders: RunFolders;
+  failed: Failed;
 }
 
 /** Run the session's command through the program inside, in bubblewrap, with the environment the description gives and no other. */
@@ -385,33 +553,91 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
   const environment = sandboxEnvironment({ starter: process.env, job: run.job, writesNothing: request.writesWorkingFolder === false, ...(run.adapterVariables === undefined ? {} : { adapter: run.adapterVariables }), ...(run.takenAway === undefined ? {} : { takenAway: run.takenAway }) });
   const facts = machineFacts({ ...process.env, ...run.job }, run.job.HOME ?? homedir(), run.hostFiles);
   const insideProgram = String(fence.insideProgram);
-  const description = describeSandbox(
-    run.install,
-    {
-      workingFolder: request.cwd,
-      ...(request.writesWorkingFolder === undefined ? {} : { writesWorkingFolder: request.writesWorkingFolder }),
-      ...(request.writable === undefined ? {} : { writable: request.writable }),
-      ...(request.readable === undefined ? {} : { readable: request.readable }),
-      ...(request.withoutInstall === true ? { withoutInstall: true } : {}),
-      ...(request.isHostSession === true ? { isHostSession: true } : {}),
-      ...(request.conversationFolder === undefined ? {} : { transcriptsFolder: request.conversationFolder }),
-      ...(run.settingsPath === undefined || !run.settingsPath.startsWith(`${sessionFolder}/`) ? {} : { settingsFile: run.settingsPath }),
-      sessionFolder,
-      signIn: run.signIn,
-      doors: run.doors,
-      environment,
-      // The program inside and node, wherever they are: an install shows them already, a checkout's tests do not. A session without the install is shown the program its command names too.
-      starterFiles: [insideProgram, join(dirname(dirname(dirname(insideProgram))), "package.json"), process.execPath, ...(request.withoutInstall === true && isAbsolute(run.argv[0]) ? [run.argv[0]] : [])],
-    },
-    facts,
-  );
-  const placed = await makeSandboxFolders(description);
-  if (placed.length > 0) await writeFile(join(sessionFolder, PLACED_FILE), JSON.stringify(placed));
-  const command = bubblewrapCommand(withHidden(description, run.install), [process.execPath, ...insideArguments(insideProgram, description.doors, run.argv)], {
-    program: String(fence.program),
-    emptyFile: makeEmptyFile(sessionFolder),
+  // The look at what is there and the record of what the run stands on are one step to every other run.
+  const build = async (lock: string): Promise<SandboxDescription> => {
+    const description = describeSandbox(
+      run.install,
+      {
+        workingFolder: request.cwd,
+        ...(request.writesWorkingFolder === undefined ? {} : { writesWorkingFolder: request.writesWorkingFolder }),
+        ...(request.writable === undefined ? {} : { writable: request.writable }),
+        ...(request.readable === undefined ? {} : { readable: request.readable }),
+        ...(request.withoutInstall === true ? { withoutInstall: true } : {}),
+        ...(request.isHostSession === true ? { isHostSession: true } : {}),
+        ...(request.conversationFolder === undefined ? {} : { transcriptsFolder: request.conversationFolder }),
+        ...(run.settingsPath === undefined || !run.settingsPath.startsWith(`${sessionFolder}/`) ? {} : { settingsFile: run.settingsPath }),
+        sessionFolder,
+        signIn: run.signIn,
+        doors: run.doors,
+        environment,
+        // The program inside and node, wherever they are: an install shows them already, a checkout's tests do not. A session without the install is shown the program its command names too.
+        starterFiles: [insideProgram, join(dirname(dirname(dirname(insideProgram))), "package.json"), process.execPath, ...(request.withoutInstall === true && isAbsolute(run.argv[0]) ? [run.argv[0]] : [])],
+      },
+      facts,
+    );
+    // Searched before anything is made: the search can show a repository read-only whole, in which nothing is then placed.
+    const searched = withHidden(description, run.install);
+    for (const note of searched.notes ?? []) say(request, note);
+    // The lock is for the starters alone, also in a session whose view would take it in.
+    searched.hidden = [...searched.hidden, String(realPathOf(dirname(lock)))];
+    await makeAndRecord(searched, sessionFolder, run.folders.ownerOf);
+    return searched;
+  };
+  let command;
+  let written: string[] | undefined;
+  let before: RepositoryLook | undefined;
+  try {
+    const description = await underPlacedLock(run.folders, run.failed, build);
+    written = description.written;
+    command = await commandFor(description, run, insideProgram);
+    if (written !== undefined && request.tell !== undefined) before = tellingFailure(request, () => lookAtRepositories(written ?? []));
+  } catch (error) {
+    return notBuilt(request, error);
+  }
+  const result = await runProcess(command.argv, request.cwd, request.timeoutMs, command.environment, request.pidFile, run.follow, run.stop, { environmentAlone: true });
+  const seen = before;
+  if (seen !== undefined) tellingFailure(request, () => newSince(seen, written ?? []).forEach((sentence) => say(request, sentence)));
+  return toldOfChange(request, result);
+}
+
+/** A look for new repositories, whose failure is told and changes nothing about the run. */
+function tellingFailure<T>(request: SessionRequest, look: () => T): T | undefined {
+  try {
+    return look();
+  } catch (error) {
+    say(request, `The look for repositories made in this run failed: ${(error as Error).message}`);
+    return undefined;
+  }
+}
+
+/** The command that runs inside, with the file of what the program inside is to find mounted. */
+async function commandFor(description: SandboxDescription, run: InsideRun, insideProgram: string): Promise<{ argv: string[]; environment: Record<string, string> }> {
+  const emptyFile = makeEmptyFile(run.sessionFolder);
+  const expected = expectedMounts(description, emptyFile);
+  const mountsFile = expected === undefined ? undefined : join(run.sessionFolder, "mounts.json");
+  if (mountsFile !== undefined) await writeFile(mountsFile, JSON.stringify(expected));
+  return bubblewrapCommand(description, [process.execPath, ...insideArguments(insideProgram, description.doors, run.argv, mountsFile)], {
+    program: String(run.fence.program),
+    emptyFile,
+    ...(mountsFile === undefined ? {} : { mountsFile }),
   });
-  return runProcess(command.argv, request.cwd, request.timeoutMs, command.environment, request.pidFile, run.follow, run.stop, { environmentAlone: true });
+}
+
+const CHANGED_SENTENCE = (folder: string | undefined): string => `A folder changed while the sandbox was being built${folder === undefined ? "" : ` (${folder})`}, so the session did not start: the message can be sent again.`;
+
+/** A sandbox that could not be worked out or made, which a folder changing under it can cause: a run that failed, and never the end of the starter. */
+function notBuilt(request: SessionRequest, error: unknown): ProcessResult {
+  const { code, path, message } = error as NodeJS.ErrnoException;
+  const isOfMachine = error instanceof StartFault || MACHINE_FAULTS.has(code ?? "");
+  return failedStart(request, error, isOfMachine ? startFault(error) : `${CHANGED_SENTENCE(path)} ${message}`);
+}
+
+/** A start the program inside ended, told in the person's words. Nothing is read from it about spending: an agent could end the same way. */
+function toldOfChange(request: SessionRequest, result: ProcessResult): ProcessResult {
+  if (result.stdout !== "" || !result.stderr.startsWith(CHANGED_FOLDER)) return result;
+  const sentence = CHANGED_SENTENCE(result.stderr.slice(CHANGED_FOLDER.length).split("\n")[0]);
+  say(request, sentence);
+  return { ...result, endedEarly: sentence };
 }
 
 async function run(request: SessionRequest): Promise<SessionResult> {
@@ -430,8 +656,20 @@ async function run(request: SessionRequest): Promise<SessionResult> {
   const adapter = adapterFor(program);
   if (adapter === undefined && setting.signIn !== "subscription") throw new Refused("model-host", `${basename(program)} cannot be started with ${signInName(setting)}: Duncan does not know how that program signs in`);
   const fence = fenceOf(install);
-  if (fence.sandboxed) await removeLeftSessionFolders();
-  const sessionFolder = fence.sandboxed ? await mkdtemp(join(SESSION_FOLDERS_PARENT, sessionFolderPrefix())) : undefined;
+  const folders = install?.foldersForTests ?? {};
+  const runs = folders.runs ?? SESSION_FOLDERS_PARENT;
+  const { failed, after, tellAll } = gathered(request);
+  if (fence.sandboxed) {
+    for (const left of [...leftHere].filter((folder) => dirname(folder) === runs)) await clearRunFolder(left, folders, failed);
+    await removeLeftSessionFolders(runs, folders, failed);
+  }
+  let sessionFolder: string | undefined;
+  try {
+    if (fence.sandboxed) sessionFolder = await mkdtemp(join(runs, sessionFolderPrefix()));
+  } catch (error) {
+    tellAll();
+    throw error;
+  }
   const sandbox = fence.sandboxed ? ("sandboxed" as const) : ("open" as const);
 
   let settingsDir: string | undefined;
@@ -455,11 +693,11 @@ async function run(request: SessionRequest): Promise<SessionResult> {
         const result =
           sessionFolder === undefined
             ? await runProcess(argv, cwd, timeoutMs, environment, pidFile, follow, stop.signal)
-            : await runInside({ fence, install, sessionFolder, argv, request, signIn: setting.signIn, settingsPath, doors: [], job: environment, ...(follow === undefined ? {} : { follow }), stop: stop.signal });
+            : await runInside({ fence, install, sessionFolder, argv, request, signIn: setting.signIn, settingsPath, doors: [], job: environment, folders, failed, ...(follow === undefined ? {} : { follow }), stop: stop.signal });
         end = endOf(result, request.conversationCostUsd);
         return { ...result, signInFound: "not-proven", sandbox, ...recordOf(admitted) };
       } finally {
-        await admitted.ended(end);
+        await after("what it spent could not be recorded", () => admitted.ended(end));
       }
     }
 
@@ -517,6 +755,8 @@ async function run(request: SessionRequest): Promise<SessionResult> {
               settingsPath,
               doors: [keeper?.door, vendorDoor?.door, standInDoor?.door].filter((door) => door !== undefined),
               job: environment,
+              folders,
+              failed,
               adapterVariables: { ...adapter.sandboxVariables, ...adapter.signInVariables(setting, keeper), ...(vendorDoor === undefined ? {} : adapter.doorVariables(vendorDoor.address)) },
               takenAway: adapter.interferingVariables({ ...process.env, ...environment }, setting.signIn),
               hostFiles: adapter.files,
@@ -526,7 +766,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       end = endOf(result, request.conversationCostUsd);
 
       if ((signInFound as SignInFinding) === "wrong" && install !== undefined) {
-        writeHold(install.rootDir, { at: (request.now?.() ?? new Date()).toISOString(), expected: signInName(setting), found: hide(String(source)), run: cwd });
+        await after("the hold on a wrong sign-in could not be written", () => writeHold(install.rootDir, { at: (request.now?.() ?? new Date()).toISOString(), expected: signInName(setting), found: hide(String(source)), run: cwd }));
       }
       const refusedHosts = vendorDoor?.refused() ?? [];
       return {
@@ -542,18 +782,17 @@ async function run(request: SessionRequest): Promise<SessionResult> {
         ...recordOf(admitted),
       };
     } finally {
-      await admitted.ended(end);
+      await after("what it spent could not be recorded", () => admitted.ended(end));
     }
   } finally {
     request.stop?.removeEventListener("abort", stopAsked);
-    await keeper?.close();
-    await vendorDoor?.close();
-    await standInDoor?.close();
-    if (settingsDir !== undefined && sessionFolder === undefined) await rm(settingsDir, { recursive: true, force: true });
-    if (sessionFolder !== undefined) {
-      await removePlacedOf(sessionFolder);
-      await rm(sessionFolder, { recursive: true, force: true });
-    }
+    await after("the key keeper did not close", () => keeper?.close());
+    await after("the door to the vendor did not close", () => vendorDoor?.close());
+    await after("the door to the stand-in did not close", () => standInDoor?.close());
+    const own = settingsDir;
+    if (own !== undefined && sessionFolder === undefined) await after("its settings could not be cleared away", () => rm(own, { recursive: true, force: true }));
+    if (sessionFolder !== undefined) await clearRunFolder(sessionFolder, folders, failed);
+    tellAll();
   }
 }
 
@@ -561,7 +800,18 @@ async function run(request: SessionRequest): Promise<SessionResult> {
 const stoppedReason = (signal: AbortSignal | undefined): string => (typeof signal?.reason === "string" ? signal.reason : "the session was stopped");
 
 /** The request's follower, given each line with what must not be written down hidden. */
-const followerOf = (request: SessionRequest, hide: (text: string) => string): OutputFollower | undefined => (request.follow === undefined ? undefined : (line) => request.follow?.(hide(line)));
+function followerOf(request: SessionRequest, hide: (text: string) => string): OutputFollower | undefined {
+  if (request.follow === undefined) return undefined;
+  let isSaid = false;
+  return (line) => {
+    try {
+      request.follow?.(hide(line));
+    } catch (error) {
+      if (!isSaid) say(request, `A line of this run could not be passed on (${(error as Error).message}); the run goes on.`);
+      isSaid = true;
+    }
+  };
+}
 
 /** The job's settings file copied whole into the session's own folder, so that the folder the sandbox shows holds nothing else; a file that is not there stays as it is named. */
 async function ownCopy(settingsPath: string, sessionFolder: string): Promise<string> {
@@ -577,7 +827,7 @@ async function ownCopy(settingsPath: string, sessionFolder: string): Promise<str
 
 /** How a run ended for the count: a process that could not start gives its cap back, and one with no printed cost is counted at its cap. */
 function endOf(result: ProcessResult, conversationCostUsd: number | undefined): SessionEnd {
-  if (result.spawnError !== undefined) return { notStarted: true };
+  if (result.spawnError !== undefined || neverStarted.has(result)) return { notStarted: true };
   const end = reportedEnd(result.stdout);
   if (conversationCostUsd === undefined || end.costUsd === undefined) return end;
   // The CLI reports a continued conversation's whole total; the increase is taken here, so the conversation is not named for the count to take it again.
@@ -591,13 +841,21 @@ const recordOf = (admitted: Admitted): Pick<SessionResult, "capUsd" | "spendingW
 
 /** Start a session and wait for its end, however it comes. A refusal to start is told apart from a failure. */
 export async function startSession(request: SessionRequest): Promise<SessionResult> {
+  let result: SessionResult;
   try {
-    const result = await run(request);
-    request.install?.observe?.(result);
-    return result;
+    result = await run(request);
   } catch (error) {
-    if (!(error instanceof Refused)) throw error;
-    const { rule, reason } = error;
-    return { stdout: "", stderr: "", exitCode: null, timedOut: false, interrupted: false, signInFound: "not-proven", notStarted: { rule, reason } };
+    if (error instanceof Refused) {
+      const { rule, reason } = error;
+      return { stdout: "", stderr: "", exitCode: null, timedOut: false, interrupted: false, signInFound: "not-proven", notStarted: { rule, reason } };
+    }
+    // Whoever starts a session is promised an answer.
+    result = { ...failedStart(request, error), signInFound: "not-proven" };
   }
+  try {
+    request.install?.observe?.(result);
+  } catch (error) {
+    say(request, `How this session ended could not be recorded (${(error as Error).message}).`);
+  }
+  return result;
 }

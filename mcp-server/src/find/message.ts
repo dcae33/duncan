@@ -1,10 +1,11 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { givenFile, listenerOf } from "../rules/told.js";
 import { isHostPrompt, withoutHostBlocks } from "../utils/claude-transcripts.js";
 import type { FindPlaces, Passage, ScoredPassage } from "./find.js";
 import type { PassageKind, SearchedPlace } from "./passages.js";
 import { askedWords, foldInPlace } from "./words.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /** Up to two passages of find beside a message of the person's, only when they match strongly; it runs on every message, so whatever fails is silence. */
 
@@ -140,7 +141,7 @@ async function messageSaying(prompt: string, session: string, context: MessageCo
   const fresh = whatHoldsFirst(strong(scored), replaced).filter((one) => !given.includes(keyOf(one)));
   const chosen = fresh.slice(0, MOST_PASSAGES);
   if (chosen.length === 0) return "";
-  if (session !== "") writeFileSync(file, JSON.stringify([...given, ...chosen.map(keyOf)]), "utf-8");
+  if (session !== "") writePlain(file, JSON.stringify([...given, ...chosen.map(keyOf)]));
   return textOf(chosen, printedPassage);
 }
 

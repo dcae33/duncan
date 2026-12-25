@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runProgram, type Runner } from "../release/archive.js";
 import type { LoadedInstance } from "./instance.js";
 import { defaultWorkspace, workspaceByName, type MountedWorkspace } from "./resolve.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The packages of workspace tools: a package file at the top of a workspace, the package manager that
@@ -147,17 +148,17 @@ export async function applyToolPackages(instance: LoadedInstance, input: ToolPac
 
   if (!plan.packageFile.exists) {
     const initial = { name: `${plan.workspace}-tools`, private: true, dependencies: {} };
-    await writeFile(plan.packageFile.path, `${JSON.stringify(initial, null, 2)}\n`, "utf-8");
+    writePlain(plan.packageFile.path, `${JSON.stringify(initial, null, 2)}\n`);
   }
 
   const ignoreFile = join(plan.dir, IGNORE_FILE);
   let ignore: IgnoreResult = "present";
   if (plan.ignore === "would-create") {
-    await writeFile(ignoreFile, `${IGNORE_RULE}\n`, "utf-8");
+    writePlain(ignoreFile, `${IGNORE_RULE}\n`);
     ignore = "created";
   } else if (plan.ignore === "would-add") {
     const text = await readFile(ignoreFile, "utf-8");
-    await writeFile(ignoreFile, `${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${IGNORE_RULE}\n`, "utf-8");
+    writePlain(ignoreFile, `${text}${text === "" || text.endsWith("\n") ? "" : "\n"}${IGNORE_RULE}\n`);
     ignore = "added";
   }
 

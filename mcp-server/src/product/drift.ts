@@ -1,7 +1,7 @@
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { classifyTree } from "./classify.js";
 import { compileManifest, type Manifest } from "./manifest.js";
+import { ownGit, prepareGit } from "../utils/own-git.js";
 
 /**
  * Engine drift: where an instance's engine files differ from the product version it last merged.
@@ -17,8 +17,6 @@ import { compileManifest, type Manifest } from "./manifest.js";
  * without -w). A product ref that does not exist is reported as unknown, never as a failure. Config
  * free: the root and the manifest arrive as arguments.
  */
-
-const run = promisify(execFile);
 
 export const DEFAULT_REMOTE = "product";
 export const DEFAULT_BRANCH = "next";
@@ -63,15 +61,15 @@ export interface DriftReport {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run("git", args, { cwd, maxBuffer: 256 * 1024 * 1024 });
-  return stdout;
+  return ownGit(cwd, args, { maxBuffer: 256 * 1024 * 1024 });
 }
 
 /** The blob ids git would store for these working-tree files, in order. */
-function hashFiles(cwd: string, paths: string[]): Promise<string[]> {
-  if (paths.length === 0) return Promise.resolve([]);
+async function hashFiles(cwd: string, paths: string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const prepared = await prepareGit(cwd, ["hash-object", "--stdin-paths"]);
   return new Promise((resolve, reject) => {
-    const child = spawn("git", ["hash-object", "--stdin-paths"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn("git", prepared.args, { cwd, env: prepared.env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.on("data", (chunk) => (out += chunk));

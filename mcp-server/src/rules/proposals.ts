@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { proposalSchema, validateProposal, type Proposal } from "../self-improving/proposal.js";
 import { checkInWords, ruleInWords } from "./in-words.js";
@@ -11,6 +11,7 @@ import { parseSetInput, rulesSet, type SetInput } from "./set.js";
 import { RULES_SETTINGS_FILE } from "./settings.js";
 import { knowledgeText, type KnowledgeInput, type ProposedFile } from "../knowledge/proposed.js";
 import { looksText, type Look, type LooksInput } from "../tasks/waiting.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * What is to be shown to the person before it is kept: one file of machine data for each saved
@@ -306,7 +307,7 @@ const fileOf = (rootDir: string, name: string): string => join(rootDir, PROPOSAL
 
 function writeSaved(rootDir: string, { name, content, keptAt }: SavedProposal): void {
   mkdirSync(join(rootDir, PROPOSALS_FOLDER), { recursive: true });
-  writeFileSync(fileOf(rootDir, name), `${JSON.stringify({ ...content, ...(keptAt === undefined ? {} : { keptAt }) }, null, 2)}\n`, "utf-8");
+  writePlain(fileOf(rootDir, name), `${JSON.stringify({ ...content, ...(keptAt === undefined ? {} : { keptAt }) }, null, 2)}\n`);
 }
 
 const isSaved = (rootDir: string, name: string): boolean => statSync(fileOf(rootDir, name), { throwIfNoEntry: false }) !== undefined;

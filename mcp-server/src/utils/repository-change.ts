@@ -1,18 +1,14 @@
-import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import { isAbsolute, resolve, sep } from "node:path";
-import { promisify } from "node:util";
-import { childEnv, isRepositoryTopLevel, resolveCommit } from "../knowledge/git.js";
+import { isRepositoryTopLevel, resolveCommit } from "../knowledge/git.js";
+import { ownGit } from "./own-git.js";
 
 /**
  * Reads what changed in a repository from a starting commit: up to an ending commit, or up to the
  * files as they are now (staged, unstaged and new files that are not ignored).
  *
- * Only read commands are issued, run like knowledge/git.ts runs them: no shell, no optional locks,
- * and the variables that point git at another repository dropped from the child's environment.
+ * Only read commands are issued, through own-git.ts.
  */
-
-const run = promisify(execFile);
 
 export type LineKind = "added" | "removed" | "unchanged";
 export type FileStatus = "added" | "deleted" | "renamed" | "modified";
@@ -65,15 +61,7 @@ const LARGEST_NEW_FILE_BYTES = 8 * 1024 * 1024;
 const BINARY_SNIFF_BYTES = 8000;
 const WHOLE_FILE_CONTEXT = "-U999999";
 
-async function git(folder: string, args: string[]): Promise<string> {
-  const { stdout } = await run("git", ["-c", "core.quotepath=off", ...args], {
-    cwd: folder,
-    env: childEnv(),
-    maxBuffer: 1024 * 1024 * 1024,
-    timeout: 120_000,
-  });
-  return stdout;
-}
+const git = (folder: string, args: string[]): Promise<string> => ownGit(folder, ["-c", "core.quotepath=off", ...args], { maxBuffer: 1024 * 1024 * 1024, timeout: 120_000 });
 
 interface Counted {
   path: string;

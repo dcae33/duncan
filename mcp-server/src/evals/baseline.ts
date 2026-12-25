@@ -1,8 +1,9 @@
-import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PROPERTY_KINDS, type PropertyKind } from "./rows.js";
 import { COST_BASIS, type Cost, type RunRecord } from "./run.js";
 import type { MilestoneOutcome } from "../utils/history.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Baselines, and the delta a candidate makes against one.
@@ -84,7 +85,7 @@ export async function writeBaseline(dir: string, record: BaselineRecord): Promis
     throw new Error(`baseline "${record.id}" already exists and is never overwritten (${path})`);
   }
   await mkdir(dir, { recursive: true });
-  await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, "utf-8");
+  writePlain(path, `${JSON.stringify(record, null, 2)}\n`);
   return path;
 }
 
@@ -198,7 +199,7 @@ export async function recordBaseline(
     });
     // Rewritten in place, which is what the ledger's revert does: the annotation joins the record,
     // and the run it carries is the same object that was read back, so nothing measured can move.
-    await writeFile(baselinePath(dir, previous.id), `${JSON.stringify(previous, null, 2)}\n`, "utf-8");
+    writePlain(baselinePath(dir, previous.id), `${JSON.stringify(previous, null, 2)}\n`);
     return { baseline, path, superseded: previous };
   }
 

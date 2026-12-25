@@ -4,6 +4,7 @@ import type { PlanTask } from "../tools/get-next-tasks.js";
 import type { CloseChecks, PlanProofs } from "../tasks/close-checks.js";
 import { NO_RECORD, notCompared, type Built, type LooksInput, type ReaderComparison, type ReaderComparisonOptions } from "../tasks/waiting.js";
 import { partNotUsed } from "../layers.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Callable command core — the write-command logic (claim-task, update-status,
@@ -208,7 +209,7 @@ export async function initCore(data: any): Promise<any> {
   await writeMarkdown(join(projectRoot, "project.md"), renderProjectMd({ name, vision, stack, conventions }));
   await writeMarkdown(join(projectRoot, `load-${name}.md`), `# Load ${name}\n\n1. \`project.md\`\n2. \`state/meta.yaml\`\n`);
   await writeYaml(join(projectRoot, "state", "meta.yaml"), { version: 2, lastUpdated: new Date().toISOString().split("T")[0], activeMilestones: [] });
-  await writeFile(join(projectRoot, "state", "milestones", ".gitkeep"), "", "utf-8");
+  writePlain(join(projectRoot, "state", "milestones", ".gitkeep"), "");
   await writeMarkdown(join(projectRoot, "roadmap.md"), `# ${name} Roadmap\n\n`);
   await writeMarkdown(join(projectRoot, "summary.md"), `# ${name} Summary\n\n`);
   await writeMarkdown(join(projectRoot, "todos.md"), `# ${name} Todos\n\n`);

@@ -1,5 +1,6 @@
-import { readFile, writeFile, rename, readdir } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { replacePlain } from "./plain-write.js";
 
 /**
  * doc-stats-generator — derive the repo's inventory numbers from source of truth
@@ -87,9 +88,7 @@ export function injectStatsIntoHtml(html: string, stats: RepoStats): string {
 }
 
 async function atomicWrite(filePath: string, content: string): Promise<void> {
-  const tmpPath = `${filePath}.tmp`;
-  await writeFile(tmpPath, content, "utf-8");
-  await rename(tmpPath, filePath);
+  replacePlain(filePath, content);
 }
 
 /** Read the canonical sources under rootDir and compute the stats. */

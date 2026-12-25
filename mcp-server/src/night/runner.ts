@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inferHeavyJob } from "../heavy/infer.js";
 import { NIGHT_ENDS_VARIABLE } from "../tests-for/run.js";
@@ -29,8 +29,9 @@ import {
   type PlannedJob,
 } from "./records.js";
 import { parseSkip, parseStanding, WEEKDAYS, type StandingJob } from "./schema.js";
-import { compareSnapshots, takeSnapshot, type RepositoryChange, type Snapshot } from "./snapshot.js";
+import { compareSnapshots, saidOfSnapshots, takeSnapshot, type RepositoryChange, type Snapshot } from "./snapshot.js";
 import { writeNightReport } from "./report.js";
+import { appendPlain, replacePlain, writePlain } from "../utils/plain-write.js";
 
 /**
  * The night runner: plain code with no model of its own. It plans the night, takes a snapshot, runs the
@@ -370,9 +371,9 @@ async function dryRun(context: NightContext, date: string, skipReason: { reason?
   const plan: NightPlan = { ...planned, dryRun: true, jobs };
   const directory = join(context.paths.nightDir(date), "dry-run");
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
+  writePlain(join(directory, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
   const reportPath = join(directory, "report.md");
-  await writeFile(reportPath, renderPlanText(plan));
+  writePlain(reportPath, renderPlanText(plan));
   return { date, dryRun: true, plan, records: [], changes: [], reportPath, ...(skipReason === null ? {} : { skipped: skipReason }) };
 }
 
@@ -427,7 +428,7 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
     records,
     log: async (message) => {
       const line = `[${context.now().toISOString()}] ${message}`;
-      await appendFile(join(nightDir, "runner.log"), `${line}\n`);
+      appendPlain(join(nightDir, "runner.log"), `${line}\n`);
       context.progress?.(line);
     },
     record: async (record) => {
@@ -438,8 +439,7 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
       const base = { pid: process.pid, group: await ownGroup(), root: context.rootDir, date, startedAt: start.toISOString() };
       const file = join(nightDir, RUNNER_PID_FILE);
       // Swapped in whole: a reader that met it half written would take it for no night running.
-      await writeFile(`${file}.tmp`, `${JSON.stringify(job === null ? base : { ...base, current: job }, null, 2)}\n`);
-      await rename(`${file}.tmp`, file);
+      replacePlain(file, `${JSON.stringify(job === null ? base : { ...base, current: job }, null, 2)}\n`);
     },
     currentGroupFile: join(nightDir, CURRENT_GROUP_FILE),
   };
@@ -452,7 +452,7 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
 
     if (skip !== null) {
       const plan = await emptyPlan(context, date, skip);
-      await writeFile(join(nightDir, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
+      writePlain(join(nightDir, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
       await run.log(`night ${date} skipped by a skip file${skip.reason === undefined ? "" : `: ${skip.reason}`}`);
       const reportPath = await writeNightReport(context.paths, date);
       reported = true;
@@ -460,10 +460,10 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
     }
 
     const { plan, standing, folds } = await planJobs(context, date);
-    await writeFile(join(nightDir, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
+    writePlain(join(nightDir, "plan.json"), `${JSON.stringify(plan, null, 2)}\n`);
 
     const before: Snapshot = await takeSnapshot(context.rootDir, writtenDirectories(context), context.now());
-    await writeFile(join(nightDir, "snapshot-before.json"), `${JSON.stringify(before, null, 2)}\n`);
+    writePlain(join(nightDir, "snapshot-before.json"), `${JSON.stringify(before, null, 2)}\n`);
 
     await runModelJobs(run);
     for (const fold of folds) {
@@ -476,14 +476,16 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
     }
 
     const after = await takeSnapshot(context.rootDir, writtenDirectories(context), context.now());
-    await writeFile(join(nightDir, "snapshot-after.json"), `${JSON.stringify(after, null, 2)}\n`);
+    writePlain(join(nightDir, "snapshot-after.json"), `${JSON.stringify(after, null, 2)}\n`);
     const changes = compareSnapshots(before, after);
-    await run.log(changes.length === 0 ? "snapshot: clean" : `snapshot: ${changes.length} repositor${changes.length === 1 ? "y" : "ies"} changed`);
+    const unread = saidOfSnapshots("notLooked", before, after).map((entry) => entry.repository);
+    if (unread.length > 0) await run.log(`snapshot: not looked at: ${unread.join(", ")}`);
+    await run.log(changes.length === 0 ? (unread.length > 0 ? "snapshot: no change in what was looked at" : "snapshot: clean") : `snapshot: ${changes.length} repositor${changes.length === 1 ? "y" : "ies"} changed`);
 
     await run.log(`night ${date} ended`);
     // What is left to spend, so the morning report can say it; the subscription has none.
     const money = await nightMoney(context, context.now()).catch(() => undefined);
-    if (money !== undefined) await writeFile(join(nightDir, MONEY_FILE), `${JSON.stringify(money, null, 2)}\n`);
+    if (money !== undefined) writePlain(join(nightDir, MONEY_FILE), `${JSON.stringify(money, null, 2)}\n`);
     const reportPath = await writeNightReport(context.paths, date);
     reported = true;
     return { date, dryRun: false, plan, records, changes, reportPath };

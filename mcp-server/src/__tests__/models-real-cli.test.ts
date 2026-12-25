@@ -246,7 +246,8 @@ async function observe(name: string, running: Promise<SessionResult>) {
     standIn = await startModelStandIn();
     const given = { rootDir: fixture.root, workspaces: [], checkSpending: () => undefined };
     writeFileSync(join(fixture.root, "config.json"), JSON.stringify({ models: key() }));
-    await expect(startSession({ argv: () => ["claude", "--version"], cwd: fixture.root, timeoutMs: 1000, environment: { PATH: "" }, install: given })).rejects.toThrow("was not replaced");
+    const result = await startSession({ argv: () => ["claude", "--version"], cwd: fixture.root, timeoutMs: 1000, environment: { PATH: "" }, install: given });
+    expect(result).toMatchObject({ exitCode: null, endedEarly: expect.stringContaining("was not replaced") as string });
   });
 
   const PASS = { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "a pass" };

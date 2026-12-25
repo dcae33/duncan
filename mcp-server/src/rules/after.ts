@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { namedPaths, onlyReads } from "./checks.js";
@@ -8,6 +8,7 @@ import type { LoadedRule } from "./load.js";
 import { HOOK_TEXT_LIMIT, listenerOf } from "./moments.js";
 import { countForbidden, forbiddenBy, forbiddenShown, looksAt, type Forbidden } from "./text-checks.js";
 import { countWeak, weakAdded, weakText, type WeakFile, type WeakSigns } from "./weak.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * A text a script writes is not on the line, so the check on texts cannot judge it before the step.
@@ -125,7 +126,7 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
   if (looks.length === 0) return;
   const note: AfterNote = { at: new Date(context.now).toISOString(), listener, ...(step.tool === undefined ? {} : { tool: step.tool }), session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), looks };
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, noteName(step.toolUseId)), JSON.stringify(note), "utf-8");
+  writePlain(join(folder, noteName(step.toolUseId)), JSON.stringify(note));
 }
 
 export interface Breach {

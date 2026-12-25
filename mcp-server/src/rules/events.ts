@@ -1,5 +1,6 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { appendPlain } from "../utils/plain-write.js";
 
 /**
  * One line of machine data for each refusal, question, saying, breach seen after a step and failure of
@@ -30,7 +31,7 @@ export function recordEvents(rootDir: string, events: RuleEvent[]): boolean {
   const file = join(rootDir, RULES_EVENTS_FILE);
   try {
     mkdirSync(dirname(file), { recursive: true });
-    appendFileSync(file, events.map((event) => `${JSON.stringify(event)}\n`).join(""));
+    appendPlain(file, events.map((event) => `${JSON.stringify(event)}\n`).join(""));
     return true;
   } catch {
     return false;

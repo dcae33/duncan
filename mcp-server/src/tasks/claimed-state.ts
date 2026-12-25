@@ -28,6 +28,16 @@ export interface KeptRepository {
 /** What a claim kept: the repositories, or why the proof of the task can be tried once only. */
 export type ClaimedState = { at: string; repositories: KeptRepository[] } | { at: string; once: string; noCodebase?: true };
 
+/** What a repository recorded inside another stands on, written into the index; false when git cannot write it. */
+async function recordInner(repository: string, path: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const folder = join(repository, path);
+  if ((await stat(folder).catch(() => null)) === null) return (await git(repository, ["update-index", "--force-remove", "--", path], env)) !== null;
+  // A folder with no repository of its own keeps what is recorded; git would answer for the outer one there.
+  if ((await stat(join(folder, ".git")).catch(() => null)) === null) return true;
+  const head = (await git(folder, ["rev-parse", "--verify", "--quiet", "HEAD"]))?.trim();
+  return head !== undefined && (await git(repository, ["update-index", "--cacheinfo", `160000,${head},${path}`], env)) !== null;
+}
+
 /** One repository's files as a tree, or null when git cannot write it. */
 export async function treeOfFiles(repository: string): Promise<string | null> {
   const folder = await mkdtemp(join(tmpdir(), "duncan-claim-"));
@@ -42,7 +52,13 @@ export async function treeOfFiles(repository: string): Promise<string | null> {
       await utimes(index, original.atime, original.mtime);
     }
     const env = { GIT_INDEX_FILE: index };
-    if ((await git(repository, ["add", "--all", "--", "."], env)) === null) return null;
+    // add runs git inside a repository that is recorded in this one, and no option stops it: each is left out by
+    // path, and the commit it stands on is written into the index instead.
+    const listed = await git(repository, ["ls-files", "-s", "-z"], env);
+    if (listed === null) return null;
+    const inner = [...new Set(listed.split("\0").filter((entry) => entry.startsWith("160000 ")).map((entry) => entry.slice(entry.indexOf("\t") + 1)))];
+    if ((await git(repository, ["add", "--all", "--", ".", ...inner.map((path) => `:(exclude,literal)${path}`)], env)) === null) return null;
+    for (const path of inner) if (!(await recordInner(repository, path, env))) return null;
     return (await git(repository, ["write-tree"], env))?.trim() || null;
   } finally {
     await rm(folder, { recursive: true, force: true });

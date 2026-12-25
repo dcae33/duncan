@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { GitWithheld } from "../utils/own-git.js";
 import { git } from "../utils/run-git.js";
 
 /**
@@ -396,9 +397,13 @@ async function inspectWorktree(
   if (defaultRef !== null && listed.branch !== null && defaultRef.remote !== null) {
     report.branchOnRemote = await succeeds(repository, ["rev-parse", "--verify", "-q", `refs/remotes/${defaultRef.remote}/${listed.branch}`]);
   }
-  const status = await attempt(listed.path, ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"]);
+  let unread = "git status failed in the worktree";
+  const status = await git(listed.path, ["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"]).catch((error: Error) => {
+    if (error instanceof GitWithheld) unread = error.message;
+    return null;
+  });
   if (status === null) {
-    report.reason = "git status failed in the worktree";
+    report.reason = unread;
     return report;
   }
   const statusLines = lines(status);

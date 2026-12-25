@@ -1,5 +1,6 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The slips of a conversation, kept from the end of a turn until the agent is told of them before its
@@ -55,7 +56,7 @@ export function keepSlips(rootDir: string, listener: string, upTo: string, slips
     }
   }
   mkdirSync(join(rootDir, SLIPS_FOLDER), { recursive: true });
-  writeFileSync(noteFile(rootDir, listener), JSON.stringify({ upTo, slips: waiting } satisfies SlipNote), "utf-8");
+  writePlain(noteFile(rootDir, listener), JSON.stringify({ upTo, slips: waiting } satisfies SlipNote));
 }
 
 /** Take a listener's note away once it is said. */

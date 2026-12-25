@@ -33,6 +33,7 @@ import {
 import { handedIn } from "./handed-in.js";
 import { LAYERS, missingFrom, missingPart, partNotUsed, partOf } from "./layers.js";
 import type { CloseChecks } from "./tasks/close-checks.js";
+import { writePlain } from "./utils/plain-write.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -381,7 +382,7 @@ async function cmdRefreshTokens(data: any): Promise<void> {
 
   if (!dryRun) {
     assertNotInEngine(config.instance, engineDirForReading(config), snapshotPath, "refreshing a design system's tokens");
-    await writeFile(snapshotPath, JSON.stringify(snapshot, null, 2) + "\n", "utf8");
+    writePlain(snapshotPath, JSON.stringify(snapshot, null, 2) + "\n");
   }
 
   succeed({
@@ -741,10 +742,10 @@ async function cmdSetModelTier(data: any): Promise<void> {
         fail((error as Error).message);
       }
     }
-    await writeFile(playbook, setFrontmatterField(await readFile(playbook, "utf-8"), "model-tier", String(tier)).text, "utf-8");
+    writePlain(playbook, setFrontmatterField(await readFile(playbook, "utf-8"), "model-tier", String(tier)).text);
     await syncInstanceSkillsMap(config.rootDir, resolveNamedItems(config.instance, config.engineDir, "skills"));
   } else {
-    await writeFile(target, edited.text, "utf-8");
+    writePlain(target, edited.text);
     await syncSkillsMap(dirname(dirname(target)));
   }
 
@@ -2514,7 +2515,7 @@ async function cmdMigrateInstance(data: unknown): Promise<void> {
     const writeReport = async (path: string, content: unknown): Promise<void> => {
       const { mkdir, writeFile } = await import("node:fs/promises");
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, `${JSON.stringify(content, null, 2)}\n`, "utf-8");
+      writePlain(path, `${JSON.stringify(content, null, 2)}\n`);
     };
     if (input.check === true) {
       if (input.dryRun === false) fail("Invalid migrate-instance input: check only reads, so it cannot be combined with dryRun false");

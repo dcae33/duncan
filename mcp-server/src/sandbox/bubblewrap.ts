@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { mountTable, type ExpectedMounts, type Mount } from "./inside.js";
 import { accessOf, findProgram, realPathOf, type SandboxDescription } from "./rules.js";
 
 /**
@@ -51,11 +52,19 @@ function insideOf(description: SandboxDescription, outside: string): string | un
   return outsideOf(description, inside) === outside ? inside : undefined;
 }
 
+/** Whether a link may not blank what it leads to: a folder, over which no file can be laid, or what guides or runs every session. The scratch folder under .ai holds neither. */
+function isSpared(description: SandboxDescription, target: string): boolean {
+  if (statSync(target, { throwIfNoEntry: false })?.isDirectory() === true) return true;
+  const { folders = [], filesOf } = description.spared ?? {};
+  if (filesOf !== undefined && isWithin(target, join(filesOf, ".ai", "scratch"))) return false;
+  return (filesOf !== undefined && dirname(target) === filesOf) || folders.some((folder) => isWithin(target, folder));
+}
+
 /**
  * The paths to lay the empty file over. A hidden link cannot be laid over, since bubblewrap follows it:
  * what it leads to is hidden instead where a session sees it, and a link to what it does not see leads nowhere.
  */
-function hiddenTargets(description: SandboxDescription): string[] {
+export function hiddenTargets(description: SandboxDescription): string[] {
   const targets = description.hidden.flatMap((path) => {
     const outside = outsideOf(description, path);
     if (outside === undefined) return [];
@@ -64,10 +73,50 @@ function hiddenTargets(description: SandboxDescription): string[] {
     } catch {
       return [];
     }
-    const target = insideOf(description, realPathOf(outside));
+    const real = realPathOf(outside);
+    if (isSpared(description, real)) return [];
+    const target = insideOf(description, real);
     return target === undefined || accessOf({ ...description, hidden: [] }, target) === "absent" ? [] : [target];
   });
   return [...new Set(targets)];
+}
+
+function isHiddenFolder(description: SandboxDescription, path: string): boolean {
+  const outside = outsideOf(description, path);
+  return outside !== undefined && lstatSync(outside, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+const emptyFolderBeside = (emptyFile: string): string => join(dirname(emptyFile), "hidden-folder");
+
+/** What a mount of a path outside shows: the device and the folder on it, by the table of the mounts outside. */
+function shownBy(mounts: readonly Mount[], path: string): string {
+  const holder = mounts.filter((mount) => mount.place === "/" || isWithin(path, mount.place)).reduce((deepest, mount) => (mount.place.length >= deepest.place.length ? mount : deepest));
+  const space = holder.shows.indexOf(" ");
+  return `${holder.shows.slice(0, space)} ${join(holder.shows.slice(space + 1), relative(holder.place, path))}`;
+}
+
+/** What the program inside is to find mounted in what the session writes, or nothing for a session that shares no folder. */
+export function expectedMounts(description: SandboxDescription, emptyFile: string, mounts: readonly Mount[] = mountTable(readFileSync("/proc/self/mountinfo", "utf-8"))): ExpectedMounts | undefined {
+  const written = description.written;
+  if (written === undefined) return undefined;
+  const isWritten = (path: string): boolean => written.some((folder) => isWithin(path, folder));
+  const required: Record<string, string> = {};
+  const carried: Record<string, string[]> = {};
+  const carry = (place: string, shows: string): void => void (carried[place] = [...(carried[place] ?? []), shows]);
+  for (const entry of description.paths) {
+    const source = entry.from ?? entry.path;
+    if (isWritten(entry.path)) required[entry.path] = shownBy(mounts, source);
+    for (const mount of mounts) {
+      if (mount.place === source || !isWithin(mount.place, source)) continue;
+      const place = join(entry.path, relative(source, mount.place));
+      if (isWritten(place)) carry(place, shownBy(mounts, mount.place));
+    }
+  }
+  for (const path of hiddenTargets(description).filter(isWritten)) {
+    if (required[path] !== undefined) carry(path, required[path]);
+    required[path] = shownBy(mounts, isHiddenFolder(description, path) ? emptyFolderBeside(emptyFile) : emptyFile);
+  }
+  return { written, required, carried };
 }
 
 export interface BubblewrapCommand {
@@ -80,12 +129,13 @@ export interface BubblewrapCommand {
  * The command that runs a program inside. The environment is not put on the command line, where every
  * user of the machine could read a pass; the starter gives it to the process it starts.
  */
-export function bubblewrapCommand(description: SandboxDescription, command: readonly string[], options: { program: string; emptyFile: string }): BubblewrapCommand {
+export function bubblewrapCommand(description: SandboxDescription, command: readonly string[], options: { program: string; emptyFile: string; mountsFile?: string }): BubblewrapCommand {
   const links = description.links.flatMap((link) => ["--symlink", link.target, link.path]);
   const paths = description.paths.flatMap((entry) => [entry.access === "writable" ? "--bind" : "--ro-bind", entry.from ?? entry.path, entry.path]);
   // A door's socket alone, not the folder it is kept in.
   const doors = description.doors.flatMap((door) => ["--ro-bind", door.socket, door.socket]);
-  const hidden = hiddenTargets(description).flatMap((path) => ["--ro-bind", options.emptyFile, path]);
+  // A hidden folder is one whose names cannot be read, so none of them could be hidden alone.
+  const hidden = hiddenTargets(description).flatMap((path) => ["--ro-bind", isHiddenFolder(description, path) ? emptyFolderBeside(options.emptyFile) : options.emptyFile, path]);
   return {
     argv: [
       options.program,
@@ -97,6 +147,7 @@ export function bubblewrapCommand(description: SandboxDescription, command: read
       ...links,
       ...paths,
       ...doors,
+      ...(options.mountsFile === undefined ? [] : ["--ro-bind", options.mountsFile, options.mountsFile]),
       // Last, so that nothing laid after could show the file again.
       ...hidden,
       "--chdir",
@@ -116,6 +167,7 @@ export function makeEmptyFile(folder: string): string {
   const path = join(folder, "hidden-file");
   if (!existsSync(path)) writeFileSync(path, "");
   chmodSync(path, 0o444);
+  mkdirSync(emptyFolderBeside(path), { recursive: true, mode: 0o500 });
   return path;
 }
 

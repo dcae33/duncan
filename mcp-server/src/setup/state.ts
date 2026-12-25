@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { replacePlain } from "../utils/plain-write.js";
 
 /**
  * Setup-state model (M6, first-run-tutorial) — the grandfathering-aware state
@@ -104,9 +105,7 @@ export async function readSetupState(statePath: string): Promise<SetupState> {
 
 async function writeState(statePath: string, file: SetupStateFile): Promise<void> {
   await mkdir(dirname(statePath), { recursive: true });
-  const tmpPath = `${statePath}.tmp`;
-  await writeFile(tmpPath, stringifyYaml(file, { indent: 2 }), "utf-8");
-  await rename(tmpPath, statePath);
+  replacePlain(statePath, stringifyYaml(file, { indent: 2 }));
 }
 
 /** Load the on-disk file shape (defaulting a fresh, incomplete one when absent). */

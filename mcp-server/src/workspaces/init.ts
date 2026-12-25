@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   INSTANCE_FILE,
@@ -13,6 +13,7 @@ import {
   type InstanceFile,
   type WorkspaceFile,
 } from "./instance.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Creating a workspace: the skeleton, its workspace.yaml, and its entry in instance.yaml.
@@ -217,13 +218,13 @@ export async function initWorkspace(
     await mkdir(join(dir, name), { recursive: true });
     created.push(`${name}/`);
     if (keep) {
-      await writeFile(join(dir, name, ".gitkeep"), "", "utf-8");
+      writePlain(join(dir, name, ".gitkeep"), "");
       created.push(`${name}/.gitkeep`);
     }
   };
   const makeFile = async (name: string, text: string): Promise<void> => {
     await mkdir(join(dir, name, ".."), { recursive: true });
-    await writeFile(join(dir, name), text, "utf-8");
+    writePlain(join(dir, name), text);
     created.push(name);
   };
 
@@ -244,7 +245,7 @@ export async function initWorkspace(
   await makeDir("reports", true);
   await makeFile(WORKSPACE_FILE, serializeWorkspaceFile(meta));
 
-  await writeFile(instancePath, serializeInstanceFile(next), "utf-8");
+  writePlain(instancePath, serializeInstanceFile(next));
 
   const warnings: string[] = [];
   if (existing === null) {

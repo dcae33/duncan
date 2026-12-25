@@ -3,12 +3,13 @@
  * to the archive map, and each file keeps its fingerprint (counts are left out of it) and its
  * modification time, so counting uses never makes a workspace due.
  */
-import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../utils/run-git.js";
 import type { LoadedInstance, LoadedWorkspace } from "../workspaces/instance.js";
 import { commitPaths, countUses, foldLog, refuseUnsafeRepository, statusOf, withUseCounts } from "./compact.js";
 import { ARCHIVE_DIR, MAP_FILE, memoryFileNames, readArchiveMap, readUseLog } from "./scan.js";
+import { writePlain } from "../utils/plain-write.js";
 
 export interface FoldResult {
   workspace: string;
@@ -43,13 +44,13 @@ export async function foldUses(instance: LoadedInstance, workspace: LoadedWorksp
       const path = join(memoryDir, file);
       const before = statSync(path);
       const entry = counts.get(file) as { uses: number; date: string };
-      writeFileSync(path, withUseCounts(readFileSync(path, "utf-8"), entry.uses, entry.date));
+      writePlain(path, withUseCounts(readFileSync(path, "utf-8"), entry.uses, entry.date));
       utimesSync(path, before.atime, before.mtime);
     }
     const archiveDir = join(memoryDir, ARCHIVE_DIR);
     mkdirSync(archiveDir, { recursive: true });
     const map = readArchiveMap(memoryDir);
-    writeFileSync(join(archiveDir, MAP_FILE), `${JSON.stringify({ ...map, lastFold: date }, null, 1)}\n`);
+    writePlain(join(archiveDir, MAP_FILE), `${JSON.stringify({ ...map, lastFold: date }, null, 1)}\n`);
 
     // Uses that all named missing files on a day already recorded leave nothing to commit.
     if ((await statusOf(directory, "memory")) !== "") {

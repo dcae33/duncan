@@ -1,9 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSeq, parseDocument, type Document } from "yaml";
 import { loadRules, type RulesPlaces } from "./load.js";
 import { readRulesSettings, RULES_SETTINGS_FILE, type RulesSettings } from "./settings.js";
 import { SHEET_FILE, writeSheet } from "./sheet.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The command rules-set: one change of the owner's settings, a rule off or on again. It says the
@@ -92,7 +93,7 @@ export function rulesSet(input: SetInput, places: RulesPlaces, options: SetOptio
     if (adds && isSeq(existing)) existing.add(document.createNode(name));
     else if (!adds && isSeq(existing)) existing.items = existing.items.filter((item) => String((item as { value?: unknown }).value ?? item) !== name);
     else document.set(FIELD, document.createNode(after));
-    writeFileSync(path, document.toString());
+    writePlain(path, document.toString());
     sheetFault = remakeSheet(places);
   }
   const shown = (list: string[]): string => (list.length === 0 ? "none" : list.join(", "));

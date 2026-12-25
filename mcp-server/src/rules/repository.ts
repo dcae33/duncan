@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { shellQuote } from "../heavy/shell.js";
+import { writePlain } from "../utils/plain-write.js";
+import { ownGitSync } from "../utils/own-git.js";
 
 /**
  * The hook for commit messages in a repository the person named: where git reads it, what it finds
@@ -48,7 +49,7 @@ interface Place {
 }
 
 export function askGit(folder: string, ...words: string[]): string | undefined {
-  const ran = spawnSync("git", ["-C", folder, ...words], { encoding: "utf-8" });
+  const ran = ownGitSync(folder, words);
   return ran.status === 0 ? ran.stdout.trim() : undefined;
 }
 
@@ -123,7 +124,7 @@ function readPlaces(rootDir: string): Place[] {
 
 function writePlaces(rootDir: string, places: Place[]): void {
   mkdirSync(dirname(join(rootDir, REPOSITORIES_FILE)), { recursive: true });
-  writeFileSync(join(rootDir, REPOSITORIES_FILE), `${JSON.stringify(places, null, 2)}\n`, "utf-8");
+  writePlain(join(rootDir, REPOSITORIES_FILE), `${JSON.stringify(places, null, 2)}\n`);
 }
 
 /** Do what the person said yes to, and keep the list of the repositories that have the hook. */
@@ -143,7 +144,7 @@ export function changeRepositoryHook(input: RepositoryHookInput, rootDir: string
   if (found === "foreign") renameSync(file, earlier);
   if (found !== "current") {
     mkdirSync(place.hooks, { recursive: true });
-    writeFileSync(file, hookText(rootDir), { encoding: "utf-8", mode: 0o755 });
+    writePlain(file, hookText(rootDir), { mode: 0o755 });
   }
   writePlaces(rootDir, [...others, place]);
   return { repository: place.repository, file, changed: found !== "current" };

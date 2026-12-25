@@ -1,7 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { absolutePathRule, moneyDenials } from "../benchmark/run-dir.js";
 import { secretDenials } from "../secrets/list.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * The settings a night model job runs with. The job is fenced by these, not by instructions: it may
@@ -76,5 +77,5 @@ export function buildCompactionSettings(request: CompactionSettingsRequest): Rec
 
 export async function writeNightSettings(path: string, request: NightSettingsRequest): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(buildNightSettings(request), null, 2)}\n`);
+  writePlain(path, `${JSON.stringify(buildNightSettings(request), null, 2)}\n`);
 }

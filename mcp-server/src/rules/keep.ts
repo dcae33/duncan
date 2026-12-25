@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { CoreDeps } from "../commands/core.js";
 import { ENGINE_FOLDER } from "../config-root.js";
@@ -24,6 +24,7 @@ import type { Rule, RuleLevel } from "./record.js";
 import { changeRepositoryHook } from "./repository.js";
 import { rulesSet } from "./set.js";
 import { sheetMadeAgain } from "./sheet.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Where something is kept on the person's word: the two commands that save a proposal and keep it by
@@ -119,7 +120,7 @@ export function keepRule(input: RuleInput, places: KeepPlaces): unknown {
   if (input.text === undefined) rmSync(path);
   else {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, input.text, "utf-8");
+    writePlain(path, input.text);
   }
   const sheet = sheetMadeAgain({ rootDir: places.rootDir, engineDir: engineDirForReading(places) });
   if (after === undefined) return { removed: input.file, rule: before?.rule, holds: "No longer, from the next step on.", sheet };

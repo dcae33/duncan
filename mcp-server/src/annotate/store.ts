@@ -29,10 +29,11 @@
  * a store whose location is untested.
  */
 
-import { appendFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { parseMark, type Mark, type MarkPayload } from "./mark.js";
+import { appendPlain, writePlain } from "../utils/plain-write.js";
 
 /**
  * Where marks live, relative to the repo root.
@@ -86,7 +87,7 @@ export async function writeMark(
   const stamp = at.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   const path = join(dir, `${stamp}-${id}.json`);
   // Pretty-printed: a mark is read by a person as often as by a program, and the file is small.
-  await writeFile(path, `${JSON.stringify(mark, null, 2)}\n`, "utf-8");
+  writePlain(path, `${JSON.stringify(mark, null, 2)}\n`);
 
   // Strictly after the mark is on disk, so the routing can only ever add something.
   const routedTo = mark.project && options.todosPath ? await pointFromTodos(options.todosPath, mark) : null;
@@ -136,7 +137,7 @@ async function pointFromTodos(path: string, mark: Mark): Promise<string | null> 
     }
     parts.push(`${todosLine(mark)}\n`);
 
-    await appendFile(path, parts.join(""), "utf-8");
+    appendPlain(path, parts.join(""));
     return path;
   } catch {
     return null;

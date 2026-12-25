@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { cp, mkdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { git } from "../utils/run-git.js";
 import { gradedParts, type CodeTask } from "./grade.js";
 import { interruption, killGroup, trackGroup, untrackGroup } from "../utils/process-group.js";
 import { BenchmarkError } from "./run-dir.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Running a code task's grader command. It is shared by the task check, which runs it at the base and
@@ -69,8 +70,7 @@ export async function writeHiddenTests(repositoryDir: string, shippedCommit: str
     } catch {
       throw new BenchmarkError(`Hidden test ${path} does not exist at ${shippedCommit} in ${repositoryDir}.`);
     }
-    await mkdir(dirname(join(directory, path)), { recursive: true });
-    await writeFile(join(directory, path), content);
+    writePlain(join(directory, path), content, { within: directory });
   }
 }
 

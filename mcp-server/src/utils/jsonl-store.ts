@@ -1,5 +1,6 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { appendPlainLater } from "./plain-write.js";
 
 /**
  * The two postures every append-only JSONL store in this repo holds, in one place.
@@ -26,7 +27,7 @@ import { dirname } from "node:path";
 export async function appendJsonLine(storePath: string, record: unknown): Promise<boolean> {
   try {
     await mkdir(dirname(storePath), { recursive: true });
-    await appendFile(storePath, `${JSON.stringify(record)}\n`, "utf-8");
+    await appendPlainLater(storePath, `${JSON.stringify(record)}\n`);
     return true;
   } catch {
     return false;
@@ -41,7 +42,7 @@ export async function appendJsonLines(storePath: string, records: readonly unkno
   if (records.length === 0) return true;
   try {
     await mkdir(dirname(storePath), { recursive: true });
-    await appendFile(storePath, records.map((record) => `${JSON.stringify(record)}\n`).join(""), "utf-8");
+    await appendPlainLater(storePath, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
     return true;
   } catch {
     return false;

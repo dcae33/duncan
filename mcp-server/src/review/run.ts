@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { apiKeyVariablesSet } from "../secrets/key-variables.js";
@@ -11,6 +11,7 @@ import { buildReviewRequest, readBrief } from "./brief.js";
 import { keepWrittenAndClear, makeReviewerCopy, type ReviewerCopy } from "./copy.js";
 import { modelSettingOf, prepareReview, ReviewChangeError, type PreparedReview, type ReviewChangeContext } from "./plan.js";
 import { nextRecordName, printReviewRecord, readAnswer, reviewsFolder, writeReviewRecord, type ReviewRecord } from "./record.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Run a confirmed plan: one session through the starter, in a copy of the repository, and the record
@@ -91,7 +92,7 @@ export async function runReviewChange(input: unknown, confirm: string, context: 
   const reviewFolder = join(context.install.rootDir, SCRATCH_FOLDER, reviewName);
   await mkdir(reviewFolder, { recursive: true });
   const changeFile = join(reviewFolder, "change.diff");
-  await writeFile(changeFile, prepared.changeText);
+  writePlain(changeFile, prepared.changeText, { within: context.install.rootDir });
 
   const copy: ReviewerCopy = await makeReviewerCopy(prepared.repositoryDir, join(context.copyParent ?? COPY_PARENT, `${COPY_FOLDER_PREFIX}${reviewName}`));
   const recordName = nextRecordName(context.install.rootDir, plan.project, context.now.toISOString());
@@ -104,7 +105,7 @@ export async function runReviewChange(input: unknown, confirm: string, context: 
     const program = context.agentCommand ?? [CLAUDE_PROGRAM];
     const tools = (adapterFor(program[0]) ?? claudeAdapter).sessionTools(join(context.engineDir, ".claude", "hooks", "heavy-guard.sh"));
     const settingsPath = join(reviewFolder, "session-settings.json");
-    await writeFile(settingsPath, `${JSON.stringify(tools.settings, null, 2)}\n`);
+    writePlain(settingsPath, `${JSON.stringify(tools.settings, null, 2)}\n`, { within: context.install.rootDir });
     const request = buildReviewRequest({ brief: readBrief(context.engineDir), changeFile, documents: plan.documents, cliPath: context.cliPath, workingFolder: copy.folder });
     context.progress?.(`the reviewer starts on ${plan.files} files with ${plan.model}`);
     session = await (context.start ?? startSession)({

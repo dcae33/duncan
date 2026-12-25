@@ -55,6 +55,8 @@ export async function startVendorDoor(options: VendorDoorOptions): Promise<Vendo
   });
 
   server.on("connect", (request: IncomingMessage, client: Duplex, head: Buffer) => {
+    // Before anything is answered: a session can break off at any moment, a refusal included.
+    client.on("error", () => client.destroy());
     track(client);
     const target = targetOf(request);
     if (target === undefined || !options.hosts.includes(target.host) || target.port !== ENCRYPTED_PORT) {

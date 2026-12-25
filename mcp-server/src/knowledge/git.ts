@@ -1,19 +1,13 @@
-import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import { promisify } from "node:util";
+import { GitWithheld, ownGit } from "../utils/own-git.js";
 
 /**
  * The read-only git access knowledge drift needs, and nothing else.
  *
- * git runs without a shell, its arguments passed as a list, and only read commands (rev-parse,
- * cat-file, merge-base --is-ancestor, log) are issued. Every failure comes back as null or false
- * rather than an exception, so a missing repository or an unknown commit is a status in the report,
- * never a crash. GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are dropped from the child's environment:
- * set by a hook or a wrapper around the caller, they would point git at another repository than the
- * directory it runs in.
+ * git runs through utils/own-git.ts, and only read commands (rev-parse, cat-file, merge-base
+ * --is-ancestor, log) are issued here. A failure comes back as null or false rather than an exception,
+ * so a missing repository or an unknown commit is a status in the report, never a crash.
  */
-
-const run = promisify(execFile);
 
 export interface PathCommit {
   sha: string;
@@ -24,21 +18,12 @@ export interface PathCommit {
   files: string[];
 }
 
-export function childEnv(): NodeJS.ProcessEnv {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...rest } = process.env;
-  return { ...rest, GIT_OPTIONAL_LOCKS: "0", GIT_PAGER: "cat" };
-}
-
+/** A command that was not run is thrown and never answered as null, which a caller would read as nothing found. */
 export async function git(dir: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string | null> {
   try {
-    const { stdout } = await run("git", ["-c", "core.quotepath=off", ...args], {
-      cwd: dir,
-      env: { ...childEnv(), ...env },
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: 30_000,
-    });
-    return stdout;
-  } catch {
+    return await ownGit(dir, ["-c", "core.quotepath=off", ...args], { env, maxBuffer: 16 * 1024 * 1024, timeout: 30_000 });
+  } catch (error) {
+    if (error instanceof GitWithheld) throw error;
     return null;
   }
 }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { git } from "../knowledge/git.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { readState } from "./change.js";
 import { type PackagePlan, type TestsForContext, TestsForRefusal, planTestsFor } from "./command.js";
 import { type Copies, findRepositories } from "./copies.js";
@@ -115,6 +116,8 @@ export async function runNight(project: string, context: TestsForContext, runner
       exitCode = exitCode || outcome.exitCode || (typesFailed ? 1 : 0);
       say(`tested ${name}: ${outcome.exitCode === 0 ? "passed" : "failed"}${typesFailed ? ", and the check of the tests' types failed" : ""}`);
     } catch (error) {
+      // A place that was not looked at was not tested, which is no pass.
+      if (error instanceof GitWithheld) exitCode = exitCode || 1;
       say(`left ${name}: ${(error as Error).message}`);
     }
   }

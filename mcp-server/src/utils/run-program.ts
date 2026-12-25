@@ -46,6 +46,11 @@ export function runProcess(argv: string[], cwd: string, timeoutMs: number, envir
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
+    // With no file handle left there is a child without streams, whose error comes a moment later.
+    if ((child.stdout as typeof child.stdout | undefined) === undefined) {
+      child.once("error", (error) => resolve({ stdout: "", stderr: "", timedOut: false, exitCode: null, interrupted: false, spawnError: error.message }));
+      return;
+    }
     let stdout = "";
     let stderr = "";
     let timedOut = false;

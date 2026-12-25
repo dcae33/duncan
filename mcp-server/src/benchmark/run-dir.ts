@@ -1,18 +1,20 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
 import { secretDenials } from "../secrets/list.js";
 import { LAUNCHER_FILE } from "../self-improving/launcher.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { git } from "../utils/run-git.js";
 import { BENCHMARK_RUNS_DIR_ENV } from "../workspaces/part-settings.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import type { Configuration, TaskSource } from "./schema.js";
 import type { PillarId, Pillars, StripLines } from "./pillars.js";
 import { laySide } from "./side.js";
+import { appendPlain, writePlain } from "../utils/plain-write.js";
 
 /**
  * The run directory: a fresh, self-contained copy of the sources a task names, exported from git at
@@ -107,9 +109,8 @@ async function exportGit(repositoryDir: string, source: TaskSource, args: string
   try {
     return await git(repositoryDir, args);
   } catch (error) {
-    throw new BenchmarkError(
-      `Cannot export ${source.repo} at ${source.commit} from ${repositoryDir}: ${(error as Error).message.split("\n")[0]}`,
-    );
+    const { message } = error as Error;
+    throw new BenchmarkError(`Cannot export ${source.repo} at ${source.commit} from ${repositoryDir}: ${error instanceof GitWithheld ? message : message.split("\n")[0]}`);
   }
 }
 
@@ -216,7 +217,7 @@ async function stripMatchingLines(runDir: string, edits: StripLines[]): Promise<
       const lines = text.split("\n");
       const kept = lines.filter((line) => !linePattern.test(line));
       if (kept.length === lines.length) continue;
-      await writeFile(join(runDir, entry), kept.join("\n"));
+      writePlain(join(runDir, entry), kept.join("\n"));
       if (!edited.includes(entry)) edited.push(entry);
     }
   }
@@ -410,7 +411,7 @@ async function unignoreSources(runDir: string, sources: TaskSource[]): Promise<v
     }),
   );
   const lines = (await readFile(ignoreFile, "utf-8")).split("\n");
-  await writeFile(ignoreFile, lines.filter((line) => !hidden.has(line.trim().replace(/^\//, "").replace(/\/\*?$/, ""))).join("\n"));
+  writePlain(ignoreFile, lines.filter((line) => !hidden.has(line.trim().replace(/^\//, "").replace(/\/\*?$/, ""))).join("\n"));
 
   for (const source of sources.filter((entry) => entry.at !== ".")) {
     const ignored = await git(runDir, ["check-ignore", "-q", "--", `${source.at}/probe`]).then(() => true, () => false);
@@ -472,7 +473,7 @@ async function linkDependencies(runDir: string, request: RunDirectoryRequest, { 
   if (source === undefined) throw new BenchmarkError(`linkDependencies names ${repo}, which is not one of the task's sources.`);
   await linkDependencyPaths(join(runDir, source.at), request.repositoryFor(repo), paths);
   // No trailing slash: a symlink is not a directory to git's ignore rules.
-  await appendFile(join(runDir, source.at, ".gitignore"), paths.map((path) => `\n${path}\n`).join(""));
+  appendPlain(join(runDir, source.at, ".gitignore"), paths.map((path) => `\n${path}\n`).join(""));
 }
 
 /** Build a run directory: export, omit, write settings, then one baseline commit and no remote. */
@@ -503,14 +504,14 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     if (dist === undefined) continue;
     await cp(dist, join(runDir, source.at, "mcp-server", "dist"), { recursive: true });
     // Ignored so the build output stays out of the baseline and out of the run's diff.
-    await appendFile(join(runDir, source.at, ".gitignore"), "\nmcp-server/dist/\n");
+    appendPlain(join(runDir, source.at, ".gitignore"), "\nmcp-server/dist/\n");
 
     // The built CLI imports its dependencies, so without them every hook and the CLI itself would fail to start.
     const modules = join(dirname(dist), "node_modules");
     if (existsSync(modules)) {
       await symlink(await realpath(modules), join(runDir, source.at, "mcp-server", "node_modules"), "dir");
       // No trailing slash: a symlink is not a directory to git's ignore rules.
-      await appendFile(join(runDir, source.at, ".gitignore"), "mcp-server/node_modules\n");
+      appendPlain(join(runDir, source.at, ".gitignore"), "mcp-server/node_modules\n");
     }
   }
 
@@ -547,7 +548,7 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     off.flatMap((pillar) => (pillar.setting === undefined ? [] : [[pillar.setting.key, pillar.setting.off] as const])),
   );
   await mkdir(dirname(settingsPath), { recursive: true });
-  await writeFile(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, [...(request.side === undefined ? [] : commandLineRules(runDir)), ...(request.allowCommands ?? [])], request.installRoot, request.side !== undefined), null, 2)}\n`);
+  writePlain(settingsPath, `${JSON.stringify(buildRunSettings(baseSettings, runDir, removedHooks, appliedSettings, [...(request.side === undefined ? [] : commandLineRules(runDir)), ...(request.allowCommands ?? [])], request.installRoot, request.side !== undefined), null, 2)}\n`);
 
   const author = {
     GIT_AUTHOR_NAME: "benchmark",

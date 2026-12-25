@@ -1,8 +1,9 @@
-import { lstatSync, readdirSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { readModelSetting } from "../workspaces/model-setting.js";
 import { isSecretFileName } from "../secrets/list.js";
-import { accessOf, realPathOf, type SandboxDescription, type SandboxInstall } from "./rules.js";
+import { hiddenTargets } from "./bubblewrap.js";
+import { accessOf, holdFolders, realPathOf, type SandboxDescription, type SandboxInstall } from "./rules.js";
 
 /**
  * The files a sandboxed session sees that it must not read: every file in a visible folder whose name
@@ -19,12 +20,23 @@ const SYSTEM_PREFIXES = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/li
 
 const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`);
 
+function isEnterable(folder: string): boolean {
+  try {
+    accessSync(folder, constants.X_OK);
+    return statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Each listed file under a folder, as the session sees it: the folder outside is read, and every name is given at its inside place. */
 function walk(outside: string, inside: string, otherEntries: ReadonlySet<string>, found: string[]): void {
   let entries;
   try {
     entries = readdirSync(outside, { withFileTypes: true });
   } catch {
+    // Its files can still be read by name, so the folder is hidden whole.
+    if (isEnterable(outside)) found.push(inside);
     return;
   }
   for (const entry of entries) {
@@ -42,8 +54,10 @@ function walk(outside: string, inside: string, otherEntries: ReadonlySet<string>
 /** The listed files a description lets a session see, and the credential file wherever it is seen. */
 export function findHidden(description: SandboxDescription, credentialFile?: string): string[] {
   const found: string[] = [];
-  const laid = new Set(description.paths.map((entry) => entry.path));
-  for (const entry of description.paths) {
+  // A folder laid on itself is walked with what holds it.
+  const entries = description.paths.filter((entry) => entry.pin === undefined);
+  const laid = new Set(entries.map((entry) => entry.path));
+  for (const entry of entries) {
     if (SYSTEM_PREFIXES.some((prefix) => isWithin(entry.path, prefix))) continue;
     const outside = entry.from ?? entry.path;
     let isFolder: boolean;
@@ -66,5 +80,6 @@ export function findHidden(description: SandboxDescription, credentialFile?: str
 /** The description with its hidden files, the credential file taken from the install's model setting. */
 export function withHidden(description: SandboxDescription, install: SandboxInstall | undefined): SandboxDescription {
   const credentialFile = install === undefined ? undefined : readModelSetting(install.rootDir, install.workspaces).setting?.credentialFile;
-  return { ...description, hidden: findHidden(description, credentialFile) };
+  const found = { ...description, hidden: findHidden(description, credentialFile) };
+  return holdFolders(found, [...found.hidden, ...hiddenTargets(found)]);
 }

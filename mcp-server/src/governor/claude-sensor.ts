@@ -1,8 +1,9 @@
-import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { tokensOf } from "../utils/claude-transcripts.js";
 import { contextSizeOf, sumTokens } from "../utils/token-counts.js";
 import { type ContextBudgetWarning, decideBudget, warningLine } from "./budget.js";
+import { replacePlain } from "../utils/plain-write.js";
 
 /**
  * The context governor's Claude Code sensor: the host half of the budget trigger.
@@ -190,9 +191,7 @@ export async function writeSensorState(statePath: string, state: SensorState, no
       if (now.getTime() - Date.parse(entry.ts) <= STATE_RETENTION_MS) sessions[key] = entry;
     }
     await mkdir(dirname(statePath), { recursive: true });
-    const temporary = `${statePath}.${process.pid}.tmp`;
-    await writeFile(temporary, `${JSON.stringify({ sessions }, null, 2)}\n`, "utf-8");
-    await rename(temporary, statePath);
+    replacePlain(statePath, `${JSON.stringify({ sessions }, null, 2)}\n`);
     return true;
   } catch {
     return false;

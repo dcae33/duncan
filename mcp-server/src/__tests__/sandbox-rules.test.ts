@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeAdapter } from "../models/claude-adapter";
-import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, accessOf, describeSandbox, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
+import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, MOUNT_BOUND, accessOf, describeSandbox, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
 import { transcriptFolderName } from "../utils/claude-transcripts";
 
 let root: string;
@@ -272,6 +272,34 @@ describe("a session of the host, at the install's root", () => {
     expect(description.paths.map((entry) => entry.path)).not.toContain(join(home, ".claude", "projects", transcriptFolderName(install.rootDir)));
   });
 
+  it("lays every folder above a guard on itself, writable, before what it holds, and no other", () => {
+    const description = hostSession();
+    const at = (path: string): string => join(install.rootDir, path);
+    const pins = description.paths.filter((entry) => entry.pin === true);
+    expect(pins.map((entry) => entry.path)).toEqual(expect.arrayContaining([at("codebases/orders-api"), at("codebases/orders-api/.git"), at("workspaces/main/.git")]));
+    for (const pin of pins) {
+      expect(pin.access).toBe("writable");
+      expect(description.paths.some((entry) => entry.access === "read-only" && entry.path.startsWith(`${pin.path}/`))).toBe(true);
+    }
+    expect(pins.map((entry) => entry.path)).not.toContain(at("codebases/orders-api/src"));
+    expect(descriptionFor({ workingFolder: install.rootDir }).paths.filter((entry) => entry.pin === true)).toEqual([]);
+  });
+
+  it("past the bound of mounts shows repositories read-only as a whole, the deepest first, and says which", () => {
+    const at = (path: string): string => join(install.rootDir, path);
+    for (let index = 0; index < 250; index += 1) put(at(`codebases/r${String(index).padStart(3, "0")}/.git/config`));
+    put(at("codebases/r000/part/.claude/settings.json"));
+    symlinkSync("r000/part", at("codebases/linked"));
+    const description = hostSession();
+    expect(description.paths.length).toBeLessThanOrEqual(MOUNT_BOUND);
+    expect(description.notes?.[0]).toBe(`${at("codebases/r000/part")} is read-only for this run: the sandbox would need more mounts than it takes.`);
+    expect(accessOf(description, at("codebases/r000/part/file"))).toBe("read-only");
+    expect(description.paths.map((entry) => entry.path).filter((path) => path.startsWith(`${at("codebases/r000/part")}/`))).toEqual([]);
+    const writable = Array.from({ length: 250 }, (_, index) => accessOf(description, at(`codebases/r${String(index).padStart(3, "0")}/file`))).filter((access) => access === "writable");
+    expect(writable.length).toBeGreaterThan(50);
+    expect(writable.length).toBeLessThan(250);
+  });
+
   describe("where a repository has no hosts' folder or no git hooks", () => {
     const at = (path: string): string => join(install.rootDir, path);
     const elsewhere = (): string => join(root, "elsewhere", "home-workspace");
@@ -297,10 +325,12 @@ describe("a session of the host, at the install's root", () => {
           at("codebases/feature/.claude"),
           at("codebases/feature/.gemini"),
           at("codebases/feature/.cursor"),
+          ...["workspaces/main/.git", "codebases/orders-api/.git"].flatMap((git) => ["commondir", "config.worktree", "branches", "remotes"].map((name) => at(`${git}/${name}`))),
         ].sort(),
       );
       for (const path of placedPaths(description)) {
-        expect(description.paths.find((entry) => entry.path === path)).toMatchObject({ access: "read-only", from: join(sessionFolder(), "empty"), made: true, placed: true });
+        const file = path.endsWith("/commondir") ? "placed-dot" : path.endsWith("/config.worktree") ? "placed-empty" : undefined;
+        expect(description.paths.find((entry) => entry.path === path)).toMatchObject({ access: "read-only", from: join(sessionFolder(), file ?? "empty"), made: true, placed: true });
         expect(accessOf(description, join(path, "settings.json"))).toBe("read-only");
       }
       expect(accessOf(description, at("codebases/feature/src/a.ts"))).toBe("writable");
@@ -323,7 +353,8 @@ describe("a session of the host, at the install's root", () => {
       const placed = await makeSandboxFolders(description);
       expect(placed.map((folder) => folder.path)).not.toContain(at("workspaces/main/.cursor"));
       expect(placed.map((folder) => folder.path).sort()).toEqual(placedPaths(description).filter((path) => path !== at("workspaces/main/.cursor")).sort());
-      for (const path of placedPaths(description)) expect(statSync(path).isDirectory()).toBe(true);
+      for (const path of placedPaths(description)) expect(statSync(path).isDirectory()).toBe(!/\/(commondir|config\.worktree)$/.test(path));
+      expect(readFileSync(at("workspaces/main/.git/commondir"), "utf-8")).toBe(".\n");
       expect(statSync(join(sessionFolder(), "empty")).isDirectory()).toBe(true);
       put(at("codebases/feature/.claude/settings.json"), "{}\n");
       await removePlacedFolders(placed);

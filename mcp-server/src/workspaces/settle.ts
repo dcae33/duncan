@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LoadedInstance } from "./instance.js";
 import { resolveNamedItems, workspacesHolding, type LayerClash } from "./layers.js";
 import { SETTINGS_FILE, SETTLED_CLASHES_KEY, readSettledClashes, type SettledClash } from "./settings.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Records the operator's choice for a name two workspaces hold in the root's settings file, which
@@ -69,7 +70,7 @@ export function settleClash(instance: LoadedInstance, engineDir: string, request
   }
   const others = readSettledClashes(instance.rootDir).filter((existing) => !(existing.kind === kind && existing.name === name));
   settings[SETTLED_CLASHES_KEY] = [...others, record];
-  writeFileSync(settingsFile, `${JSON.stringify(settings, null, text === undefined ? 2 : indentOf(text))}\n`, "utf-8");
+  writePlain(settingsFile, `${JSON.stringify(settings, null, text === undefined ? 2 : indentOf(text))}\n`);
 
   const settled = { ...instance, settledClashes: [...others, record] };
   return { record, clash: resolveNamedItems(settled, engineDir, "skills").clashes.find((clash) => clash.name === name), settingsFile };

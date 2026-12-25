@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { gradedParts, type CodeTask, type GradedPart } from "./grade.js";
 import { runGraderCommand, writeHiddenTests, type CommandResult } from "./grade-code.js";
 import { BenchmarkError, assertRunsRootIsolated, exportSource, headCommit, leaveOut, linkDependencyPaths } from "./run-dir.js";
 import { CHECKS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { HEAD_COMMIT, loadTasks } from "./schema.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * Checking that a code task measures something: its hidden tests must fail at the base and pass at the
@@ -150,7 +151,7 @@ export async function checkTask(input: { task?: unknown }, context: CheckContext
     };
     const path = checkRecordPath(context.benchmarksDir, taskId);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, `${JSON.stringify(record, null, 2)}\n`);
+    writePlain(path, `${JSON.stringify(record, null, 2)}\n`);
     return record;
   } finally {
     await rm(scratch, { recursive: true, force: true });

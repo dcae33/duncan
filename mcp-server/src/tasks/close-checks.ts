@@ -12,6 +12,7 @@ import { failingTestFiles } from "../tests-for/missed.js";
 import { type JobRunner, type RunnerResult, heavyJobRunner, runPlan } from "../tests-for/run.js";
 import { type CommandTests, buildIsDue, modifiedTime, suiteRunOf, testsRunBy } from "../tests-for/whole-pass.js";
 import { readState, diffStates } from "../tests-for/change.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { emptyMemory, memoryFor, readPassed, updatePassed, withOwn, type FileState } from "../tests-for/passed.js";
 import { bashStart } from "../utils/windows.js";
 import { type ClaimedState, type KeptRepository, keptFolder, unchangedSinceClaim } from "./claimed-state.js";
@@ -362,6 +363,21 @@ const describeProvenBy = (checks: ChecksField): string =>
 export async function checkTask(request: TaskChecksRequest, deps: CloseChecksDeps): Promise<CloseChecked> {
   const subject = `Task ${request.taskId}`;
   const checks = emptyChecks();
+  return unlessWithheld(subject, checks, () => taskChecks(request, subject, checks, deps));
+}
+
+/** A check that needs git where it is not run stays open with the reason, whatever passed before. */
+async function unlessWithheld(subject: string, checks: ChecksField, action: () => Promise<CloseChecked>): Promise<CloseChecked> {
+  try {
+    return await action();
+  } catch (error) {
+    if (!(error instanceof GitWithheld)) throw error;
+    checks.notStarted = error.message;
+    return answer(subject, checks);
+  }
+}
+
+async function taskChecks(request: TaskChecksRequest, subject: string, checks: ChecksField, deps: CloseChecksDeps): Promise<CloseChecked> {
   let places: Copies[] = request.copies ?? [new Map()];
   let covered: Covered = new Map();
   if (request.verify.trim() !== "") {
@@ -454,13 +470,18 @@ export function planProofs(doneWhen: readonly DoneWhenEntry[], tasks: Record<str
 /** The tests of a project's change, as at a close but with no task: what a hook runs before an agent reports. */
 export async function checkChange(project: string, deps: CloseChecksDeps): Promise<CloseChecked> {
   const checks = emptyChecks();
+  const subject = `The change of ${project}`;
+  return unlessWithheld(subject, checks, () => changeChecks(project, subject, checks, deps));
+}
+
+async function changeChecks(project: string, subject: string, checks: ChecksField, deps: CloseChecksDeps): Promise<CloseChecked> {
   if (await hasCodebase(deps, project)) {
     for (const copies of deps.context.copies === undefined ? await openPlaces(project, deps.context) : [deps.context.copies]) {
       await runTests("tests", { project }, "hook", undefined, inPlace(deps, copies), checks);
       if (checks.notStarted !== undefined) break;
     }
   }
-  return answer(`The change of ${project}`, checks);
+  return answer(subject, checks);
 }
 
 /** What a plan's end says where the map runs the whole suite elsewhere: whether it ran now, and when it last passed. */
@@ -486,6 +507,10 @@ async function saidOfWholeSuite(project: string, since: ReadonlyMap<string, stri
 export async function checkMilestone(request: MilestoneChecksRequest, deps: CloseChecksDeps): Promise<CloseChecked> {
   const subject = `Milestone ${request.milestone}`;
   const checks = emptyChecks();
+  return unlessWithheld(subject, checks, () => milestoneChecks(request, subject, checks, deps));
+}
+
+async function milestoneChecks(request: MilestoneChecksRequest, subject: string, checks: ChecksField, deps: CloseChecksDeps): Promise<CloseChecked> {
   const wholePassed: string[] = [];
   if (await hasCodebase(deps, request.project)) {
     const lined = request.projectDir === undefined ? false : ((await readTestMap(request.projectDir).catch(() => null))?.repositories.some((entry) => entry.wholeSuite !== undefined) ?? false);

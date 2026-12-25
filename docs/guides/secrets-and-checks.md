@@ -23,6 +23,8 @@ Each entry of the record names the check that wrote it, in `door`: `task`, `plan
 
 Agents cannot write the record: the generated settings deny it, and only the judgement and a passing whole run change it. Read it to see what is broken and fix it as a job of its own.
 
+Git that these checks run obeys your own git settings and no program a repository's settings name. Where git was not run, the task stays open and the answer says why, with how to allow a setting ([`sandbox.md`](sandbox.md#git-that-duncan-runs-by-itself)).
+
 ## Checks when a plan closes
 
 `complete` runs the whole suite of the project's codebase once, after every task is done, which is after the review and its fixes, and only for a plan that names files under `codebases/{project}/`. It does not run again when the files have not changed since the whole suite passed. Where the test map says `wholeSuite: at-night-and-release`, the close runs the tests of the plan's change in its place and says when the whole suite last passed (`docs/guides/targeted-tests.md`). A failure refuses the close and names the failing tests, those the picks had missed among them. A plan that changes no code, and one closed as superseded, close as before.
@@ -96,3 +98,5 @@ A session's own folder is kept under the system's lasting temporary folder and r
 ### What the guard refuses that is harmless
 
 The guard also refuses some commands that are harmless: a word that only ends like a key file in an inline script (`jq .a.key`), and the name `.env` in a command that edits `.gitignore`. Use the file tools for those.
+
+What a session of the console leaves for you to run is yours to read first. The guard holds, in every repository there when a run starts, what git takes its hooks, settings and remotes from; a repository made in a run is guarded from the next one and named in the session's events. Files your tools obey, such as `.mcp.json`, `CLAUDE.md`, `.husky` and the scripts of a package, are not guarded, and an unfinished rebase is looked at before it is continued. [`sandbox.md`](sandbox.md) says how repositories are found and what a session cannot do there.

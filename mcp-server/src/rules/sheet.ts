@@ -1,8 +1,9 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { ENGINE_PLACE, engineRulesFolder, loadRules, workspaceFolders, type LoadedRule, type RulesPlaces } from "./load.js";
 import { readRulesSettings } from "./settings.js";
+import { replacePlain } from "../utils/plain-write.js";
+import { ownGitSync } from "../utils/own-git.js";
 
 /**
  * The sheet: every rule of the level always, of the engine and of each mounted workspace, one line a
@@ -123,7 +124,7 @@ export const IGNORE_LINE = `/${SHEET_FILE}`;
 
 /** In a root that is a repository whose ignore files do not leave the sheet out, the line to add; nothing anywhere else. */
 export function sheetNotIgnored(rootDir: string): string | undefined {
-  const asked = spawnSync("git", ["check-ignore", "-q", "--", SHEET_FILE], { cwd: rootDir, timeout: 2_000, stdio: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+  const asked = ownGitSync(rootDir, ["check-ignore", "-q", "--", SHEET_FILE], { timeout: 2_000, stdio: "ignore" });
   if (asked.status !== 1) return undefined;
   return `The root is a git repository that does not leave ${SHEET_FILE} out, and the sheet holds rules of workspaces that never leave this machine. Add this line to the root's .gitignore: ${IGNORE_LINE}`;
 }
@@ -133,14 +134,7 @@ export function writeSheet(places: RulesPlaces): Sheet & { path: string; notIgno
   const sheet = sheetOf(places);
   const path = join(places.rootDir, SHEET_FILE);
   mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  try {
-    writeFileSync(temporary, sheet.text);
-    renameSync(temporary, path);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  replacePlain(path, sheet.text);
   const notIgnored = sheetNotIgnored(places.rootDir);
   return { ...sheet, path, ...(notIgnored === undefined ? {} : { notIgnored }) };
 }

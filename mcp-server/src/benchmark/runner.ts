@@ -34,6 +34,7 @@ import { workThrough, type Work } from "./sessions.js";
 import { readComparison, type Comparison } from "./verdict.js";
 import { fingerprintSide, holdingsOf, type PlannedSide } from "./side.js";
 import { HEAD_COMMIT, loadConfigurations, loadTasks, type Configuration, type Task, type TaskSource } from "./schema.js";
+import { writePlain } from "../utils/plain-write.js";
 
 /**
  * A benchmark round in two steps. The plan step validates the inputs, writes the round plan with its
@@ -597,7 +598,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           task,
           conversationsDir,
           // Made before the session starts, so that the sandbox can show it read-only: a session cannot put another number in it.
-          prepare: () => writeFile(pidFile, ""),
+          prepare: async () => writePlain(pidFile, ""),
           finish: () => rm(pidFile, { force: true }),
           session: {
             runDir: directory.runDir,
@@ -627,7 +628,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           },
         });
         // Written when no session is left to find it.
-        if (diff !== undefined) await writeFile(join(directory.runDir, AGENT_DIFF_FILE), diff);
+        if (diff !== undefined) writePlain(join(directory.runDir, AGENT_DIFF_FILE), diff);
 
         if (work.refused !== undefined && work.runs.length === 0) {
           // Nothing ran here, so nothing is left in the way of running the plan later.

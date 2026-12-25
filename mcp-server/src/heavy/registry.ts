@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { replacePlain } from "../utils/plain-write.js";
 
 /**
  * The machine-wide registry of running heavy jobs: one JSON file per job in a directory under the
@@ -27,6 +28,15 @@ export const ENTRY_STALE_MS = 60_000;
 export function currentPidSpace(): string | null {
   try {
     return readlinkSync("/proc/self/ns/pid");
+  } catch {
+    return null;
+  }
+}
+
+/** The kernel's mark of this start of the system, or null where it gives none: process numbers and start times are counted anew after a restart. */
+export function currentBootId(): string | null {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim() || null;
   } catch {
     return null;
   }
@@ -146,9 +156,7 @@ export function startHeartbeat(dir: string, entries: () => HeavyJobEntry[], inte
 function writeEntry(dir: string, entry: HeavyJobEntry): void {
   mkdirSync(dir, { recursive: true });
   // Written aside and renamed in, so a reader never sees half a file.
-  const temporary = join(dir, `.${entry.id}.${process.pid}.tmp`);
-  writeFileSync(temporary, `${JSON.stringify(entry, null, 2)}\n`);
-  renameSync(temporary, join(dir, `${entry.id}${JSON_SUFFIX}`));
+  replacePlain(join(dir, `${entry.id}${JSON_SUFFIX}`), `${JSON.stringify(entry, null, 2)}\n`);
 }
 
 /** Enter a job before it starts, held by the calling process until the job's own pid is known. */
@@ -280,7 +288,7 @@ export function tryLock(lock: string, deadline: number): boolean {
   for (;;) {
     try {
       mkdirSync(lock);
-      writeFileSync(join(lock, LOCK_OWNER), `${process.pid} ${currentPidSpace() ?? ""}\n`);
+      writeFileSync(join(lock, LOCK_OWNER), `${process.pid} ${currentPidSpace() ?? ""}\n`, { flag: "wx" });
       return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

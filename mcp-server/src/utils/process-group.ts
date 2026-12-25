@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { writeFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
+import { writePlain } from "./plain-write.js";
 
 /**
  * Everything a run starts lives in one process group: the agent, and the test runners and builds the
@@ -70,14 +71,19 @@ export async function killGroup(group: number, graceMs = TERMINATE_GRACE_MS, { p
 /** Track a live group, optionally with a pid file in its run directory so another process can see and stop it. */
 export async function trackGroup(group: number, pidFile?: string): Promise<void> {
   live.add(group);
-  if (pidFile !== undefined) await writeFile(pidFile, `${group}\n`).catch(() => undefined);
+  try {
+    if (pidFile !== undefined) writePlain(pidFile, `${group}\n`);
+  } catch {
+    // A group that cannot be noted still runs; only a stop from outside does not find it.
+  }
 }
 
 export async function untrackGroup(group: number, pidFile?: string): Promise<void> {
   live.delete(group);
   // The leader has exited, but a child that outlived it is still in the group.
   if (isGroupAlive(group)) await killGroup(group, 0);
-  if (pidFile !== undefined) await rm(pidFile, { force: true });
+  // One that cannot be taken away must not end whoever started the program; the next run of the same folder takes it away first.
+  if (pidFile !== undefined) await rm(pidFile, { force: true }).catch(() => undefined);
 }
 
 export const interruption = { requested: false };

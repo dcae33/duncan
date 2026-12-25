@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { z } from "zod";
 import { issueLines } from "../utils/errors.js";
+import { GitWithheld } from "../utils/own-git.js";
 import { git } from "../utils/run-git.js";
 import { listContainers, listServers, processesUnder, runDocker, type ContainerReport, type DockerRunner, type ServerReport } from "./processes.js";
 import { listTestData, type TestDataReport } from "./test-data.js";
@@ -66,7 +67,7 @@ export async function buildHousekeepingReport(input: { project: string; fetch?: 
   const fetchFailures: HousekeepingReport["fetchFailures"] = [];
   if (input.fetch) {
     for (const [repository, directory] of Object.entries(await findProjectRepositories(codebaseDir))) {
-      await git(directory, ["fetch", "--quiet"]).catch((error: Error) => fetchFailures.push({ repository, reason: error.message.trim().split("\n").pop() ?? error.message }));
+      await git(directory, ["fetch", "--quiet"], {}, { fetch: true }).catch((error: Error) => fetchFailures.push({ repository, reason: error instanceof GitWithheld ? error.message : (error.message.trim().split("\n").pop() ?? error.message) }));
     }
   }
   const [inventory, servers, containerResult, testData] = await Promise.all([

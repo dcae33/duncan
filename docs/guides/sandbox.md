@@ -16,13 +16,17 @@ Writable:
 - a temporary folder of its own, which is `/tmp` inside and lies on disk;
 - a folder of its own for the CLI's records, which is dropped with the session;
 - the transcripts folder the CLI keeps for the session's working folder, so the night and the benchmark find the transcript afterwards. A benchmark run with a second session or corrections has a folder of its own for each conversation, beside the round's run directories, and each session is shown the one of its conversation. A session whose working folder is the install or a workspace, such as the recall eval, writes its transcript into its own folder instead, and your conversations kept for that folder are not seen;
-- a session of the console's host, which works at the install's root, writes only the workspaces (wherever they lie), the `codebases` folder, the scratch folder `.ai/scratch`, the records of the hooks named under [Duncan's records](#duncans-records), and a folder of its own under `assistant/host/` for its conversation and for what it asks the person. The root, the engine, the rest of `assistant/`, the hooks and settings of the install and of every repository in it, and each repository's git hooks and configuration stay read-only. [`host-sessions.md`](host-sessions.md) has the whole list;
+- a session of the console's host, which works at the install's root, writes only the workspaces (wherever they lie), the `codebases` folder, the scratch folder `.ai/scratch`, the records of the hooks named under [Duncan's records](#duncans-records), and a folder of its own under `assistant/host/` for its conversation and for what it asks the person. The root, the engine, the rest of `assistant/`, the hooks and settings of the install and of every repository in it, and each repository's git hooks and configuration stay read-only. For one run a whole repository, workspace or `codebases` folder is read-only where `.claude`, `.gemini`, `.cursor`, `.git`, `.git/hooks` or `.git/config` is a link, wherever it leads, or cannot be looked at, as a named pipe, a socket or a device there cannot, and a codebase that is a link to a folder outside what the session writes is not followed. In every repository in what it writes, at any depth, git is held where it takes its hooks, settings and remotes from, as [`host-sessions.md`](host-sessions.md) lists. [`host-sessions.md`](host-sessions.md) has the whole list;
 - the registry of heavy jobs, which every session but a benchmark run shares;
 - on the subscription, the CLI's sign-in file, the one file of the CLI's folder it writes.
 
+Two sessions of the console may run at once and write the same folders. Before the agent of one starts, the sandbox is checked to show in those folders what was meant. Where a folder changed while the sandbox was being built, the run fails before the agent starts, the session's events say which folder, and the message can be sent again.
+
+A session of the console cannot rename or remove a repository, or a folder above what guards it or above a hidden file, that was there when its run began: each such folder is a mount of its own. A rename across the edge of such a folder is one between two mounts, which `mv` and most programs carry out by copying and `git mv` refuses. A sandbox is given at most 1,500 mounts, since a start takes longer with the square of their number: 0.7 seconds at 1,000 and 1.6 at 1,500 on the machine it was timed on. A repository takes about eleven, so some 130 are writable at once. Past the bound, folders under `codebases` that hold no repository are read-only for the run first, then repositories, the deepest first, and where even that is too many, the folder that holds them. The session's events say which.
+
 Absent: everything else, the rest of your home included. Your own `~/.claude.json`, which holds your MCP servers, is not there either: the CLI starts with an empty file of state of its own.
 
-Hidden: inside the folders a session can see, every file whose name is on the list of secrets files (env files of every name, private keys and key stores) reads as empty and cannot be written, moved or removed. The credential file of your model setting is never visible. A file with a listed name that the session makes itself, in a folder it may write, is its own. An entry you lifted with `withoutShipped` changes what your own sessions may read and does not show the file to a session Duncan starts. The search for these files runs at each start: about a quarter of a second once the disk cache is warm and about two seconds the first time, measured on one install of 52,000 files.
+Hidden: inside the folders a session can see, every file whose name is on the list of secrets files (env files of every name, private keys and key stores) reads as empty and cannot be written, moved or removed. The credential file of your model setting is never visible. A link with a listed name hides what it leads to, except a folder and what guides or runs every session: the engine, the system and the programs, the folders of the hosts, `.ai` apart from its scratch folder, and the files at the top of the install. A folder that can be entered and not listed is shown empty. A file with a listed name that the session makes itself, in a folder it may write, is its own. An entry you lifted with `withoutShipped` changes what your own sessions may read and does not show the file to a session Duncan starts. The search for these files runs at each start: about a quarter of a second once the disk cache is warm and about two seconds the first time, measured on one install of 52,000 files.
 
 A benchmark run sees less than the other sessions. It gets its sign-in, its limit and its denials from the install, and it is not shown the install, a workspace, or the settings, hooks, plugins, skills and commands of the CLI's own folder in your home. So it cannot read the tasks with their answers, the records of earlier runs, your notes or the source of the repository a task was taken from. It sees the system and the programs, its own run directory, its own folder of records and transcripts, and read only the real folders its task links as dependencies. It keeps a registry of heavy jobs of its own in its temporary folder, since the shared one names the commands and folders of other jobs: a heavy job it starts is not counted outside, nor theirs by it. A run whose dependencies cannot be shown without more, such as a package folder with a link to the source of a sibling package, is refused with the path when the round is planned.
 
@@ -74,7 +78,7 @@ In the night's report the job is skipped with the rule `model-sandbox`, the mode
 
 A timeout, a stop and the night's stop end everything inside the sandbox outright. The CLI is killed with no warning, so it cannot write the last lines of its transcript, run its end hooks, print its result line with the cost or remove its own temporary files, which go with the session's folder. A session ended that way has no printed cost, so the spending count records it at its cap. A command that cannot be started inside is counted at its cap as well. What the session had written before it was cut stays.
 
-The session's folder lies under the system's lasting temporary folder, `/var/tmp`, in a folder named `duncan-session-` with numbers after it. It is removed when the session ends, or at the start of the next sandboxed session when the process that started it was killed. Folders named `duncan-session-` with no numbers after it, left by the version before, are not removed by Duncan and can be removed by hand.
+The session's folder lies under the system's lasting temporary folder, `/var/tmp`, in a folder named `duncan-session-` with numbers after it. It is removed when the session ends, or at the start of the next sandboxed session when the process that started it was killed or the system was restarted meanwhile. Folders named `duncan-session-` with no numbers after it, left by the version before, are not removed by Duncan and can be removed by hand.
 
 ## Duncan's records
 
@@ -110,7 +114,31 @@ To make the install full, install bubblewrap as under [Install bubblewrap and ch
 
 Until 1.0.14 a file `session-sandbox.yaml` at the root could run sessions outside the sandbox; it is no longer read, and `models-status` and the upgrade's report say so while it is there, and leave it for you to remove.
 
+## Git that Duncan runs by itself
+
+Duncan runs git outside the sandbox for its own work: the night's picture of the repositories, the files a task's claim keeps, the tests of a change, the review's difference, the commits of a workspace's memory, the export of a benchmark and the fetch you ask housekeeping for. That git obeys your own git settings and no program a repository's own settings name.
+
+- **Left out for every command:** the repository's watcher (`core.fsmonitor`), its hooks, programs for differences and texts, the check of signatures, and any look inside a repository that lies in it. No command reaches another repository, so nothing missing is fetched while git reads; the fetch you ask for reaches `file`, `git`, `http`, `https` and `ssh` addresses.
+- **Left out before a command that touches files:** every filter the repository's settings bring, by name. Your filter of the same name stands in its place. Where the repository's settings hold a name Duncan does not know, your filters are not used there either, since a filter can read further programs from them. The names it knows are the ones git and common tools write by themselves: how the files are read, who commits, branches, remotes' addresses, submodules, pull, push, fetch and colours.
+- **What that costs:** a file such a filter turns can read as changed when it was only touched.
+- **Refused:** where the repository's settings name a filter or an unknown name, Duncan takes no code out of git, makes no commit and no put-back of the memory, and exports nothing for a benchmark. A fetch is refused where they name a program for the transport. A commit of the memory runs your own commit checks, and is refused where the repository names a folder of hooks of its own.
+- **Not looked at:** a repository made while a session is running is one that session does not hold, so commands that touch its files wait until the session has ended. A close and a claim stay open with the reason, a turn's end says that the tests were not run, and the night's report says that the repository was not looked at.
+
+To allow a program, write it into your own git settings, for that one repository with git's condition on the folder. In `~/.gitconfig`:
+
+```
+[includeIf "gitdir:/path/to/repository/"]
+	path = ~/.gitconfig-repository
+```
+
+and in that file the settings with the values you want, such as `clean` and `smudge` under `[filter "name"]`. A refusal and the night's report name the repository and the settings, never their values, and give these lines. A program that lies in the repository can be changed by a session.
+
 ## What the sandbox does not cover
+
+- A repository a session of the console creates during a run is guarded from the next run on; the session's events name it at the run's end.
+- Repositories are found at any depth in the workspaces, `codebases` and `.ai/scratch`, by their `.git` or as bare ones. The search does not enter `node_modules` and follows no link, so what lies there or behind a link is not guarded.
+- Files your own tools obey, such as `.mcp.json`, `CLAUDE.md`, `.husky` and the scripts of a package, are a session's ordinary work: read what it wrote in a codebase before you run it outside.
+- An unfinished rebase a session left can hold a command that runs when you continue it.
 
 - Sessions you open yourself, in your terminal or your editor. They run as before, with the settings' denials and the guard.
 - The night's free jobs: commands that start no model session. They run as your user, as before.

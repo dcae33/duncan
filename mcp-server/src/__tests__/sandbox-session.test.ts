@@ -6,7 +6,8 @@ import { transcriptFolderName } from "../utils/claude-transcripts";
 import { killGroup } from "../utils/process-group";
 import { claudeAdapter } from "../models/claude-adapter";
 import { removeLeftSessionFolders, startSession, type ModelInstall, type SessionRequest, type SessionResult } from "../models/session";
-import { INSTALL_LINE } from "../sandbox/bubblewrap";
+import * as bubblewrap from "../sandbox/bubblewrap";
+import * as sandboxRules from "../sandbox/rules";
 import { assertBuildFresh } from "./helpers/built-command";
 import { makeFakeClaude, type FakeClaude } from "./helpers/fake-claude";
 import { OUTSIDE_SANDBOX } from "./helpers/open-sessions";
@@ -261,7 +262,7 @@ describe("refused, inside or outside", () => {
     process.env.PATH = join(base, "empty");
     try {
       const result = await startSession(request());
-      expect(result.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining(INSTALL_LINE) as string });
+      expect(result.notStarted).toEqual({ rule: "model-sandbox", reason: expect.stringContaining(bubblewrap.INSTALL_LINE) as string });
       expect(result.notStarted?.reason).toMatch(/^This install is a trial of Duncan, since this machine cannot build the sandbox: bubblewrap is not installed/);
     } finally {
       process.env.PATH = path;
@@ -342,9 +343,65 @@ describe("folders a starter that is gone left behind", () => {
     const record = (path: string, inodeOffset = 0): Record<string, unknown> => ({ path, device: statSync(path).dev, inode: statSync(path).ino + inodeOffset });
     const gone = folder(`duncan-session-${SPACE}-4194300-1-gggggg`);
     writeFileSync(join(gone, "placed.json"), JSON.stringify([record(empty), record(filled), record(other, 1)]));
-    await removeLeftSessionFolders(parent);
+    // The lock below a home of the test's own.
+    await removeLeftSessionFolders(parent, { home: parent });
     expect(existsSync(gone)).toBe(false);
     expect([empty, filled, other].map((path) => existsSync(path))).toEqual([false, true, true]);
+    rmSync(join(places, ".."), { recursive: true, force: true });
+  });
+
+  const EARLIER_BOOT = "00000000-0000-4000-8000-000000000000";
+  const thisBoot = (): string => readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim();
+  const recordOfStart = (path: string, boot?: string): void => writeFileSync(join(path, "run.json"), JSON.stringify({ written: [], repositories: [], ...(boot === undefined ? {} : { boot }) }));
+  const living = (end: string): string => folder(`duncan-session-${SPACE}-${process.pid}-${started(process.pid)}-${end}`);
+
+  it("removes the folder of an earlier start of the system though a process has its starter's number, in any process space, and keeps one of this start and one that says none", async () => {
+    const earlier = living("aaaaaa");
+    const earlierBeside = folder("duncan-session-1-4194300-1-bbbbbb");
+    const now = living("cccccc");
+    const nowBeside = folder("duncan-session-1-4194300-1-dddddd");
+    const unsaid = living("eeeeee");
+    const notOurs = folder(`other-${SPACE}-4194300-1-ffffff`);
+    for (const path of [earlier, earlierBeside, notOurs]) recordOfStart(path, EARLIER_BOOT);
+    for (const path of [now, nowBeside]) recordOfStart(path, thisBoot());
+    recordOfStart(unsaid);
+    await removeLeftSessionFolders(parent);
+    expect([earlier, earlierBeside].map((path) => existsSync(path))).toEqual([false, false]);
+    expect([now, nowBeside, unsaid, notOurs].map((path) => existsSync(path))).toEqual([true, true, true, true]);
+  });
+
+  it("takes away what earlier starts placed where it is still empty or as made and their own, also where the disk has another number after the restart", async () => {
+    const places = join(sandboxTestRoot("left-earlier"), "repository");
+    const names = ["empty", "filled", "renumbered", "replaced", "other", "file", "written", "shared"];
+    const [empty, filled, renumbered, replaced, other, file, written, shared] = names.map((name) => join(places, name));
+    for (const path of [empty, filled, renumbered, replaced, other, shared]) mkdirSync(path, { recursive: true });
+    for (const path of [file, written]) writeFileSync(path, ".\n");
+    writeFileSync(join(filled, "mine.md"), "the person's\n");
+    const record = (path: string, changed: Record<string, unknown> = {}): Record<string, unknown> => {
+      const { dev, ino, birthtimeMs } = statSync(path);
+      return { path, device: dev, inode: ino, born: birthtimeMs, ...changed };
+    };
+    const elsewhere = statSync(places).dev + 16;
+    const first = living("gggggg");
+    const second = living("hhhhhh");
+    for (const path of [first, second]) recordOfStart(path, EARLIER_BOOT);
+    writeFileSync(
+      join(first, "placed.json"),
+      JSON.stringify([
+        record(empty),
+        record(filled, { device: elsewhere }),
+        record(renumbered, { device: elsewhere }),
+        record(replaced, { device: elsewhere, born: statSync(replaced).birthtimeMs - 1000 }),
+        record(other, { inode: statSync(other).ino + 1 }),
+        record(file, { device: elsewhere, content: ".\n" }),
+        record(written, { content: "" }),
+        record(shared),
+      ]),
+    );
+    writeFileSync(join(second, "placed.json"), JSON.stringify([record(shared)]));
+    // The lock below a home of the test's own.
+    await removeLeftSessionFolders(parent, { home: parent });
+    expect(names.filter((name) => existsSync(join(places, name)))).toEqual(["filled", "replaced", "other", "written"]);
     rmSync(join(places, ".."), { recursive: true, force: true });
   });
 
@@ -362,5 +419,43 @@ describe("folders a starter that is gone left behind", () => {
     } finally {
       rmSync(left, { recursive: true, force: true });
     }
+  }, 30_000);
+});
+
+describe("a sandbox of the host that a changing folder spoils", () => {
+  beforeEach(() => {
+    mkdirSync(join(root, "codebases", "orders-api"), { recursive: true });
+  });
+  afterEach(() => void jest.restoreAllMocks());
+
+  const hostRequest = (told: string[]): SessionRequest => request({ cwd: root, isHostSession: true, writable: [work], tell: (sentence) => told.push(sentence) });
+
+  itInSandbox("ends before the agent starts, says which folder and that the message can be sent again, and lets the next start run", async () => {
+    const honest = bubblewrap.expectedMounts;
+    jest.spyOn(bubblewrap, "expectedMounts").mockImplementationOnce((description, emptyFile) => {
+      const expected = honest(description, emptyFile);
+      if (expected !== undefined) expected.required[join(root, "codebases")] = "0:0 /another";
+      return expected;
+    });
+    const told: string[] = [];
+    const ended = await startSession(hostRequest(told));
+    expect(ended.endedEarly).toBe(`A folder changed while the sandbox was being built (${join(root, "codebases")}), so the session did not start: the message can be sent again.`);
+    expect(told).toEqual([ended.endedEarly]);
+    expect(ended.stdout).toBe("");
+    expect(fake.calls()).toEqual([]);
+
+    expect(await startSession(hostRequest(told))).toMatchObject({ exitCode: 0, sandbox: "sandboxed" });
+    expect(fake.calls()).toHaveLength(1);
+    expect(told).toHaveLength(1);
+  }, 30_000);
+
+  itInSandbox("is told in the same way when the folders cannot be made, and throws nothing", async () => {
+    jest.spyOn(sandboxRules, "makeSandboxFolders").mockRejectedValueOnce(Object.assign(new Error("ENOENT: no such file or directory"), { path: join(root, "codebases", "gone") }));
+    const told: string[] = [];
+    const ended = await startSession(hostRequest(told));
+    expect(ended.endedEarly).toContain(`A folder changed while the sandbox was being built (${join(root, "codebases", "gone")})`);
+    expect(told).toEqual([ended.endedEarly]);
+    expect(fake.calls()).toEqual([]);
+    expect((await startSession(hostRequest(told))).exitCode).toBe(0);
   }, 30_000);
 });

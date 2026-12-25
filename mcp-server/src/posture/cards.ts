@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { replacePlain } from "../utils/plain-write.js";
 
 /**
  * Decision-card inbox — the file-canonical bus of the control-posture protocol.
@@ -245,7 +246,5 @@ export async function loadCards(cardPath: string): Promise<LoadResult> {
 export async function saveCards(cardPath: string, cards: Card[]): Promise<void> {
   const record: CardFile = { v: CARD_SCHEMA_VERSION, cards };
   await mkdir(dirname(cardPath), { recursive: true });
-  const tmpPath = `${cardPath}.tmp`;
-  await writeFile(tmpPath, stringifyYaml(record, { indent: 2 }), "utf-8");
-  await rename(tmpPath, cardPath);
+  replacePlain(cardPath, stringifyYaml(record, { indent: 2 }));
 }
