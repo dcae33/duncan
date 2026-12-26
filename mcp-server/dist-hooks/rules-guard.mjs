@@ -32,8 +32,12 @@ try {
   } catch {
     tool = undefined;
   }
-  // A read is only said to, so a root whose rules speak of no read is let through before the rules load.
-  if (tool === "Read" && !(await import("../dist/rules/read-filter.js")).anyRuleOnReads(rootDir, engineDir)) process.exit(0);
+  // A read is only said to, so a root whose rules speak of no read is let through before the rules load, unless the file is one no session reads.
+  if (tool === "Read" && !(await import("../dist/rules/read-filter.js")).anyRuleOnReads(rootDir, engineDir)) {
+    const { secretFolderReached } = await import("../dist/secrets/install-folders.js");
+    const step = JSON.parse(input);
+    if (secretFolderReached(String(step.tool_input?.file_path ?? ""), step.cwd || rootDir, rootDir) === undefined) process.exit(0);
+  }
   const { runRulesGuard } = await import("../dist/rules/decide.js");
   output = runRulesGuard(input, { rootDir, engineDir });
 } catch {

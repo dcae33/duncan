@@ -7,6 +7,8 @@ import type { RulesPlaces } from "./load.js";
 import { moveBackText, moveGroupText, readMoveBack, readMoveGroup, type MoveBack, type MoveGroup } from "./move-group.js";
 import { readRule, type Rule } from "./record.js";
 import { repositoryHookText, type RepositoryHookInput } from "./repository.js";
+import { ALLOWANCE_ACTIONS, allowanceText, type AllowanceChange } from "../hand-over/allowed.js";
+import { readHandOverContent, shownText, type HandOverContent } from "../hand-over/shown.js";
 import { parseSetInput, rulesSet, type SetInput } from "./set.js";
 import { RULES_SETTINGS_FILE } from "./settings.js";
 import { knowledgeText, type KnowledgeInput, type ProposedFile } from "../knowledge/proposed.js";
@@ -22,13 +24,13 @@ import { writePlain } from "../utils/plain-write.js";
 
 export const PROPOSALS_FOLDER = "assistant/rules/proposals";
 
-/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move, a repository's hook, the looks of a plan and pages of knowledge, the one that saves it, since no other keeps one. */
-export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete", knowledge: "knowledge-propose" } as const;
+/** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move, a repository's hook, the looks of a plan, pages of knowledge and a hand-over, the one that saves it, since no other keeps one. */
+export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete", knowledge: "knowledge-propose", "hand-over": "hand-over", "hand-over-allowance": "proposal-save" } as const;
 export type ProposalKind = keyof typeof PROPOSAL_KINDS;
 /** The kinds that change the memory of a place; the owner's switch of the rule on the memory speaks of these alone. */
 export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule", "rules-move", "rules-move-back"] as const;
 /** The kinds that a command of their own makes, so that nothing the text says is made up by an agent. */
-export const MADE_KINDS: readonly string[] = ["rule", "rules-move", "rules-move-back"];
+export const MADE_KINDS: readonly string[] = ["rule", "rules-move", "rules-move-back", "hand-over"];
 export const isOfMemory = (kind: ProposalKind): boolean => (MEMORY_KINDS as readonly string[]).includes(kind);
 
 export interface LearnedInput {
@@ -81,7 +83,9 @@ export type ProposalContent =
   | { kind: "rules-settings"; input: SetInput }
   | { kind: "repository-hook"; input: RepositoryHookInput }
   | { kind: "plan-looks"; input: LooksInput }
-  | { kind: "knowledge"; input: KnowledgeInput };
+  | { kind: "knowledge"; input: KnowledgeInput }
+  | { kind: "hand-over"; input: HandOverContent }
+  | { kind: "hand-over-allowance"; input: AllowanceChange };
 
 export interface SavedProposal {
   name: string;
@@ -97,7 +101,7 @@ export class ProposalFault extends Error {}
 const STAYS_FOR_MS = 14 * 24 * 60 * 60 * 1000;
 const NAME_FORM = /^[a-z0-9][a-z0-9-]{0,80}$/;
 /** Half of the digest, which still leaves no way to make two contents of one mark. */
-const MARK_LENGTH = 32;
+export const MARK_LENGTH = 32;
 
 type Fields = Record<string, unknown>;
 
@@ -161,6 +165,17 @@ export function contentOf(kind: unknown, data: unknown): ProposalContent {
       const isFile = (file: unknown): file is ProposedFile => isFields(file) && typeof file.file === "string" && typeof file.text === "string" && ["string", "undefined"].includes(typeof file.was) && Object.keys(file).every((field) => ["file", "text", "was"].includes(field));
       if (!Array.isArray(files) || files.length === 0 || !files.every(isFile)) throw new ProposalFault("A proposal of the kind knowledge needs files as a list of file, text and was.");
       return { kind, input: { ...(input as Omit<KnowledgeInput, "files">), files } };
+    }
+    case "hand-over": {
+      const read = readHandOverContent(data);
+      if ("fault" in read) throw new ProposalFault(`The proposal holds no hand-over that can be read, at ${read.fault}.`);
+      return { kind, input: read.content };
+    }
+    case "hand-over-allowance": {
+      const { folders, ...input } = fieldsOf(kind, data, ["action", "workspace", "receiver"], [], ["folders"]);
+      if (!(ALLOWANCE_ACTIONS as readonly unknown[]).includes(input.action)) throw new ProposalFault(`A proposal of the kind ${kind} needs action as ${ALLOWANCE_ACTIONS.join(" or ")}.`);
+      if (!Array.isArray(folders) || folders.length === 0 || !folders.every((folder) => typeof folder === "string")) throw new ProposalFault(`A proposal of the kind ${kind} needs the receiver's folders, which proposal-save takes from the setting.`);
+      return { kind, input: { ...(input as Omit<AllowanceChange, "folders">), folders } };
     }
     default:
       throw new ProposalFault(`No kind of proposal is named ${String(kind)} (the kinds: ${Object.keys(PROPOSAL_KINDS).join(", ")}).`);
@@ -269,6 +284,10 @@ export function proposalText(content: ProposalContent, places: RulesPlaces, rule
       return looksText(content.input);
     case "knowledge":
       return knowledgeText(content.input);
+    case "hand-over":
+      return shownText(content.input);
+    case "hand-over-allowance":
+      return allowanceText(content.input);
   }
 }
 
@@ -289,6 +308,10 @@ function aboutOf(content: ProposalContent): string {
       return `${content.input.project}-${content.input.milestone}`;
     case "knowledge":
       return content.input.project;
+    case "hand-over":
+      return `${content.input.form}-${content.input.receiver}`;
+    case "hand-over-allowance":
+      return `${content.input.workspace}-${content.input.receiver}`;
     default:
       return targetName(content.input.target);
   }
@@ -316,6 +339,8 @@ const isSaved = (rootDir: string, name: string): boolean => statSync(fileOf(root
 export function saveProposal(rootDir: string, content: ProposalContent, now = Date.now()): { name: string; mark: string } {
   clearOldProposals(rootDir, now);
   const mark = markOf(content);
+  // The note may be of a question that was answered with no; what is saved again is asked about again.
+  rmSync(askedNoteOf(rootDir, mark), { force: true });
   const base = nameFor(content);
   for (let number = 1; ; number += 1) {
     const name = number === 1 ? base : `${base}-${number}`;
@@ -347,6 +372,24 @@ export function readProposal(rootDir: string, name: string): SavedProposal {
   }
 }
 
+/** The mark and the kind of each saved proposal that is still open; a file that cannot be read cannot be kept either, and is left out. */
+export function openMarks(rootDir: string): { mark: string; kind: ProposalKind }[] {
+  let files: string[];
+  try {
+    files = readdirSync(join(rootDir, PROPOSALS_FOLDER));
+  } catch {
+    return [];
+  }
+  return files.flatMap((file) => {
+    try {
+      const { content, keptAt } = readProposal(rootDir, basename(file, ".json"));
+      return keptAt === undefined ? [{ mark: markOf(content), kind: content.kind }] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** The proposal that a name and a mark speak of, still open and as it was shown; anything else is a fault that says what to do. */
 export function openProposal(rootDir: string, name: string, mark: string): SavedProposal {
   const saved = readProposal(rootDir, name);
@@ -355,8 +398,22 @@ export function openProposal(rootDir: string, name: string, mark: string): Saved
   return saved;
 }
 
+/** A proposal that was made again is taken away, so that no yes can be given to it. */
+export const dropProposal = (rootDir: string, name: string): void => rmSync(fileOf(rootDir, readProposal(rootDir, name).name), { force: true });
+
+export const ASKED_NOTE_ENDING = ".asked";
+/** The empty file that says the person was asked about a mark; it lies with the proposals, is guarded as they are and goes as they do. */
+const askedNoteOf = (rootDir: string, mark: string): string => join(rootDir, PROPOSALS_FOLDER, `${mark}${ASKED_NOTE_ENDING}`);
+
+export const noteAsked = (rootDir: string, { content }: SavedProposal): void => writePlain(askedNoteOf(rootDir, markOf(content)), "");
+
+export const wasAsked = (rootDir: string, mark: string): boolean => statSync(askedNoteOf(rootDir, mark), { throwIfNoEntry: false })?.isFile() === true;
+
 /** A kept proposal is closed, so that it is not kept again. */
-export const closeProposal = (rootDir: string, saved: SavedProposal, now = Date.now()): void => writeSaved(rootDir, { ...saved, keptAt: new Date(now).toISOString() });
+export function closeProposal(rootDir: string, saved: SavedProposal, now = Date.now()): void {
+  writeSaved(rootDir, { ...saved, keptAt: new Date(now).toISOString() });
+  rmSync(askedNoteOf(rootDir, markOf(saved.content)), { force: true });
+}
 
 /** Take away what has lain longer than its time, answered or not; also a file that cannot be read. */
 export function clearOldProposals(rootDir: string, now = Date.now()): void {

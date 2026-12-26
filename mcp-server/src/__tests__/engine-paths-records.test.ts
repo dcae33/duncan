@@ -78,6 +78,7 @@ describe("engine-paths and the records that state what was read", () => {
     expect(recordFolder(RESEARCH, { dated: true })).toBe("workspaces/main/projects/billing/research");
     expect(recordFolder(DATED, { dated: true })).toBe("workspaces/main/projects/billing");
     expect(recordFolder(MEMORY, { dated: true })).toBeUndefined();
+    expect(recordFolder("workspaces/main/projects/billing/history/2026-10.md")).toBe("workspaces/main/projects/billing/history");
     expect(recordFolder("workspaces/main/projects/billing/plans/20260101-plan.md")).toBe("workspaces/main/projects/billing/plans");
   });
 });

@@ -22,7 +22,7 @@ export interface RunnerResult {
 }
 
 /** Runs one job through the heavy-job runner; the tests of this module stand in for it. */
-export type JobRunner = (command: string[], cwd: string, kind: "build" | "test") => Promise<RunnerResult>;
+export type JobRunner = (command: string[], cwd: string, kind: "build" | "test", limitMinutes?: number) => Promise<RunnerResult>;
 
 export interface RunContext {
   rootDir: string;
@@ -72,14 +72,14 @@ export function withoutHookVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 
 /** The job runner of the command: the heavy-job runner's own function, its output passed through and kept. */
 export function heavyJobRunner(deps: HeavyRunDeps, write: (text: string) => void, env: NodeJS.ProcessEnv = process.env): JobRunner {
-  return async (command, cwd, kind) => {
+  return async (command, cwd, kind, limitMinutes) => {
     let output = "";
     const take = (text: string): void => {
       output += text;
       write(text);
     };
     const summary = await runHeavy(
-      { command, cwd, kind, timeoutMinutes: 30, env: withoutHookVariables(env) },
+      { command, cwd, kind, timeoutMinutes: 30, ...(limitMinutes === undefined ? {} : { limitMinutes }), env: withoutHookVariables(env) },
       { ...deps, print: (line) => take(`${line}\n`), sink: { stdout: take, stderr: take } },
     );
     take(`${formatSummary(summary)}\n`);

@@ -4,7 +4,7 @@ import { createServer, type Server, type IncomingMessage, type ServerResponse } 
 import type { Server as SecureServer } from "node:https";
 import { buildDashboardModel, whatChangedFolder, loadKnowledgeIndexView, loadKnowledgePageView, loadKnowledgeSearchView } from "./model.js";
 import { renderKnowledgeIndexPage, renderKnowledgePage, renderKnowledgeSearchPage } from "./knowledge-view.js";
-import { renderProjectPage, waitingMark, withTop, type WaitingSessions } from "./templates.js";
+import { PERSON_STYLE, personLine, renderProjectPage, waitingMark, withPerson, withTop, type WaitingSessions } from "./templates.js";
 import { config } from "../config.js";
 import { projectsDirFor } from "../utils/files.js";
 import { projectsDirs } from "../workspaces/resolve.js";
@@ -28,6 +28,7 @@ import { renderSessionPage, renderSessionPart, SESSION_SCRIPT_PATH, sessionPageS
 import { SESSION_SCRIPT } from "./session-script.js";
 import { listDeskSessions, readDeskSession } from "../host/desk.js";
 import { deskPageStyleElement, renderDeskPage } from "./desk-view.js";
+import { partsOfAPerson, whoElseCanRead } from "../host/openness.js";
 import { DEVICES_SCRIPT, DEVICES_SCRIPT_PATH, PASS_RENEWAL_PATH, PASS_RENEWAL_SCRIPT, PASS_RENEWAL_SCRIPT_PATH } from "./devices-script.js";
 import { devicesStyleElement, noticesOf, renderDevicesPage } from "./devices-view.js";
 import type { DevicePages } from "../host/pairing.js";
@@ -73,6 +74,8 @@ type SessionAnswer = { answer: unknown } | { refused: string };
 
 const sessionId = z.string().min(1);
 const words = z.string().optional();
+// A message of spaces alone is none: the agent's program would refuse it in its own words.
+const written = z.string().regex(/\S/);
 const questionAnswer = z.union([z.strictObject({ choices: z.array(z.string()) }), z.strictObject({ words: z.string() })]);
 
 type SessionWrite = (runs: HostRuns, body: unknown, device: Asker | undefined) => Promise<SessionAnswer>;
@@ -91,11 +94,12 @@ const answered = (result: object): SessionAnswer => ("refused" in result && type
 /** The writes that act on the host's sessions, each calling the host's own function. */
 const SESSION_WRITES: Record<string, SessionWrite> = {
   "session-start": sessionWrite(
-    z.strictObject({ project: z.string().nullable(), words: z.string().min(1), modelClass: z.string().optional() }),
+    z.strictObject({ project: z.string().nullable(), words: written, modelClass: z.string().optional() }),
     `{"project": the name of a project or null, "words": what is wanted, "modelClass": one of ${MODEL_CLASSES.join(", ")}, which may be left out}`,
     (runs, body, device) => answered(runs.start(device === undefined ? body : { ...body, device })),
   ),
-  "session-send": sessionWrite(z.strictObject({ session: sessionId, text: z.string().min(1) }), '{"session": its identifier, "text": the message}', (runs, body) => answered(runs.send(body.session, body.text))),
+  "session-ask": sessionWrite(z.strictObject({ words: written }), '{"words": what you want to know}', (runs, body, device) => answered(runs.ask(device === undefined ? body : { ...body, device }))),
+  "session-send": sessionWrite(z.strictObject({ session: sessionId, text: written }), '{"session": its identifier, "text": the message}', (runs, body) => answered(runs.send(body.session, body.text))),
   "session-take-back": sessionWrite(z.strictObject({ session: sessionId, message: z.string().min(1) }), '{"session": its identifier, "message": the identifier of the waiting message}', (runs, body) => answered(runs.takeBack(body.session, body.message))),
   "session-stop": sessionWrite(z.strictObject({ session: sessionId }), '{"session": its identifier}', async (runs, body) => {
     const stopped = await runs.stop(body.session);
@@ -161,8 +165,11 @@ export interface ServeContext {
   pingMs?: number;
   /** The person's devices, on a host that is open to them. */
   devices?: DevicePages;
+  /** Whose install it is, which every drawn page says at its top and in its tab's title. */
+  person?: string;
   /** When the certificate in use ends, and whether that is near. */
   certificate?: () => { at: string; isNear: boolean };
+  closure?: NetworkHost["closure"];
   /** Who asks for this request, when the way in asks on every address. */
   asker?: Asker;
   /** The host's runs, with its approvals: the sessions the addresses of sessions act on. */
@@ -421,18 +428,29 @@ function sendData(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value));
 }
 
+/** A record as the host holds it, where what is written could not yet follow: the pages and the data they are compared with say the same. */
+const asHeld = (runs: HostRuns | undefined, record: HostSessionRecord): HostSessionRecord => runs?.asItStands?.(record) ?? record;
+const sessionsAsHeld = (runs: HostRuns | undefined): ReturnType<typeof listSessions> => {
+  const list = listSessions(config.rootDir);
+  return { ...list, sessions: list.sessions.map((record) => asHeld(runs, record)) };
+};
+const sessionAsHeld = (runs: HostRuns | undefined, id: string): HostSessionRecord | undefined => {
+  const record = readSession(config.rootDir, id);
+  return record === undefined ? undefined : asHeld(runs, record);
+};
+
 /**
  * The reads of the host's sessions, which change nothing and ask for no pass: the list, one session's
  * record, its events after a place, and the stream of its events as they are written. All of it comes
  * from the files under assistant/host, so it is right after the host started again too.
  */
-function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, part: string | undefined, held: (end: () => void) => Hold, pingMs: number = STREAM_PING_MS): void {
+function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, part: string | undefined, held: (end: () => void) => Hold, pingMs: number = STREAM_PING_MS, runs?: HostRuns): void {
   const root = config.rootDir;
   if (id === undefined) {
-    sendData(res, 200, listSessions(root));
+    sendData(res, 200, sessionsAsHeld(runs));
     return;
   }
-  const record = isSessionId(id) ? readSession(root, id) : undefined;
+  const record = isSessionId(id) ? sessionAsHeld(runs, id) : undefined;
   if (record === undefined) {
     send(res, 404, "Session not found", "text/plain");
     return;
@@ -547,13 +565,15 @@ function topOf(ctx: ServeContext, session?: string): string {
     newDevices: ctx.devices === undefined || ctx.asker === undefined ? [] : ctx.devices.newFor(ctx.asker.id),
     refused: ctx.devices?.refusals.unseen().count ?? 0,
     ...(certificate?.isNear === true ? { certificateEnds: certificate.at } : {}),
+    closure: ctx.closure?.(),
   });
-  return renewal + waitingMark(waitingNow(session)) + notices;
+  const whose = ctx.person === undefined ? "" : personLine(ctx.person);
+  return whose + renewal + waitingMark(waitingNow(session)) + notices;
 }
 
 /** A page the server draws, with what goes at its top and the policy made for it. */
 function sendPage(res: ServerResponse, ctx: ServeContext, html: string, options: { search?: boolean } = {}): void {
-  const whole = withTop(html, topOf(ctx));
+  const whole = withPerson(withTop(html, topOf(ctx)), ctx.person);
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": consolePagePolicy(whole, options),
@@ -566,8 +586,8 @@ function sendPage(res: ServerResponse, ctx: ServeContext, html: string, options:
 
 /** A page of sessions, with the policy it is sent with and what goes at its top. */
 function sendSessionPage(res: ServerResponse, ctx: ServeContext, html: string, styleElement: string, session?: string): void {
-  res.writeHead(200, sessionPageHeaders(styleElement));
-  res.end(withTop(html, topOf(ctx, session)));
+  res.writeHead(200, sessionPageHeaders(ctx.person === undefined ? styleElement : styleElement + PERSON_STYLE));
+  res.end(withPerson(withTop(html, topOf(ctx, session)), ctx.person));
 }
 
 /** The person's devices; what was refused is seen once this page shows it. */
@@ -576,7 +596,7 @@ function sendDevicesPage(res: ServerResponse, ctx: ServeContext, devices: Device
   const refused = devices.refusals.unseen();
   devices.refusals.seen();
   const html = renderDevicesPage(
-    { devices: "devices" in read ? read.devices : [], ...("problem" in read ? { problem: read.problem } : {}), currentId: ctx.asker?.id ?? "", refused },
+    { devices: "devices" in read ? read.devices : [], ...("problem" in read ? { problem: read.problem } : {}), currentId: ctx.asker?.id ?? "", refused, open: whoElseCanRead(partsOfAPerson(config.rootDir, config.workspaces ?? [])) },
     FIRST_PAGE_STYLE,
   );
   sendSessionPage(res, ctx, html, devicesStyleElement(FIRST_PAGE_STYLE));
@@ -590,9 +610,10 @@ async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<vo
   const model = await buildDashboardModel();
   const standing = installStanding();
   const projects = model.projects.map((project) => project.slug);
+  const notReady = ctx.runs?.notReady?.();
   const html = renderFirstPage({
     model,
-    sessions: listSessions(config.rootDir),
+    sessions: sessionsAsHeld(ctx.runs),
     desk: await listDeskSessions(config.rootDir, ctx.vendorFolder === undefined ? {} : { vendorFolder: ctx.vendorFolder }),
     projects,
     classes: classChoice(projects, ctx.runs),
@@ -600,6 +621,7 @@ async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<vo
     now: new Date(),
     ...(ctx.devices === undefined ? {} : { paired: true }),
     ...(standing.kind === "trial" ? { trial: standing } : {}),
+    ...(notReady === undefined ? {} : { notReady }),
   });
   sendSessionPage(res, ctx, html, firstPageStyleElement());
 }
@@ -608,7 +630,7 @@ async function sendFirstPage(res: ServerResponse, ctx: ServeContext): Promise<vo
 function sendHostSessionPage(res: ServerResponse, ctx: ServeContext, id: string): void {
   const now = ctx.now?.() ?? new Date();
   const root = config.rootDir;
-  const record = readSession(root, id);
+  const record = sessionAsHeld(ctx.runs, id);
   const reading = record === undefined ? undefined : readSessionItems(root, id);
   if (record === undefined || reading === undefined) {
     send(res, 404, "Session not found", "text/plain");
@@ -622,14 +644,14 @@ function sendHostSessionPage(res: ServerResponse, ctx: ServeContext, id: string)
 }
 
 /** A session's page from a place on, for the page that follows it: the same drawing as the whole page, as data, with the mark of a waiting session. */
-function sendHostSessionPart(res: ServerResponse, id: string, url: URL, now: Date): void {
+function sendHostSessionPart(res: ServerResponse, ctx: ServeContext, id: string, url: URL, now: Date): void {
   const root = config.rootDir;
   const after = placeOf(url.searchParams.get("after") ?? "0");
   if (after === undefined) {
     sendData(res, 400, { error: NOT_A_PLACE });
     return;
   }
-  const record = readSession(root, id);
+  const record = sessionAsHeld(ctx.runs, id);
   const reading = record === undefined ? undefined : readSessionItems(root, id, after);
   const everything = record === undefined ? undefined : readSessionItems(root, id);
   if (record === undefined || reading === undefined || everything === undefined) {
@@ -786,7 +808,7 @@ export async function handleRequest(
   const sessionMatch = url.pathname.match(/^\/host\/sessions(?:\/([^/]+)(?:\/(events|stream))?)?$/);
   try {
     if (sessionMatch) {
-      handleSessionRead(req, res, url, sessionMatch[1], sessionMatch[2], held, ctx.pingMs);
+      handleSessionRead(req, res, url, sessionMatch[1], sessionMatch[2], held, ctx.pingMs, ctx.runs);
       return;
     }
     if (Object.hasOwn(SCRIPTS, url.pathname)) {
@@ -803,7 +825,7 @@ export async function handleRequest(
       return;
     }
     if (route.kind === "session-items") {
-      sendHostSessionPart(res, route.id, url, ctx.now?.() ?? new Date());
+      sendHostSessionPart(res, ctx, route.id, url, ctx.now?.() ?? new Date());
       return;
     }
     if (route.kind === "desk") {
@@ -876,7 +898,7 @@ export async function handleRequest(
  */
 export function startServer(
   port: number = DEFAULT_SERVE_PORT,
-  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; who?: WhoAsks; runs?: HostRuns; vendorFolder?: string; now?: () => Date; network?: NetworkHost; devices?: DevicePages; pingMs?: number } = {},
+  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; who?: WhoAsks; runs?: HostRuns; vendorFolder?: string; now?: () => Date; network?: NetworkHost; devices?: DevicePages; pingMs?: number; person?: string } = {},
 ): Promise<ServeHandle> {
   const broadcaster = createBroadcaster();
   const ctx: ServeContext = {
@@ -890,6 +912,7 @@ export function startServer(
     ...(options.vendorFolder === undefined ? {} : { vendorFolder: options.vendorFolder }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.devices === undefined ? {} : { devices: options.devices }),
+    ...(options.person === undefined ? {} : { person: options.person }),
     ...(options.pingMs === undefined ? {} : { pingMs: options.pingMs }),
   };
   const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
@@ -905,6 +928,7 @@ export function startServer(
     const { refusals } = options.network;
     ctx.bodyBytes = network.limits.bodyBytes;
     ctx.certificate = network.ends;
+    ctx.closure = options.network.closure;
     ctx.onKnown = network.admit;
     ctx.onRefused = (req) => refusals.note(req.socket.remoteAddress);
   }
@@ -917,9 +941,17 @@ export function startServer(
   });
 
   return new Promise((resolve, reject) => {
-    server.once("error", reject);
+    const onFailedOpening = (error: Error): void => {
+      // Nothing of a server that does not listen stays behind: the way tries again every few seconds.
+      watcher.close();
+      network?.close();
+      reject(error);
+    };
+    server.once("error", onFailedOpening);
     // Bind localhost only — never expose the substrate on the network (tier-3 adds auth).
-    server.listen(port, options.network?.setting.address ?? "127.0.0.1", () => {
+    server.listen(port, options.network?.listen ?? "127.0.0.1", () => {
+      server.removeListener("error", onFailedOpening);
+      server.on("error", (error) => console.error(`The server had an error and goes on: ${error.message}`));
       const address = server.address();
       const boundPort = typeof address === "object" && address ? address.port : port;
       if (options.network !== undefined) ctx.ownName = ownNameOf(options.network.setting.name, boundPort);

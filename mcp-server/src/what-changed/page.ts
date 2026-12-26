@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { esc, page, THEME } from "../dashboard/templates.js";
+import { asShown, esc, page, shown, THEME } from "../dashboard/templates.js";
 import type { Change, ChangedFile, ChangeLine } from "../utils/repository-change.js";
 import type { Given, GivenPiece } from "./input.js";
 import { pieceView } from "./input.js";
@@ -62,7 +62,7 @@ export function totalsOf(changes: Change[]): { files: number; added: number; rem
 const count = (number: number, word: string): string => `${number} ${word}${number === 1 ? "" : "s"}`;
 
 function prose(text: string): string {
-  return esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+  return shown(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 }
 
 const CLASS_OF_KIND: Record<string, string> = { comment: "com", string: "str", keyword: "key", number: "num" };
@@ -135,7 +135,9 @@ export function renderChangePage(given: Given, changes: Change[], options: PageO
   const paint = (file: ChangedFile): Painted => {
     let painted = painting.get(file);
     if (painted === undefined) {
-      painted = { pieces: colourLines(file.path, file.lines), marks: markWords(file.lines) };
+      // Each line is read whole, before colours and marks cut it into pieces.
+      const lines = file.lines.map((line) => ({ ...line, text: asShown(line.text) }));
+      painted = { pieces: colourLines(file.path, lines), marks: markWords(lines) };
       painting.set(file, painted);
     }
     return painted;
@@ -166,7 +168,7 @@ export function renderChangePage(given: Given, changes: Change[], options: PageO
         const where = `${several ? `${entry.folder.slice(entry.folder.lastIndexOf("/") + 1)}: ` : ""}${folderName}`;
         const reason = entry.reason === null ? "" : ` · ${entry.reason}, not drawn`;
         const stops = stopsOf(entry).map((number) => `<em>${number}</em>`).join("");
-        return `<a class="mf" href="#${entry.anchor}"><span class="mn"><b>${esc(path.slice(slash))}</b><small>${esc(where)}${esc(reason)}</small></span><span class="ms">${stops}</span><span class="mb"><u class="${width(entry.file.added)}"></u><s class="${width(entry.file.removed)}"></s></span><span class="mc">${figures(entry.file)}</span></a>`;
+        return `<a class="mf" href="#${entry.anchor}"><span class="mn"><b>${shown(path.slice(slash))}</b><small>${shown(where)}${shown(reason)}</small></span><span class="ms">${stops}</span><span class="mb"><u class="${width(entry.file.added)}"></u><s class="${width(entry.file.removed)}"></s></span><span class="mc">${figures(entry.file)}</span></a>`;
       })
       .join("");
     return `<details class="mg"${group.open ? " open" : ""}><summary>${group.name}<span>${count(members.length, "file")}</span></summary>${rows}</details>`;
@@ -175,11 +177,11 @@ export function renderChangePage(given: Given, changes: Change[], options: PageO
   const pieceFigure = (piece: GivenPiece): string => {
     const entry = entryOf(piece);
     const caption = (line: number | null): string => {
-      const label = `${esc(entry.file.path.split("/").pop() ?? entry.file.path)}${line === null ? "" : `<span>line ${line}</span>`}`;
+      const label = `${shown(entry.file.path.split("/").pop() ?? entry.file.path)}${line === null ? "" : `<span>line ${line}</span>`}`;
       const href = link(entry, line);
       return href === null
-        ? `<span class="open" title="${esc(entry.file.path)}">${label}</span>`
-        : `<a href="${esc(href)}" title="Open in VS Code: ${esc(entry.file.path)}">${label}</a>`;
+        ? `<span class="open" title="${shown(entry.file.path)}">${label}</span>`
+        : `<a href="${esc(href)}" title="Open in VS Code: ${shown(entry.file.path)}">${label}</a>`;
     };
     const whole = `<a class="all" href="#${entry.anchor}">Whole file</a>`;
     if (entry.reason !== null) {
@@ -212,7 +214,7 @@ export function renderChangePage(given: Given, changes: Change[], options: PageO
   const fullFile = (entry: Entry): string => {
     const { file } = entry;
     const href = file.status === "deleted" ? null : link(entry, null);
-    const head = `<b>${esc(nameOf(file))}</b><span class="mc">${figures(file)}</span>`;
+    const head = `<b>${shown(nameOf(file))}</b><span class="mc">${figures(file)}</span>`;
     if (entry.reason !== null) {
       return `<div class="full" id="${entry.anchor}"><div class="sum">${head}</div><p class="more">Not drawn: ${esc(entry.reason)}.</p></div>`;
     }
@@ -239,8 +241,8 @@ export function renderChangePage(given: Given, changes: Change[], options: PageO
   };
 
   const totals = totalsOf(changes);
-  const tag = `What changed in ${esc(given.project)} · ${count(totals.files, "file")} changed · +${totals.added} −${totals.removed}`;
-  const dots = given.stops.map((stop, at) => `<a href="#s${at + 1}" title="${esc(stop.title)}">${at + 1}</a>`).join("");
+  const tag = `What changed in ${shown(given.project)} · ${count(totals.files, "file")} changed · +${totals.added} −${totals.removed}`;
+  const dots = given.stops.map((stop, at) => `<a href="#s${at + 1}" title="${shown(stop.title)}">${at + 1}</a>`).join("");
   const script = options.script ?? pageScript(`what-changed:${given.project}:${given.name}`);
   const body = `<p class="tag">${tag}</p><h1>${prose(given.title)}</h1><p class="lead">${prose(given.lead)}</p>
 <nav aria-label="Stops">${dots}<p aria-live="polite"></p></nav>

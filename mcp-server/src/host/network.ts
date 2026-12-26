@@ -11,13 +11,28 @@ import type { RefusalLog } from "./refusals.js";
 
 /**
  * The one encrypted address other devices use. The setting names the name, the one address to listen
- * on, the port and the files of a certificate and its key, which are read by the rule a credential's
+ * on (in numbers, or as the network interface whose one private address it is), the port and the files of a certificate and its key, which are read by the rule a credential's
  * file has. Every fault closes the host and none opens it. Before a request is read, a sender from
  * outside the network is dropped, and strangers are held to their own places, apart from those of
  * known devices: a new connection pushes out the oldest stranger, so a flood does not keep anybody out.
  */
 
-export class NetworkProblem extends Error {}
+export class NetworkProblem extends Error {
+  constructor(
+    message: string,
+    /** Whether the same start may succeed later with nothing changed by a person, as when a network comes up late. */
+    readonly mayPass = false,
+  ) {
+    super(message);
+  }
+}
+
+/** A fault of the machine's addresses, which time or another network puts right: the host waits it out by itself. */
+export class AddressFault extends NetworkProblem {
+  constructor(message: string) {
+    super(message, true);
+  }
+}
 
 const DAY_MS = 86_400_000;
 const WARNING_DAYS = 30;
@@ -60,6 +75,9 @@ export interface Certificate {
 
 export interface CheckedNetwork extends Certificate {
   setting: NetworkSetting;
+  /** The one address to listen on, and the mask of its network, by which the senders are judged. */
+  listen: string;
+  netmask: string;
   isOfNetwork: (address: string | undefined) => boolean;
 }
 
@@ -84,7 +102,7 @@ export function readCertificate(setting: NetworkSetting, outside: readonly strin
   if (!parsed.checkPrivateKey(privateKey)) throw new NetworkProblem(`The key file ${setting.keyFile} does not belong to the certificate ${setting.certificateFile}.`);
   const validFrom = new Date(parsed.validFrom);
   const validTo = new Date(parsed.validTo);
-  if (now() < validFrom) throw new NetworkProblem(`The certificate ${setting.certificateFile} is not valid before ${validFrom.toISOString()}: check it, and the machine's clock.`);
+  if (now() < validFrom) throw new NetworkProblem(`The certificate ${setting.certificateFile} is not valid before ${validFrom.toISOString()}: check it, and the machine's clock.`, true);
   if (now() >= validTo) throw new NetworkProblem(`The certificate ${setting.certificateFile} expired on ${validTo.toISOString()}: renew it.`);
   const isForName = isIP(setting.name) === 0 ? parsed.checkHost(setting.name) !== undefined : parsed.checkIP(setting.name) !== undefined;
   if (!isForName) throw new NetworkProblem(`The certificate ${setting.certificateFile} is not for ${setting.name}, the name the setting gives the devices.`);
@@ -100,9 +118,14 @@ PRIVATE.addSubnet("127.0.0.0", 8);
 PRIVATE.addSubnet("fc00::", 7, "ipv6");
 PRIVATE.addAddress("::1", "ipv6");
 
+/** What a machine gives itself when nobody gave it one, which leads no device to it. */
+const SELF_GIVEN = new BlockList();
+SELF_GIVEN.addSubnet("169.254.0.0", 16);
+
 const family = (address: string): "ipv4" | "ipv6" => (isIPv6(address) ? "ipv6" : "ipv4");
 const unmapped = (address: string): string => address.replace(/^::ffff:(?=\d+\.)/i, "");
 const isPrivate = (address: string): boolean => isIP(address) !== 0 && PRIVATE.check(address, family(address));
+const isSelfGiven = (address: string): boolean => isIP(address) !== 0 && SELF_GIVEN.check(address, family(address));
 const bitsOf = (netmask: string): number =>
   netmask
     .split(netmask.includes(":") ? ":" : ".")
@@ -111,10 +134,19 @@ const bitsOf = (netmask: string): number =>
 
 export type Interfaces = Record<string, NetworkInterfaceInfo[] | undefined>;
 
+/** An own key alone: a name such as "constructor" is no interface. */
+const hasInterface = (interfaces: Interfaces, name: string): boolean => Object.prototype.hasOwnProperty.call(interfaces, name);
+
+/** The entry of the address: of the interface the setting names, since another may hold the same address with another mask. */
+function entryOf(address: string, interfaces: Interfaces, named: string): NetworkInterfaceInfo | undefined {
+  const entries = isIP(named) !== 0 ? Object.values(interfaces).flatMap((given) => given ?? []) : hasInterface(interfaces, named) ? (interfaces[named] ?? []) : [];
+  return entries.find((entry) => entry.address === address);
+}
+
 /** Whether an address is a private one of the network the listened address is on, or of this machine itself. */
-export function networkOf(listened: string, interfaces: Interfaces = networkInterfaces()): (address: string | undefined) => boolean {
-  const own = Object.values(interfaces).flatMap((entries) => entries ?? []).find((entry) => entry.address === listened);
-  if (own === undefined) throw new NetworkProblem(`The address ${listened} of the setting is one no network interface of this machine has.`);
+export function networkOf(listened: string, interfaces: Interfaces = networkInterfaces(), named: string = listened): (address: string | undefined) => boolean {
+  const own = entryOf(listened, interfaces, named);
+  if (own === undefined) throw new AddressFault(`The address ${listened} of the setting is one no network interface of this machine has.`);
   const network = new BlockList();
   network.addSubnet(listened, bitsOf(own.netmask), family(listened));
   const itself = new BlockList();
@@ -126,10 +158,36 @@ export function networkOf(listened: string, interfaces: Interfaces = networkInte
   };
 }
 
+const NEVER_PUBLIC = "The host never listens on every address or on a public one.";
+
+/** The one address to listen on: the setting's own, or the one private IPv4 address of the interface it names. */
+export function listenedAddress(setting: NetworkSetting, interfaces: Interfaces): string {
+  const named = setting.address;
+  if (isIP(named) !== 0) {
+    if (isSelfGiven(named)) throw new NetworkProblem(`The address ${named} of the setting is one a machine gave itself for want of another: name the one address the home network or the tunnel gives this machine.`);
+    if (!isPrivate(named)) throw new NetworkProblem(`The address ${named} of the setting is not a private address of a network: name the one address this machine has on the home network. ${NEVER_PUBLIC}`);
+    return named;
+  }
+  // The host listens on the one chosen address alone, so what else the interface has does not matter, except a public one of the same kind.
+  const isThere = hasInterface(interfaces, named);
+  const found = (isThere ? (interfaces[named] ?? []) : []).map((entry) => entry.address).filter((address) => isIP(address) === 4 && !isSelfGiven(address));
+  // The system lists only the interfaces that have an address.
+  const others = isThere ? "" : ` The interfaces that have one: ${Object.keys(interfaces).sort().join(", ") || "none"}.`;
+  if (found.length === 0) throw new AddressFault(`The interface ${named} of the setting has no address: it is not there, or it has none yet.${others}`);
+  const open = found.find((address) => !isPrivate(address));
+  if (open !== undefined) throw new AddressFault(`The interface ${named} of the setting has a public address, ${open}. ${NEVER_PUBLIC}`);
+  if (found.length > 1) throw new AddressFault(`The interface ${named} of the setting has more than one private address (${found.join(", ")}): name the one to listen on, in numbers.`);
+  if (isIP(setting.name) !== 0 && setting.name !== found[0]) throw new AddressFault(`The name ${setting.name} of the setting is an address, and the interface ${named} has ${found[0]}: the devices would not be led to the host.`);
+  return found[0];
+}
+
+export const netmaskOf = (address: string, interfaces: Interfaces, named: string = address): string | undefined => entryOf(address, interfaces, named)?.netmask;
+
 /** Everything of the setting checked, before anything listens. */
-export function checkNetwork(setting: NetworkSetting, outside: readonly string[], now: () => Date = () => new Date()): CheckedNetwork {
-  if (!isPrivate(setting.address)) throw new NetworkProblem(`The address ${setting.address} of the setting is not a private address of a network: name the one address this machine has on the home network. The host never listens on every address or on a public one.`);
-  return { setting, isOfNetwork: networkOf(setting.address), ...readCertificate(setting, outside, now) };
+export function checkNetwork(setting: NetworkSetting, outside: readonly string[], now: () => Date = () => new Date(), interfaces: Interfaces = networkInterfaces()): CheckedNetwork {
+  const listen = listenedAddress(setting, interfaces);
+  const isOfNetwork = networkOf(listen, interfaces, setting.address);
+  return { setting, listen, netmask: String(netmaskOf(listen, interfaces, setting.address)), isOfNetwork, ...readCertificate(setting, outside, now) };
 }
 
 /** From when the pages say that the certificate ends. */
@@ -141,7 +199,15 @@ export function ownNameOf(name: string, port: number): OwnName {
   return port === 443 ? { hosts: [host, `${host}:443`], origin: `https://${host}` } : { hosts: [`${host}:${port}`], origin: `https://${host}:${port}` };
 }
 
+/** A time the way was closed while the host ran, for its pages to say once it is open again. */
+export interface Closure {
+  from: string;
+  until: string;
+  why: string;
+}
+
 export interface NetworkHost extends CheckedNetwork {
+  closure?: () => Closure | undefined;
   /** The folders the certificate and its key must lie outside of. */
   outside: readonly string[];
   refusals: RefusalLog;

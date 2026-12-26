@@ -14,6 +14,7 @@ import { SHEET_FILE } from "../rules/sheet";
 import { STUB_TOOL_NAME, makeApprovalStub, type ApprovalStub, type StubAnswer } from "./helpers/approval-stub";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 import { startModelStandIn, type ModelStandIn, type StandInReply, type StandInReplyOf } from "./helpers/model-stand-in";
+import { AS_IN_A_TERMINAL } from "./helpers/terminal";
 
 /**
  * How a rule is born, held and counted, with the installed CLI in an install the product's own command
@@ -457,7 +458,7 @@ function personSays(...answers: StubAnswer[]): () => { command: string; descript
   });
 
   it("shows the figures of this run on the page the console serves", async () => {
-    const server = spawn("node", [join(fixture.engineDir, "mcp-server", "dist", "cli.js"), "serve", '{"port":0}'], { cwd: fixture.root, env: environment(), stdio: ["ignore", "ignore", "pipe"] });
+    const server = spawn("node", [...AS_IN_A_TERMINAL, join(fixture.engineDir, "mcp-server", "dist", "cli.js"), "serve", '{"port":0}'], { cwd: fixture.root, env: environment(), stdio: ["ignore", "ignore", "pipe"] });
     try {
       let printed = "";
       server.stderr.on("data", (chunk: Buffer) => (printed += chunk.toString("utf-8")));

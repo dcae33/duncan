@@ -163,7 +163,7 @@ describe("the form that starts a session", () => {
     expect(script.status).toBe(200);
     expect(script.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect(script.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(script.body).toContain('fetch("/api/session-start"');
+    expect(script.body).toContain('send("/api/session-start"');
     expect(script.body).toContain('location.assign("/sessions/"');
     expect(script.body).toContain("body.error");
   });
@@ -173,7 +173,7 @@ describe("the form that starts a session", () => {
     expect(script).toContain(`var WRITE_PASS = ${JSON.stringify({ header: PASS_HEADER, storage: PASS_STORAGE })};`);
     expect(script).toContain("window.localStorage.getItem(WRITE_PASS.storage)");
     expect(script).toContain("headers[WRITE_PASS.header] = held");
-    expect(script).toContain('fetch("/api/session-start", { method: "POST", headers: headers,');
+    expect(script).toContain('fetch(address, { method: "POST", headers: headers,');
     expect(() => new Function(script)).not.toThrow();
   });
 });

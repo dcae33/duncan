@@ -25,6 +25,8 @@ Examples:
 
 ### 1. Load Context
 
+**In a project with a page of now** (`now.md` in its folder), read `now.md` and `todos.md` for where it stands and what is open, and ask for the past with `node mcp-server/dist/cli.js find '{"question":"...","project":"{project}"}'` rather than reading `summary.md` or the files in `history/` whole. In a project without `now.md`, read as below.
+
 **If project-scoped**:
 - Read `workspaces/{ws}/projects/{project}/project.md` — vision, stack, team context (`{ws}` is the project's workspace: `node mcp-server/dist/cli.js where '{"project":"{project}"}'`)
 - Read `workspaces/{ws}/projects/{project}/summary.md` — recent milestone outcomes

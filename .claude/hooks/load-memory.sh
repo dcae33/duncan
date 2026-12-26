@@ -45,10 +45,13 @@
 set -euo pipefail
 
 started_in=""
+started_json=""
 if [[ ! -t 0 ]]; then
   input="$(cat 2>/dev/null || true)"
   started_as="$(sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' <<< "$input" 2>/dev/null | head -n 1 || true)"
   started_in="$(sed -n 's/.*"cwd"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p' <<< "$input" 2>/dev/null | head -n 1 || true)"
+  # The folder as the input writes it, escapes and all, to be handed on inside JSON: a Windows path holds backslashes.
+  started_json="$(sed -nE 's/.*"cwd"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' <<< "$input" 2>/dev/null | head -n 1 || true)"
   case "$started_as" in resume | fork) exit 0 ;; esac
 fi
 
@@ -65,6 +68,7 @@ budget=9000
 core_limit=3000
 waiting_limit=1500
 night_limit=800
+room_limit=8000
 # What a hook's text may hold, less the words before and after the sheet.
 sheet_limit=9000
 
@@ -94,6 +98,25 @@ print_night_lines() {
   lines="$(cat "$root"/assistant/tests/*/night-failed.line 2>/dev/null || true)"
   [[ -n "$lines" ]] || return 0
   lines="${lines:0:$night_limit}"
+  printf '%s\n\n' "$lines"
+  budget=$((budget - ${#lines} - 2))
+}
+
+# Give the page of now of the project the session is about, else name those that have one, and the files over their limits. Node starts only where a page is there.
+print_room_lines() {
+  local lines folder page found="" name path
+  [[ -f "$cli" ]] || return 0
+  while IFS=$'\t' read -r name path; do
+    for page in "$root/$path"/projects/*/now.md; do [[ ! -f "$page" ]] || found=yes; done
+  done <<< "$([[ ! -f "$instance" ]] || workspace_rows || true)"
+  if [[ ! -f "$instance" ]]; then
+    for page in "$root"/domains/*/projects/*/now.md; do [[ ! -f "$page" ]] || found=yes; done
+  fi
+  [[ -n "$found" ]] || return 0
+  # The page goes before the titles, which keep a little room.
+  lines="$(node "$cli" room-start "{\"cwd\":\"$started_json\",\"limit\":$((budget > 2000 ? budget - 1000 : 1000))}" 2>/dev/null || true)"
+  [[ -n "$lines" ]] || return 0
+  lines="${lines:0:$room_limit}"
   printf '%s\n\n' "$lines"
   budget=$((budget - ${#lines} - 2))
 }
@@ -271,6 +294,7 @@ fi
 print_rules_status
 print_waiting_lines
 print_night_lines
+print_room_lines
 
 # Workspace mode: instance.yaml lists the workspaces.
 if [[ -f "$instance" ]]; then

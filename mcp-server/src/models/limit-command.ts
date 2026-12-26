@@ -1,3 +1,4 @@
+import { AGENT_VARIABLE } from "../utils/agent-session.js";
 import { checkAmounts, limitLineFor, limitPath, readSpendingLimit, writeSpendingLimit, type SpendingAmounts } from "./limit.js";
 import { readStanding } from "./spending.js";
 
@@ -10,8 +11,7 @@ export class LimitCommandError extends Error {}
 
 export const LIMIT_FIELDS = ["month", "day", "session", "warnShare"] as const;
 
-/** The variable an agent's host sets in what the agent runs, and not in the terminal of an editor a person types in, as it does CLAUDECODE. */
-export const AGENT_VARIABLE = "CLAUDE_CODE_CHILD_SESSION";
+export { AGENT_VARIABLE };
 
 export interface LimitTerminal {
   isTerminal: boolean;

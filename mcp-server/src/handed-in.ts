@@ -11,6 +11,8 @@ export type HasPart = (part: string) => boolean;
 export interface HandedIn {
   core: Pick<CoreDeps, "designSystemForClaim" | "compareReader" | "snapshotMetrics">;
   sandboxStatus?: SandboxStatusOf;
+  /** What the upgrade tells of the description of the host's service that is in place. */
+  service?: (rootDir: string, engineDir: string) => Promise<string | undefined>;
   /** The pages the parts bring along to the console. */
   pages: HandedPage[];
   /** What the quality gate asks: how a change keeps to the design system its project or its task names. */
@@ -32,6 +34,7 @@ export function handedIn(has: HasPart = () => true): HandedIn {
         : {}),
     },
     ...(has("models") ? { sandboxStatus: async (rootDir: string, environment: NodeJS.ProcessEnv) => (await import("./models/status.js")).sandboxStatus(rootDir, environment) } : {}),
+    ...(has("host") ? { service: async (rootDir: string, engineDir: string) => (await import("./host/service.js")).serviceFinding({ rootDir, engineDir, environment: process.env }) } : {}),
     pages: has("benchmark") ? [{ path: "/benchmarks", draw: async (pathname: string) => (await import("./benchmark/console-view.js")).drawBenchmarkPage(pathname) }] : [],
     ...(has("design") ? { scanDesignSystem: async (...asked: Parameters<typeof scanDeclaredDesignSystem>) => (await import("./design/scan.js")).scanDeclaredDesignSystem(...asked) } : {}),
     ...(has("review") ? { lastReview: async (...asked: Parameters<typeof readLastReviewRecord>) => (await import("./review/record.js")).readLastReviewRecord(...asked) } : {}),

@@ -77,6 +77,16 @@ async function heavyRun(project: SmallProject, options: Options = {}): Promise<{
 const recordOf = async (project: SmallProject): Promise<PackageMemory | undefined> => (await readPassed(root, project.name))[project.name];
 const small = DEFAULT_HEAVY_JOB_ESTIMATES.testWorkerMb;
 
+describe("a run heavy-run ended", () => {
+  it("is said to be no pass because it was ended", async () => {
+    const project = shop();
+    const { summary } = await heavyRun(project);
+    const lines: string[] = [];
+    await runAndRemember({ command: ["npm", "test"], cwd: project.app, timeoutMinutes: 1 }, async () => ({ ...summary, exitCode: 124, ended: "at its limit" }), { ...project.context, hookVariables: [], say: (line) => void lines.push(line) });
+    expect(lines.join("\n")).toContain("heavy-run ended the run, so it is no pass");
+  });
+});
+
 describe("a whole run that passed", () => {
   it.each([[["npm", "test"]], [["npx", "jest"]]])("given as %j writes both states, empties the picks since and takes the known failures off", async (command) => {
     const project = shop();

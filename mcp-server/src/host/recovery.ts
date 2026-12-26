@@ -1,5 +1,6 @@
 import { isGroupAlive, killGroup } from "../utils/process-group.js";
-import { currentPidSpace } from "../heavy/registry.js";
+import { uptime } from "node:os";
+import { currentBootId, currentPidSpace } from "../heavy/registry.js";
 import { startTimeOf } from "../models/session.js";
 import { appendEvent, listSessions, updateSession, type HostSessionRecord, type RunningRun, type SessionEvent } from "./sessions.js";
 
@@ -13,15 +14,25 @@ import { appendEvent, listSessions, updateSession, type HostSessionRecord, type 
 
 export const INTERRUPTED_AT_START = "The run was interrupted: the host that ran it stopped, and this host found it so when it started.";
 export const ASKED_LOST_AT_START = "What the session asked the person was dropped: the tool that waited for the answer is gone, so an answer would reach nobody, and the step was not taken.";
+/** How every sentence of a run ended for its connection begins. */
+export const CONNECTION_LOST = "The run was interrupted: the connection to the model was lost.";
+export const CONNECTION_LOST_AFTER_SLEEP = `${CONNECTION_LOST} The machine slept, and nothing came from the model after it.`;
+
 export const LINE_LOST_AT_START = "The host stopped while this session waited its turn: it starts again only on the person's word, and its messages still wait.";
 
+/** Whether the run is of this start of the system, after which numbers and start times repeat; one that names no start is, unless it began before the system did. */
+function isOfThisStart({ host, startedAt }: RunningRun): boolean {
+  if (typeof host.boot === "string") return host.boot === currentBootId();
+  return !(Date.parse(startedAt) < Date.now() - uptime() * 1000);
+}
+
 /** Whether the run is one this process started. */
-const isThisHostsRun = (running: RunningRun): boolean => running.host.pid === process.pid && running.host.processStarted === (startTimeOf(process.pid) ?? null) && running.host.pidSpace === currentPidSpace();
+const isThisHostsRun = (running: RunningRun): boolean => isOfThisStart(running) && running.host.pid === process.pid && running.host.processStarted === (startTimeOf(process.pid) ?? null) && running.host.pidSpace === currentPidSpace();
 
 /** Whether the run's group is still the one it started: the same space, a live group and the leader's same start. */
 function isLeftGroup(running: RunningRun): boolean {
   const { group } = running;
-  if (group === undefined || running.host.pidSpace !== currentPidSpace() || !isGroupAlive(group.pid)) return false;
+  if (group === undefined || !isOfThisStart(running) || running.host.pidSpace !== currentPidSpace() || !isGroupAlive(group.pid)) return false;
   return group.processStarted !== null && startTimeOf(group.pid) === group.processStarted;
 }
 
@@ -37,7 +48,7 @@ export async function recoverSessions(rootDir: string, now: () => Date = () => n
   for (const record of listSessions(rootDir).sessions) {
     if (record.state === "waiting-turn") {
       updateSession(rootDir, record.id, ({ place: _place, ...rest }) => ({ ...rest, state: "done" }), now());
-      appendEvent(rootDir, record.id, { run: record.runs, at: now().toISOString(), host: LINE_LOST_AT_START });
+      appendEvent(rootDir, record.id, { run: record.runs, at: now().toISOString(), host: record.kind === "question" ? LINE_LOST_AT_START.replace("session", "question") : LINE_LOST_AT_START });
       continue;
     }
     if (record.state !== "running" && record.running === undefined) continue;
@@ -101,8 +112,10 @@ export function openStepOf(events: SessionEvent[], run: number, waitingForAnswer
 
 /** The one message the host writes for an interrupted session to go on with. */
 export function goOnMessage(record: HostSessionRecord, events: SessionEvent[]): string {
+  const start = `Your last run in this conversation was interrupted: ${record.lostConnection === true ? "its connection to the model was lost" : "the host that ran it stopped"}.`;
+  // A question changes nothing and has nobody to ask, so what it read may simply be read again.
+  if (record.kind === "question") return `${start} Nothing was changed by it, since this is a question: read again what you need, and answer.`;
   const step = openStepOf(events, record.runs, record.waited ?? []);
-  const start = "Your last run in this conversation was interrupted: the host that ran it stopped.";
   const end = "Look at what was done before you go on, and ask again for whatever needs asking.";
   if (step === undefined) return `${start} No step was open when it stopped. ${end}`;
   const state = step.begun

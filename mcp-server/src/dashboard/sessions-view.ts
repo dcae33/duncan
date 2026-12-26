@@ -1,4 +1,5 @@
 import type { DeskSession } from "../host/desk.js";
+import type { NotReady } from "../models/readiness.js";
 import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
 import { whatOf } from "../host/recovery.js";
 import type { HostSessionRecord, SessionList } from "../host/sessions.js";
@@ -30,6 +31,8 @@ export interface FirstPageView {
   paired?: boolean;
   /** Set on a trial, which shows why no session starts in place of the form. */
   trial?: TrialStanding;
+  /** Set where no session could start for want of something, which stands in place of the form. */
+  notReady?: NotReady;
 }
 
 /** What the form selects for a project, or for no project, when nobody picks, and whether the class is fixed there. */
@@ -44,6 +47,9 @@ export interface ClassChoice {
   noProject: ClassOfProject;
   projects: Record<string, ClassOfProject>;
 }
+
+/** What a question does, said wherever one is asked or read. */
+export const ASK_SENTENCE = "Ask answers from your files and from what the model knows. It changes nothing and looks nothing up on the web.";
 
 /** A state as a word and a pill of the theme's colours, so it never rests on colour alone. */
 export function stateOf(record: HostSessionRecord): { word: string; tone: string } {
@@ -61,7 +67,7 @@ export function stateOf(record: HostSessionRecord): { word: string; tone: string
 
 export const statePill = (record: HostSessionRecord): string => {
   const state = stateOf(record);
-  return `<span class="pill ${state.tone}">${state.word}</span>`;
+  return `<span class="pill ${state.tone}">${state.word}</span>${record.kind === "question" ? '<span class="pill">Question</span>' : ""}`;
 };
 
 /** How long ago, in words. */
@@ -101,7 +107,7 @@ function lineOf(record: HostSessionRecord, hidden: readonly string[]): string {
     return textLine(asks, hidden);
   }
   if (record.state === "waiting-turn") return `Waits for a free place: number ${record.place ?? "?"} in the line.`;
-  if (record.state === "interrupted") return "The host stopped while it ran. Open it to go on.";
+  if (record.state === "interrupted") return record.lostConnection === true ? "Its connection to the model was lost. Open it to go on." : "The host stopped while it ran. Open it to go on.";
   if (record.lastEnd !== undefined && record.lastEnd.how !== "answered" && record.lastEnd.reason !== undefined) return textLine(record.lastEnd.reason, hidden);
   return record.lastLine === undefined ? textLine(record.firstWords, hidden) : lastWords(record.lastLine, hidden);
 }
@@ -134,7 +140,8 @@ const classWords = (modelClass: ModelClass, names: ClassChoice["names"]): string
 function startForm(projects: string[], classes: ClassChoice, isPaired: boolean): string {
   const first = classes.noProject;
   return `<form id="start-form" class="card start-form">
-      <h2>Start a session</h2>
+      <h2>Ask, or start a session</h2>
+      <p class="muted for-session">For a session</p>
       <label for="start-project">Project</label>
       <select id="start-project" name="project">
         ${projectOption("", "No project", first)}${projects.map((project) => projectOption(project, project, Object.hasOwn(classes.projects, project) ? classes.projects[project] : undefined)).join("")}
@@ -143,8 +150,9 @@ function startForm(projects: string[], classes: ClassChoice, isPaired: boolean):
         <label for="start-class">Model</label>
         <select id="start-class" name="modelClass">${MODEL_CLASSES.map((modelClass) => `<option value="${modelClass}"${modelClass === first.modelClass ? " selected" : ""}>${classWords(modelClass, classes.names)}</option>`).join("")}</select>
       </div>
-      <label for="start-words">What is wanted</label>
+      <label for="start-words">What do you want to know, or have done?</label>
       <textarea id="start-words" name="words" rows="4" required></textarea>
+      <div class="ask"><button type="button" id="ask-button" disabled>Ask</button><span class="muted">${ASK_SENTENCE}</span></div>
       <p class="needs-script muted" id="start-needs-script">Starting a session needs the page's script, which has not loaded. Reload the page.</p>
       <p class="muted" id="start-no-pass" hidden>${isPaired ? "This device cannot change things yet. Reload the page. If this stays, pair it again with a code." : "This browser cannot change things here yet. Open the link the host printed in its terminal to make it able."}</p>
       <p class="refusal" id="start-refusal" role="alert"></p>
@@ -157,6 +165,14 @@ function trialCard(trial: TrialStanding): string {
       <h2>This install is a trial</h2>
       <p>It cannot start sessions, since this machine cannot build the sandbox: ${esc(trial.reason)}.</p>
       <p class="muted">${esc(becomingFull(trial))}</p>
+    </div>`;
+}
+
+function notReadyCard(lacking: NotReady): string {
+  return `<div class="card not-ready">
+      <h2>No session can start yet</h2>
+      <p>${esc(lacking.missing)}</p>
+      <p class="muted">${esc(lacking.todo)}</p>
     </div>`;
 }
 
@@ -183,6 +199,10 @@ export const SESSIONS_STYLE = `
 .line-text { min-width: 0; overflow-wrap: break-word; }
 .start-form { display: flex; flex-direction: column; gap: 6px; }
 .start-form h2 { margin: 0 0 4px; }
+.not-ready { overflow-wrap: anywhere; }
+.for-session { margin: 0; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 8px; }
+.ask > span { flex: 1 1 220px; min-width: 0; }
 .class-choice { display: flex; flex-direction: column; gap: 6px; }
 .class-choice[hidden] { display: none; }
 select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
@@ -205,9 +225,11 @@ select { min-height: 44px; }
 #waiting-mark, .notice { padding: 8px 16px; }
 @media (max-width: 640px) {
   .wrap { padding: 16px 12px 24px; }
-  /* On a phone the box comes first, so it is in view under what waits. */
-  .start-form h2 { order: -3; }
-  .start-form label[for="start-words"], #start-words { order: -2; }
+  /* On a phone the box comes first, so it is in view under what waits, and asking stands above the choices that are a session's alone. */
+  .start-form h2 { order: -4; }
+  .start-form label[for="start-words"], #start-words { order: -3; }
+  .start-form .ask { order: -2; }
+  .start-form .needs-script, #start-no-pass, #start-refusal { order: -1; }
   #start-words { height: 76px; }
   .session-line { gap: 2px; padding: 12px 14px; }
 }
@@ -225,8 +247,8 @@ export function renderFirstPage(view: FirstPageView): string {
   const others = sessions.sessions.filter((record) => record.state !== "waiting-for-person");
   const body = `
     <h1>Sessions</h1>
-    ${sessions.sessions.length === 0 ? `<p class="muted">No session yet.${view.trial === undefined ? " Start one below." : ""}</p>` : ""}${waiting.length === 0 ? "" : `<h2>Waits for you</h2>${lines(waiting)}`}
-    ${view.trial === undefined ? startForm(view.projects, view.classes, view.paired === true) : trialCard(view.trial)}
+    ${sessions.sessions.length === 0 ? `<p class="muted">No session yet.${view.trial === undefined && view.notReady === undefined ? " Start one below." : ""}</p>` : ""}${waiting.length === 0 ? "" : `<h2>Waits for you</h2>${lines(waiting)}`}
+    ${view.trial !== undefined ? trialCard(view.trial) : view.notReady !== undefined ? notReadyCard(view.notReady) : startForm(view.projects, view.classes, view.paired === true)}
     ${others.length === 0 ? "" : `<h2>${waiting.length === 0 ? "Your sessions" : "Other sessions"}</h2>${lines(others)}`}
     ${hiddenLine(sessions)}
     <h2>Opened elsewhere</h2>
@@ -272,6 +294,11 @@ export function startBody(project: string, words: string, modelClass: string | u
   return body;
 }
 
+/** What a question sends: the words and nothing else. */
+export function askBody(words: string): { words: string } {
+  return { words: words };
+}
+
 /** How often the first page asks the console for the list, in milliseconds. */
 export const LIST_POLL_MS = 5000;
 
@@ -281,6 +308,7 @@ const FIRST_PAGE_THIN = `
   var form = document.getElementById("start-form");
   if (!form) return;
   var button = document.getElementById("start-button");
+  var askButton = document.getElementById("ask-button");
   var refusal = document.getElementById("start-refusal");
   var noPass = document.getElementById("start-no-pass");
   var classChoice = document.getElementById("start-class-choice");
@@ -316,36 +344,43 @@ const FIRST_PAGE_THIN = `
   }
   document.getElementById("start-needs-script").hidden = true;
   button.disabled = false;
+  askButton.disabled = false;
   sayPass();
   showClass();
   form.elements.project.addEventListener("change", showClass);
   classField.addEventListener("change", function () { ownPick = classField.value; });
-  form.addEventListener("submit", function (event) {
-    event.preventDefault();
-    var project = form.elements.project.value;
+  function setSending(isSending) {
+    button.disabled = isSending;
+    askButton.disabled = isSending;
+    writing = isSending;
+  }
+  /** One write of the form, for either button: both are off while it is sent, and a refusal stands in the one place. */
+  function send(address, bodyFor) {
     var words = form.elements.words.value;
     if (words.trim() === "") { refusal.textContent = "Say what is wanted first."; return; }
-    button.disabled = true;
-    writing = true;
+    setSending(true);
     refusal.textContent = "";
     var headers = { "content-type": "application/json" };
     var held = kept();
     if (held) headers[WRITE_PASS.header] = held;
-    fetch("/api/session-start", { method: "POST", headers: headers, body: JSON.stringify(startBody(project, words, classChoice.hidden ? undefined : classField.value)) })
+    fetch(address, { method: "POST", headers: headers, body: JSON.stringify(bodyFor(words)) })
       .then(function (answer) {
         return answer.json().catch(function () { return {}; }).then(function (body) {
           if (answer.ok && body.session) { location.assign("/sessions/" + encodeURIComponent(body.session.id)); return; }
           refusal.textContent = body.error || "The host answered " + answer.status + " and started nothing.";
-          button.disabled = false;
-          writing = false;
+          setSending(false);
         });
       })
       .catch(function () {
-        refusal.textContent = "The host could not be reached: it may have stopped. Nothing was started.";
-        button.disabled = false;
-        writing = false;
+        refusal.textContent = "The host could not be reached: it may have stopped. What you sent may have started all the same: look at the list before you send it again.";
+        setSending(false);
       });
+  }
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    send("/api/session-start", function (words) { return startBody(form.elements.project.value, words, classChoice.hidden ? undefined : classField.value); });
   });
+  askButton.addEventListener("click", function () { send("/api/session-ask", askBody); });
   document.addEventListener("visibilitychange", function () { if (!document.hidden) follow(); });
   window.addEventListener("online", follow);
   follow();
@@ -356,5 +391,5 @@ const FIRST_PAGE_THIN = `
 /** The first page's script, served by the host: the functions above as they are, then the page's own part; it sends the form with the second value of the pass this browser keeps and shows a refusal where it happened, in the address's own words. */
 export const FIRST_PAGE_SCRIPT = `"use strict";
 var WRITE_PASS = ${JSON.stringify({ header: PASS_HEADER, storage: PASS_STORAGE })};
-${[listSignature, mayReload, lacksPass, classOnProject, startBody].map((decide) => decide.toString()).join("\n")}
+${[listSignature, mayReload, lacksPass, classOnProject, startBody, askBody].map((decide) => decide.toString()).join("\n")}
 ${FIRST_PAGE_THIN}`;

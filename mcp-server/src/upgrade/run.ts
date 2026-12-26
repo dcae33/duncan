@@ -72,6 +72,8 @@ export interface UpgradeInput {
   environment?: NodeJS.ProcessEnv;
   /** Reads whether the install is full or a trial; without it the report says that nobody looked. */
   sandboxStatus?: SandboxStatusOf;
+  /** What there is to tell of the description of a service that is in place, asked for the engine folder being taken; the sessions of the console know it. */
+  service?: (engineDir: string) => string | undefined | Promise<string | undefined>;
 }
 
 export type UpgradeStatus =
@@ -222,7 +224,10 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
   const registry = input.migrations ?? MIGRATIONS;
   const context = { rootDir: input.rootDir, domain: input.domain };
   const state = readEngineState(input.rootDir);
-  const { sandbox, toDo: sandboxToDo } = await sandboxOf(input);
+  const { sandbox, toDo } = await sandboxOf(input);
+  const ofService = await input.service?.(input.command?.engineDir ?? input.engineDir ?? input.rootDir);
+  const serviceToDo = ofService === undefined ? [] : [ofService];
+  const sandboxToDo = [...toDo, ...serviceToDo];
   const base: UpgradeReport = {
     status: "current",
     dryRun,
@@ -235,7 +240,7 @@ export async function upgrade(input: UpgradeInput): Promise<UpgradeReport> {
     notes: [],
     applied: [],
     changed: [],
-    needsOperator: [],
+    needsOperator: serviceToDo,
   };
 
   const misplacedReason = input.command ? misplaced(input.command, input.rootDir, input.engineVersion) : null;

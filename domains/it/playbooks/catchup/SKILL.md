@@ -32,6 +32,8 @@ node mcp-server/dist/cli.js resume '{"project":"{project}","milestone":"{milesto
 
 Report its `nextAction` (and the task in progress, if any) first, then read the notes file it names. When `notesBehind` is true, say the agent-written part of the notes may be behind the state. Then continue with the steps below.
 
+**In a project with a page of now** (`now.md` in its folder), read `now.md` and `todos.md` first: they say what is true and what is open. Ask for the past with `node mcp-server/dist/cli.js find '{"question":"...","project":"{project}"}'` rather than reading `summary.md` or the files in `history/` whole. In a project without `now.md`, read as the steps below say.
+
 ### 1. Determine Timeframe
 
 If no timeframe given, infer the last activity date from git and `summary.md` (file-based state has no per-task timestamps): the last commit date in `codebases/{project}` and the most recent dated entry in `workspaces/{ws}/projects/{project}/summary.md` (`{ws}` is the project's workspace: `node mcp-server/dist/cli.js where '{"project":"{project}"}'`, or the glob `workspaces/*/projects/{project}/`). Use the earlier-but-most-relevant of those as the start; if neither exists, fall back to `state/meta.yaml > lastUpdated`.

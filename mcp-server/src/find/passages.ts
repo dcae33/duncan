@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, type Dirent } from "node:fs";
+import { existsSync, readFileSync, readdirSync, type Dirent } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { KNOWLEDGE_DIR, TEMPLATE_FILE } from "../knowledge/layout.js";
 import { oldestVerified, parsePage } from "../knowledge/page.js";
@@ -6,7 +6,7 @@ import type { WorkspaceFolder } from "../workspaces/resolve.js";
 
 /** The records of an instance cut into passages: a numbered decision, a section, or a bullet or paragraph of a long section, each with the heading it stands under. */
 
-export type PassageKind = "decision" | "knowledge" | "memory" | "convention" | "area" | "project" | "roadmap" | "spec" | "todo" | "summary" | "research" | "note" | "skill" | "rule" | "guide";
+export type PassageKind = "decision" | "knowledge" | "memory" | "convention" | "area" | "project" | "roadmap" | "spec" | "todo" | "summary" | "research" | "note" | "skill" | "rule" | "guide" | "now" | "history" | "later";
 
 /** A record's file with what every passage of it shares. */
 export interface RecordFile {
@@ -66,6 +66,19 @@ const PROJECT_PLACES: readonly Place[] = [
   { path: "summary-archive.md", kind: "summary" },
 ];
 
+/** The record history-move leaves of its last move. */
+const LAST_MOVE = ".last-move.json";
+
+/** Searched only in a project that has a page of now, so that one without it is answered as before. */
+const PAGE_PLACES: readonly Place[] = [
+  { path: "now.md", kind: "now" },
+  { path: "later.md", kind: "later" },
+  { path: "history", kind: "history" },
+];
+
+/** The line the move writes above each piece of a history. */
+const MOVED_FROM = /^> From .+, moved \d{4}-\d{2}-\d{2}$/;
+
 const WORKSPACE_PLACES: readonly Place[] = [
   { path: "memory", kind: "memory" },
   { path: "areas", kind: "area" },
@@ -123,7 +136,16 @@ export function searchedPlaces(places: FindPlaces, only?: { project: string; pro
       const projects = only === undefined ? entriesOf(workspace.projectsDir).filter((entry) => !entry.name.startsWith(".") && !entry.isFile()).map((entry) => entry.name) : [only.project];
       const personalDir = workspace.personalDir;
       return [
-        ...projects.flatMap((project) => PROJECT_PLACES.map(({ path, kind }) => ({ path: join(workspace.projectsDir, project, path), kind, project, ...labels }))),
+        ...projects.flatMap((project) => {
+          const folder = join(workspace.projectsDir, project);
+          // What history-move took out stays findable, with the page or without.
+          const own = existsSync(join(folder, "now.md"))
+            ? [...PROJECT_PLACES, ...PAGE_PLACES]
+            : existsSync(join(folder, "history", LAST_MOVE))
+              ? [...PROJECT_PLACES, ...PAGE_PLACES.filter(({ kind }) => kind === "history")]
+              : PROJECT_PLACES;
+          return own.map(({ path, kind }) => ({ path: join(folder, path), kind, project, ...labels }));
+        }),
         ...(personalDir === undefined ? [] : WORKSPACE_PLACES.map(({ path, kind }) => ({ path: join(personalDir, path), kind, ...labels }))),
       ];
     });
@@ -244,6 +266,9 @@ export function cutRecord(record: RecordFile): CutPassage[] {
   let sectionStart = start;
   let headingLine: number | undefined;
   let sectionDate: string | undefined;
+  const isHistory = record.kind === "history";
+  // A history holds pieces of many days: no one of them is the day of the file.
+  if (isHistory) fileDate = undefined;
   const close = (end: number): void => {
     if (end === sectionStart) return;
     const body = lines.slice(sectionStart, end);
@@ -269,6 +294,13 @@ export function cutRecord(record: RecordFile): CutPassage[] {
 
   let isFenced = false;
   for (let index = start; index < lines.length; index += 1) {
+    if (isHistory && MOVED_FROM.test(lines[index])) {
+      // Each piece stands under its own headings, never under those of the piece before it.
+      close(index);
+      while (open.length > 0 && open[open.length - 1].level > 1) open.pop();
+      [sectionStart, headingLine, sectionDate, isFenced] = [index + 1, undefined, undefined, false];
+      continue;
+    }
     if (isFence(lines[index])) isFenced = !isFenced;
     const heading = isFenced || !lines[index].startsWith("#") ? null : HEADING.exec(lines[index]);
     if (heading === null) continue;

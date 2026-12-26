@@ -37,6 +37,8 @@ Convert the timeframe to start/end ISO dates. For relative terms:
 
 ### 2. Gather Data
 
+**In a project with a page of now** (`now.md` in its folder), read `now.md` and `todos.md` for what is next, and ask for the past with `node mcp-server/dist/cli.js find '{"question":"...","project":"{project}"}'` rather than reading whole files. Older closings have left `summary.md`: search the month files `history/YYYY-MM.md` of the timeframe for their `**Completed**` lines, so that none is missed. In a project without `now.md`, read as below.
+
 **Milestones completed in range** (file-based) — scan each in-scope project's `summary.md` for completion entries dated within `{start}`–`{end}` (the `complete` command stamps the date, milestone, and plan into `summary.md`). These dated entries are the source of "what milestones closed in this window."
 
 **Task-level detail** — read the relevant `state/milestones/{milestone}.yaml` for the task list and `status`/`assignee` of a completed milestone. Note: file-based state has **no per-task timestamps**, so per-task "completed on date X" is not available — attribute dated work via the milestone's `summary.md` date and the git commits below.

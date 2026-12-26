@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { writeHiddenTests } from "../benchmark/grade-code";
 import { writeSensorState } from "../governor/claude-sensor";
 import { writeRequest } from "../host/asking";
+import { historyMove } from "../room/history";
 import { RULES_EVENTS_FILE, recordEvents } from "../rules/events";
 import { appendJsonLine } from "../utils/jsonl-store";
 import { NotPlainPlace, appendPlain, replacePlain, writePlain } from "../utils/plain-write";
@@ -79,6 +80,20 @@ describe("each writer, with a link where it writes", () => {
     expect(readFileSync(outside, "utf-8")).toBe("my letter\n");
   });
 
+  it("a move to the history, which reads and writes nothing a link leads to outside the project", async () => {
+    const project = join(inside, "bakery");
+    mkdirSync(join(project, "history"), { recursive: true });
+    const move = () => historyMove({ rootDir: inside, projectDir: project, project: "bakery", file: "todos.md", today: "2026-12-24", take: ["## A"] });
+    symlinkSync(outside, join(project, "todos.md"));
+    await expect(move()).rejects.toThrow("leads out of the project");
+    rmSync(join(project, "todos.md"));
+    writeFileSync(join(project, "todos.md"), "## A\n\nwords\n## B\n");
+    symlinkSync(outside, join(project, "history", "2026-12.md"));
+    await expect(move()).rejects.toThrow("leads out of the project");
+    expect(readFileSync(outside, "utf-8")).toBe("my letter\n");
+    expect(readdirSync(join(project, "history"))).toEqual(["2026-12.md"]);
+  });
+
   it("the hidden tests of a benchmark, put into a copy that keeps the run's links", async () => {
     const repository = join(base, "repository");
     mkdirSync(join(repository, "test"), { recursive: true });
@@ -136,6 +151,8 @@ const LISTED: Record<string, string> = {
   "benchmark/grade-code.ts": "the copy for grading is a new folder; what is written into it afterwards goes through the helper",
   "benchmark/side.ts": NEW_FOLDER,
   "evals/recall-eval.ts": "assistant/evals, which is read-only to every session",
+  "hand-over/place.ts": "the folder two installs share, outside the install, which no session is shown; each file is made new under a name of its own and linked into place",
+  "hand-over/table.ts": "assistant/hand-over, over which every sandbox lays an empty folder that cannot be written",
   "host/instance.ts": HOST_RECORDS,
   "host/runs.ts": HOST_RECORDS,
   "host/sessions.ts": HOST_RECORDS,

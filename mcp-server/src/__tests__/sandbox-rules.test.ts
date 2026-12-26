@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeAdapter } from "../models/claude-adapter";
-import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, MOUNT_BOUND, accessOf, describeSandbox, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
+import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, MOUNT_BOUND, accessOf, describeSandbox, foldersAReaderSees, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
 import { transcriptFolderName } from "../utils/claude-transcripts";
 
 let root: string;
@@ -368,6 +368,53 @@ describe("a session of the host, at the install's root", () => {
       await removePlacedFolders([{ ...first, inode: first.inode + 1 }]);
       expect(existsSync(first.path)).toBe(true);
     });
+  });
+});
+
+describe("a session that only reads, at the install's root", () => {
+  const put = (path: string): void => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, "x\n");
+  };
+  const at = (path: string): string => join(install.rootDir, path);
+  const reads = (extra: Partial<SandboxRequest> = {}): SandboxDescription => descriptionFor({ workingFolder: install.rootDir, readsOnly: true, ...extra });
+
+  beforeEach(() => {
+    put(at("workspaces/main/projects/billing/project.md"));
+    put(at(".ai/scratch/draft.md"));
+    put(join(root, "elsewhere", "codebases", "orders-api", "index.ts"));
+    put(join(root, "elsewhere", "engine", "cli.js"));
+    symlinkSync(join(root, "elsewhere", "codebases"), at("codebases"));
+    mkdirSync(at("engine"));
+    symlinkSync(join(root, "elsewhere", "engine"), at("engine/1.0.0"));
+  });
+
+  it("sees what a session of the host sees, a linked codebases folder and engine among it, and writes none of it", () => {
+    const description = reads();
+    for (const path of [install.rootDir, at("workspaces/main/projects/billing/project.md"), join(root, "elsewhere", "home-workspace", "notes.md"), join(root, "elsewhere", "codebases", "orders-api", "index.ts"), at(".ai/scratch/draft.md"), join(root, "elsewhere", "engine", "cli.js"), at("assistant/rules/proposals/one.json"), at("assistant/rules/notes.jsonl")]) {
+      expect([path, accessOf(description, path)]).toEqual([path, "read-only"]);
+    }
+    expect(description.paths.filter((entry) => entry.placed === true)).toEqual([]);
+    expect(description.written).toBeUndefined();
+  });
+
+  it("writes of the install's records those a hook writes, and has no registry of heavy jobs", () => {
+    const description = reads();
+    for (const path of ["assistant/activity/log.jsonl", "assistant/rules/after/one", "assistant/rules/called/one", "assistant/rules/slips/one", "assistant/rules/events.jsonl", "assistant/self-improving/reminder-uses.jsonl"]) {
+      expect([path, accessOf(description, at(path))]).toEqual([path, "writable"]);
+    }
+    const jobs = description.environment.AI_HEAVY_JOBS_DIR;
+    expect(accessOf(description, jobs)).toBe("absent");
+    expect(accessOf(descriptionFor({ workingFolder: install.rootDir, isHostSession: true }), jobs)).toBe("writable");
+  });
+
+  it("is allowed to read the folders of the install and no other, each by the name it goes by and by its real path", () => {
+    const [codebases, engine, mounted] = ["codebases", "engine", "home-workspace"].map((name) => join(root, "elsewhere", name));
+    expect(foldersAReaderSees(install).sort()).toEqual([install.rootDir, at("workspaces/main"), mounted, at("codebases"), codebases, at(".ai/scratch"), at("engine/1.0.0"), engine].sort());
+  });
+
+  it("writes nothing in its working folder even where the request does not say so", () => {
+    expect(accessOf(reads({ writesWorkingFolder: true }), at("AGENTS.md"))).toBe("read-only");
   });
 });
 

@@ -1,6 +1,6 @@
 # Agent sessions from the console
 
-The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, which model it runs on, what its page shows while a run goes, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). The reference is the section on `serve` in `mcp-server/TOOLS.md`.
+The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, how to ask a question that changes nothing, which model it runs on, what its page shows while a run goes, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). The reference is the section on `serve` in `mcp-server/TOOLS.md`.
 
 ## Open the console
 
@@ -28,17 +28,48 @@ The link is printed once and is kept nowhere: not in a file, not in a record, no
 
 If you lose the link, or the browser has lost its cookie or its second value, or you want to use another browser, stop the console with Ctrl-C and start it again. A console that is started again makes a new link, and the old cookie and value no longer work. So a page you bookmarked and opened after a restart shows its pages and refuses its buttons until you open the new link once. Ctrl-C ends the runs that were going: those sessions show as "Interrupted", and go on at a click, as the section on the console stopping says.
 
-One console runs per install. A second `serve` in the same install starts nothing and says where the first one is, with exit code 1. Another install can run its own console on another port.
+One console runs per install. A second `serve` in the same install starts nothing and says where the first one is, with exit code 78. Another install can run its own console on another port.
+
+Two people each have an install, in an account of the operating system of their own: [Two people on one machine](home-network.md#two-people-on-one-machine) has the steps. With `hostPerson` in `config.json`, a name of the person's choice, every page says `Host of` and that name.
 
 The static pages that the `dashboard` command writes show no sessions.
 
 ## Start a session
 
-The first page lists the sessions, and under them is the form "Start a session". Pick a project, or "No project", leave the model as it is or pick another, write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded. The first page follows its list by itself: every few seconds it asks the console which sessions there are and in which state, and when that has changed it loads again. It does not load again while you have written something in the form, while the form is being sent, or while the tab is hidden. A session's last line is shown as its words, without the marks of a link, strong words or code. Where the form is, the page says when this browser holds no second value of the pass: that it cannot change things here yet, and that the link the console printed in its terminal makes it able to. The line goes when the browser holds the value. On a trial the form is not there: one card in its place says that the install is a trial and cannot start sessions, why, and what makes it full.
+The first page lists the sessions, and under them is the form "Ask, or start a session". For a session, pick a project, or "No project", leave the model as it is or pick another, write what you want in your own words and press "Start". Starting a session needs the page's script, which the page runs by itself. The button stays disabled until it has loaded. The first page follows its list by itself: every few seconds it asks the console which sessions there are and in which state, and when that has changed it loads again. It does not load again while you have written something in the form, while the form is being sent, or while the tab is hidden. A session's last line is shown as its words, without the marks of a link, strong words or code. Where the form is, the page says when this browser holds no second value of the pass: that it cannot change things here yet, and that the link the console printed in its terminal makes it able to. The line goes when the browser holds the value. On a trial the form is not there: one card in its place says that the install is a trial and cannot start sessions, why, and what makes it full.
+
+Where the console sees that no session could start, the card "No session can start yet" stands in place of the form and says what is missing and what to do, and a start is refused with the same words. It does so for a sign-in, a key or a spending limit that is not there, a model setting that cannot be used, sessions on hold, and a vendor's command line that is not on the console's path. A sign-in that has run out is not seen: the session starts and ends as "Failed".
 
 A session you start with a project is told that the work is in that project. A session with none works at the install's root and finds its own way.
 
 If the session cannot start, it is still in the list, as "Not started", with the reason in the starter's own words. The spending limit, the sign-in and, on a trial, the trial's sentence are the usual ones. Your message stays, and it is sent again with the next message you send to that session.
+
+## Ask a question
+
+Beside starting a session you can ask a question. Write it in the same box and press "Ask". It is answered from your own files and from what the model knows, and nothing is put to you to allow. Ask when you want to know something. Start a session when something is to be done. A question takes your words and nothing else: it has no project, and it runs on the class of a session with no project.
+
+It reads all of the install's folders: the workspaces, wherever they lie, the `codebases` folder, the scratch folder and the rest of the install, and no other file of the machine. The command line is allowed to read by those folders, so a file elsewhere would have to be asked about, which is refused at once; the command line's own sign-in file is denied to it by name, by its path, by its real path and through a link. What it reads goes to the vendor of the model, as in a session. Files of secrets read as empty, as in a session. It has no web, no shell and no way to change a file, and a hook of the install that would ask you is refused at once. Before your first words the console tells the agent this, so that it says when a session is needed.
+
+It is held to reading twice. For your workspaces, your `codebases` folder and the scratch folder either alone would hold:
+- the [sandbox](sandbox.md) shows it your folders read-only;
+- the command line is given only the tools that read files, find files and search in them (`Read`, `Glob`, `Grep`), with nobody to ask.
+
+Two things the sandbox leaves writable, as for a session, are held by the tools alone: the command line's sign-in file on a subscription, which the command line has to read and renew and which therefore lies in the sandbox, and the records that the install's hooks write.
+
+On a phone, the page of a question that is answered opens on the answer.
+
+What you send on its page under "Ask on" is a question too, and a question never becomes a session. It takes a place in the line with the sessions and counts against the same number at once, and its cost counts against the spending limit. In the list it says "Question". A console of an earlier release does not list it.
+
+Something is written all the same, by the console and by the install's hooks, and nothing of it in your workspaces, your codebases or your scratch folder:
+- `assistant/host/sessions`: its record, its conversation and what its runs printed;
+- `assistant/models/spending`: the count of its cost;
+- `assistant/activity`: the hooks' log of activity;
+- `assistant/self-improving/reminder-uses.jsonl`: the count of the memory reminders said;
+- `assistant/rules/after`, `assistant/rules/called`, `assistant/rules/slips` and `assistant/rules/events.jsonl`: what the hooks of the rules note;
+- `assistant/models/hold.json`: only where a run shows another sign-in than the setting's, after which no session starts until the models are set up again.
+- `assistant/hand-over`: only the folder itself, empty, where the install has none yet. It is made so that no session, and no question, can look into it later.
+
+Outside the install, on a subscription the command line may renew its own sign-in file, as in a session.
 
 ## The model a session runs on
 
@@ -64,7 +95,7 @@ Only one MCP server runs in such a session, the one that asks you for approvals.
 
 A session is a conversation. Each message you send is one run of the vendor's command line that continues the conversation and ends with the answer. Nothing is held open between messages, so little is lost when the console stops.
 
-A run is cut after 24 hours, and the page then says "Cut off". A run that reaches the most a run may spend under the spending limit is ended before its next step, and the page says that too.
+A run is cut after 24 hours of running (time the machine slept does not count), and the page then says "Cut off". A run that reaches the most a run may spend under the spending limit is ended before its next step, and the page says that too.
 
 ## What a session may write
 
@@ -134,11 +165,15 @@ The message box is at the foot of the page. A message sent while a run is going 
 
 At most three sessions run at once. A fourth waits its turn: its page and the list say "Waits for a free place: number 1 in the line." and it starts when a run ends. A session in the line has "Leave the line" instead of "Stop", and leaving it keeps its messages. The count is a setting of the install, `hostSessionsAtOnce` in `config.json` at the root, a whole number of at least 1. A wrong value stops the console from starting and says what is wrong. The reference has the details.
 
+## After a sleep
+
+What waited for you still waits, and a run is not cut for the time the machine slept. A run whose connection to the model was lost ends as "Interrupted", says so, and goes on with "Go on". The console can also run as a service that starts with the machine: [`home-network.md`](home-network.md#5-let-it-run-by-itself) has both.
+
 ## What happens when the console stops
 
 Ctrl-C ends every run first, with its programs, and then the console. A session that was running is then listed as "Interrupted". A console that was killed, or a machine that stopped, leaves the same: the next console finds the run that was going, ends what is left of its programs when it can tell they are the run's own, and calls the session interrupted. A session that was waiting for its turn is "Done", with its messages kept. It starts again only when you send a message.
 
-Open an interrupted session and press "Go on". The page shows beforehand the words that it will send to the agent. They say which step was open, whether it had been taken or was still waiting for your answer, that its outcome is unknown, and that the agent must look at what was done before it goes on and ask again for whatever needs asking. The command line itself neither asks again nor repeats a step after an interruption, so the host says it in those words. A step that needs asking is asked again before it is taken. A message you send to an interrupted session, without pressing "Go on", goes on first with those same words and then sends yours, so the agent is never left without them. The page shows that message under "Sent by the host", apart from the messages you sent.
+Open an interrupted session and press "Go on". The page shows beforehand the words that it will send to the agent. They say which step was open, whether it had been taken or was still waiting for your answer, that its outcome is unknown, and that the agent must look at what was done before it goes on and ask again for whatever needs asking. The command line itself neither asks again nor repeats a step after an interruption, so the host says it in those words. A question is told instead that nothing was changed and that it may read again what it needs. Where the run was interrupted before the command line had written the conversation down, the conversation starts anew and the words you wrote go with it. A step that needs asking is asked again before it is taken. A message you send to an interrupted session, without pressing "Go on", goes on first with those same words and then sends yours, so the agent is never left without them. The page shows that message under "Sent by the host", apart from the messages you sent.
 
 Closing every tab changes nothing for a session. A tab that comes back, or loses its connection and finds it again, shows everything, with nothing missing and nothing twice. A conversation that the command line lost, which can happen when a run is ended in its first moments, is started anew with the same message, and the page says so.
 
@@ -164,6 +199,7 @@ You can read them and nothing else. A desk session has no button and no box, and
 ## What it does not protect against
 
 - **A program you run yourself on the machine.** A program that runs as you can read your browser's files and what your terminal shows, so the pass cannot hold it off. Another server at `127.0.0.1` that you open in the same browser, such as another install's console, a dev server or one behind the annotation proxy, is still sent the cookie, since a browser sends a cookie by host name and not by port. It can do nothing with it: a write also needs the second value, which the browser keeps for the console's own address with its port and sends to no other server. A page of that server cannot read it either.
+- **Another account of the machine.** It can see the command lines of running programs: the sandbox's, with the paths it shows, and what the agent runs, a search for your words among it. What you write to a session is not on one.
 - **A link opened before you.** The link opens once for whoever opens it first. Open it yourself as soon as the console prints it, from the terminal you started it in.
 - **A session's own requests.** A session can write a request of its own into the folder where it writes what it asks, and so put it before you. The page shows it whole, as it shows any, and it can be answered only by you. It cannot answer for you. Read what you allow: what the page shows is what is approved.
 - **The reads.** The pages and the addresses that read ask for no pass. A page of another site cannot read them, but a program on the machine can, as it can read the files they come from. They hold what the sessions said and did. The credential hidden on the pages is the one of the install's model setting: a token a session prints in some other form is not recognised.

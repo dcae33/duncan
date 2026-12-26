@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { appendFile, open, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -19,6 +19,18 @@ export interface PlainPlace {
   /** The folder the file has to really lie in: a folder on the way that leads out of it is refused, and one that is missing is made. */
   within?: string;
   mode?: number;
+}
+
+export interface Written extends PlainPlace {
+  /** On the disk before the call returns. */
+  flush?: boolean;
+}
+
+export interface Replaced extends Written {
+  /** The mode is given exactly, whatever the umask. */
+  exactMode?: boolean;
+  /** Asked between the writing and the rename; what it throws leaves the file as it was. */
+  ready?: () => void;
 }
 
 const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}${sep}`);
@@ -71,10 +83,11 @@ function openPlain(path: string, flags: number, mode: number): number {
   throw new NotPlainPlace(path);
 }
 
-function put(path: string, content: string | Uint8Array, flags: number, place: PlainPlace): void {
+function put(path: string, content: string | Uint8Array, flags: number, place: Written): void {
   const descriptor = openPlain(inPlace(path, place.within), flags, place.mode ?? 0o666);
   try {
     writeFileSync(descriptor, content);
+    if (place.flush === true) fsyncSync(descriptor);
   } finally {
     closeSync(descriptor);
   }
@@ -86,7 +99,7 @@ export function writePlain(path: string, content: string | Uint8Array, place: Pl
 }
 
 /** Add to the end of a file, which is made when it is not there. */
-export function appendPlain(path: string, content: string, place: PlainPlace = {}): void {
+export function appendPlain(path: string, content: string | Uint8Array, place: Written = {}): void {
   put(path, content, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND, place);
 }
 
@@ -108,11 +121,19 @@ export async function appendPlainLater(path: string, content: string): Promise<v
 }
 
 /** Write a new file beside and rename it over the path, so that no reader sees half of it. The new file is made so that nothing can stand there before. */
-export function replacePlain(path: string, content: string, place: PlainPlace = {}): void {
+export function replacePlain(path: string, content: string | Uint8Array, place: Replaced = {}): void {
   const target = inPlace(path, place.within);
   const beside = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(beside, content, { flag: "wx", ...(place.mode === undefined ? {} : { mode: place.mode }) });
+    const descriptor = openSync(beside, "wx", place.mode ?? 0o666);
+    try {
+      if (place.exactMode === true && place.mode !== undefined) fchmodSync(descriptor, place.mode);
+      writeFileSync(descriptor, content);
+      if (place.flush === true) fsyncSync(descriptor);
+    } finally {
+      closeSync(descriptor);
+    }
+    place.ready?.();
     renameSync(beside, target);
   } finally {
     rmSync(beside, { force: true });

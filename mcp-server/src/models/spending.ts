@@ -232,6 +232,14 @@ function reachedSentence(rootDir: string, period: "day" | "month", counted: Retu
   return `the ${period}'s amount of ${usd(toMicrosUp(counted.amountUsd))} is reached: ${usd(counted.counted)} counted${held}. It opens again on ${nextOpening(period, time)}, or a person raises it in a terminal with ${raiseLineFor(rootDir, period)}`;
 }
 
+/** Why no session starts on this sign-in for want of a spending limit that can be read; nothing when none is wanting. */
+export function limitProblem(rootDir: string, signIn: Exclude<SignIn, "subscription">): string | undefined {
+  const limit = readSpendingLimit(rootDir);
+  if (limit.state === "wrong") return `the spending limit cannot be read, so no session on a ${signIn} starts: ${limit.problems.join("; ")}`;
+  if (limit.state === "none" && signIn === "key") return `a key pays for every session and no amounts are set in ${limitPath(rootDir)}, so no session starts. A person sets them in a terminal: ${firstLimitLineFor(rootDir)}`;
+  return undefined;
+}
+
 /**
  * The check on spending. On the subscription it answers the job's own cap and counts nothing. On a key
  * it refuses until amounts are set, and sets the cap aside in the same step it is answered in.
@@ -241,13 +249,9 @@ export function createSpendingChecker(rootDir: string, options: SpendingOptions 
   return async (request) => {
     if (request.signIn === "subscription") return nothingToCount(request.capUsd);
 
+    const problem = limitProblem(rootDir, request.signIn);
+    if (problem !== undefined) return refuse(problem);
     const limit = readSpendingLimit(rootDir);
-    if (limit.state === "wrong") return refuse(`the spending limit cannot be read, so no session on a ${request.signIn} starts: ${limit.problems.join("; ")}`);
-    if (limit.state === "none" && request.signIn === "key") {
-      return refuse(
-        `a key pays for every session and no amounts are set in ${limitPath(rootDir)}, so no session starts. A person sets them in a terminal: ${firstLimitLineFor(rootDir)}`,
-      );
-    }
     const amounts = limit.state === "set" ? limit.amounts : undefined;
 
     try {

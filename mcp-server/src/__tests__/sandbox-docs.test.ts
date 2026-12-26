@@ -43,6 +43,10 @@ describe("the guide on the sandbox", () => {
     }
   });
 
+  it("says what a question of the console sees and writes, the third kind beside the two", () => {
+    for (const phrase of ["A question of the console", "is a third kind", "sees what a session of the host sees and writes none of it", "the records that the hooks themselves write", "nothing is placed in a repository for it", "every session but a benchmark run and a question shares", "A question writes none of these folders, so this check does not run for it"]) expect(guide).toContain(phrase);
+  });
+
   it("says how to install bubblewrap and tell that it works", () => {
     for (const phrase of ["sudo apt install bubblewrap", "Bubblewrap 0.8.0 or later", "models-status '{}'", "`full: this machine can build the sandbox, and the sessions Duncan starts run in it`", "`can build the sandbox: bubblewrap 0.9.0`", "`cannot build the sandbox: `", "`sandbox.finding`", "`finding` is set only on a trial"]) {
       expect(guide).toContain(phrase);

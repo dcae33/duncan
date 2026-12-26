@@ -142,6 +142,7 @@
       "Edit(**/assistant/rules/move-underway.json)",
       "Edit(**/assistant/rules/proposals/**)",
       "Edit(**/assistant/tests/**)",
+      "Edit(**/assistant/hand-over/**)",
       "Read(//**/.env)",
       "Read(//**/.env.*)",
       "Read(//**/*.pem)",
@@ -165,7 +166,8 @@
       "Read(~/.git-credentials)",
       "Read(~/.config/git/credentials)",
       "Read(~/.netrc)",
-      "Read(~/.claude/remote/**)"
+      "Read(~/.claude/remote/**)",
+      "Read(//**/assistant/hand-over/**)"
     ],
     "additionalDirectories": [
       ".."

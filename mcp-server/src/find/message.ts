@@ -4,8 +4,8 @@ import { givenFile, listenerOf } from "../rules/told.js";
 import { isHostPrompt, withoutHostBlocks } from "../utils/claude-transcripts.js";
 import type { FindPlaces, Passage, ScoredPassage } from "./find.js";
 import type { PassageKind, SearchedPlace } from "./passages.js";
-import { askedWords, foldInPlace } from "./words.js";
 import { writePlain } from "../utils/plain-write.js";
+import { TITLED_SHARE, askedWords, foldInPlace } from "./words.js";
 
 /** Up to two passages of find beside a message of the person's, only when they match strongly; it runs on every message, so whatever fails is silence. */
 
@@ -21,10 +21,8 @@ const LONGEST_READ = 2000;
 const STRONG_SHARE = 0.66;
 /** One word in common, however rare, does not say that the passage answers. */
 const STRONG_WORDS = 2;
-/** The title says what a passage is about: when it holds less than half of what was asked, the passage is about something else. */
-const TITLED_SHARE = 0.5;
 /** Records of work planned, under way or done hold the words of every question and settle few; find still reads them. */
-const TELLS_OF_WORK: ReadonlySet<PassageKind> = new Set(["spec", "note", "todo", "summary", "research"]);
+const TELLS_OF_WORK: ReadonlySet<PassageKind> = new Set(["spec", "note", "todo", "summary", "research", "history", "later"]);
 /** About two sentences: words further apart are spoken of in different places. */
 const STRETCH = 250;
 /** A second passage this far behind the first is not worth its place in the conversation. */

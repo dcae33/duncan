@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { ProjectConflictError, projectAmong, projectNotFound } from "../workspaces/resolve.js";
 import { COMMANDS } from "../layers.js";
+import { SKELETON_FILES } from "../workspaces/init.js";
 import { cutRecord, enginePlaces, fromRoot, isOfEngine, recordsAt, searchedPlaces, skillPassage, type CutPassage, type FindPlaces, type PassageKind, type SearchedPlace } from "./passages.js";
 import { replacedMark, replacedPassages, sentencesThatEnd, type Replaced } from "./replaced.js";
-import { askedWords, foldInPlace, wordFinder, type AskedWord, type FoundWord } from "./words.js";
+import { TITLED_SHARE, askedWords, foldInPlace, wordFinder, type AskedWord, type FoundWord } from "./words.js";
 
 export type { FindPlaces, SkillNote } from "./passages.js";
 
@@ -17,6 +19,8 @@ export interface Passage {
   line: number;
   kind: PassageKind;
   date?: string;
+  /** Of a passage of a project's history, the month it happened in. */
+  month?: string;
   workspace?: string;
   boundary?: string;
   heading: string;
@@ -58,6 +62,9 @@ const KIND_WEIGHT: Readonly<Record<PassageKind, number>> = {
   note: 0.75,
   rule: 1.1,
   guide: 0.9,
+  now: 1.3,
+  later: 0.6,
+  history: 0.6,
 };
 
 /** The words in bold that open a decision or a bullet are its title. */
@@ -137,16 +144,34 @@ function namedProjects(question: string, projects: ReadonlySet<string>): { proje
   return { projects: new Set(named), words: new Set(named.flatMap((project) => askedWords(project).map(({ root }) => root))) };
 }
 
+const isPast = ({ passage }: ScoredPassage): boolean => passage.record.kind === "history" || passage.record.kind === "later";
+
 const isDecision = ({ passage }: ScoredPassage): boolean => passage.record.kind === "decision";
 
+/** What ships with Duncan: its rules, guides and skills, and its own words in the README it makes among a workspace's areas. */
+function isOfDuncan({ rootDir, engineDir, workspaces }: FindPlaces, passage: CutPassage): boolean {
+  const { kind, file } = passage.record;
+  if (isOfEngine(passage)) return true;
+  if (kind === "skill") return engineDir !== undefined && file.startsWith(`${fromRoot(rootDir, join(engineDir, "domains"))}/`);
+  const own = workspaces?.length ? workspaces.map(({ personalDir }) => personalDir) : [join(rootDir, "assistant")];
+  const isMadeReadme = kind === "area" && own.some((folder) => folder !== undefined && file === fromRoot(rootDir, join(folder, "areas", "README.md")));
+  return isMadeReadme && SKELETON_FILES["areas/README.md"].includes(passage.text);
+}
+
+/** Whether a question names Duncan, one of its things or commands, or one of its skills. */
+function namesDuncan(places: FindPlaces, scored: readonly ScoredPassage[], question: string): boolean {
+  if (OF_DUNCAN.test(question) || /\bduncan\b/i.test(question)) return true;
+  return scored.some(({ passage }) => passage.record.kind === "skill" && isOfDuncan(places, passage) && new RegExp(`\\b${passage.headings[0].replace(/-/g, "[- ]")}\\b`, "i").test(question));
+}
+
 /** Every passage of the records with its weight for the question, best first. */
-export async function scoredPassages(places: FindPlaces, searched: readonly SearchedPlace[], question: string): Promise<{ words: AskedWord[]; scored: ScoredPassage[]; replaced: Map<CutPassage, Replaced> }> {
+export async function scoredPassages(places: FindPlaces, searched: readonly SearchedPlace[], question: string): Promise<{ words: AskedWord[]; scored: ScoredPassage[]; replaced: Map<CutPassage, Replaced>; hasRecords: boolean }> {
   const named = namedProjects(question, new Set(searched.flatMap(({ project }) => (project === undefined ? [] : [project]))));
   const all = askedWords(question);
   const rest = all.filter(({ root }) => !named.words.has(root));
   // A question that is nothing but a project's name still asks for that project.
   const words = rest.length === 0 ? all : rest;
-  if (words.length === 0) return { words, scored: [], replaced: new Map() };
+  if (words.length === 0) return { words, scored: [], replaced: new Map(), hasRecords: true };
 
   const finder = wordFinder(words);
   const inHeadings = headingFinder(finder);
@@ -154,7 +179,9 @@ export async function scoredPassages(places: FindPlaces, searched: readonly Sear
   let passages = 0;
   const holding = new Array<number>(words.length).fill(0);
   const decisions: CutPassage[] = [];
+  let hasRecords = false;
   const take = (passage: CutPassage): void => {
+    hasRecords ||= !isOfDuncan(places, passage);
     const isRecord = !isOfEngine(passage);
     if (isRecord) passages += 1;
     if (passage.record.kind === "decision") decisions.push(passage);
@@ -178,7 +205,7 @@ export async function scoredPassages(places: FindPlaces, searched: readonly Sear
     return { passage, share, found, titled, titledShare, score: weight * (0.4 + 0.6 * share) * KIND_WEIGHT[passage.record.kind] * ofNamed };
   });
   scored.sort((a, b) => b.score - a.score || a.passage.record.file.localeCompare(b.passage.record.file) || a.passage.line - b.passage.line);
-  return { words, scored: endedFirst(scored, rarity, whole), replaced: replacedPassages(decisions) };
+  return { words, scored: endedFirst(scored, rarity, whole), replaced: replacedPassages(decisions), hasRecords };
 }
 
 /** A sentence that says something no longer holds answers a question about it when it holds this share of what was asked. */
@@ -211,7 +238,7 @@ function newestFirst(ranked: readonly ScoredPassage[]): ScoredPassage[] {
   while (rest.length > 0) {
     const equal = rest.filter(({ score }) => score >= rest[0].score * ABOUT_EQUAL);
     rest = rest.slice(equal.length);
-    ordered.push(...equal.sort((a, b) => Number(isDecision(b)) - Number(isDecision(a)) || (b.passage.date ?? "").localeCompare(a.passage.date ?? "")));
+    ordered.push(...equal.sort((a, b) => Number(isPast(a)) - Number(isPast(b)) || Number(isDecision(b)) - Number(isDecision(a)) || (b.passage.date ?? "").localeCompare(a.passage.date ?? "")));
   }
   return ordered;
 }
@@ -235,6 +262,20 @@ export function whatHoldsFirst(ranked: readonly ScoredPassage[], replaced: Reado
     give(one);
   }
   return [...ordered.values()];
+}
+
+/** History and later ideas after every passage of today that holds as much of the question, so that they lead only where they answer more. */
+function todayFirst(ordered: readonly ScoredPassage[]): ScoredPassage[] {
+  if (!ordered.some(isPast)) return [...ordered];
+  const given: ScoredPassage[] = [];
+  const held: ScoredPassage[] = [];
+  const today = ordered.filter((one) => !isPast(one));
+  for (const one of ordered) {
+    if (isPast(one)) held.push(one);
+    else given.push(one);
+    while (held.length > 0 && !today.some((other) => !given.includes(other) && other.share >= held[0].share)) given.push(held.shift()!);
+  }
+  return [...given, ...held];
 }
 
 /** The passages that bear on the question: enough of it, and not far behind the best. */
@@ -288,12 +329,14 @@ export function shorten(text: string, found: readonly FoundWord[], room: number)
 
 export function printedPassage({ passage, found, replaced }: Pick<ScoredPassage, "passage" | "found" | "replaced">, room: number): Passage {
   const { record, line, headings, date } = passage;
+  const month = record.kind === "history" ? /(\d{4}-\d{2})\.md$/.exec(record.file)?.[1] : undefined;
   const text = shorten(passage.text, found, room);
   return {
     file: record.file,
     line,
     kind: record.kind,
     ...(date === undefined ? {} : { date }),
+    ...(month === undefined ? {} : { month }),
     ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
     ...(record.boundary === undefined ? {} : { boundary: record.boundary }),
     heading: headings.join(" › "),
@@ -336,6 +379,8 @@ function askedProject(places: FindPlaces, asked: string): { project: string; pro
 }
 
 export const NOTHING_BEARS = "Nothing in the records bears on this question. Ask it in other words, or look in these folders.";
+export const NO_RECORDS = "There are no records yet that could answer this.";
+export const HELD_BACK = "Texts of Duncan were held back: if you ask about Duncan, name it in the question.";
 
 /** The places a question is asked of: every record, or one project's with what holds for its workspace. */
 export function placesAsked(places: FindPlaces, project?: string): SearchedPlace[] {
@@ -346,10 +391,18 @@ export async function find(places: FindPlaces, { question, project, budget = DEF
   if (typeof question !== "string" || question.trim() === "") throw new Error("Missing required: question");
   if (!Number.isInteger(budget) || budget < 1) throw new Error("Invalid budget: expected a positive whole number of characters");
   const searched = placesAsked(places, project);
-  const { scored, replaced } = await scoredPassages(places, [...searched, ...enginePlaces(places.engineDir)], question);
+  const all = await scoredPassages(places, [...searched, ...enginePlaces(places.engineDir)], question);
+  const { replaced, hasRecords } = all;
+  // A question about other work gets a text of Duncan only where its title says it is about that.
+  const asksOfDuncan = namesDuncan(places, all.scored, question);
+  const isGiven = (one: ScoredPassage): boolean => asksOfDuncan || one.titledShare >= TITLED_SHARE || !isOfDuncan(places, one.passage);
   const isOwn = (one: ScoredPassage): boolean => !isOfEngine(one.passage);
-  const bearingOnes = withEngine(whatHoldsFirst(bearing(scored.filter(isOwn)), replaced), bearing(scored.filter((one) => !isOwn(one))), question);
+  const answering = (some: ScoredPassage[]): ScoredPassage[] => withEngine(todayFirst(whatHoldsFirst(bearing(some.filter(isOwn)), replaced)), bearing(some.filter((one) => !isOwn(one))), question);
+  const bearingOnes = answering(all.scored.filter(isGiven));
   if (bearingOnes.length > 0) return fit(bearingOnes, budget);
+  const held = answering(all.scored.filter((one) => !isGiven(one))).length > 0 ? ` ${HELD_BACK}` : "";
+  // A question of one project says nothing of what the others hold.
+  if (!hasRecords && project === undefined) return { passages: [], message: `${NO_RECORDS}${held}` };
   const lookIn = searched.filter(({ path }) => existsSync(path)).map(({ path }) => `${fromRoot(places.rootDir, path)}${path.endsWith(".md") ? "" : "/"}`);
-  return { passages: [], message: NOTHING_BEARS, lookIn };
+  return { passages: [], message: `${NOTHING_BEARS}${held}`, lookIn };
 }

@@ -14,6 +14,10 @@ Nothing here changes an install that keeps the subscription. With no setting, ev
 
 The subscription is the default and needs no setup. Duncan neither reads nor stores its sign-in: the first session is the test.
 
+## Two people on one machine
+
+Each install has its own model setting, sign-in and spending limit, and nothing of them passes from one install to another. Each person signs in in their own account with their own subscription, which is one person's own by the vendor's terms, or names a key of their own. The vendor's variable for a long-lived sign-in (`CLAUDE_CODE_OAUTH_TOKEN`) is not given to a session in the sandbox, so it is no sign-in for one. [Two people on one machine](home-network.md#two-people-on-one-machine) has the rest.
+
 ## Setting up
 
 All three are set with `models-setup`. It checks what you give it, tries the credential by asking the service for its list of models (this runs no model and costs nothing), and writes the setting only if the test passes. Run `models-status` before and after to see the result.

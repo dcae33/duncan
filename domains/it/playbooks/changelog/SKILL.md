@@ -18,7 +18,7 @@ You are assembling a human-readable changelog from a project's **completed** mil
 
 ## Source
 
-- **`summary.md`** — the milestone history (completion entries, notes, task lists).
+- **`summary.md`** — the milestone history (completion entries, notes, task lists). In a project with `now.md`, older closings have left `summary.md`: search the month files `history/YYYY-MM.md` too for their `**Completed**` lines, so that none is missed.
 - **`state/milestones/*.yaml`** — to confirm a milestone is **completed** (all tasks `done`) and to read task names.
 
 ## Process

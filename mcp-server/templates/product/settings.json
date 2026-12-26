@@ -141,7 +141,8 @@
       "Edit(**/assistant/host/**)",
       "Edit(**/assistant/rules/move-underway.json)",
       "Edit(**/assistant/rules/proposals/**)",
-      "Edit(**/assistant/tests/**)"
+      "Edit(**/assistant/tests/**)",
+      "Edit(**/assistant/hand-over/**)"
     ],
     "additionalDirectories": [
       ".."

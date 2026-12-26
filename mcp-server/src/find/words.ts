@@ -108,3 +108,6 @@ function askedDay(written: string): string | undefined {
   if (!/\d{4}/.test(written) || !/[\s-]/.test(written)) return undefined;
   return withDays(written).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "day$1$2$3");
 }
+
+/** The title says what a passage is about: when it holds less than half of what was asked, the passage is about something else. */
+export const TITLED_SHARE = 0.5;

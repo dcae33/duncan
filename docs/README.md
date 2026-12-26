@@ -62,6 +62,7 @@ docs/
 │   ├── review.md                       # review a change with a fresh session: what it is for, how to ask, what it reads, its findings and records
 │   ├── host-sessions.md                # agent sessions from the console: open it, start and answer a session, what the guard protects and what not
 │   ├── secrets-and-checks.md           # checks at a task's and a plan's close, the files of secrets, what the sandbox closes and what stays open
+│   ├── hand-over.md                    # hand work to another install: the shared folder, what is masked and what is not, who can still get at the names
 │   ├── targeted-tests.md               # test what you changed: the tests-for command, its map, its misses
 │   └── upgrading.md                    # take a product release: merge, migrations, drift
 └── presentations/                      # slide decks and visual guides

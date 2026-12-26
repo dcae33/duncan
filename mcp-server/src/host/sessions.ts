@@ -40,7 +40,7 @@ export type SessionTokens = z.infer<typeof tokensSchema>;
 const runningSchema = z.object({
   number: z.number(),
   startedAt: z.string(),
-  host: z.object({ pid: z.number(), processStarted: z.string().nullable(), pidSpace: z.string().nullable() }),
+  host: z.object({ pid: z.number(), processStarted: z.string().nullable(), pidSpace: z.string().nullable(), boot: z.string().nullable().optional() }),
   group: z.object({ pid: z.number(), processStarted: z.string().nullable() }).optional(),
 });
 export type RunningRun = z.infer<typeof runningSchema>;
@@ -50,7 +50,10 @@ const heldSchema = z.object({ id: z.string(), tool: z.string(), input: z.record(
 export type HeldStep = z.infer<typeof heldSchema>;
 
 const recordSchema = z.object({
-  format: z.literal(1),
+  /** A question is written in a format of its own, which a host of a release before does not take for a session's: it hides it, and never goes on there as a session that writes. */
+  format: z.union([z.literal(1), z.literal(2)]),
+  /** Set when the record is made and never changed: a question only reads. Nothing for a session. */
+  kind: z.literal("question").optional(),
   id: z.string().regex(SESSION_ID),
   project: z.string().nullable(),
   firstWords: z.string(),
@@ -80,7 +83,9 @@ const recordSchema = z.object({
   held: z.array(heldSchema).optional(),
   /** The steps that waited for the person when the run was interrupted, which were not taken, for the message that goes on. */
   waited: z.array(z.string()).optional(),
-});
+  /** Set while the session is interrupted because its run lost the connection to the model. */
+  lostConnection: z.literal(true).optional(),
+}).refine((record) => (record.format === 2) === (record.kind === "question"));
 export type HostSessionRecord = z.infer<typeof recordSchema>;
 
 /** One line of the events: a line of a run's output, or one the host wrote. */
@@ -123,14 +128,17 @@ function writeRecord(rootDir: string, record: HostSessionRecord): void {
 }
 
 /** Make a session: its folder, its conversation's folder and its first record. */
-export function createSession(rootDir: string, given: { project: string | null; firstWords: string; device?: { id: string; name: string }; modelClass?: ModelClass; state?: SessionState; now?: Date }): HostSessionRecord {
+export function createSession(rootDir: string, given: { kind?: "question"; project: string | null; firstWords: string; device?: { id: string; name: string }; modelClass?: ModelClass; state?: SessionState; now?: Date }): HostSessionRecord {
   const id = randomBytes(16).toString("hex");
   const at = (given.now ?? new Date()).toISOString();
   mkdirSync(conversationFolder(rootDir, id), { recursive: true, mode: 0o700 });
-  const record: HostSessionRecord = { format: 1, id, project: given.project, firstWords: given.firstWords, ...(given.device === undefined ? {} : { device: { id: given.device.id, name: given.device.name } }), ...(given.modelClass === undefined ? {} : { modelClass: given.modelClass }), state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
+  const record: HostSessionRecord = { ...formOf(given.kind), id, project: given.project, firstWords: given.firstWords, ...(given.device === undefined ? {} : { device: { id: given.device.id, name: given.device.name } }), ...(given.modelClass === undefined ? {} : { modelClass: given.modelClass }), state: given.state ?? "done", startedAt: at, changedAt: at, conversation: null, waiting: [], runs: 0, tokens: { ...NO_TOKENS }, costUsd: 0 };
   writeRecord(rootDir, record);
   return record;
 }
+
+/** The format and the kind of a record, which always go together. */
+const formOf = (kind: "question" | undefined): Pick<HostSessionRecord, "format" | "kind"> => (kind === undefined ? { format: 1 } : { format: 2, kind });
 
 type ReadRecord = { record: HostSessionRecord } | { reason: string };
 
@@ -164,13 +172,49 @@ export function readSession(rootDir: string, id: string): HostSessionRecord | un
 export function updateSession(rootDir: string, id: string, change: (record: HostSessionRecord) => HostSessionRecord, now: Date = new Date()): HostSessionRecord | undefined {
   const present = readSession(rootDir, id);
   if (present === undefined) return undefined;
-  const changed = { ...change(present), id, format: 1 as const, changedAt: now.toISOString() };
+  const { kind: _kind, ...after } = change(present);
+  const changed = { ...after, ...formOf(present.kind), id, changedAt: now.toISOString() };
   writeRecord(rootDir, changed);
   return changed;
 }
 
 export function appendEvent(rootDir: string, id: string, event: SessionEvent): void {
   appendFileSync(join(sessionFolder(rootDir, id), EVENTS_FILE), `${JSON.stringify(event)}\n`);
+}
+
+export interface EventKeeper {
+  /** Add the event after those still kept; it never fails. */
+  note: (id: string, event: SessionEvent) => void;
+  /** Write what is kept of the session, and fail as the writing does. */
+  flush: (id: string) => void;
+}
+
+/** A line that cannot be written, as on a full disk, must not end the host: it is kept here and written, in its order, when one can be. */
+export function createEventKeeper(rootDir: string): EventKeeper {
+  const kept = new Map<string, SessionEvent[]>();
+  let isSaid = false;
+  const flush = (id: string): void => {
+    const events = kept.get(id);
+    if (events === undefined) return;
+    while (events.length > 0) {
+      appendEvent(rootDir, id, events[0]);
+      events.shift();
+    }
+    kept.delete(id);
+    isSaid = false;
+  };
+  return {
+    flush,
+    note: (id, event) => {
+      kept.set(id, [...(kept.get(id) ?? []), event]);
+      try {
+        flush(id);
+      } catch (error) {
+        if (!isSaid) console.error(`The events of a session could not be written: ${(error as Error).message}. The host keeps them and tries again.`);
+        isSaid = true;
+      }
+    },
+  };
 }
 
 /** A message as it was sent to the run it started: the CLI's output does not repeat it. */

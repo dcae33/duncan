@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSeq, parseDocument, type Document } from "yaml";
 import { loadRules, type RulesPlaces } from "./load.js";
+import type { AllowanceChange } from "../hand-over/allowed.js";
 import { readRulesSettings, RULES_SETTINGS_FILE, type RulesSettings } from "./settings.js";
 import { SHEET_FILE, writeSheet } from "./sheet.js";
 import { writePlain } from "../utils/plain-write.js";
@@ -32,6 +33,7 @@ const NEVER_OFF: Record<string, string> = {
 };
 
 const FIELD = "off";
+const ALLOWED_FIELD = "hand-over-allowed";
 const SETTING = "the rules that are off";
 
 export interface SetAnswer {
@@ -115,4 +117,18 @@ function remakeSheet(places: RulesPlaces): string | undefined {
   } catch (error) {
     return `${SHEET_FILE} could not be made again (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}); the next start of a session makes it.`;
   }
+}
+
+/** Write or take away the entries that allow one receiver for one workspace, keeping every other line of the file. */
+export function changeAllowance({ action, workspace, receiver, folders }: AllowanceChange, rootDir: string): { said: string; file: string } {
+  const path = join(rootDir, RULES_SETTINGS_FILE);
+  const document = parseDocument(existsSync(path) ? readFileSync(path, "utf-8") : "");
+  const settings = readRulesSettings(rootDir);
+  if (document.errors.length > 0 || settings.faults.length > 0) throw new RulesSetRefusal(`${RULES_SETTINGS_FILE} cannot be read: mend it by hand first. Nothing was written.`);
+  const others = (settings.allowed ?? []).filter((entry) => entry.workspace !== workspace || entry.receiver !== receiver);
+  const after = action === "allow" ? [...others, ...folders.map((folder) => ({ workspace, receiver, folder }))] : others;
+  if (after.length === 0) document.delete(ALLOWED_FIELD);
+  else document.set(ALLOWED_FIELD, document.createNode(after));
+  writePlain(path, document.toString());
+  return { said: action === "allow" ? `${receiver} is allowed for the workspace ${workspace}.` : `${receiver} is no longer allowed for the workspace ${workspace}.`, file: path };
 }

@@ -1,9 +1,11 @@
 import { execFile, spawn } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { totalmem } from "node:os";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { issueLines } from "../utils/errors.js";
-import { killGroup } from "../utils/process-group.js";
+import { JobActivity, type ProcessReader, cleanLine, describeStillness, endJob, holdersOf, outputsOf, readJobProcesses, startedTick } from "./activity.js";
 import { isAbsoluteLine, programStart, type StartingSystem } from "../utils/windows.js";
 import { type CapacityReading, type MemoryReader, readCapacity } from "./capacity.js";
 import {
@@ -21,14 +23,19 @@ import {
   type HeavyKind,
   type LivenessCheck,
   type NewHeavyJob,
+  ENTRY_STALE_MS,
+  HEARTBEAT_MS,
+  isPidRunning,
   markJobStarted,
   registerJob,
   sharesPidSpace,
   startHeartbeat,
+  touchedAt,
   removeJob,
   withRegistryLock,
+  writeEntry,
 } from "./registry.js";
-import { type TestCounts, addCounts, parseTestOutput } from "./results.js";
+import { type TestCounts, addCounts, parseTestOutput, stripAnsi } from "./results.js";
 import type { HeavyJobEstimates } from "./settings.js";
 
 /**
@@ -40,14 +47,29 @@ import type { HeavyJobEstimates } from "./settings.js";
 
 /** The exit code when a job could not start: the wait timed out, or the job can never fit. */
 export const EXIT_WAIT_FAILED = 75;
-const EXIT_INTERRUPTED: Record<string, number> = { SIGINT: 130, SIGTERM: 143 };
+/** The exit code of a run heavy-run ended: at its limit, or after its Jest said it was over. */
+export const EXIT_ENDED = 124;
+/** How long a Jest that says it did not exit must have used no processor time before it is ended. */
+const END_IDLE_MS = 30_000;
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+/** How long the output of an ended job may take to close before the runner closes its own end of it. */
+const LET_GO_AFTER_MS = 500;
+/** The signals that tell a runner to end: an interrupt, a request and the end of its terminal. */
+const END_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+type EndSignal = (typeof END_SIGNALS)[number];
+const EXIT_INTERRUPTED: Record<EndSignal, number> = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+/** Handed to a job: the entries of the jobs it is part of, so that a heavy-run it calls does not wait for them. */
+export const OUTER_JOBS_VARIABLE = "DUNCAN_HEAVY_JOB";
 const OUTPUT_KEPT_CHARS = 4 * 1024 * 1024;
 
 export interface HeavyRunRequest {
   command: string[];
   cwd: string;
   kind?: HeavyKind;
+  /** The longest the wait may take. */
   timeoutMinutes: number;
+  /** The longest the job itself may run, over all its shards; none when not given. */
+  limitMinutes?: number;
   /** The job's environment, in place of the runner's own when a caller gives one. */
   env?: NodeJS.ProcessEnv;
 }
@@ -59,22 +81,37 @@ export const heavyRunInputSchema = z.strictObject({
   cwd: z.string().min(1).optional(),
   kind: z.enum(HEAVY_KINDS).optional(),
   timeoutMinutes: z.number().positive().optional(),
+  limitMinutes: z.number().positive().optional(),
   format: z.enum(["text", "json"]).optional(),
 });
 
 export type HeavyRunInput = z.infer<typeof heavyRunInputSchema>;
+
+/** Why a job cannot run in a folder, or null: a start in a missing folder otherwise fails as a missing program does. */
+function folderFault(folder: string): string | null {
+  try {
+    return statSync(folder).isDirectory() ? null : `the folder to run in is a file, not a folder: ${folder}`;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? `the folder to run in does not exist: ${folder}` : null;
+  }
+}
 
 /** Validate the CLI's input into a request and its output format; throws with every problem named. */
 export function parseHeavyRunInput(data: unknown, currentDirectory: string): { request: HeavyRunRequest; format: "text" | "json" } {
   const checked = heavyRunInputSchema.safeParse(data);
   if (!checked.success) throw new Error(`Invalid heavy-run input: ${issueLines(checked.error).join("; ")}`);
   const input = checked.data;
+  const cwd = resolve(currentDirectory, input.cwd ?? ".");
+  const fault = folderFault(cwd);
+  if (fault !== null) throw new Error(`heavy-run: ${fault}`);
   return {
     request: {
       command: input.command,
-      cwd: resolve(currentDirectory, input.cwd ?? "."),
+      cwd,
       ...(input.kind === undefined ? {} : { kind: input.kind }),
       timeoutMinutes: input.timeoutMinutes ?? DEFAULT_WAIT_TIMEOUT_MINUTES,
+      ...(input.limitMinutes === undefined ? {} : { limitMinutes: input.limitMinutes }),
     },
     format: input.format ?? "text",
   };
@@ -89,13 +126,18 @@ export interface StartedJob {
   /** The job's pid, which is also its process group. */
   pid: number;
   done: Promise<{ exitCode: number; output: string }>;
+  /** Close the runner's end of the output, which something outside the job may hold open. */
+  letGo?: () => void;
 }
 
-export type JobStarter = (argv: string[], cwd: string, sink: OutputSink, env?: NodeJS.ProcessEnv) => StartedJob;
+/** The system a job is started on, and the variables the runner adds to whatever environment the job gets. */
+export type JobSystem = StartingSystem & { handed?: NodeJS.ProcessEnv };
+
+export type JobStarter = (argv: string[], cwd: string, sink: OutputSink, env?: NodeJS.ProcessEnv, system?: JobSystem) => StartedJob;
 
 export interface SignalSource {
-  on: (signal: "SIGINT" | "SIGTERM", handler: () => void) => unknown;
-  off: (signal: "SIGINT" | "SIGTERM", handler: () => void) => unknown;
+  on: (signal: EndSignal, handler: () => void) => unknown;
+  off: (signal: EndSignal, handler: () => void) => unknown;
 }
 
 export interface HeavyRunDeps {
@@ -104,7 +146,7 @@ export interface HeavyRunDeps {
   estimates: HeavyJobEstimates;
   readMemory?: MemoryReader;
   isAlive?: LivenessCheck;
-  /** How often the runner touches its entries; the registry's own interval when absent. */
+  /** How often the runner looks at its job and touches its entries; the registry's own interval when absent. */
   heartbeatMs?: number;
   /** The machine's memory in MB, to tell a job that can never fit from one that must wait. */
   totalMemoryMb?: number;
@@ -112,6 +154,12 @@ export interface HeavyRunDeps {
   workerCount?: number;
   readPackage?: PackageReader;
   startJob?: JobStarter;
+  readProcesses?: ProcessReader;
+  endIdleMs?: number;
+  /** Milliseconds by a clock that no sleep and no set of the time of day moves, by which all that ends a job is measured. */
+  elapsed?: () => number;
+  /** The workspace of a folder, null for none, undefined where it cannot be told. */
+  workspaceOf?: (folder: string) => Promise<string | null | undefined>;
   /** The number of test files a run would cover, or null when it cannot be listed. */
   listTests?: (argv: string[], cwd: string) => Promise<number | null>;
   now?: () => number;
@@ -135,6 +183,8 @@ export interface ShardResult {
   durationMs: number;
   counts: TestCounts | null;
   failingTests: string[];
+  /** Why heavy-run ended it. */
+  ended?: string;
 }
 
 /** What the heavy-run command did with a run of a package's whole suite. */
@@ -164,6 +214,8 @@ export interface RunSummary {
   waitedMs: number;
   wallMs: number;
   exitCode: number;
+  /** Why heavy-run ended the run, which is then no pass. */
+  ended?: string;
   /** Added by the heavy-run command, and only for the whole suite of a package it knows. */
   remembered?: RememberedPass;
 }
@@ -250,14 +302,72 @@ export function shardCommand(command: string[], job: HeavyJobShape, workers: num
   return withRunnerArgs(command, job, [...workerArgs, ...shardArgs]);
 }
 
+/** Asked of the package installed for the folder, since a Jest that does not know the setting refuses the whole command. */
+function knowsOpenHandlesTimeout(folder: string): boolean {
+  try {
+    let resolver = createRequire(join(folder, "package.json"));
+    try {
+      resolver = createRequire(resolver.resolve("jest/package.json"));
+    } catch {
+      // jest-cli may be installed by itself.
+    }
+    const build = join(dirname(resolver.resolve("jest-cli/package.json")), "build");
+    return ["index.js", "args.js", join("cli", "args.js")].some((file) => {
+      try {
+        return /openHandlesTimeout:\s*\{/.test(readFileSync(join(build, file), "utf-8"));
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Options by which the caller has Jest's end in hand, in either spelling Jest takes. */
+const OWN_ENDING = /^--(detectOpenHandles|detect-open-handles|forceExit|force-exit|openHandlesTimeout|open-handles-timeout|watch|watchAll)(=|$)/;
+
+interface Statement {
+  argv: string[];
+  /** What Jest writes when it did not exit. No test can have it beforehand: the time differs from run to run. */
+  words: string;
+}
+
+/** The command with a time of this run for Jest's statement that it did not exit, or null where it is left as it is. */
+function askForStatement(argv: string[], job: HeavyJobShape | null): Statement | null {
+  if (job?.jest == null || job.jest.args.some((arg) => OWN_ENDING.test(arg)) || !knowsOpenHandlesTimeout(job.jest.folder)) return null;
+  const time = 2001 + Math.floor(Math.random() * 999);
+  const setting = `--openHandlesTimeout=${time}`;
+  const separator = argv.indexOf("--", job.argsFrom);
+  const asked =
+    job.launcher === "npm" ? [...argv, ...(separator === -1 ? ["--"] : []), setting]
+    : separator === -1 ? [...argv, setting]
+    : [...argv.slice(0, separator), setting, ...argv.slice(separator)];
+  return { argv: asked, words: `Jest did not exit ${time / 1000} seconds after the test run has completed` };
+}
+
 function keepTail(text: string): string {
   return text.length > OUTPUT_KEPT_CHARS ? text.slice(text.length - OUTPUT_KEPT_CHARS) : text;
 }
 
-export const startJob = (argv: string[], cwd: string, sink: OutputSink, env?: NodeJS.ProcessEnv, system: StartingSystem = {}): StartedJob => {
+export const startJob = (argv: string[], cwd: string, sink: OutputSink, env?: NodeJS.ProcessEnv, system: JobSystem = {}): StartedJob => {
   const { program, args, environment } = programStart(argv, { ...system, ...(env === undefined ? {} : { environment: env }) });
-  const child = spawn(program, args, { cwd, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: environment });
   let output = "";
+  // The folder may have gone while the job waited, which is told as that and not as the program's fault.
+  const notStarted = (fault: string | null, error: Error): { exitCode: number; output: string } => {
+    const message = `heavy-run: ${fault ?? `could not start ${argv[0]}: ${error.message}`}\n`;
+    sink.stderr(message);
+    return { exitCode: fault === null ? 127 : 1, output: output + message };
+  };
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(program, args, { cwd, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...environment, ...system.handed } });
+  } catch (error) {
+    // A folder that is now a file is refused here and not through the child's error.
+    const fault = folderFault(cwd);
+    if (fault === null) throw error;
+    return { pid: 0, done: Promise.resolve(notStarted(fault, error as Error)) };
+  }
   const take = (write: (chunk: string) => void) => (chunk: Buffer): void => {
     const text = chunk.toString("utf-8");
     write(text);
@@ -266,16 +376,17 @@ export const startJob = (argv: string[], cwd: string, sink: OutputSink, env?: No
   child.stdout?.on("data", take(sink.stdout));
   child.stderr?.on("data", take(sink.stderr));
   const done = new Promise<{ exitCode: number; output: string }>((resolve) => {
-    child.on("error", (error) => {
-      const message = `heavy-run: could not start ${argv[0]}: ${error.message}\n`;
-      sink.stderr(message);
-      resolve({ exitCode: 127, output: output + message });
-    });
+    child.on("error", (error) => resolve(notStarted(folderFault(cwd), error)));
     child.on("close", (code, signal) => {
       resolve({ exitCode: code ?? (signal === null ? 1 : 128 + (signal === "SIGKILL" ? 9 : 15)), output });
     });
   });
-  return { pid: child.pid ?? 0, done };
+  const letGo = (): void => {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    child.unref();
+  };
+  return { pid: child.pid ?? 0, done, letGo };
 };
 
 /** Count the files Jest would run by asking it to list them; null for Vitest or when listing fails. */
@@ -293,13 +404,64 @@ export function listJestTests(job: HeavyJobShape, env?: NodeJS.ProcessEnv, syste
   };
 }
 
-function describeJob(job: HeavyJobEntry, now: number): string {
-  const minutes = Math.max(0, Math.round((now - Date.parse(job.startedAt)) / 60_000));
+/** Who reads a line: when, in which workspace, and in which registry. */
+interface Reader {
+  now: number;
+  workspace: string | null | undefined;
+  registryDir: string;
+}
+
+function describeJob(job: HeavyJobEntry, reader: Reader): string {
+  const minutes = Math.max(0, Math.round((reader.now - Date.parse(job.startedAt)) / 60_000));
   const shard = job.shard === null ? "" : ` shard ${job.shard}`;
   // A number of another space of process numbers means nothing to the reader.
   const pidText = sharesPidSpace(job) ? `pid ${job.pid} ` : "";
-  return `${pidText}${job.kind}${shard} "${job.argv.join(" ")}" in ${job.cwd}, ${minutes} min, ${formatMb(job.estimatedPeakMb)}`;
+  return `${pidText}${job.kind}${shard} "${job.argv.join(" ")}" in ${job.cwd}, ${minutes} min, ${formatMb(job.estimatedPeakMb)}${standingOf(job, reader)}`;
 }
+
+/**
+ * What a waiter is told beyond the job's name, and only what is known now: an entry nobody touches
+ * holds figures of another time. A number of the writer's space is only judged by a reader in it.
+ */
+function standingOf(job: HeavyJobEntry, reader: Reader): string {
+  const touched = touchedAt(reader.registryDir, job.id);
+  const unwatched = touched !== null && reader.now - touched > ENTRY_STALE_MS ? Math.floor((reader.now - touched) / 60_000) : null;
+  const isOwnerGone = job.pgid !== null && sharesPidSpace(job) && !isPidRunning(job.runnerPid);
+  // The words of a job are shown within its own workspace alone.
+  const isOwnWorkspace = job.workspace !== undefined && job.workspace === reader.workspace;
+  const still = unwatched !== null || isOwnerGone ? null : describeStillness({ ...job, lastLine: isOwnWorkspace ? job.lastLine : undefined }, reader.now);
+  const told = [
+    ...(still === null ? [] : [`it ${still}`]),
+    ...(unwatched === null ? [] : [`nobody has watched it for ${unwatched} min`]),
+    ...(isOwnerGone ? [`the heavy-run that started it is gone and the job goes on: only the person ends it, by its process group ${job.pgid}`] : []),
+  ];
+  // In brackets, since the line goes on after it and may name further jobs.
+  return told.length === 0 ? "" : ` (${told.join("; ")})`;
+}
+
+const OWNER_TOLD_EVERY_MS = 5 * 60_000;
+
+/** The job this runner has running, as it watches it. */
+interface Watched {
+  pid: number;
+  id: string | null;
+  activity: JobActivity;
+  /** When the owner is next told that it stands still, as a length of standing still. */
+  tellAtMs: number;
+  /** When Jest said that it did not exit. */
+  statedAtMs: number | null;
+  /** Why heavy-run is ending it. */
+  ended: string | null;
+  /** When its first process started, without which its number says nothing later. */
+  start: number | undefined;
+  outputs: string[];
+  job: StartedJob;
+  /** Who kept the output open after the job was ended; null where it closed. */
+  leftAlive: number[] | null;
+}
+
+const JEST_LEFT_OPEN =
+  "all its tests were done, Jest did not exit and something a test opened is still open, so heavy-run ended it; this is no pass. Jest's --detectOpenHandles names what is open";
 
 interface Sized {
   estimateMb: number;
@@ -322,6 +484,9 @@ type Acquired =
   | { ok: true; entry: HeavyJobEntry | null; reading: CapacityReading; workers: number | null }
   | { ok: false; outcome: "timed-out" | "never-fits" | "interrupted"; message: string; reading: CapacityReading };
 
+/** A caller that runs several jobs in one process is told to end once, and starts no further one. */
+const toldToEnd = new WeakMap<SignalSource, EndSignal>();
+
 class Runner {
   private readonly now: () => number;
   private readonly sleep: (milliseconds: number) => Promise<void>;
@@ -329,8 +494,16 @@ class Runner {
   private readonly sink: OutputSink;
   private readonly startedAt: number;
   waitedMs = 0;
-  interruptedBy: "SIGINT" | "SIGTERM" | null = null;
-  currentPid: number | null = null;
+  interruptedBy: EndSignal | null;
+  private readonly outer: string[];
+  private current: Watched | null = null;
+  private ending: Promise<void> | null = null;
+  /** How long the job has run in the shards before. */
+  private ranMs = 0;
+  /** Why the run was ended, once it was. */
+  ended: string | null = null;
+  workspace: string | null | undefined = null;
+  private readonly elapsed: () => number;
   readonly entries = new Set<string>();
   /** The entries this runner holds as they stand now, which it touches while it holds them. */
   readonly held = new Map<string, HeavyJobEntry>();
@@ -347,6 +520,9 @@ class Runner {
       stderr: (chunk) => process.stderr.write(chunk),
     };
     this.startedAt = this.now();
+    this.elapsed = deps.elapsed ?? (() => performance.now());
+    this.outer = (request.env ?? process.env)[OUTER_JOBS_VARIABLE]?.split(" ").filter(Boolean) ?? [];
+    this.interruptedBy = toldToEnd.get(deps.signals ?? process) ?? null;
   }
 
   get elapsedMs(): number {
@@ -357,22 +533,61 @@ class Runner {
     this.print(`heavy-run: ${line}`);
   }
 
+  private get limitMs(): number {
+    return this.request.limitMinutes === undefined ? Infinity : this.request.limitMinutes * 60_000;
+  }
+
+  private limitWords(activity: JobActivity | null): string {
+    const fields = activity?.fields() ?? {};
+    const still = describeStillness(fields, this.now(), activity?.stillForMs(this.elapsed()) ?? null);
+    const last = cleanLine(fields.lastLine ?? "");
+    return (
+      `the run reached its limit of ${this.request.limitMinutes} min and was ended; this is no pass` +
+      (still === null ? "" : `. It ${still}`) +
+      (activity === null ? "" : last === "" ? ". It had written nothing" : `. Its last line: "${last}"`)
+    );
+  }
+
+  /** Whether the limit leaves no time for a further shard, which ends the run all the same. */
+  limitReached(): boolean {
+    if (this.ranMs < this.limitMs) return false;
+    this.ended ??= this.limitWords(null);
+    return true;
+  }
+
+  private end(job: Watched, why: string): void {
+    if (job.ended !== null || this.interruptedBy !== null) return;
+    job.ended = why;
+    this.ended = why;
+    this.log(why);
+    this.ending = this.finishOff(job);
+  }
+
+  private async finishOff(job: Watched): Promise<void> {
+    await endJob(job.pid, job.start);
+    const isClosed = await Promise.race([job.job.done.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LET_GO_AFTER_MS))]);
+    if (isClosed) return;
+    job.leftAlive = holdersOf(job.outputs);
+    job.job.letGo?.();
+  }
+
   readCapacity(): CapacityReading {
     return readCapacity({
       registryDir: this.deps.registryDir,
       headroomMb: this.deps.headroomMb,
       readMemory: this.deps.readMemory,
       isAlive: this.deps.isAlive,
+      own: this.outer,
     });
   }
 
   private waitingLine(need: Need, reading: CapacityReading, blockers: HeavyJobEntry[], waitedMs: number): string {
-    const now = this.now();
+    const reader: Reader = { now: this.now(), workspace: this.workspace, registryDir: this.deps.registryDir };
     const waited = `${Math.round(waitedMs / 60_000)} min`;
     if (blockers.length > 0 && need.estimateMb <= reading.capacityMb) {
-      return `waiting (${waited}) for ${blockers.map((job) => describeJob(job, now)).join("; ")} to finish: one job run whole at a time`;
+      return `waiting (${waited}) for ${blockers.map((job) => describeJob(job, reader)).join("; ")} to finish: one job run whole at a time`;
     }
-    const held = reading.jobs.length === 0 ? "" : `: ${reading.jobs.map((job) => describeJob(job, now)).join("; ")}`;
+    const held = reading.jobs.length === 0 ? "" : `: ${reading.jobs.map((job) => describeJob(job, reader)).join("; ")}`;
     return (
       `waiting (${waited}) for ${formatMb(need.estimateMb)}; ${formatMb(reading.capacityMb)} free for heavy jobs ` +
       `(${formatMb(reading.availableMb)} available - ${formatMb(reading.headroomMb)} headroom - ` +
@@ -387,6 +602,10 @@ class Runner {
     const deadline = waitStart + this.request.timeoutMinutes * 60_000;
     let lastLine: number | null = null;
     for (;;) {
+      if (this.interruptedBy !== null) {
+        this.waitedMs += this.now() - waitStart;
+        return { ok: false, outcome: "interrupted", message: `interrupted by ${this.interruptedBy} while waiting`, reading: this.readCapacity() };
+      }
       let blockers: HeavyJobEntry[] = [];
       const decision = withRegistryLock(this.deps.registryDir, () => {
         const reading = this.readCapacity();
@@ -394,7 +613,7 @@ class Runner {
         const sized = need.resize?.(reading.capacityMb) ?? null;
         const fits = (sized?.estimateMb ?? need.estimateMb) <= reading.capacityMb && blockers.length === 0;
         const register = sized?.register ?? need.register;
-        const entry = fits && register !== null ? registerJob(this.deps.registryDir, register) : null;
+        const entry = fits && register !== null ? registerJob(this.deps.registryDir, { ...register, workspace: this.workspace }) : null;
         if (entry !== null) {
           this.entries.add(entry.id);
           this.held.set(entry.id, entry);
@@ -411,7 +630,6 @@ class Runner {
         this.waitedMs += waitedMs;
         return { ok: false, outcome, message, reading };
       };
-      if (this.interruptedBy !== null) return fail("interrupted", `interrupted by ${this.interruptedBy} while waiting`);
       if (need.estimateMb > ceilingMb) {
         return fail(
           "never-fits",
@@ -433,16 +651,94 @@ class Runner {
     }
   }
 
-  async runOne(argv: string[], entry: HeavyJobEntry | null): Promise<{ exitCode: number; output: string; durationMs: number }> {
+  /** Look at the running job, and answer the entries to touch. */
+  beat(): HeavyJobEntry[] {
+    try {
+      if (this.current !== null) this.watch(this.current);
+    } catch {
+      // Watching is not the job: what cannot be read or written now is tried again at the next beat.
+    }
+    return [...this.held.values()];
+  }
+
+  private watch(job: Watched): void {
+    const now = this.elapsed();
+    job.activity.observe((this.deps.readProcesses ?? readJobProcesses)(job.pid, job.start), now, this.now());
+    const entry = job.id === null ? undefined : this.held.get(job.id);
+    if (entry !== undefined) {
+      const { stillSince: _still, wroteAt: _wrote, lastLine: _line, isCpuUnknown: _unknown, ...kept } = entry;
+      const told: HeavyJobEntry = { ...kept, ...job.activity.fields() };
+      if (JSON.stringify(told) !== JSON.stringify({ ...kept, ...entry })) {
+        writeEntry(this.deps.registryDir, told);
+        this.held.set(entry.id, told);
+      }
+    }
+    const still = job.activity.stillForMs(now);
+    const idle = this.deps.endIdleMs ?? END_IDLE_MS;
+    if (job.statedAtMs !== null && still !== null && Math.min(still, now - job.statedAtMs) >= idle) this.end(job, JEST_LEFT_OPEN);
+    if (still === null) job.tellAtMs = OWNER_TOLD_EVERY_MS;
+    else if (still >= job.tellAtMs) {
+      this.log(`the job ${describeStillness(job.activity.fields(), this.now(), still)}; it goes on`);
+      job.tellAtMs += OWNER_TOLD_EVERY_MS;
+    }
+  }
+
+  async runOne(argv: string[], entry: HeavyJobEntry | null, shape: HeavyJobShape | null): Promise<{ exitCode: number; output: string; durationMs: number; ended?: string }> {
     const started = this.now();
-    const job = (this.deps.startJob ?? startJob)(argv, this.request.cwd, this.sink, this.request.env);
-    this.currentPid = job.pid;
-    if (entry !== null && job.pid > 0) this.held.set(entry.id, markJobStarted(this.deps.registryDir, entry, job.pid, job.pid));
+    const startedElapsed = this.elapsed();
+    const statement = askForStatement(argv, shape);
+    const activity = new JobActivity();
+    let running: Watched | null = null;
+    let statedAtMs: number | null = null;
+    const seen = { stdout: "", stderr: "" };
+    const take = (stream: "stdout" | "stderr") => (chunk: string): void => {
+      activity.wrote(stream, chunk, this.now());
+      if (statement !== null && statedAtMs === null) {
+        // The line can come in two pieces, so the end of what came before is read with each.
+        const text = seen[stream] + chunk;
+        seen[stream] = text.slice(-2 * statement.words.length);
+        if (stripAnsi(text).includes(statement.words)) {
+          statedAtMs = this.elapsed();
+          if (running !== null) running.statedAtMs = statedAtMs;
+        }
+      }
+      this.sink[stream](chunk);
+    };
+    const chain = [...this.outer, ...(entry === null ? [] : [entry.id])];
+    const job = (this.deps.startJob ?? startJob)(statement?.argv ?? argv, this.request.cwd, { stdout: take("stdout"), stderr: take("stderr") }, this.request.env, { handed: { [OUTER_JOBS_VARIABLE]: chain.join(" ") } });
+    const start = job.pid > 0 ? startedTick(job.pid) : undefined;
+    const outputs = job.pid > 0 ? outputsOf(job.pid) : [];
+    try {
+      if (entry !== null && job.pid > 0) this.held.set(entry.id, markJobStarted(this.deps.registryDir, entry, job.pid, job.pid));
+    } catch (error) {
+      // A job nobody has entered would go on with no owner and be counted by no one.
+      await endJob(job.pid, start);
+      job.letGo?.();
+      throw error;
+    }
+    const watched: Watched | null = job.pid > 0 ? { pid: job.pid, id: entry?.id ?? null, activity, tellAtMs: OWNER_TOLD_EVERY_MS, statedAtMs, ended: null, start, outputs, job, leftAlive: null } : null;
+    running = watched;
+    this.current = watched;
+    const left = this.limitMs - this.ranMs;
+    const limit = watched === null || left === Infinity ? null : setTimeout(() => this.end(watched, this.limitWords(activity)), Math.min(left, LONGEST_TIMER_MS));
     try {
       const result = await job.done;
-      return { ...result, durationMs: this.now() - started };
+      // The job is over when all of it is gone, which its first process closing does not say.
+      await this.ending;
+      const durationMs = this.now() - started;
+      this.ranMs += this.elapsed() - startedElapsed;
+      if (watched !== null && watched.leftAlive !== null) {
+        const who = watched.leftAlive.length === 0 ? "something that cannot be named" : `process ${watched.leftAlive.join(", ")}`;
+        const note = `left alive, holding the job's output: ${who}`;
+        this.log(note);
+        if (watched.ended !== null) this.ended = watched.ended = `${watched.ended}; ${note}`;
+      }
+      const why = watched?.ended ?? null;
+      return why === null ? { ...result, durationMs } : { ...result, exitCode: EXIT_ENDED, durationMs, ended: why };
     } finally {
-      this.currentPid = null;
+      if (limit !== null) clearTimeout(limit);
+      this.current = null;
+      this.ending = null;
       if (entry !== null) this.release(entry.id);
     }
   }
@@ -453,9 +749,10 @@ class Runner {
     this.held.delete(id);
   }
 
-  interrupt(signal: "SIGINT" | "SIGTERM"): void {
+  interrupt(signal: EndSignal): void {
     this.interruptedBy = signal;
-    if (this.currentPid !== null) void killGroup(this.currentPid);
+    toldToEnd.set(this.deps.signals ?? process, signal);
+    if (this.current !== null) this.ending = this.finishOff(this.current);
   }
 }
 
@@ -467,17 +764,14 @@ function capacityFigures(reading: CapacityReading): RunSummary["capacity"] {
 export async function runHeavy(request: HeavyRunRequest, deps: HeavyRunDeps): Promise<RunSummary> {
   const runner = new Runner(request, deps);
   const signals = deps.signals ?? process;
-  const onInt = (): void => runner.interrupt("SIGINT");
-  const onTerm = (): void => runner.interrupt("SIGTERM");
-  signals.on("SIGINT", onInt);
-  signals.on("SIGTERM", onTerm);
-  const stopHeartbeat = startHeartbeat(deps.registryDir, () => [...runner.held.values()], deps.heartbeatMs);
+  const handlers = END_SIGNALS.map((signal) => ({ signal, handler: (): void => runner.interrupt(signal) }));
+  for (const { signal, handler } of handlers) signals.on(signal, handler);
+  const stopHeartbeat = startHeartbeat(deps.registryDir, () => runner.beat(), deps.heartbeatMs ?? HEARTBEAT_MS);
   try {
     return await run(request, deps, runner);
   } finally {
     stopHeartbeat();
-    signals.off("SIGINT", onInt);
-    signals.off("SIGTERM", onTerm);
+    for (const { signal, handler } of handlers) signals.off(signal, handler);
     for (const id of [...runner.entries]) runner.release(id);
   }
 }
@@ -488,6 +782,7 @@ async function run(request: HeavyRunRequest, deps: HeavyRunDeps, runner: Runner)
   const tool = shape?.tool ?? null;
   const workerCount = deps.workerCount ?? defaultWorkerCount();
   const shardable = shape !== null && shape.shardableRunner !== null;
+  runner.workspace = deps.workspaceOf === undefined ? null : await deps.workspaceOf(request.cwd);
 
   const base = (reading: CapacityReading) => ({
     command: request.command,
@@ -525,10 +820,10 @@ async function run(request: HeavyRunRequest, deps: HeavyRunDeps, runner: Runner)
     if (!acquired.ok) return notRun(acquired, 1);
     const reason = `${kind} job run whole: needs ${formatMb(estimateMb)}, ${formatMb(acquired.reading.capacityMb)} was free for heavy jobs`;
     runner.log(reason);
-    const result = await runner.runOne(request.command, acquired.entry);
+    const result = await runner.runOne(request.command, acquired.entry, shape);
     const parsed = kind === "test" ? parseTestOutput(result.output) : { counts: null, failingTests: [] };
     return finish(runner, base(acquired.reading), reason, 1, null, [
-      { shard: null, command: request.command, workers: null, estimatedPeakMb: estimateMb, exitCode: result.exitCode, durationMs: result.durationMs, ...parsed },
+      { shard: null, command: request.command, workers: null, estimatedPeakMb: estimateMb, exitCode: result.exitCode, durationMs: result.durationMs, ...parsed, ...(result.ended === undefined ? {} : { ended: result.ended }) },
     ]);
   }
 
@@ -553,7 +848,7 @@ async function run(request: HeavyRunRequest, deps: HeavyRunDeps, runner: Runner)
   const results: ShardResult[] = [];
   let lastReading = planning.reading;
   for (let index = 1; index <= plan.shards; index++) {
-    if (runner.interruptedBy !== null) break;
+    if (runner.interruptedBy !== null || runner.limitReached()) break;
     const label = plan.shards === 1 ? null : `${index}/${plan.shards}`;
     const least = sizeShard(label, index, 1);
     const acquired = await runner.acquire({
@@ -575,9 +870,9 @@ async function run(request: HeavyRunRequest, deps: HeavyRunDeps, runner: Runner)
     const { register } = sizeShard(label, index, workers);
     const argv = register.argv;
     runner.log(`${label === null ? "run" : `shard ${label}`} (${workers} worker${workers === 1 ? "" : "s"}, est. ${formatMb(register.estimatedPeakMb)}): ${argv.join(" ")}`);
-    const result = await runner.runOne(argv, acquired.entry);
+    const result = await runner.runOne(argv, acquired.entry, shape);
     const parsed = parseTestOutput(result.output);
-    results.push({ shard: label, command: argv, workers, estimatedPeakMb: register.estimatedPeakMb, exitCode: result.exitCode, durationMs: result.durationMs, ...parsed });
+    results.push({ shard: label, command: argv, workers, estimatedPeakMb: register.estimatedPeakMb, exitCode: result.exitCode, durationMs: result.durationMs, ...parsed, ...(result.ended === undefined ? {} : { ended: result.ended }) });
     const counts = parsed.counts === null ? "" : ` (${parsed.counts.passed} passed, ${parsed.counts.failed} failed)`;
     runner.log(`${label === null ? "run" : `shard ${label}`} exit ${result.exitCode} in ${formatDuration(result.durationMs)}${counts}`);
   }
@@ -606,7 +901,8 @@ function finish(
     failingTests: [...new Set(shards.flatMap((shard) => shard.failingTests))],
     waitedMs: runner.waitedMs,
     wallMs: runner.elapsedMs,
-    exitCode: interrupted !== null ? EXIT_INTERRUPTED[interrupted] : (failed?.exitCode ?? 0),
+    exitCode: interrupted !== null ? EXIT_INTERRUPTED[interrupted] : runner.ended !== null ? EXIT_ENDED : (failed?.exitCode ?? 0),
+    ...(runner.ended === null ? {} : { ended: runner.ended }),
   };
 }
 
@@ -627,6 +923,7 @@ export function formatSummary(summary: RunSummary): string {
     lines.push(`  tests: ${summary.counts.passed} passed, ${summary.counts.failed} failed, ${summary.counts.total} total`);
   }
   for (const name of summary.failingTests) lines.push(`  failing: ${name}`);
+  if (summary.ended !== undefined) lines.push(`  ended: ${summary.ended}`);
   if (summary.outcome !== "ran") lines.push(`  ${summary.reason}`);
   return lines.join("\n");
 }

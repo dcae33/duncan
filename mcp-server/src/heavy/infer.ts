@@ -31,6 +31,8 @@ export interface HeavyJobShape {
   requestedWorkers: number | null;
   /** For a package script: its name. */
   script: string | null;
+  /** When all the command runs is one Jest: the folder it runs in and every argument it gets, a script's own among them. */
+  jest: { folder: string; args: string[] } | null;
 }
 
 export type PackageReader = (directory: string) => Record<string, string> | null;
@@ -158,6 +160,8 @@ interface Resolution {
   runner: "jest" | "vitest" | null;
   /** Estimated peak in MB, used to pick the biggest of a chain. */
   weight: number;
+  /** As the shape's, set with the runner. */
+  jest?: HeavyJobShape["jest"];
 }
 
 
@@ -183,14 +187,14 @@ function resolveScript(
   }
   const heaviest = resolutions.reduce((left, right) => (right.weight > left.weight ? right : left));
   const single = commands.length === 1 && resolutions.length === 1;
-  return { ...heaviest, runner: single ? heaviest.runner : null };
+  return { ...heaviest, runner: single ? heaviest.runner : null, jest: single ? heaviest.jest : null };
 }
 
-function resolveTool(program: string, args: string[]): Resolution | null {
+function resolveTool(program: string, args: string[], folder: string): Resolution | null {
   const found = toolFor(program, args);
   if (found === null) return null;
   const runner = found.tool === "jest" || found.tool === "vitest" ? found.tool : null;
-  return { ...found, runner, weight: estimateFor(found.kind, found.tool, DEFAULT_HEAVY_JOB_ESTIMATES, 1) };
+  return { ...found, runner, weight: estimateFor(found.kind, found.tool, DEFAULT_HEAVY_JOB_ESTIMATES, 1), jest: runner === "jest" ? { folder, args } : null };
 }
 
 /** Skip a package manager's own options before its subcommand, following a directory option. */
@@ -233,7 +237,8 @@ function scriptShape(
 ): Shape | null {
   const resolution = resolveScript(name, directory, readPackage, depth);
   if (resolution === null) return null;
-  return { resolution, launcher, tail: extra, script: name };
+  const jest = resolution.jest == null ? resolution.jest : { ...resolution.jest, args: [...resolution.jest.args, ...extra] };
+  return { resolution: { ...resolution, jest }, launcher, tail: extra, script: name };
 }
 
 function shapeOf(argv: string[], directory: string, readPackage: PackageReader, depth: number): Shape | null {
@@ -247,7 +252,7 @@ function shapeOf(argv: string[], directory: string, readPackage: PackageReader, 
       index += args[index] === "-p" || args[index] === "--package" ? 2 : 1;
     }
     if (index >= args.length) return null;
-    const resolution = resolveTool(args[index], args.slice(index + 1));
+    const resolution = resolveTool(args[index], args.slice(index + 1), directory);
     return resolution === null ? null : { resolution, launcher: "npx", tail: args.slice(index + 1), script: null };
   }
 
@@ -267,7 +272,7 @@ function shapeOf(argv: string[], directory: string, readPackage: PackageReader, 
     if (subcommand === "exec" || (program !== "npm" && subcommand === "dlx")) {
       const tool = after[0] === "--" ? after.slice(1) : after;
       if (tool.length === 0) return null;
-      const resolution = resolveTool(tool[0], tool.slice(1));
+      const resolution = resolveTool(tool[0], tool.slice(1), directory);
       return resolution === null ? null : { resolution, launcher: "npx", tail: tool.slice(1), script: null };
     }
     if (program !== "npm") {
@@ -276,13 +281,13 @@ function shapeOf(argv: string[], directory: string, readPackage: PackageReader, 
       if (scripts !== null && scripts[subcommand] !== undefined) {
         return scriptShape(launcher, subcommand, after, scriptDirectory, readPackage, depth);
       }
-      const resolution = resolveTool(subcommand, after);
+      const resolution = resolveTool(subcommand, after, scriptDirectory);
       return resolution === null ? null : { resolution, launcher: "npx", tail: after, script: null };
     }
     return null;
   }
 
-  const resolution = resolveTool(argv[0], args);
+  const resolution = resolveTool(argv[0], args, directory);
   return resolution === null ? null : { resolution, launcher: "direct", tail: args, script: null };
 }
 
@@ -307,6 +312,7 @@ export function inferHeavyJob(
     requestedWorkers: resolution.runner === null ? null : requestedWorkerCount(runnerArgs),
     hasExplicitTests: positionalArgs(runnerArgs).filter((arg) => !(resolution.tool === "vitest" && arg === "run")).length > 0,
     script,
+    jest: resolution.jest ?? null,
   };
 }
 

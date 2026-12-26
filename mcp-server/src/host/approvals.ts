@@ -5,7 +5,7 @@ import { engineFolder } from "../models/session.js";
 import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "./approve-tool.js";
 import { CHOICES_JOINER, QUESTION_TOOL, askingFoldersOf, questionsOf, isStepId, isTooLongToShow, readAnswer, readRequest, requestNames, writeAnswer, type AskedQuestion, type Decision, type StepAnswer } from "./asking.js";
 import { whatOf } from "./recovery.js";
-import { appendEvent, readSession, sessionFolder, updateSession, type HeldStep } from "./sessions.js";
+import { createEventKeeper, readSession, sessionFolder, updateSession, type EventKeeper, type HeldStep } from "./sessions.js";
 
 /**
  * What a session asks the person, held on the host's records while its run goes. The approval tool of
@@ -108,7 +108,7 @@ export interface HostApprovals {
   answerQuestion: (id: string, stepId: string, word: QuestionWord) => AnswerResult;
 }
 
-export function createHostApprovals(rootDir: string, now: () => Date = () => new Date()): HostApprovals {
+export function createHostApprovals(rootDir: string, now: () => Date = () => new Date(), events: EventKeeper = createEventKeeper(rootDir)): HostApprovals {
   const at = (): string => now().toISOString();
 
   function settle(id: string, answer: StepAnswer): void {
@@ -123,18 +123,18 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
       },
       now(),
     );
-    appendEvent(rootDir, id, { run: step.run, at: at(), host: answeredLine(step, answer) });
+    events.note(id, { run: step.run, at: at(), host: answeredLine(step, answer) });
   }
 
   /** Refuse a request at once, without showing it, when its identifier can name an answer. */
   function refuseUnshown(folders: { answers: string }, id: string, stepId: string, run: number, words: string): void {
     if (isStepId(stepId)) writeAnswer(folders.answers, stepId, { decision: "refuse", words }, now());
-    appendEvent(rootDir, id, { run, at: at(), host: words });
+    events.note(id, { run, at: at(), host: words });
   }
 
   function hold(id: string, step: HeldStep): void {
     updateSession(rootDir, id, (record) => ({ ...record, held: [...(record.held ?? []), step], state: record.running === undefined ? record.state : "waiting-for-person" }), now());
-    appendEvent(rootDir, id, { run: step.run, at: at(), host: askedLine(step) });
+    events.note(id, { run: step.run, at: at(), host: askedLine(step) });
   }
 
   function look(id: string, run: number, folders: { asked: string; answers: string }, seen: Set<string>): void {
@@ -142,7 +142,6 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
       if (seen.has(name)) continue;
       const read = readRequest(folders.asked, name);
       if (read === undefined) continue;
-      seen.add(name);
       if ("refused" in read) refuseUnshown(folders, id, name, run, notOfTheForm(read.refused));
       else if (isTooLongToShow(read.request)) refuseUnshown(folders, id, name, run, TOO_LONG_TO_SHOW);
       else if (read.request.tool === QUESTION_TOOL && questionsOf(read.request) === undefined) refuseUnshown(folders, id, name, run, notOfTheForm(NOT_QUESTIONS_OF_THE_FORM));
@@ -150,6 +149,8 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
         const questions = questionsOf(read.request);
         hold(id, { id: read.request.id, tool: read.request.tool, input: read.request.input, at: read.request.at, run, ...(questions === undefined ? {} : { questions }) });
       }
+      // Seen only once it is held or refused: a request whose write failed is read again.
+      seen.add(name);
     }
     for (const step of readSession(rootDir, id)?.held ?? []) {
       const answer = readAnswer(folders.answers, step.id);
@@ -199,14 +200,24 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
       const folders = askingFoldersOf(sessionFolder(rootDir, id));
       // Requests of earlier runs were answered or dropped with them.
       const seen = new Set(requestNames(folders.asked));
-      const timer = setInterval(() => look(id, run, folders, seen), LOOK_EVERY_MS);
+      let isSaid = false;
+      const timer = setInterval(() => {
+        try {
+          look(id, run, folders, seen);
+          isSaid = false;
+        } catch (error) {
+          if (!isSaid) console.error(`What a session asks could not be recorded: ${(error as Error).message}. The host goes on and tries again.`);
+          isSaid = true;
+        }
+      }, LOOK_EVERY_MS);
+      // Fails where the record cannot be written, and is then called again.
       return () => {
         clearInterval(timer);
         look(id, run, folders, seen);
         const left = readSession(rootDir, id)?.held ?? [];
         if (left.length === 0) return [];
         updateSession(rootDir, id, ({ held: _held, ...record }) => record, now());
-        for (const step of left) appendEvent(rootDir, id, { run: step.run, at: at(), host: droppedLine(step) });
+        for (const step of left) events.note(id, { run: step.run, at: at(), host: droppedLine(step) });
         return left;
       };
     },

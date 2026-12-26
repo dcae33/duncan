@@ -37,7 +37,7 @@ beforeEach(() => {
   git("add", ".");
   git("commit", "-qm", "one");
   const program = at(".ai/scratch/bin/claude");
-  writeFileSync(program, `#!/bin/bash\nbash -c "$2" >/dev/null 2>&1\necho '{"type":"result","is_error":false,"result":"done","session_id":"invented"}'\n`);
+  writeFileSync(program, `#!/bin/bash\nbash -c "$(cat)" >/dev/null 2>&1\necho '{"type":"result","is_error":false,"result":"done","session_id":"invented"}'\n`);
   chmodSync(program, 0o755);
   runs = createHostRuns({
     install: { rootDir: root, workspaces: [{ name: "main", dir: at("workspaces/main") }], checkSpending: () => undefined },

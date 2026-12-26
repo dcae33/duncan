@@ -57,8 +57,8 @@ export function fingerprint(dir: string, prefix = ""): string[] {
   return lines;
 }
 
-/** The operator's own settings in the environment, which no command under test may read. */
-export const AMBIENT_VARIABLES = ["DUNCAN_ROOT", "AI_NIGHT_SHIFT_DIR", "AI_NIGHT_WORK_DIR", "AI_NIGHT_CLOCK", "AI_HEAVY_JOBS_DIR", "AI_BENCHMARK_RUNS_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
+/** The operator's own settings in the environment, and the mark of an agent's session that runs the tests, which no command under test may read. */
+export const AMBIENT_VARIABLES = ["DUNCAN_ROOT", "AI_NIGHT_SHIFT_DIR", "AI_NIGHT_WORK_DIR", "AI_NIGHT_CLOCK", "AI_HEAVY_JOBS_DIR", "AI_BENCHMARK_RUNS_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_CHILD_SESSION"];
 
 export interface InstallFixture {
   base: string;

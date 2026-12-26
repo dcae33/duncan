@@ -37,6 +37,8 @@ On Claude Code, when a sub-agent that changed a file, or a session Duncan starte
 
 One list in the engine names them: env files of every name (`.env` and `.env.*`, examples included), private keys and key stores, the SSH, cloud, container and git credential folders of the home, the vendor's remote-control token, and the credential file your model setting names. The settings Duncan generates deny reading every one of them, for your own sessions and for every session Duncan starts: the night's, the benchmark's and the model setting's. The host applies the denial to its file tools, to its search and to the file commands it recognises, such as `cat`, `head` and `sed`. Inside the sandbox of a session Duncan starts, the files are hidden as well, as the section on what the sandbox closes says.
 
+The list also holds a folder of the install itself: `assistant/hand-over/`, with the tables that turn the stand-ins of a [hand-over](hand-over.md) back into names. The settings deny reading and editing it, the guard on shell commands refuses a command that names it, and in the sandbox an empty folder lies over it.
+
 To keep one off the list on your instance, put its entry in `withoutShipped` in `config.json`, written as the generator prints it:
 
 ```
@@ -91,7 +93,7 @@ Four smaller things, said plainly:
 
 When a session works in the install, the hooks run inside and these records are written: `assistant/activity`, `assistant/self-improving/reminder-uses.jsonl`, `assistant/rules/events.jsonl`, and the rules guard's notes for the look after a shell step and lists of the rules a step called, in `assistant/rules/after` and `assistant/rules/called`, what a message held that a rule forbids, in `assistant/rules/slips`, the saved proposals, in `assistant/rules/proposals`, and your word on a rule, in `assistant/rules/notes.jsonl`. The records that say what an agent may do or what it has spent cannot be written from inside: the spending limit and its count, the known failures of the tests, the generated settings and hooks, the engine and the sandbox's own setting. Two things follow. A session's start no longer refreshes the graph index, and the hook that sends an agent back to its tests remembers nothing from inside.
 
-The registry of heavy jobs is seen and written by every sandboxed session. A session can read other jobs' command lines and folders there, and could make a job wait or let one start too soon. That is the price of counting heavy jobs across the whole machine.
+The registry of heavy jobs is seen and written by every sandboxed session. A session can read other jobs' command lines and folders there, and the last line each of them wrote, with what has the form of a secret hidden, and could make a job wait or let one start too soon. That is the price of counting heavy jobs across the whole machine. Where heavy-run ends a run whose Jest did not exit, a process a test left running that works too little to be counted, such as one that only sends a little each second, is ended with it.
 
 A session's own folder is kept under the system's lasting temporary folder and removed when the session ends, or at the next session's start when its starter was killed.
 

@@ -12,6 +12,7 @@ Ask first: `node mcp-server/dist/cli.js find '{"question":"..."}'` gives the pas
 - `specs/`, `plans/`, `state/`: what is being built and how far it is; findings in `state/notes/`
 - `knowledge/`: how it works now
 - `project.md`, `roadmap.md`, `todos.md`, `summary.md`: aim, next, open, done
+- `now.md`, where there is one: what holds now; read it first. `history/`: what happened, asked with `find`
 
 `workspaces/{ws}/memory/` holds lasting facts, one file each; `MEMORY.md` is the index.
 
@@ -29,7 +30,7 @@ Ask first: `node mcp-server/dist/cli.js find '{"question":"..."}'` gives the pas
 
 - Memory is kept only under `workspaces/{ws}/memory/`, of the project in hand or else the default workspace, never in a host's own store.
 - Scratch files go to `.ai/scratch/`, never a host's session scratchpad; what is worth keeping, to the milestone notes or the project.
-- Before writing code read `domains/it/conventions.md`, then the workspace's `conventions.md`. A new convention goes only to the workspace's.
+- Before writing code read `domains/it/conventions.md`, then the workspace's `conventions.md` where there is one. A new convention goes only to the workspace's.
 
 ## More
 

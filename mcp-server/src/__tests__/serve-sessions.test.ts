@@ -52,8 +52,12 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const name of readdirSync(hold).filter((file) => file.endsWith(".held"))) writeFileSync(join(hold, name.replace(".held", ".release")), "");
+  // Also a run that holds only after this began, so that a failing case leaves none behind.
+  const release = (): void => readdirSync(hold).filter((file) => file.endsWith(".held")).forEach((file) => writeFileSync(join(hold, file.replace(".held", ".release")), ""));
+  release();
+  const releasing = setInterval(release, 50);
   await runs.idle();
+  clearInterval(releasing);
   await handle.close();
   await rm(TEST_ROOT, { recursive: true, force: true });
 });
@@ -121,7 +125,7 @@ describe("each address with the pass reaches the host's own function", () => {
     expect(session).toMatchObject({ format: 1, project: "billing", firstWords: "Fix the totals.", state: "running" });
     expect(Object.keys(session).every((key) => key in (readSession(root, session.id) ?? {}) || key === "waiting")).toBe(true);
     expect(listSessions(root).sessions.map((entry) => entry.id)).toEqual([session.id]);
-    expect(fake.calls()[0].argv[1]).toBe("The work is in the project billing.\n\nFix the totals.");
+    expect(fake.calls()[0].input).toBe("The work is in the project billing.\n\nFix the totals.");
   });
 
   it("takes a name every object has, such as constructor, for no address at all", async () => {
@@ -229,6 +233,16 @@ describe("each address refuses, with the refusal that comes first, and changes n
       expect(refused.status).toBe(400);
       expect(String(parsed(refused.text).error)).toMatch(/^The request is not of the form this address takes: send \{.+\}\.$/);
     }
+    nothingStarted();
+  });
+
+  it.each([
+    ["session-start", { project: null, words: "  \n\t " }],
+    ["session-send", { session: "0".repeat(32), text: "   " }],
+  ])("%s with a message of spaces alone, which reaches no session", async (command, body) => {
+    const refused = await asPerson(command, body);
+    expect(refused.status).toBe(400);
+    expect(String(parsed(refused.text).error)).toMatch(/^The request is not of the form this address takes: /);
     nothingStarted();
   });
 

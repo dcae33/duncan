@@ -580,3 +580,29 @@ describe("upgrade of an install, the live files that name the old engine folder"
     expect(noFolder.records).toBeUndefined();
   });
 });
+
+describe("upgrade, and the service of the host", () => {
+  const SENTENCE = "The service of the host names an old engine.";
+
+  it("says what is handed in about the description in place, in a dry run, after the apply and when nothing is pending", async () => {
+    await instanceAt("engine:\n  version: 1.0.0\n");
+    const asked: string[] = [];
+    const service = (engineDir: string): string | undefined => {
+      asked.push(engineDir);
+      return SENTENCE;
+    };
+    const dryRun = await upgrade({ rootDir: root, domain: "it", engineVersion: "1.1.0", migrations: [], service });
+    expect(dryRun.needsOperator).toContain(SENTENCE);
+    const applied = await upgrade({ rootDir: root, domain: "it", engineVersion: "1.1.0", migrations: [], service, dryRun: false });
+    expect(applied.needsOperator).toContain(SENTENCE);
+    const current = await upgrade({ rootDir: root, domain: "it", engineVersion: "1.1.0", migrations: [], service });
+    expect(current).toMatchObject({ status: "current", needsOperator: [SENTENCE] });
+    expect(asked).toEqual([root, root, root]);
+  });
+
+  it("says nothing of a service where there is nothing to say", async () => {
+    await instanceAt("engine:\n  version: 1.0.0\n");
+    const report = await upgrade({ rootDir: root, domain: "it", engineVersion: "1.0.0", migrations: [], service: () => undefined });
+    expect(report.needsOperator).toEqual([]);
+  });
+});

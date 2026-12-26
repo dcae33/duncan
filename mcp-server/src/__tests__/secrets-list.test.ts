@@ -8,7 +8,7 @@ jest.mock("../config.js", () => ({ config: {} }));
 
 import { buildRunSettings } from "../benchmark/run-dir";
 import { buildCompactionSettings, buildNightSettings } from "../night/settings";
-import { SECRET_FILE_NAMES, SECRET_HOME_PATHS, credentialFileDenials, secretDenials, secretListDenials } from "../secrets/list";
+import { SECRET_FILE_NAMES, SECRET_HOME_PATHS, SECRET_INSTALL_FOLDERS, credentialFileDenials, secretDenials, secretListDenials } from "../secrets/list";
 import { HOST_SETTINGS_FILE, HOST_SETTINGS_TEMPLATE, generateHostSettings, settingsNotes } from "../self-improving/host-settings";
 
 /** The list of secrets files, and what it turns into in the settings Duncan generates for an install. */
@@ -38,9 +38,9 @@ describe("the list", () => {
 
   it("is turned into the vendor's rule forms: a Read rule from the root's two slashes for a name at any depth, and from the tilde for the home", () => {
     const denials = secretListDenials();
-    expect(denials).toHaveLength(SECRET_FILE_NAMES.length + SECRET_HOME_PATHS.length);
+    expect(denials).toHaveLength(SECRET_FILE_NAMES.length + SECRET_HOME_PATHS.length + SECRET_INSTALL_FOLDERS.length);
     expect(denials).toEqual(expect.arrayContaining(["Read(//**/.env)", "Read(//**/.env.*)", "Read(//**/*.pem)", "Read(~/.ssh/**)", "Read(~/.config/gcloud/**)", "Read(~/.git-credentials)", "Read(~/.claude/remote/**)"]));
-    for (const denial of denials) expect(denial).toMatch(/^Read\((\/\/\*\*\/[^/]+|~\/[^ ]+)\)$/);
+    for (const denial of denials) expect(denial).toMatch(/^Read\((\/\/\*\*\/[^/]+|\/\/\*\*\/assistant\/[^ *]+\/\*\*|~\/[^ ]+)\)$/);
   });
 });
 
@@ -50,6 +50,7 @@ describe("in the install's generated settings", () => {
     const { deny } = (await generated()).permissions;
     for (const denial of secretListDenials()) expect(deny).toContain(denial);
     expect(deny).toContain("Edit(**/assistant/tests/**/known-failures.json)");
+    expect(deny).toEqual(expect.arrayContaining(["Read(//**/assistant/hand-over/**)", "Edit(**/assistant/hand-over/**)"]));
     expect(new Set(deny).size).toBe(deny.length);
   });
 

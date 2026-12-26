@@ -80,6 +80,8 @@ export interface NetworkSetting {
 /** The setting as read, nothing when it is absent, or what is wrong with it, which the host refuses to start on. */
 export type HostNetwork = { setting?: NetworkSetting } | { problem: string };
 
+const INTERFACE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,14}(\.\d{1,4})?$/;
+
 export function resolveHostNetwork(value: unknown): HostNetwork {
   if (value === undefined || value === null) return {};
   const wrong = (what: string): HostNetwork => ({ problem: `${HOST_NETWORK_KEY} in config.json ${what}. It names "name" (what the devices use), "address" (the one address of this machine to listen on), "port", "certificateFile" and "keyFile" (both from the root of the file system).` });
@@ -87,7 +89,7 @@ export function resolveHostNetwork(value: unknown): HostNetwork {
   const { name, address, port, certificateFile, keyFile, ...others } = value as Record<string, unknown>;
   if (Object.keys(others).length > 0) return wrong(`has the entry ${Object.keys(others).join(", ")}, which nothing reads`);
   if (typeof name !== "string" || !(isIP(name) !== 0 || /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(name))) return wrong("needs a name that is a host name or an address");
-  if (typeof address !== "string" || isIP(address) === 0) return wrong("needs an address to listen on, written as numbers");
+  if (typeof address !== "string" || (isIP(address) === 0 && !INTERFACE_NAME.test(address))) return wrong("needs an address to listen on, written as numbers, or the name of one network interface");
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return wrong("needs a port from 1 to 65535");
   if (typeof certificateFile !== "string" || !isAbsolute(certificateFile) || typeof keyFile !== "string" || !isAbsolute(keyFile)) return wrong("needs the two files by their full paths");
   return { setting: { name, address, port, certificateFile, keyFile } };
@@ -123,4 +125,31 @@ export function resolveSessionClasses(installValue: unknown, projectValues: unkn
     projects[project] = value;
   }
   return { classes: { ...install, projects } };
+}
+
+/** Whose install it is, as the pages say it: one entry of config.json at the root; absent is a host that names nobody. */
+export const HOST_PERSON_KEY = "hostPerson";
+const PERSON_SIGNS = 40;
+
+/** The name as read, nothing when none is set, or what is wrong with it, which the host refuses to start on. */
+export type HostPerson = { name?: string } | { problem: string };
+
+// Signs a reader cannot see, which would make two names look alike.
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+// Where such a sign changes what is shown: the joiners inside an emoji and between letters of a script that joins its letters, and the mark that draws a sign as an emoji.
+const OTHER_LETTER = "(?![\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}])[\\p{L}\\p{M}]";
+const SHAPING = new RegExp(`(?<=\\p{Extended_Pictographic}[\\uFE0F\\p{Emoji_Modifier}]*)\\u200D(?=\\p{Extended_Pictographic})|(?<=\\p{Extended_Pictographic})\\uFE0F|(?<=${OTHER_LETTER})[\\u200C\\u200D](?=${OTHER_LETTER})`, "gu");
+// The empty Braille sign is no white space to the engine and shows as one.
+const BLANK = /[\s\u2800\p{M}\p{Default_Ignorable_Code_Point}]/gu;
+
+export function resolveHostPerson(value: unknown): HostPerson {
+  if (value === undefined || value === null) return {};
+  const wrong = (what: string): HostPerson => ({ problem: `${HOST_PERSON_KEY} in config.json ${what}: it is the name the pages show, plain text of at most ${PERSON_SIGNS} signs.` });
+  if (typeof value !== "string") return wrong("is not a text");
+  if (UNSEEN.test(value.replace(SHAPING, ""))) return wrong("holds signs that are not seen");
+  const name = value.trim();
+  if (name === "") return wrong("is empty");
+  if (name.replace(BLANK, "") === "") return wrong("shows nothing");
+  if ([...name].length > PERSON_SIGNS) return wrong(`is longer than ${PERSON_SIGNS} signs`);
+  return { name };
 }

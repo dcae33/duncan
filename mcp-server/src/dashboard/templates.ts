@@ -1,5 +1,6 @@
 import type { DashboardModel, ProjectView, MilestoneView, TaskTally } from "./model.js";
 import type { WaitingPlan } from "../tasks/waiting.js";
+import { textLine } from "./session-text.js";
 
 /**
  * Dashboard template layer — render model in, self-contained HTML out.
@@ -67,6 +68,15 @@ export function esc(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** A text from a file or an agent as HTML to be read, every sign nobody can see shown by its number as on a session's page. Never for a value sent back or an address. */
+export function shown(text: string): string {
+  // The span is the session page's own, and a line end of Windows cut in two is no sign to show.
+  return textLine(text.replace(/\r(?=\n|$)/g, "")).replace(/^<span class="text-line">|<\/span>$/g, "");
+}
+
+/** The same as plain characters, for what is taken apart before it is escaped. */
+export const asShown = (text: string): string => shown(text).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
 /** The page shell every console page shares. `style` adds rules for one view's own elements, on the same tokens; `head` adds elements to the head, such as a policy. */
 export function page(title: string, body: string, style = "", head = ""): string {
   return `<!doctype html>
@@ -112,6 +122,21 @@ export function withTop(html: string, top: string): string {
   return body < 0 ? html : html.slice(0, body + 6) + top + html.slice(body + 6);
 }
 
+/** The rules of the line that says whose host it is, on the colours every page has. The second keeps a back link under it as large as one at a page's top. */
+export const PERSON_STYLE = `
+.host-person { margin: 0 0 8px; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.host-person + p.muted a { display: inline-flex; align-items: center; min-height: 44px; }
+`;
+
+/** The line at a page's top that says whose host it is. */
+export const personLine = (name: string): string => `<p class="host-person">Host of ${esc(name)}</p>`;
+
+/** A drawn page with the name at the end of its tab's title and the rules of its line; a host that names nobody leaves it as drawn. */
+export function withPerson(html: string, name: string | undefined): string {
+  if (name === undefined) return html;
+  return html.replace("</title>", () => ` · ${esc(name)}</title>`).replace("</style>", () => `${PERSON_STYLE}</style>`);
+}
+
 function tallyBar(tally: TaskTally): string {
   if (tally.total === 0) return "";
   const pct = (n: number) => `${(n / tally.total) * 100}%`;
@@ -127,7 +152,7 @@ function tallyBar(tally: TaskTally): string {
 function milestoneCard(milestone: MilestoneView): string {
   const t = milestone.tally;
   return `<div class="card">
-    <h3>${esc(milestone.name)} <span class="muted">${esc(milestone.status)}</span></h3>
+    <h3>${shown(milestone.name)} <span class="muted">${shown(milestone.status)}</span></h3>
     <div class="tally">
       <span class="pill done">${t.done} done</span>
       <span class="pill prog">${t.inProgress} in progress</span>
@@ -146,9 +171,9 @@ function waitingLooksSection(plans: readonly WaitingPlan[]): string {
     <h2>Waiting for your look</h2>${plans
       .map(
         (plan) => `<div class="card">
-      <h3>${esc(plan.milestone)} <span class="muted">built ${esc(plan.builtAt.slice(0, 10))}</span></h3>
+      <h3>${shown(plan.milestone)} <span class="muted">built ${shown(plan.builtAt.slice(0, 10))}</span></h3>
       <p class="muted">Every proof of this plan passed. Each part below is for your own eye; your yes makes the plan done.</p>
-      <ul class="plain">${plan.looks.map((look) => `<li>${esc(look.outcome)}<br><span class="muted">Open</span> <code>${esc(look.open)}</code> <span class="muted">and see</span> ${esc(look.see)}</li>`).join("")}</ul>
+      <ul class="plain">${plan.looks.map((look) => `<li>${shown(look.outcome)}<br><span class="muted">Open</span> <code>${shown(look.open)}</code> <span class="muted">and see</span> ${shown(look.see)}</li>`).join("")}</ul>
     </div>`,
       )
       .join("")}`;
@@ -159,29 +184,29 @@ export function renderProjectPage(project: ProjectView): string {
   const milestones = [...project.active, ...project.readyToComplete];
   const body = `
     <p class="muted"><a href="index.html">← portfolio</a></p>
-    <h1>${esc(project.title)}</h1>${project.workspace !== undefined ? `
-    <p class="muted">Workspace: ${esc(project.workspace)}</p>` : ""}
-    <p>${esc(project.context)}</p>${project.hasKnowledge ? `
+    <h1>${shown(project.title)}</h1>${project.workspace !== undefined ? `
+    <p class="muted">Workspace: ${shown(project.workspace)}</p>` : ""}
+    <p>${shown(project.context)}</p>${project.hasKnowledge ? `
     <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}${(project.whatChanged ?? []).length > 0 ? `
     <h2>What changed</h2><table><tbody>${(project.whatChanged ?? [])
-      .map((entry) => `<tr><td class="muted">${esc(entry.date)}</td><td><a href="/what-changed/${esc(project.slug)}/${esc(entry.name)}">${esc(entry.title)}</a></td><td class="muted">${entry.files} ${entry.files === 1 ? "file" : "files"}</td></tr>`)
+      .map((entry) => `<tr><td class="muted">${shown(entry.date)}</td><td><a href="/what-changed/${esc(project.slug)}/${esc(entry.name)}">${shown(entry.title)}</a></td><td class="muted">${entry.files} ${entry.files === 1 ? "file" : "files"}</td></tr>`)
       .join("")}</tbody></table>` : ""}${waitingLooksSection(project.waitingLooks ?? [])}
 
     <h2>Milestones${project.completedCount > 0 ? ` <span class="muted">(${project.completedCount} completed)</span>` : ""}</h2>
     ${milestones.length > 0 ? milestones.map(milestoneCard).join("") : '<p class="muted">No active milestones.</p>'}
-    ${project.plannedNotStarted.length > 0 ? `<p class="muted">Planned, not started: ${project.plannedNotStarted.map(esc).join(", ")}</p>` : ""}
+    ${project.plannedNotStarted.length > 0 ? `<p class="muted">Planned, not started: ${project.plannedNotStarted.map(shown).join(", ")}</p>` : ""}
 
     ${project.decisions.length > 0 ? `<h2>Decisions</h2><table><tbody>${project.decisions
-      .map((d) => `<tr><td class="muted">${esc(d.date)}</td><td>${esc(d.title)}</td></tr>`)
+      .map((d) => `<tr><td class="muted">${shown(d.date)}</td><td>${shown(d.title)}</td></tr>`)
       .join("")}</tbody></table>` : ""}
 
     ${project.ledger.length > 0 ? `<h2>History ledger</h2><table>
       <thead><tr><th>Milestone</th><th>Completed</th><th>Tasks</th></tr></thead>
       <tbody>${project.ledger
-        .map((l) => `<tr><td>${esc(l.name)}</td><td class="muted">${esc(l.completed)}</td><td>${l.taskCount}</td></tr>`)
+        .map((l) => `<tr><td>${shown(l.name)}</td><td class="muted">${shown(l.completed)}</td><td>${l.taskCount}</td></tr>`)
         .join("")}</tbody></table>` : ""}
 
-    ${project.summary ? `<h2>Summary</h2><div class="card"><pre class="summary">${esc(project.summary)}</pre></div>` : ""}
+    ${project.summary ? `<h2>Summary</h2><div class="card"><pre class="summary">${shown(project.summary)}</pre></div>` : ""}
   `;
   return page(project.title, body);
 }
@@ -196,7 +221,7 @@ export function portfolioBody(model: DashboardModel): string {
   const t = model.totals;
   return `
     <h1>Portfolio</h1>
-    <p class="muted">Generated ${esc(model.generatedAt)} · read-only snapshot</p>
+    <p class="muted">Generated ${shown(model.generatedAt)} · read-only snapshot</p>
     <div class="card totals">
       <div><b>${t.projects}</b><span class="muted">projects</span></div>
       <div><b>${t.activeMilestones}</b><span class="muted">active milestones</span></div>
@@ -208,8 +233,8 @@ export function portfolioBody(model: DashboardModel): string {
       ${model.projects
         .map(
           (project) => `<a class="card" href="${esc(project.slug)}.html">
-            <h3>${esc(project.title)}${project.workspace !== undefined ? ` <span class="muted">${esc(project.workspace)}</span>` : ""}</h3>
-            <p class="muted">${esc(project.context || "—")}</p>
+            <h3>${shown(project.title)}${project.workspace !== undefined ? ` <span class="muted">${shown(project.workspace)}</span>` : ""}</h3>
+            <p class="muted">${shown(project.context || "—")}</p>
             <div class="tally">
               <span class="pill">${project.active.length} active</span>
               <span class="pill done">${project.completedCount} done</span>

@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { RulesPlaces } from "./rules/load.js";
 import { INSTANCE_FILE, type LoadedInstance } from "./workspaces/instance.js";
@@ -124,6 +124,18 @@ export function loadSettings(rootDir: string): Record<string, unknown> {
   const engineSettings = isDirectory(engineFolder) ? readSettingsFile(join(engineFolder, SETTINGS_FILE)) : {};
   const { rootDir: _fileRootDir, ...settings } = { ...engineSettings, ...readSettingsFile(join(rootDir, SETTINGS_FILE)) };
   return settings;
+}
+
+/** A settings file that is there and gives no settings at all, which loadSettings passes over in silence. */
+export function unreadableSettingsFile(rootDir: string): string | undefined {
+  return [join(rootDir, "mcp-server", SETTINGS_FILE), join(rootDir, SETTINGS_FILE)].find((path) => {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+      return typeof parsed !== "object" || parsed === null || Array.isArray(parsed);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR";
+    }
+  });
 }
 
 /** The directories every command reads, derived from the root. */

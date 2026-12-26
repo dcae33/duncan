@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { parseShell } from "../heavy/shell.js";
 import { shellLineOf } from "../rules/powershell.js";
 import { systemPaths } from "../utils/windows.js";
-import { SECRET_FILE_NAMES, SECRET_HOME_PATHS } from "./list.js";
+import { SECRET_FILE_NAMES, SECRET_HOME_PATHS, SECRET_INSTALL_FOLDERS } from "./list.js";
 
 /**
  * The PreToolUse guard on the shell tool for the list of secrets files: a command that names one,
@@ -57,6 +57,11 @@ function isSecretName(word: string): boolean {
   return name !== "" && NAME_PATTERNS.some((pattern) => pattern.test(name));
 }
 
+const INSTALL_FOLDERS: RegExp[] = SECRET_INSTALL_FOLDERS.map((entry) => new RegExp(`(^|/)${entry.replace(/\/$/, "")}(/|$)`));
+
+/** The folder itself or anything in it, by a path from the root or a whole one. */
+const isInInstallFolder = (word: string): boolean => INSTALL_FOLDERS.some((folder) => folder.test(word.replace(/\/(\.?\/)+/g, "/")));
+
 /** A segment that is the command Duncan gives to read a file's names, with the file as its one argument; the guard lets it through. */
 function isNamesCommand(words: string[]): boolean {
   const at = words.indexOf("env-names");
@@ -84,7 +89,7 @@ export function namedSecrets(command: string, home: string = homedir(), platform
   // On Windows a path in one of its forms is looked at in the one form they share; a backslash that begins a word parts no path.
   const asPath = (word: string): string => (isWindows && !word.startsWith("\\") && /[\\/]/.test(word) ? comparable(word) : word);
   const homePath = isWindows ? comparable(home) : home;
-  const found = text.split(DELIMITERS).filter((word) => word !== "" && (isSecretName(asPath(word)) || isInHomeSecret(asPath(word), homePath)));
+  const found = text.split(DELIMITERS).filter((word) => word !== "" && (isSecretName(asPath(word)) || isInHomeSecret(asPath(word), homePath) || isInInstallFolder(asPath(word))));
   return [...new Set(found)];
 }
 
@@ -92,6 +97,13 @@ export function decideSecretsGuard(request: SecretsRequest): SecretsDecision {
   const named = namedSecrets(request.command, request.home, request.platform);
   if (named.length === 0) return { decision: "allow" };
   const names = request.cliPath === undefined ? "env-names" : `node ${request.cliPath} env-names`;
+  const inInstall = named.filter(isInInstallFolder);
+  if (inInstall.length > 0) {
+    const reason =
+      `The command names ${inInstall.join(", ")}: the tables of a hand-over, which turn stand-ins back into names, are read by no session, in the shell as with the file tools. ` +
+      `A person reads a result with its names at their own terminal; leave the folder out of the command and go on.`;
+    return { decision: "deny", reason, named };
+  }
   const reason =
     `The command names ${named.join(", ")}, which the list of secrets files keeps out of reach of a session, in the shell as with the file tools. ` +
     `To check a configuration without reading it, ask for the names a file defines: ${names} '{"project":"<project>","file":"<path from the project's codebase>"}' ` +

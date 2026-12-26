@@ -20,7 +20,7 @@ export interface StaleRecords {
 
 export const TEXT_FILE = /\.(?:md|ya?ml|json|txt|toml|sh|mjs|cjs|js|ts|py|html)$/;
 export const LARGEST_FILE = 1024 * 1024;
-const RECORD_FOLDERS = new Set(["plans", "decisions", "journal", "reports", "specs", "state", "growth", "inbox", "observations"]);
+const RECORD_FOLDERS = new Set(["plans", "decisions", "journal", "reports", "specs", "state", "growth", "inbox", "observations", "history"]);
 const RECORD_FILES = new Set(["todos.md", "summary.md", "roadmap.md"]);
 
 const PATH_TOKEN = /(?:\.{0,2}\/)?[\w.@-]+(?:\/[\w.@-]+)+/g;

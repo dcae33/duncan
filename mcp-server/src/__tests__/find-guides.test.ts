@@ -29,6 +29,12 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
+it("gives a text of the engine to a question about other work where its title says what was asked", async () => {
+  const guide = join(root, ENGINE, "docs/guides/sourdough.md");
+  await writeFile(guide, "# Sourdough starters\n\nA starter is fed with rye each morning.\n");
+  expect((await ask("how are sourdough starters fed?")).passages.map((passage) => passage.file)).toContain(`${ENGINE}/docs/guides/sourdough.md`);
+});
+
 describe("find gives the engine's rules and guides by section", () => {
   it("answers a question about Duncan's own working with the section of the rules, and names its place", async () => {
     const [first] = (await ask("what does a subagent cost in tokens?")).passages;

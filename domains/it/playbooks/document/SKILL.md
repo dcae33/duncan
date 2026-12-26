@@ -22,7 +22,7 @@ You are turning a *completed milestone* into a focused piece of documentation, s
 Assemble only these inputs:
 1. **Changed files** — the union of `files[]` across the milestone's plan tasks (resolve the plan from the milestone YAML's `plan` field), optionally cross-checked against `git log`/`git diff` for that work. These are the files the milestone touched.
 2. **The referenced spec** — the spec the milestone's plan implements; use it to cite the relevant **FR**s.
-3. **`summary.md`** — the milestone's completion entry (notes, task list).
+3. **`summary.md`** — the milestone's completion entry (notes, task list). In a project with `now.md`, older closings have left `summary.md`: search the month files `history/YYYY-MM.md` too for their `**Completed**` lines, so that none is missed.
 
 Greploop over that source set — do not scan the whole project.
 

@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, statSync, sym
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir, type NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
-import { checkNetwork, networkOf, ownNameOf, warnsFrom, type Interfaces } from "../host/network";
+import { checkNetwork, listenedAddress, networkOf, NetworkProblem, ownNameOf, warnsFrom, type Interfaces } from "../host/network";
 import { createRefusalLog } from "../host/refusals";
 import { resolveHostNetwork, type NetworkSetting } from "../workspaces/part-settings";
 import { makeCertificate } from "./helpers/certificates";
@@ -115,6 +115,56 @@ describe("the certificate, its key and the address", () => {
   it("never put any part of the key into what they say", () => {
     const line = readFileSync(setting.keyFile, "utf-8").split("\n")[1];
     for (const said of [faultOf({ certificateFile: setting.keyFile }), faultOf({ keyFile: setting.certificateFile })]) expect(said).not.toContain(line);
+  });
+});
+
+describe("an address a machine gave itself", () => {
+  const on = (address: string): NetworkInterfaceInfo => ({ address, netmask: "255.255.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: null });
+  const given = (address: string, interfaces: Interfaces): string | NetworkProblem => {
+    try {
+      return listenedAddress({ ...setting, address }, interfaces);
+    } catch (error) {
+      return error as NetworkProblem;
+    }
+  };
+
+  it("counts as no address on a named interface, so it is waited for", () => {
+    expect(given("lan0", { lan0: [on("169.254.7.7")] })).toMatchObject({ message: expect.stringContaining("no address"), mayPass: true });
+  });
+
+  it("is passed over beside a real one, whichever comes first", () => {
+    expect(given("lan0", { lan0: [on("169.254.7.7"), on("192.168.7.20")] })).toBe("192.168.7.20");
+    expect(given("lan0", { lan0: [on("192.168.7.20"), on("169.254.7.7")] })).toBe("192.168.7.20");
+  });
+
+  it.each(["169.254.7.7", "::ffff:169.254.7.7"])("is refused when the setting gives it in numbers, %s, a fault that will not pass", (address) => {
+    expect(given(address, { lan0: [on(address)] })).toMatchObject({ message: expect.stringContaining("gave itself"), mayPass: false });
+  });
+});
+
+describe("the named interface", () => {
+  const on = (address: string, netmask: string): NetworkInterfaceInfo => ({ address, netmask, family: "IPv4", mac: "00:00:00:00:00:00", internal: false, cidr: null });
+  const faultOfName = (address: string, interfaces: Interfaces): string => {
+    try {
+      listenedAddress({ ...setting, address }, interfaces);
+    } catch (error) {
+      expect(error).toBeInstanceOf(NetworkProblem);
+      return (error as Error).message;
+    }
+    return "";
+  };
+
+  it("gives the mask by which the senders are judged, also where another interface has the same address", () => {
+    const interfaces: Interfaces = { eth0: [on("10.8.0.1", "255.0.0.0")], wg0: [on("10.8.0.1", "255.255.255.0")] };
+    const checked = checkNetwork({ ...setting, address: "wg0" }, [], NOW, interfaces);
+    expect(checked.netmask).toBe("255.255.255.0");
+    expect([checked.isOfNetwork("10.8.0.9"), checked.isOfNetwork("10.99.1.1")]).toEqual([true, false]);
+  });
+
+  it.each(["localhost", "constructor", "toString"])("that is not there is said to be missing, with the interfaces there are: %s", (name) => {
+    const sentence = faultOfName(name, { lo: [on("127.0.0.1", "255.0.0.0")], eth0: [on("192.168.7.20", "255.255.255.0")] });
+    expect(sentence).toContain(`The interface ${name} of the setting has no address`);
+    expect(sentence).toContain("eth0, lo");
   });
 });
 

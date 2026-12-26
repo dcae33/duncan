@@ -215,11 +215,12 @@ describe("the tools of a session that reviews", () => {
 
 describe("a run of a session of the host", () => {
   const approvals = { name: "approvals", tool: "approve", entry: { type: "stdio", command: "/usr/bin/node", args: ["/engine/approvals.js"] }, quietLimitMs: 43_200_000 };
-  const COMMON = ["-p", "Write the notes.", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--permission-mode", "default", "--setting-sources", "project,local", "--strict-mcp-config"];
+  const COMMON = ["-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--permission-mode", "default", "--setting-sources", "project,local", "--strict-mcp-config"];
 
   it("runs with no terminal, its output as lines of events with the hooks', in the asking mode, the install's settings read as by hand", () => {
     const run = claudeAdapter.hostRun({ message: "Write the notes.", approvals });
     expect(run.arguments.slice(0, COMMON.length)).toEqual(COMMON);
+    expect(run.input).toBe("Write the notes.");
     expect(run.arguments).not.toContain("dontAsk");
     expect(run.arguments).not.toContain("--resume");
     expect(run.settings).toEqual({ permissions: { defaultMode: "default", allow: [] } });
@@ -241,11 +242,21 @@ describe("a run of a session of the host", () => {
   it("continues a conversation by its identifier", () => {
     const run = claudeAdapter.hostRun({ message: "And the summary.", conversation: "4f1c0a52-0000-4000-8000-000000000001", approvals });
     expect(run.arguments.slice(-2)).toEqual(["--resume", "4f1c0a52-0000-4000-8000-000000000001"]);
-    expect(run.arguments[1]).toBe("And the summary.");
+    expect(run.input).toBe("And the summary.");
+    expect(run.arguments).not.toContain("And the summary.");
   });
 
   it("hands the install's allow rules in the session's own settings", () => {
     expect(claudeAdapter.hostRun({ message: "x", allow: ["Bash(ls:*)", "Read(../**)"] }).settings).toEqual({ permissions: { defaultMode: "default", allow: ["Bash(ls:*)", "Read(../**)"] } });
+  });
+
+  it("gives a run that only reads the three tools that read, find and search, nobody to ask, and none of the install's rules", () => {
+    const run = claudeAdapter.hostRun({ message: "Which port?", readsOnly: true, approvals, allow: ["Bash(node:*)"], readable: ["/home/a/install", "/mnt/c/Files (x86)/notes [old]"] });
+    expect(run.arguments.slice(COMMON.length)).toEqual(["--permission-prompts", "none", "--tools", "Read,Grep,Glob", "--disable-slash-commands"]);
+    expect(run.settings).toEqual({ permissions: { defaultMode: "default", allow: ["Read(//home/a/install/**)", "Read(//mnt/c/Files \\(x86\\)/notes \\[old\\]/**)"] } });
+    expect(claudeAdapter.hostRun({ message: "x", readsOnly: true }).settings).toEqual({ permissions: { defaultMode: "default", allow: [] } });
+    expect(run.input).toBe("Which port?");
+    expect(claudeAdapter.hostRun({ message: "x" }).arguments).not.toContain("--tools");
   });
 
   describe("the allow rules of a folder", () => {

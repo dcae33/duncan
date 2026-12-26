@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
 import { createServer, type AddressInfo } from "node:net";
 import { pathToFileURL } from "node:url";
@@ -18,8 +18,8 @@ jest.mock("../config.js", () => ({
   },
 }));
 
-import { HOST_FOLDER, endHost, hostRecordPath, readHostRecord, releaseHostRecord, startHost, type HostRecord, type HostStart } from "../host/instance";
-import { INTERRUPTED_AT_START } from "../host/recovery";
+import { HOST_FOLDER, alreadyRunningSentence, endHost,hostRecordPath, readHostRecord, releaseHostRecord, rightToReplace, startHost, type HostRecord, type HostStart } from "../host/instance";
+import { INTERRUPTED_AT_START, recoverSessions } from "../host/recovery";
 import { INTERRUPTED_BY_HOST_END } from "../host/runs";
 import { createSession, readEvents, readSession, updateSession } from "../host/sessions";
 import { isGroupAlive } from "../utils/process-group";
@@ -31,6 +31,7 @@ import * as sessionModule from "../models/session";
 import { startTimeOf } from "../models/session";
 import { makeInstallFixture, mcpRoot, type InstallFixture } from "./helpers/install-fixture";
 import { makeCertificate } from "./helpers/certificates";
+import { AS_IN_A_TERMINAL } from "./helpers/terminal";
 
 const started: HostStart[] = [];
 const children: ChildProcessWithoutNullStreams[] = [];
@@ -79,7 +80,7 @@ describe("one host for an install", () => {
     const first = await start();
     if (!first.started) throw new Error(first.sentence);
     const record = readHostRecord(TEST_ROOT);
-    expect(record).toEqual({ address: `http://127.0.0.1:${first.handle.port}`, pid: process.pid, processStarted: startTimeOf(process.pid), pidSpace: currentPidSpace(), root: TEST_ROOT, startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+    expect(record).toEqual({ address: `http://127.0.0.1:${first.handle.port}`, pid: process.pid, processStarted: startTimeOf(process.pid), pidSpace: currentPidSpace(), boot: readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim(), root: TEST_ROOT, startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
     const page = await fetch(`http://127.0.0.1:${first.handle.port}/`);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("alpha.html");
@@ -99,11 +100,34 @@ describe("one host for an install", () => {
     expect(readFileSync(hostRecordPath(TEST_ROOT), "utf-8")).toBe(recordBefore);
   });
 
+  it.each([
+    ["a networked host", { address: "https://duncan.test:7443" }, "a paired device is used there"],
+    ["a networked host with its way closed", { address: "https://duncan.test:7443", closed: "The interface is gone." }, "a paired device is used there"],
+    ["a host that had no terminal", { noLink: true as const }, "it printed no link"],
+    ["a host that is starting", { address: null }, "is starting"],
+  ])("speaks of no link it did not print: %s", (_case, changed, said) => {
+    const sentence = alreadyRunningSentence({ address: "http://127.0.0.1:9", pid: 1, processStarted: "1", pidSpace: null, root: "/x", startedAt: "then", ...changed });
+    expect(sentence).toContain(said);
+    expect(sentence).not.toContain("the link its own terminal printed");
+  });
+
   it("replaces a record whose process is gone", async () => {
     const gone = spawnSync(process.execPath, ["-e", "0"]).pid as number;
     await writeRecord({ pid: gone, processStarted: "1" });
     const result = await start();
     expect(result.started).toBe(true);
+    expect(readHostRecord(TEST_ROOT)?.pid).toBe(process.pid);
+  });
+
+  it("replaces a record of a host that was killed and that its parent has not cleared away", async () => {
+    // The shell starts a process and becomes one that never asks how it ended, so it stays a zombie.
+    const parent = spawn("sh", ["-c", "true & echo $!; exec sleep 30"]);
+    children.push(parent as ChildProcessWithoutNullStreams);
+    const pid = await new Promise<number>((resolve) => parent.stdout.once("data", (said: Buffer) => resolve(Number(said.toString().trim()))));
+    const state = (): string => readFileSync(`/proc/${pid}/stat`, "utf-8").split(") ")[1][0];
+    while (state() !== "Z") await new Promise((resolve) => setTimeout(resolve, 20));
+    await writeRecord({ pid, processStarted: startTimeOf(pid) ?? null });
+    expect(await start()).toMatchObject({ started: true });
     expect(readHostRecord(TEST_ROOT)?.pid).toBe(process.pid);
   });
 
@@ -148,7 +172,103 @@ describe("one host for an install", () => {
 
   it("holds no secret: the record is only the address, the process, the install and the time", async () => {
     await start();
-    expect(Object.keys(JSON.parse(readFileSync(hostRecordPath(TEST_ROOT), "utf-8"))).sort()).toEqual(["address", "pid", "pidSpace", "processStarted", "root", "startedAt"]);
+    expect(Object.keys(JSON.parse(readFileSync(hostRecordPath(TEST_ROOT), "utf-8"))).sort()).toEqual(["address", "boot", "pid", "pidSpace", "processStarted", "root", "startedAt"]);
+  });
+});
+
+describe("after a restart of the system", () => {
+  const stray = async (): Promise<number> => {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+    children.push(child as unknown as ChildProcessWithoutNullStreams);
+    while (startTimeOf(child.pid as number) === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
+    return child.pid as number;
+  };
+
+  /** A record of a run whose group is a live process with the start the record names, as a restart can leave one. */
+  function leftRun(group: number, host: { boot?: string }, startedAt = new Date().toISOString()): string {
+    const { id } = createSession(TEST_ROOT, { project: null, firstWords: "Work." });
+    updateSession(TEST_ROOT, id, (record) => ({ ...record, state: "running", runs: 1, running: { number: 1, startedAt, host: { pid: 4_194_300, processStarted: "1", pidSpace: currentPidSpace(), ...host }, group: { pid: group, processStarted: startTimeOf(group) ?? null } } }));
+    return id;
+  }
+
+  it("takes no record of an earlier start for a running host, though a live process has its number and start", async () => {
+    const other = await stray();
+    await writeRecord({ pid: other, processStarted: startTimeOf(other) ?? null, boot: "an earlier start" });
+    expect(await start()).toMatchObject({ started: true });
+    expect(readHostRecord(TEST_ROOT)).toMatchObject({ pid: process.pid, boot: readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim() });
+  });
+
+  it("judges a record that names no start of the system as before: a live process that wrote it is the host", async () => {
+    const other = await stray();
+    await writeRecord({ pid: other, processStarted: startTimeOf(other) ?? null });
+    expect(await start()).toMatchObject({ started: false, running: { pid: other } });
+  });
+
+  it("takes over a stale record though starts before it stopped in the middle of doing so", async () => {
+    const gone = spawnSync(process.execPath, ["-e", "0"]).pid as number;
+    const dead = { address: null, pid: gone, processStarted: "1", pidSpace: currentPidSpace(), root: TEST_ROOT };
+    await writeRecord({ pid: gone, processStarted: "1" });
+    const first = rightToReplace(hostRecordPath(TEST_ROOT), readFileSync(hostRecordPath(TEST_ROOT), "utf-8"));
+    const holder = JSON.stringify({ ...dead, startedAt: "one" });
+    await writeFile(first, holder);
+    await writeFile(rightToReplace(first, holder), JSON.stringify({ ...dead, startedAt: "two" }));
+    expect(await start()).toMatchObject({ started: true });
+    expect(readdirSync(join(TEST_ROOT, HOST_FOLDER)).filter((name) => name.startsWith("host.json"))).toEqual(["host.json"]);
+  });
+
+  it("knows its install under another path to the same folder", async () => {
+    const link = `${TEST_ROOT}-link`;
+    symlinkSync(TEST_ROOT, link);
+    try {
+      const first = await start();
+      expect(first.started).toBe(true);
+      const second = await startHost(link, 0);
+      started.push(second);
+      expect(second.started).toBe(false);
+    } finally {
+      rmSync(link);
+    }
+  });
+
+  it("ends no group of an earlier start's run, though the number is alive with the same start", async () => {
+    const group = await stray();
+    const id = leftRun(group, { boot: "an earlier start" });
+    expect(await recoverSessions(TEST_ROOT)).toEqual({ interrupted: [id], ended: [] });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(isGroupAlive(group)).toBe(true);
+  });
+
+  it("ends no group of a run that names no start and began before the system did", async () => {
+    const group = await stray();
+    const id = leftRun(group, {}, new Date(Date.now() - (uptime() + 3600) * 1000).toISOString());
+    expect(await recoverSessions(TEST_ROOT)).toEqual({ interrupted: [id], ended: [] });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(isGroupAlive(group)).toBe(true);
+  });
+
+  it("still ends what a run of this start left", async () => {
+    const group = await stray();
+    const id = leftRun(group, { boot: readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim() });
+    expect(await recoverSessions(TEST_ROOT)).toEqual({ interrupted: [id], ended: [id] });
+  });
+
+  it("calls interrupted a run of an earlier start that names this process's number and start", async () => {
+    const { id } = createSession(TEST_ROOT, { project: null, firstWords: "Work." });
+    updateSession(TEST_ROOT, id, (record) => ({ ...record, state: "running", runs: 1, running: { number: 1, startedAt: new Date().toISOString(), host: { pid: process.pid, processStarted: startTimeOf(process.pid) ?? null, pidSpace: currentPidSpace(), boot: "an earlier start" } } }));
+    expect((await recoverSessions(TEST_ROOT)).interrupted).toEqual([id]);
+    expect(readSession(TEST_ROOT, id)?.state).toBe("interrupted");
+  });
+
+  it("writes the start of the system into the record of a run", async () => {
+    const fake = makeFakeClaude(join(TEST_ROOT, "stand-in"));
+    const hold = join(TEST_ROOT, "hold");
+    await mkdir(hold);
+    const result = await startHost(TEST_ROOT, 0, { runs: { program: [fake.program], environment: { FAKE_HOLD: hold }, install: { workspaces: [], checkSpending: () => undefined, ...OUTSIDE_SANDBOX } } });
+    if (!result.started) throw new Error(result.sentence);
+    const answer = result.runs.start({ project: null, words: "Work." });
+    if (!("session" in answer)) throw new Error(answer.refused);
+    expect(readSession(TEST_ROOT, answer.session.id)?.running?.host).toMatchObject({ boot: readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim() });
+    await endHost(TEST_ROOT, result);
   });
 });
 
@@ -205,7 +325,7 @@ describe("the command serve", () => {
 
   /** A serve of the install, with what it printed so far and how it ended. */
   function serve(port: number): { child: ChildProcessWithoutNullStreams; stderr: () => string; ended: Promise<number | null> } {
-    const child = spawn(process.execPath, ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "serve", JSON.stringify({ port })], { cwd: tmpdir(), env: { ...fixture.environment(), DUNCAN_ROOT: fixture.root } });
+    const child = spawn(process.execPath, ["--import", tsxLoader, ...AS_IN_A_TERMINAL, join(mcpRoot, "src", "cli.ts"), "serve", JSON.stringify({ port })], { cwd: tmpdir(), env: { ...fixture.environment(), DUNCAN_ROOT: fixture.root } });
     children.push(child);
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
@@ -213,10 +333,13 @@ describe("the command serve", () => {
     return { child, stderr: () => stderr, ended };
   }
 
-  async function until(condition: () => boolean, what: string): Promise<void> {
+  async function until(condition: () => boolean, what: string, host?: ReturnType<typeof serve>): Promise<void> {
     const deadline = Date.now() + 30_000;
+    let ended: number | null | undefined;
+    void host?.ended.then((code) => (ended = code));
     while (!condition()) {
-      if (Date.now() > deadline) throw new Error(`waited for ${what}`);
+      // A serve that ended will never say it: what it wrote is the cause.
+      if (ended !== undefined || Date.now() > deadline) throw new Error(`waited for ${what}; serve ${ended === undefined ? "still runs" : `ended with ${String(ended)}`}; it wrote: ${host?.stderr() ?? ""}`);
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
@@ -226,13 +349,13 @@ describe("the command serve", () => {
     const port = await freePort();
     await writeFile(join(fixture.root, "config.json"), JSON.stringify({ hostNetwork: { name: "duncan.test", address: "127.0.0.1", port, ...files } }));
     const host = serve(0);
-    await until(() => host.stderr().includes("devices-code"), "the serve");
+    await until(() => host.stderr().includes("devices-code"), "the serve", host);
     expect(host.stderr()).toContain(`https://duncan.test:${port}`);
     expect(host.stderr()).not.toContain("secret=");
     expect(readHostRecord(fixture.root)).toMatchObject({ address: `https://duncan.test:${port}` });
 
     expect(fixture.run("devices", { action: "shut" })).toMatchObject({ way: "shut" });
-    await until(() => /secret=/.test(host.stderr()), "the link of the host for this machine");
+    await until(() => /secret=/.test(host.stderr()), "the link of the host for this machine", host);
     const link = /(http:\/\/127\.0\.0\.1:\d+)\/open\?secret=\S+/.exec(host.stderr());
     expect((await fetch(`${link?.[1]}/`)).status).toBe(200);
     expect(await isListening(port)).toBe(false);
@@ -248,20 +371,20 @@ describe("the command serve", () => {
   it("does not start on a setting that is faulty, and says which fault", async () => {
     await writeFile(join(fixture.root, "config.json"), JSON.stringify({ hostNetwork: { name: "duncan.test", address: "127.0.0.1", port: 7443, certificateFile: join(fixture.base, "none.cert"), keyFile: join(fixture.base, "none.secret") } }));
     const host = serve(0);
-    expect(await host.ended).toBe(1);
+    expect(await host.ended).toBe(78);
     expect(JSON.parse(host.stderr()).error).toContain("none.cert does not exist");
     expect(existsSync(hostRecordPath(fixture.root))).toBe(false);
   }, 60_000);
 
   it("answers a second serve with the first one's address and a failure code, and takes its record away on an interrupt", async () => {
     const first = serve(0);
-    await until(() => /companion server on http:\/\/127\.0\.0\.1:\d+/.test(first.stderr()), "the first serve");
+    await until(() => /companion server on http:\/\/127\.0\.0\.1:\d+/.test(first.stderr()), "the first serve", first);
     const address = /(http:\/\/127\.0\.0\.1:\d+)/.exec(first.stderr())?.[1];
     expect(first.stderr().split("\n")[0]).toBe(`companion server on ${address} (localhost only), Ctrl-C to stop`);
     expect(readHostRecord(fixture.root)).toMatchObject({ address, pid: first.child.pid });
 
     const second = serve(Number(new URL(String(address)).port) + 1);
-    expect(await second.ended).toBe(1);
+    expect(await second.ended).toBe(78);
     expect(JSON.parse(second.stderr()).error).toMatch(new RegExp(`^A host of this install is running at ${address}, started \\S+ as process ${String(first.child.pid)}: its pages can be read there, its buttons need the link its own terminal printed, and it is to be stopped before another is started\\.$`));
 
     first.child.kill("SIGINT");

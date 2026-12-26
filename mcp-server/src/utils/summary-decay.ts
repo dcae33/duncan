@@ -1,4 +1,4 @@
-import { projectPath, fileExists, readMarkdown, writeMarkdown } from "./files.js";
+import { projectPath, fileExists, readMarkdown, writeMarkdown, withFileLock } from "./files.js";
 
 /**
  * summary-narrative-decay — keep a project's summary.md short by relocating
@@ -164,15 +164,18 @@ export async function decaySummaryFile(
     if (!(await fileExists(summaryPath))) return { moved: 0, skipped: "no summary.md" };
     const archivePath = projectPath(project, "summary-archive.md");
 
-    const summary = await readMarkdown(summaryPath);
-    const archive = (await fileExists(archivePath)) ? await readMarkdown(archivePath) : "";
+    // The summary's lock covers the archive too.
+    return await withFileLock(summaryPath, async () => {
+      const summary = await readMarkdown(summaryPath);
+      const archive = (await fileExists(archivePath)) ? await readMarkdown(archivePath) : "";
 
-    const result = applyDecay({ summary, archive, currentVersion, today });
-    if (result.moved === 0) return { moved: 0 };
+      const result = applyDecay({ summary, archive, currentVersion, today });
+      if (result.moved === 0) return { moved: 0 };
 
-    await writeMarkdown(archivePath, result.archive);
-    await writeMarkdown(summaryPath, result.summary);
-    return { moved: result.moved };
+      await writeMarkdown(archivePath, result.archive);
+      await writeMarkdown(summaryPath, result.summary);
+      return { moved: result.moved };
+    });
   } catch (error) {
     return { moved: 0, skipped: (error as Error)?.message ?? String(error) };
   }

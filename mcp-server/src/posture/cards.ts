@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from "yaml";
 import { replacePlain } from "../utils/plain-write.js";
 
 /**
@@ -235,8 +235,14 @@ export async function loadCards(cardPath: string): Promise<LoadResult> {
       invalid.push({ index, id, reason });
     }
   }
+  unreadCards.set(cards, invalid.length);
   return { cards, invalid };
 }
+
+/** Kept beside the list a load gives, so that a page drawn from it can say what it leaves out. */
+const unreadCards = new WeakMap<Card[], number>();
+
+export const unreadOf = (cards: Card[]): number => unreadCards.get(cards) ?? 0;
 
 /**
  * Save the full card list, creating the directory and file on the first card.
@@ -247,4 +253,12 @@ export async function saveCards(cardPath: string, cards: Card[]): Promise<void> 
   const record: CardFile = { v: CARD_SCHEMA_VERSION, cards };
   await mkdir(dirname(cardPath), { recursive: true });
   replacePlain(cardPath, stringifyYaml(record, { indent: 2 }));
+}
+
+/** Write the answer into the one card the load found; every other entry, key and remark of the file stays. */
+export async function answerInFile(cardPath: string, cardId: string, answer: string, answeredBy: string): Promise<void> {
+  const document = parseDocument(await readFile(cardPath, "utf-8"));
+  const index = (document.toJS() as CardFile).cards.findIndex((card, at) => cardError(card, at) === null && card.id === cardId);
+  for (const [key, value] of Object.entries({ status: "answered", answer, answeredBy })) document.setIn(["cards", index, key], value);
+  replacePlain(cardPath, document.toString({ lineWidth: 0 }));
 }

@@ -1,0 +1,2 @@
+/** Everything of an install that a question may leave different, outside the person's three folders: the real command line's test holds a run to it, and the guide on the console's sessions names the same. */
+export const WRITTEN_BY_A_QUESTION = ["assistant/host/sessions", "assistant/models/spending", "assistant/activity", "assistant/self-improving/reminder-uses.jsonl", "assistant/rules/after", "assistant/rules/called", "assistant/rules/slips", "assistant/rules/events.jsonl", "assistant/models/hold.json", "assistant/hand-over"] as const;

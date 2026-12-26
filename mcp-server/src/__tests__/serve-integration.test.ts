@@ -24,6 +24,7 @@ import { makeInstallFixture, mcpRoot } from "./helpers/install-fixture";
 import { readActivityEvents, ACTIVITY_EVENTS_PATH } from "../activity/store";
 import { saveCards, cardFilePath, loadCards, type Card } from "../posture/cards";
 import { openLink, type PassHeaders } from "./helpers/open-link";
+import { AS_IN_A_TERMINAL } from "./helpers/terminal";
 
 function makeCard(id: string): Card {
   return {
@@ -172,7 +173,7 @@ describe("the host's pass", () => {
   it("is printed by serve once, on a line of its own after the line of today, and nowhere else", async () => {
     const fixture = await makeInstallFixture("serve-integration-link-");
     const tsxLoader = pathToFileURL(join(mcpRoot, "node_modules", "tsx", "dist", "loader.mjs")).href;
-    const child = spawn(process.execPath, ["--import", tsxLoader, join(mcpRoot, "src", "cli.ts"), "serve", JSON.stringify({ port: 0 })], { cwd: tmpdir(), env: { ...fixture.environment(), DUNCAN_ROOT: fixture.root } });
+    const child = spawn(process.execPath, ["--import", tsxLoader, ...AS_IN_A_TERMINAL, join(mcpRoot, "src", "cli.ts"), "serve", JSON.stringify({ port: 0 })], { cwd: tmpdir(), env: { ...fixture.environment(), DUNCAN_ROOT: fixture.root } });
     let printed = "";
     child.stdout.on("data", (chunk: Buffer) => (printed += chunk.toString()));
     child.stderr.on("data", (chunk: Buffer) => (printed += chunk.toString()));

@@ -206,6 +206,7 @@ async function beforeSuite(request: HeavyRunRequest, context: HeavyDoorContext):
 function notWhole(summary: RunSummary): string | undefined {
   if (summary.outcome === "interrupted") return "the run was interrupted";
   if (summary.outcome !== "ran") return "the run did not start";
+  if (summary.ended !== undefined) return "heavy-run ended the run, so it is no pass";
   const failed = summary.shards.find((shard) => shard.exitCode !== 0);
   if (failed !== undefined) return failed.shard === null ? `the run ended with ${failed.exitCode}` : `shard ${failed.shard} ended with ${failed.exitCode}`;
   if (summary.shardsRun !== summary.shardsPlanned) return `${summary.shardsRun} of ${summary.shardsPlanned} planned shards ran`;

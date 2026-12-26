@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { refusedSave } from "../room/limits.js";
 import { runCheck, type Act, type CheckAnswer, type CheckContext } from "./checks.js";
 import { readCommand } from "./command.js";
 import { recordEvents, type RuleEvent, type RuleEventKind } from "./events.js";
@@ -7,12 +8,14 @@ import { noteBefore } from "./after.js";
 import { HOOK_TEXT_LIMIT, forgetCalled, momentSaying } from "./moments.js";
 import { isShellTool, shellLineOf } from "./powershell.js";
 import { PROBE_FIELD } from "./probe.js";
+import { secretFolderReached } from "../secrets/install-folders.js";
 import { GIT_RULE, gitGuard } from "./git-guard.js";
-import { duncanRunsOf, keepAsked, keepQuestion, MEMORY_RULE, memoryGuard, twoStepsFor, WITHOUT_HEAVY_RUN } from "./memory-guard.js";
-import { isOfMemory, proposalText } from "./proposals.js";
+import { changedMark, reachedTables } from "./hand-over-guard.js";
+import { duncanRunsOf, keepAsked, keepQuestion, MEMORY_RULE, memoryGuard, askedNoteWritten, twoStepsFor, WITHOUT_HEAVY_RUN } from "./memory-guard.js";
+import { isOfMemory, MARK_LENGTH, noteAsked, openMarks, proposalText } from "./proposals.js";
 import { RepositoryRefusal } from "./repository.js";
 import { RulesSetRefusal } from "./set.js";
-import { readRulesSettings, RULES_SETTINGS_FILE, SETTINGS_REFUSAL, writesRulesSettings, type RulesSettings } from "./settings.js";
+import { readRulesSettings, RULES_SETTINGS_FILE, SETTINGS_REFUSAL, writesRulesSettings, writesWorkspaceMark, MARK_REFUSAL, type RulesSettings } from "./settings.js";
 import { weakInAct, weakText, type WeakFile } from "./weak.js";
 
 /**
@@ -49,6 +52,9 @@ export interface DecideContext extends CheckContext {
 
 /** The name the refusal of a write to the owner's settings is recorded under; it is the code's own and no rule. */
 export const SETTINGS_GUARD = "rules-settings";
+
+/** The name a save over a size limit is recorded under; the code holds it, and no switch turns it off. */
+export const ROOM_GUARD = "room-limit";
 
 /** What a rule says of a step once its check has spoken. */
 export interface RuleFinding {
@@ -173,12 +179,38 @@ const LOOKS_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plan-looks", rule: "A 
 /** What a project's knowledge base says, held the same way. */
 const KNOWLEDGE_RULE: LoadedRule = { ...SETTINGS_RULE, name: "knowledge-pages", rule: "Proposed pages go into a project's knowledge base only on the person's yes to them." };
 
+/** The size of the page, the open items and the latest closings, held the same way. */
+const ROOM_RULE: LoadedRule = { ...SETTINGS_RULE, name: ROOM_GUARD, rule: "In a project with now.md, that page, todos.md and summary.md each keep within a size.", acts: "refuse" };
+
+/** The command that prints a result with its names, which is the person's alone. */
+const OPEN_COMMAND = "hand-over-open";
+
+/** A text that leaves the install, held the same way. */
+const HAND_OVER_RULE: LoadedRule = { ...SETTINGS_RULE, name: "hand-over", rule: "A text leaves this install only on the person's yes to it, as it is shown." };
+
+/** Who a workspace marked never-leaves may hand text to, held the same way. */
+const ALLOWANCE_RULE: LoadedRule = { ...SETTINGS_RULE, name: "hand-over-allowance", rule: "Which receiver a workspace marked never-leaves may hand text to changes only on the person's yes." };
+
+/** The mark of a workspace, which an agent that rewrote it could allow itself by. */
+const MARK_RULE: LoadedRule = { ...SETTINGS_RULE, name: "workspace-mark", rule: "A workspace's workspace.yaml says how far its data may travel, and the person changes it.", acts: "refuse" };
+
 /** The code that pairs a device with the host, which no agent may be shown. */
 const DEVICES_RULE: LoadedRule = { ...SETTINGS_RULE, name: "devices-code", rule: "The code that pairs a device with the host is the person's alone.", acts: "refuse" };
 
+/** The tables of a hand-over, held the same way. */
+const TABLES_RULE: LoadedRule = { ...SETTINGS_RULE, name: "hand-over-tables", rule: "No session reads or writes the tables of a hand-over, which turn stand-ins back into names.", acts: "refuse" };
+
+/** A file read, or a write by a file tool, that reaches a table. */
+function tableRefusal(step: StepInput, context: Pick<DecideContext, "rootDir" | "home">): string | undefined {
+  const path = text(step.tool === "NotebookEdit" ? step.input.notebook_path : step.input.file_path);
+  if (!SAID_ONLY_TOOLS.has(step.tool) && !WRITE_TOOLS.has(step.tool)) return undefined;
+  if (secretFolderReached(path, step.cwd, context.rootDir, context.home) === undefined) return undefined;
+  return `Refused by the rule "${TABLES_RULE.name}": ${TABLES_RULE.rule} (${step.tool} of ${path}). Instead: leave the file; the person reads a result with its names at their own terminal.`;
+}
+
 /**
  * What is the owner's alone stops for the owner's yes in the code, so that no switch of a rule opens
- * it: a saved change of the settings or of a repository's hook, the looks of a plan, proposed pages of knowledge, and, while the rule on the memory is off, a keep that cannot be
+ * it: a saved change of the settings or of a repository's hook, the looks of a plan, proposed pages of knowledge, a hand-over, and, while the rule on the memory is off, a keep that cannot be
  * read for what it keeps.
  */
 function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
@@ -189,6 +221,10 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   if (runs.some((run) => run.command === "devices-code")) {
     return { rule: DEVICES_RULE, acts: "refuse", on: "devices-code by an agent", instead: "A paired device shows a code on its page of devices; for the first one, ask the person to type devices-code in their own terminal." };
   }
+  // By its name anywhere on the line, since a program that makes a terminal takes the command as a word of its own.
+  if ([act.command, act.typed ?? ""].some((line) => line.includes(OPEN_COMMAND))) {
+    return { rule: { ...HAND_OVER_RULE, acts: "refuse" }, acts: "refuse", on: `a line that names ${OPEN_COMMAND}`, instead: "The person runs it at their own terminal, where the names are theirs to read; hand-over-back lists the results for you, with the stand-ins." };
+  }
   if (runs.some((run) => run.command === "rules-set")) return refuse("rules-set with its whole input on the line", twoStepsFor("rules-set"));
   const keeps = runs.filter((run) => run.command === "keep");
   if (keeps.length === 0) return undefined;
@@ -198,15 +234,41 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   if ("on" in asked) return isMemoryRuleOff ? refuse(asked.on, asked.instead) : undefined;
   const { content } = asked.saved;
   if (isOfMemory(content.kind)) return undefined;
-  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "knowledge" ? KNOWLEDGE_RULE : SETTINGS_RULE;
+  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "knowledge" ? KNOWLEDGE_RULE : content.kind === "hand-over" ? HAND_OVER_RULE : content.kind === "hand-over-allowance" ? ALLOWANCE_RULE : SETTINGS_RULE;
   if (keep.isWrapped) return refuse("keep through heavy-run", WITHOUT_HEAVY_RUN);
   try {
     const text = proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }, rules.map((rule) => rule.name));
     return { rule, acts: "ask", on: "keep", question: keepQuestion(text, keep, act.cwd) };
   } catch (error) {
+    // Caught further up, a fault would let the step through: a text never leaves unasked.
+    if (content.kind === "hand-over" || content.kind === "hand-over-allowance") return { rule: { ...rule, acts: "refuse" }, acts: "refuse", on: "keep whose question cannot be made", instead: "Save it again." };
     if (error instanceof RulesSetRefusal || error instanceof RepositoryRefusal) return { rule: { ...rule, acts: "refuse" }, acts: "refuse", on: `keep: ${error.message}`, instead: "Tell the owner what you would change and why." };
     throw error;
   }
+}
+
+/** The one form of keep whose question the guard can put, held the same way. */
+const PLAIN_KEEP_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plain-keep", rule: "A saved proposal is kept only by a keep command the guard can read, so that the person is asked.", acts: "refuse" };
+
+const HOLDS_A_MARK = new RegExp(`[0-9a-f]{${MARK_LENGTH}}`);
+
+/**
+ * A line that holds the mark of an open proposal and is no keep the guard has read: the program or the
+ * command stands in a variable, or another program is given the line, so nobody would be asked. It is a
+ * look at the text, which stops a mistake and a misled agent and not one that hides the mark as well.
+ */
+function hiddenKeepFinding(act: Act, context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
+  if (act.kind !== "command") return undefined;
+  const written = [act.command, act.typed ?? ""].map((line) => line.replace(/['"`\\]/g, "")).join("\n");
+  if (!HOLDS_A_MARK.test(written)) return undefined;
+  const held = openMarks(context.rootDir).filter(({ mark, kind }) => written.includes(mark) && !(isMemoryRuleOff && isOfMemory(kind)));
+  if (held.length === 0) return undefined;
+  const home = context.home ?? homedir();
+  const keeps = duncanRunsOf(readCommand(act.command, act.cwd, home, context.platform), home, context.platform).filter((run) => run.command === "keep");
+  // A keep whose input cannot be read is refused already, with what to do.
+  if (keeps.some((keep) => keep.input === undefined)) return undefined;
+  if (held.every(({ mark }) => keeps.some((keep) => keep.input?.includes(mark)))) return undefined;
+  return { rule: PLAIN_KEEP_RULE, acts: "refuse", on: "the mark of a saved proposal in a line that is no plain keep", instead: "Run the keep command that the saving answered on its own and as it stands, ./duncan keep '<json>', so the person is asked." };
 }
 
 /** The refusal as the agent reads it: whole lines while they fit a hook's text, then the names of the rest. */
@@ -236,8 +298,13 @@ export interface DecideResult {
 
 export function decide(step: StepInput, rules: LoadedRule[], context: DecideContext): DecideResult {
   const act = actOf(step);
-  if (act === null) return { decision: { decision: "allow" }, events: [] };
   const at = (context.now ?? (() => new Date()))().toISOString();
+  const refused = tableRefusal(step, context);
+  if (refused !== undefined) {
+    const events: RuleEvent[] = [{ at, kind: "refused", rule: TABLES_RULE.name, place: "engine", step: step.tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) }];
+    return { decision: { decision: "deny", reason: refused, rules: [TABLES_RULE.name] }, events };
+  }
+  if (act === null) return { decision: { decision: "allow" }, events: [] };
   const events: RuleEvent[] = [];
   const event = (rule: LoadedRule, kind: RuleEventKind): void => {
     events.push({ at, kind, rule: rule.name, place: rule.source.place, step: step.tool, session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }) });
@@ -252,10 +319,24 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
   const off = new Set((context.settings ?? readRulesSettings(context.rootDir)).off);
   const findings: RuleFinding[] = [];
   try {
+    const hiddenKeep = hiddenKeepFinding(act, context, off.has(MEMORY_RULE));
+    if (hiddenKeep !== undefined) findings.push(hiddenKeep);
+    const written = off.has(MEMORY_RULE) ? askedNoteWritten(act, context) : undefined;
+    if (written !== undefined) findings.push({ rule: PLAIN_KEEP_RULE, acts: "refuse", on: written, instead: "Run the plain keep command that the saving answered: the guard asks the person and leaves the note itself." });
+  } catch {
+    event(PLAIN_KEEP_RULE, "failed");
+  }
+  try {
     const settingsStep = settingsFinding(act, rules, context, off.has(MEMORY_RULE));
     if (settingsStep !== undefined) findings.push(settingsStep);
   } catch {
     event(SETTINGS_RULE, "failed");
+  }
+  try {
+    const refused = act.kind === "write" ? refusedSave(step.tool, step.input, step.cwd, context.rootDir) : undefined;
+    if (refused !== undefined) findings.push({ rule: ROOM_RULE, acts: "refuse", ...refused });
+  } catch {
+    event(ROOM_RULE, "failed");
   }
   for (const rule of rules) {
     if (rule.level !== "checked" || off.has(rule.name)) continue;
@@ -267,6 +348,15 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
       if (!(step.isLookedAtAfter === true && spoken.lookedAtAfter === true)) event(rule, "cannot-judge");
     }
     else findings.push(spoken);
+  }
+
+  // Only where nothing else refused the step: a rule that did has said why, and the step goes nowhere either way.
+  if (!findings.some((finding) => finding.acts === "refuse")) {
+    const mark = writesWorkspaceMark(act, context.rootDir, context.home, context.platform);
+    const changed = mark.answer === "breaks" ? mark.on : changedMark(act, step.input, context.rootDir, context.home, context.platform);
+    if (changed !== undefined) findings.push({ rule: MARK_RULE, acts: "refuse", on: changed, instead: MARK_REFUSAL });
+    const reached = reachedTables(act, context.rootDir, context.home, context.platform);
+    if (reached !== undefined) findings.push({ rule: TABLES_RULE, acts: "refuse", on: `a line that reaches them by ${reached}`, instead: "Leave the folder of the tables out, by the program's own option where the line takes a folder above it: --exclude=hand-over for tar and rsync, -x '*hand-over*' for zip, -path '*/hand-over' -prune for find. cp, mv and scp have none, so use rsync. The person reads a result with its names at their own terminal." });
   }
 
   const refusals = findings.filter((finding) => finding.acts === "refuse");
@@ -292,6 +382,16 @@ export function decide(step: StepInput, rules: LoadedRule[], context: DecideCont
   }
   for (const finding of questions) event(finding.rule, "asked");
   return { decision: { decision: "ask", question, reason: waitingReason(questions), rules: questions.map((finding) => finding.rule.name) }, events };
+}
+
+/** Note the proposal a question was put for, which its keep looks for in an agent's session. */
+function noteKeepAsked(act: Act, context: DecideContext): void {
+  if (act.kind !== "command") return;
+  const home = context.home ?? homedir();
+  for (const run of duncanRunsOf(readCommand(act.command, act.cwd, home, context.platform), home, context.platform)) {
+    const asked = run.command === "keep" ? keepAsked(run, context.rootDir) : undefined;
+    if (asked !== undefined && "saved" in asked) noteAsked(context.rootDir, asked.saved);
+  }
 }
 
 /** Decide and write the record; a record that cannot be written changes nothing. */
@@ -352,6 +452,11 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
   const act = actOf(step);
   const checked = act !== null;
   if (!checked && !SAID_ONLY_TOOLS.has(tool)) return "";
+  const refusedRead = checked ? undefined : tableRefusal(step, places);
+  if (refusedRead !== undefined) {
+    if (!probe) recordEvents(places.rootDir, decide(step, [], { rootDir: places.rootDir, ...(places.home === undefined ? {} : { home: places.home }) }).events);
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: refusedRead } });
+  }
   const { rules } = loadRules(places);
   const settings = readRulesSettings(places.rootDir, rules.map((rule) => rule.name));
   let weak: WeakFile[] = [];
@@ -379,6 +484,11 @@ export function runRulesGuard(input: string, places: RulesPlaces & { home?: stri
       }
     }
     if (decision.decision === "ask") {
+      try {
+        if (!probe) noteKeepAsked(act, context);
+      } catch {
+        // The question is put all the same; the keep then refuses and says what to do.
+      }
       return JSON.stringify({
         hookSpecificOutput: {
           hookEventName: "PreToolUse",

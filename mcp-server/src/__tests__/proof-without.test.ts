@@ -93,6 +93,19 @@ describe("new behaviour", () => {
     expect(outcome).toMatchObject({ closes: false, reason: expect.stringContaining("the proof does not notice the work") });
   });
 
+  it("is proven once only where the verify was ended on the code from the claim with no test failing, and it keeps its limit there", async () => {
+    const { name, dir } = shop({});
+    const claimed = await keepClaimedState(CODEBASES, name);
+    put(dir, "src/price.ts", "export const price = 3;\n");
+    put(dir, "test/price.sh", 'grep -q "price = 3" src/price.ts\n');
+    const limits: unknown[] = [];
+    const ended: JobRunner = async (_command, _cwd, _kind, limitMinutes) => (limits.push(limitMinutes), { exitCode: 124, output: "Tests:       1 passed, 1 total\n" });
+    const verify = `./duncan heavy-run '{"command":["bash","test/price.sh"],"cwd":"codebases/${name}","limitMinutes":2}'`;
+    const record = closes(await proveWithout(request(claimed, verify), { runJob: ended, runCommand }));
+    expect(record?.parts).toEqual([{ part: "new", shown: "once-only", evidence: "the verify was ended on the code from the claim, which shows nothing" }]);
+    expect(limits).toEqual([2]);
+  });
+
   it("runs on the work not yet committed at the claim, also of another task", async () => {
     const { name, dir } = shop({});
     const claimed = await keepClaimedState(CODEBASES, name);

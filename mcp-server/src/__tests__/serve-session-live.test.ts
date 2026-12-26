@@ -146,6 +146,23 @@ describe("the drawing from a place on", () => {
   });
 });
 
+describe("a session the host holds as out of the line while its record still says otherwise", () => {
+  const left = (record: HostSessionRecord): HostSessionRecord => {
+    const { place: _place, ...rest } = record;
+    return { ...rest, state: "done" };
+  };
+  afterEach(() => delete (runs as { asItStands?: unknown }).asItStands);
+
+  it("is drawn as the host holds it, whole, in the part and on the console", async () => {
+    const id = sessionWith({ state: "waiting-turn", place: 1 });
+    const pages = async (): Promise<string[]> => [(await get(`/sessions/${id}`)).body, (JSON.parse((await get(`/sessions/${id}/items?after=0`)).body) as Part).controls];
+    for (const page of await pages()) expect(page).toContain("Leave the line");
+    (runs as { asItStands?: unknown }).asItStands = left;
+    for (const page of await pages()) expect(page).not.toContain("Leave the line");
+    expect((await get("/")).body).not.toContain("number 1 in the line");
+  });
+});
+
 describe("what each button sends, accepted by its address and reaching the host's function", () => {
   const session = "0123456789abcdef0123456789abcdef";
   const cases: [string, Parameters<typeof writeOf>[2], string, unknown, unknown[]][] = [

@@ -181,6 +181,7 @@ async function run(prompt: string, replies: (StandInReply | StandInReplyOf)[], h
   ];
   const result = await startSession({
     argv: (values) => (tools === undefined ? plain(values) : [join(binDir, CLAUDE_PROGRAM), ...tools.arguments, "--settings", values.settingsPath ?? settingsPath, ...(values.model === undefined ? [] : ["--model", values.model])]),
+    ...(tools === undefined ? {} : { input: tools.input }),
     cwd: fixture.root,
     isHostSession: true,
     timeoutMs: 150_000,

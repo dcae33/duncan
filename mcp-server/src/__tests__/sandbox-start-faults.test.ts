@@ -391,6 +391,16 @@ describe("a start that the sandbox cannot be built for by a changed folder keeps
   }, 60_000);
 });
 
+describe("a stop asked before the program starts", () => {
+  it("starts none", async () => {
+    const stop = new AbortController();
+    stop.abort("enough");
+    const marker = join(base, "ran");
+    expect(await runProcess(["/bin/sh", "-c", `: > ${marker}`], base, 10_000, {}, undefined, undefined, stop.signal)).toMatchObject({ endedEarly: "enough", exitCode: null });
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
 describe("the file that names a program's group", () => {
   it.each(["cannot be written", "cannot be taken away"])("costs neither the program nor its starter anything where it %s", async (fault) => {
     const base = mkdtempSync(join(os.tmpdir(), "group-file-"));
@@ -442,6 +452,13 @@ describe("what comes from a session or for it while it runs ends no starter", ()
     const result = await startSession(request({ argv: () => ["/bin/bash", "-c", "echo one; echo two; printf three"], follow: () => full() }));
     expect(result).toMatchObject({ exitCode: 0, stdout: "one\ntwo\nthree" });
     expect(told).toEqual([expect.stringMatching(/line of this run could not be passed on.*ENOSPC/)]);
+  }, 60_000);
+
+  itInSandbox("a stop that comes before the program is started gives back what was set aside for it", async () => {
+    const stop = new AbortController();
+    const result = await startSession(request({ argv: () => (stop.abort("stopped first"), ["/bin/bash", "-c", "echo DONE"]), stop: stop.signal }));
+    expect(result).toMatchObject({ stdout: "", exitCode: null, endedEarly: "stopped first" });
+    expect(ended.mock.calls).toEqual([[{ notStarted: true }]]);
   }, 60_000);
 
   itInSandbox("a note that cannot be kept after the work leaves the work as it ended", async () => {

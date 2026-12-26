@@ -39,8 +39,11 @@
 # template — reconstructible, not source-of-truth.
 **/projects/*/load-*.md
 
-# Project todos (personal scratchpads)
+# Project todos (personal scratchpads), and the places what stood in them moves to
 **/projects/*/todos.md
+**/projects/*/now.md
+**/projects/*/later.md
+**/projects/*/history/
 
 # Project-specific personal notes (not tracked)
 **/.personal/
@@ -129,3 +132,6 @@ Thumbs.db
 /assistant/annotations/
 /assistant/graph/
 /assistant/screenshots/
+
+# The tables of hand-overs, from stand-ins back to names: personal data
+/assistant/hand-over/

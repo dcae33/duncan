@@ -1,6 +1,6 @@
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { EXIT_WAIT_FAILED } from "../heavy/run.js";
+import { EXIT_ENDED, EXIT_WAIT_FAILED } from "../heavy/run.js";
 import { git } from "../knowledge/git.js";
 import { GitWithheld } from "../utils/own-git.js";
 import { readCommand } from "../rules/command.js";
@@ -10,6 +10,7 @@ import { type MapRepository, readTestMap } from "../tests-for/map.js";
 import { pickTests } from "../tests-for/pick.js";
 import type { JobRunner, RunnerResult } from "../tests-for/run.js";
 import { heavyRunOf } from "../validation/verify-quality.js";
+import { failingTestFiles } from "../tests-for/missed.js";
 import { SECOND_READER } from "../validation/schemas.js";
 import { signOfPath } from "../validation/risk-signs.js";
 import { type ClaimedState, type KeptRepository, keptFolder, treeOfFiles } from "./claimed-state.js";
@@ -198,8 +199,10 @@ async function secondRun(request: ProofRequest, deps: ProofDeps, changed: Reposi
     const built = await buildCopy(deps, entry, join(copy.folder, relative(repository.home, join(request.codebasesDir, entry?.path ?? repository.kept.path))));
     if (built === EXIT_WAIT_FAILED) return { closes: false, reason: CANNOT_START, notStarted: true };
     if (built !== null && built !== 0) return { part: "new", shown: "fails-without-build", evidence: "the code from the claim does not build with the tests of now, so the proof could not run there: a weaker sign than a failing test" };
-    const ran = await deps.runJob(target.command, cwdInCopy, target.command.some((word) => /jest|vitest|test/.test(word)) ? "test" : "build");
+    const kind = target.command.some((word) => /jest|vitest|test/.test(word)) ? "test" : "build";
+    const ran = await deps.runJob(target.command, cwdInCopy, kind, target.limitMinutes);
     if (ran.exitCode === EXIT_WAIT_FAILED) return { closes: false, reason: CANNOT_START, notStarted: true };
+    if (ran.exitCode === EXIT_ENDED && failingTestFiles(ran.output).length === 0) return once("the verify was ended on the code from the claim, which shows nothing");
     if (ran.exitCode === 0) {
       return { closes: false, reason: `the proof does not notice the work: its verify passes on the code from the claim too, in a copy with the tests of now. Make the proof fail without the work, or say the task keeps behaviour` };
     }

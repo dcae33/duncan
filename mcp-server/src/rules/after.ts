@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
+import { isMadeWorse, limitedFile, overLine, overOf, sizedPaths, sizeOf, textAt, type Size } from "../room/limits.js";
 import { namedPaths, onlyReads } from "./checks.js";
 import { readCommand } from "./command.js";
 import { recordEvents, type RuleEvent } from "./events.js";
@@ -15,7 +16,10 @@ import { writePlain } from "../utils/plain-write.js";
  * Before a shell step the hook notes, for each file the line names that a text rule speaks of, how
  * often each sign stands in it; once the step is done it counts again, and a sign that stands more
  * often than before is told to the agent and recorded. Weak signs that now stand together are told as
- * signs to weigh. Nothing is undone. A file the line does not name is not looked for.
+ * signs to weigh. Nothing is undone. A file the line does not name is not looked for. The files with
+ * a size limit are measured whatever the line names, unless it only reads, and one that grew further
+ * over its limit during the step is told. Where a note holds nothing but sizes, what stat says of
+ * those files lies beside it, and the hook's shell starts no node while that still holds.
  */
 
 export const AFTER_FOLDER = "assistant/rules/after";
@@ -45,6 +49,8 @@ interface AfterNote {
   session: string | null;
   agent?: string;
   looks: Look[];
+  /** The files with a size limit, as they were. */
+  sized?: ({ file: string } & Size)[];
 }
 
 /** The note's file name: the step's id as the host gives it before and after, cut to safe characters. */
@@ -59,6 +65,23 @@ export interface ShellStep {
   session: string | null;
   agent?: string;
   toolUseId?: string;
+}
+
+// The clock that stamps files moves in steps, so a change right after one this young may leave the same time.
+const YOUNGEST_TOLD_APART_NS = 20_000_000n;
+
+const besideOf = (note: string): string => note.replace(/\.json$/, ".sized");
+
+/** The line `stat -L -c '%s %i %.9Z %n'` prints of a file, or one saying it is not there; undefined where neither is known. */
+function statLine(path: string): string | undefined {
+  if (path.includes("\n")) return undefined;
+  try {
+    const { size, ino, ctimeNs } = statSync(path, { bigint: true });
+    if (BigInt(Date.now()) * 1_000_000n - ctimeNs < YOUNGEST_TOLD_APART_NS) return undefined;
+    return `${size} ${ino} ${ctimeNs / 1_000_000_000n}.${String(ctimeNs % 1_000_000_000n).padStart(9, "0")} ${path}`;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? `- - - ${path}` : undefined;
+  }
 }
 
 /** The text of a file as far as a hook can count it: "" for a file that is not there, null for one too large. */
@@ -82,7 +105,10 @@ function clearStale(folder: string, listener: string, now: number): void {
   for (const name of names) {
     try {
       const note = JSON.parse(readFileSync(join(folder, name), "utf-8")) as Partial<AfterNote>;
-      if (note.listener === listener && now - Date.parse(note.at ?? "") > STEP_LONGEST_MS) rmSync(join(folder, name), { force: true });
+      if (note.listener === listener && now - Date.parse(note.at ?? "") > STEP_LONGEST_MS) {
+        rmSync(join(folder, name), { force: true });
+        rmSync(besideOf(join(folder, name)), { force: true });
+      }
     } catch {
       // A note that cannot be read is left to the step it belongs to.
     }
@@ -95,7 +121,7 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
   const listener = listenerOf(step.session ?? "", step.agent);
   clearStale(folder, listener, context.now);
   const textRules = rules.filter((rule) => rule.level === "checked" && rule.check?.kind === "text" && rule.check.files !== undefined && !(context.off ?? []).includes(rule.name));
-  if (textRules.length === 0 || step.toolUseId === undefined || step.toolUseId === "") return;
+  if (step.toolUseId === undefined || step.toolUseId === "") return;
   const home = context.home ?? homedir();
   const reading = readCommand(step.command, step.cwd, home);
   const paths = new Set<string>();
@@ -104,6 +130,16 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
     if (onlyReads(run)) continue;
     for (const argument of run.arguments) for (const path of namedPaths(argument, run.git?.folder ?? run.folder, home, reading.paths)) paths.add(path);
   }
+  // A script may write any of them without naming it.
+  const mayWrite = reading.runs.some((run) => !onlyReads(run)) || reading.redirections.some((redirection) => redirection.operator.includes(">"));
+  const stats: (string | undefined)[] = [];
+  const sized = [...new Set([...paths, ...(mayWrite ? sizedPaths(context.rootDir) : [])])].flatMap((path) => {
+    const file = limitedFile(path, context.rootDir);
+    if (file === undefined) return [];
+    // Asked before the text is read, so that a change in between is seen.
+    stats.push(statLine(file.path));
+    return [{ file: path, ...sizeOf(textAt(file.path)) }];
+  });
   const looks: Look[] = [];
   for (const rule of textRules) {
     const check = rule.check;
@@ -123,10 +159,12 @@ export function noteBefore(step: ShellStep, rules: LoadedRule[], context: { root
       });
     }
   }
-  if (looks.length === 0) return;
-  const note: AfterNote = { at: new Date(context.now).toISOString(), listener, ...(step.tool === undefined ? {} : { tool: step.tool }), session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), looks };
+  if (looks.length === 0 && sized.length === 0) return;
+  const note: AfterNote = { at: new Date(context.now).toISOString(), listener, ...(step.tool === undefined ? {} : { tool: step.tool }), session: step.session, ...(step.agent === undefined ? {} : { agent: step.agent }), looks, ...(sized.length === 0 ? {} : { sized }) };
   mkdirSync(folder, { recursive: true });
-  writePlain(join(folder, noteName(step.toolUseId)), JSON.stringify(note));
+  const path = join(folder, noteName(step.toolUseId));
+  if (looks.length === 0 && stats.every((line) => line !== undefined)) writePlain(besideOf(path), `${stats.join("\n")}\n`);
+  writePlain(path, JSON.stringify(note));
 }
 
 export interface Breach {
@@ -138,8 +176,19 @@ export interface Breach {
   more: number;
 }
 
+/** A line for each sized file the step took further over its limit. */
+function grownOver(rootDir: string, sized: NonNullable<AfterNote["sized"]>): string[] {
+  return sized.flatMap(({ file: path, ...before }) => {
+    const file = limitedFile(path, rootDir);
+    if (file === undefined) return [];
+    const after = sizeOf(textAt(file.path));
+    const over = overOf(file, after);
+    return over === undefined || !isMadeWorse(file, before, after) ? [] : [overLine(rootDir, over)];
+  });
+}
+
 /** After the step: count again, take the note away, record what broke a rule, which weak signs are told and what could not be judged. */
-export function lookAfter(rootDir: string, toolUseId: string, now: number): { breaches: Breach[]; weak: WeakFile[] } {
+export function lookAfter(rootDir: string, toolUseId: string, now: number): { breaches: Breach[]; weak: WeakFile[]; over?: string[] } {
   const path = join(rootDir, AFTER_FOLDER, noteName(toolUseId));
   let note: AfterNote;
   try {
@@ -148,6 +197,7 @@ export function lookAfter(rootDir: string, toolUseId: string, now: number): { br
     return { breaches: [], weak: [] };
   } finally {
     rmSync(path, { force: true });
+    rmSync(besideOf(path), { force: true });
   }
   const at = new Date(now).toISOString();
   const event = (look: Look, kind: RuleEvent["kind"]): RuleEvent => ({ at, kind, rule: look.rule, place: look.place, step: note.tool ?? "Bash", session: note.session, ...(note.agent === undefined ? {} : { agent: note.agent }) });
@@ -172,7 +222,8 @@ export function lookAfter(rootDir: string, toolUseId: string, now: number): { br
     for (const { sign, more } of broken) breaches.push({ rule: look.rule, line: look.line, ...(look.instead === undefined ? {} : { instead: look.instead }), file: shown, sign: forbiddenShown(sign), more });
   }
   recordEvents(rootDir, events);
-  return { breaches, weak };
+  const over = grownOver(rootDir, note.sized ?? []);
+  return { breaches, weak, ...(over.length === 0 ? {} : { over }) };
 }
 
 const HEADER = "The step just done wrote into a file what a rule forbids. Nothing was undone; put it right now, before anything else:";
@@ -206,7 +257,8 @@ export function runAfterLook(input: string, rootDir: string, now = Date.now()): 
     return "";
   }
   if (parsed === null || typeof parsed !== "object" || typeof parsed.tool_use_id !== "string" || parsed.tool_use_id === "") return "";
-  const { breaches, weak } = lookAfter(rootDir, parsed.tool_use_id, now);
-  const text = [breachText(breaches, weak.length === 0 ? HOOK_TEXT_LIMIT : HOOK_TEXT_LIMIT / 2 - 2), weakText(weak, rootDir)].filter((part) => part !== "").join("\n\n");
+  const { breaches, weak, over = [] } = lookAfter(rootDir, parsed.tool_use_id, now);
+  const sized = over.length === 0 ? "" : `During the step just done a file grew past its limit. Nothing was undone.\n${over.join("\n")}`;
+  const text = [breachText(breaches, weak.length === 0 ? HOOK_TEXT_LIMIT : HOOK_TEXT_LIMIT / 2 - 2), weakText(weak, rootDir), sized].filter((part) => part !== "").join("\n\n");
   return text === "" ? "" : JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } });
 }

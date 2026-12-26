@@ -38,7 +38,8 @@ function cli(command: string, input: unknown = {}) {
   return spawnSync("node", args, {
     cwd: tmpdir(),
     encoding: "utf-8",
-    env: { ...process.env, DUNCAN_ROOT: root, NODE_OPTIONS: "" },
+    // The commands here are the person's own, also where an agent's session runs the tests.
+    env: { ...process.env, DUNCAN_ROOT: root, NODE_OPTIONS: "", CLAUDE_CODE_CHILD_SESSION: "" },
     timeout: 90_000,
   });
 }

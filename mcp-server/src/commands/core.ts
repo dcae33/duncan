@@ -113,17 +113,22 @@ export async function answerCardCore(data: any): Promise<any> {
   const answeredBy = typeof data.answeredBy === "string" && data.answeredBy !== "" ? data.answeredBy : "web:companion";
 
   const { config } = await import("../config.js");
-  const { loadCards, saveCards, cardFilePath } = await import("../posture/cards.js");
-  const { projectsDirFor } = await import("../utils/files.js");
+  const { loadCards, answerInFile, cardFilePath } = await import("../posture/cards.js");
+  const { projectsDirFor, fileExists, withFileLock } = await import("../utils/files.js");
   const cardPath = cardFilePath(projectsDirFor(project), project, milestone);
-  const { cards } = await loadCards(cardPath);
-  const card = cards.find((entry) => entry.id === cardId);
-  if (!card) throw new CommandError(`Card "${cardId}" not found in ${project}/${milestone}`);
-
-  card.status = "answered";
-  card.answer = answer;
-  card.answeredBy = answeredBy;
-  await saveCards(cardPath, cards);
+  const notFound = () => new CommandError(`Card "${cardId}" not found in ${project}/${milestone}`);
+  // Without an inbox there may be no folder to lock in.
+  if (!(await fileExists(cardPath))) throw notFound();
+  const card = await withFileLock(cardPath, async () => {
+    const { cards, invalid } = await loadCards(cardPath);
+    const found = cards.find((entry) => entry.id === cardId);
+    if (!found) {
+      const unread = invalid.find((entry) => entry.id === cardId);
+      throw unread ? new CommandError(`Card "${cardId}" in ${project}/${milestone} cannot be read: ${unread.reason}`) : notFound();
+    }
+    await answerInFile(cardPath, cardId, answer, answeredBy);
+    return found;
+  });
 
   return {
     project,
@@ -880,8 +885,8 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   }
 
   const summaryPath = projectPath(project, "summary.md");
-  let existing = "";
-  if (await fileExists(summaryPath)) existing = await readMarkdown(summaryPath);
+  const projectDir = projectPath(project);
+  const hasPage = await fileExists(projectPath(project, "now.md"));
 
   const endDate = new Date().toISOString().split("T")[0];
   // A superseded task is named as such in the narrative too. Listing it plainly under
@@ -903,7 +908,17 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
 
   // A plan ended again with nothing new to say keeps the entry it has, whatever day it is.
   const withoutDay = (text: string): string => text.replace(/^\*\*Completed\*\*: .*$/gm, "");
-  if (!withoutDay(existing).includes(withoutDay(block).trim())) await writeMarkdown(summaryPath, existing + block);
+  const writeEntry = async (): Promise<void> => {
+    const existing = (await fileExists(summaryPath)) ? await readMarkdown(summaryPath) : "";
+    if (withoutDay(existing).includes(withoutDay(block).trim())) return;
+    if (hasPage && withoutDay(await historyText(projectDir)).includes(withoutDay(block.slice(block.indexOf("###"))).trim())) return;
+    await writeMarkdown(summaryPath, existing + block);
+  };
+  // With a page the summary is changed under the lock of its history, which every move holds. Where no history can be made the close still ends.
+  if (hasPage && (await canMakeHistory(projectDir))) {
+    const { withHistoryLock } = await import("../room/history.js");
+    await withHistoryLock(projectDir, writeEntry);
+  } else await withFileLock(summaryPath, writeEntry);
 
   const { recordMilestone } = await import("../utils/history.js");
   const { parsePlanTasks, parsePlanInvariants, INVARIANTS_REMINDER } = await import("../tools/get-next-tasks.js");
@@ -930,8 +945,19 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   // The caller injects it (read from package.json in the CLI/server entry, which
   // can use import.meta); core stays import.meta-free so it unit-tests cleanly.
   // Absent version → skip the trim (best-effort, never blocks completion).
-  let summaryDecay: { moved: number; skipped?: string } = { moved: 0 };
-  if (typeof data.currentVersion === "string" && data.currentVersion !== "") {
+  let summaryDecay: { moved: number; skipped?: string; left?: string[]; finished?: string } = { moved: 0 };
+  let over: string[] = [];
+  if (hasPage) {
+    const { config } = await import("../config.js");
+    try {
+      const { moveOverflow } = await import("../room/history.js");
+      summaryDecay = await moveOverflow(config.rootDir, projectDir, project, milestone, endDate);
+    } catch (error) {
+      summaryDecay = { moved: 0, skipped: (error as Error).message };
+    }
+    const { overIn } = await import("../room/limits.js");
+    over = overIn(config.rootDir, projectDir);
+  } else if (typeof data.currentVersion === "string" && data.currentVersion !== "") {
     try {
       const { decaySummaryFile } = await import("../utils/summary-decay.js");
       summaryDecay = await decaySummaryFile(project, endDate, data.currentVersion);
@@ -959,6 +985,7 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     tasksCompleted: Object.keys(tasks).length,
     ledger,
     summaryDecay,
+    ...(over.length === 0 ? {} : { over }),
     ...(checks === undefined ? {} : { checks }),
     detect,
   };
@@ -976,6 +1003,21 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   const knowledge = await knowledgeLineFor(project, planTasks.flatMap((task) => task.files ?? []), closing);
   if (knowledge) result.knowledge = knowledge;
   return result;
+}
+
+async function canMakeHistory(projectDir: string): Promise<boolean> {
+  const { mkdir } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  return mkdir(join(projectDir, "history"), { recursive: true }).then(() => true, () => false);
+}
+
+/** Every month of a project's history as one text. */
+async function historyText(projectDir: string): Promise<string> {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const folder = join(projectDir, "history");
+  const names = await readdir(folder).catch(() => [] as string[]);
+  return (await Promise.all(names.filter((name) => name.endsWith(".md")).map((name) => readFile(join(folder, name), "utf-8")))).join("\n");
 }
 
 /** The answer of a plan that is built: its proofs, and the looks with the text the person is shown and the keep that their yes runs. */

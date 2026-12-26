@@ -1,11 +1,17 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addDevice, isWayShut, readDevices } from "../host/devices";
 import { devicesCodeCommand, devicesCommand, type CodeContext, type DevicesContext } from "../host/devices-command";
 import { createPairing, pendingCodeFile } from "../host/pairing";
 import { decide } from "../rules/decide";
+import type { HostRecord } from "../host/instance";
+import { currentPidSpace } from "../heavy/registry";
+import { startTimeOf } from "../models/session";
+import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
+
+const hostRecordPath = (rootDir: string): string => join(rootDir, "assistant", "host", "host.json");
 
 let root: string;
 let shown: string[];
@@ -81,6 +87,12 @@ describe("devices-code: the person's alone", () => {
     expect(await createPairing(root, () => AT).take(String(code?.[0]), "phone")).toHaveProperty("paired");
   });
 
+  it("says where the code is typed and that it goes into no chat", () => {
+    const shown: string[] = [];
+    devicesCodeCommand({}, codeContext({ terminal: { isTerminal: true, show: (text) => shown.push(text) } }));
+    expect(shown.join("\n")).toContain("Type it nowhere else, and never into a chat.");
+  });
+
   it("says that a host is to be started when none runs", () => {
     devicesCodeCommand({}, codeContext({ isHostRunning: () => false }));
     expect(shown.join("\n")).toContain("serve");
@@ -111,6 +123,54 @@ describe("devices-code: the person's alone", () => {
   it("has nothing to pair without the setting", () => {
     expect(() => devicesCodeCommand({}, codeContext({ network: {} }))).toThrow("hostNetwork");
     expect(existsSync(pendingCodeFile(root))).toBe(false);
+  });
+});
+
+describe("a way that is closed for now", () => {
+  const why = "The interface lan0 of the setting has no address: it is not there, or it has none yet.";
+  const closedBecause = (): string => why;
+
+  it("is said by the list of devices, with why", () => {
+    expect(devicesCommand({}, context({ closedBecause }))).toMatchObject({ way: "closed", why, address: "https://duncan.test:7443" });
+  });
+
+  it("is said by the command that shows a code, on the terminal and in its answer", () => {
+    expect(devicesCodeCommand({}, codeContext({ closedBecause }))).toMatchObject({ way: "closed", why });
+    expect(shown.join("\n")).toContain(`closed for now: ${why}`);
+  });
+
+  it("is not said of a way that is shut", () => {
+    devicesCommand({ action: "shut" }, context({ closedBecause }));
+    expect(devicesCommand({}, context({ closedBecause }))).toMatchObject({ way: "shut" });
+    expect(devicesCommand({}, context({ closedBecause }))).not.toHaveProperty("why");
+  });
+
+  describe("as the command line reads it from the record of a host", () => {
+    let fixture: InstallFixture;
+    beforeEach(async () => {
+      fixture = await makeInstallFixture("devices-closed-");
+      await writeFile(join(fixture.root, "config.json"), JSON.stringify({ hostNetwork: network.setting }));
+      mkdirSync(join(fixture.root, "assistant", "host"), { recursive: true });
+    });
+    afterEach(() => fixture.cleanup());
+
+    const record = (changed: Partial<HostRecord> = {}): void =>
+      writeFileSync(hostRecordPath(fixture.root), JSON.stringify({ address: "https://duncan.test:7443", pid: process.pid, processStarted: startTimeOf(process.pid) ?? null, pidSpace: currentPidSpace(), root: fixture.root, startedAt: AT.toISOString(), closed: why, ...changed }));
+
+    it("says it for a host that runs", () => {
+      record();
+      expect(fixture.run("devices", {})).toMatchObject({ way: "closed", why });
+    });
+
+    it.each([
+      ["is gone", { pid: 4_194_300 }],
+      ["was of another install", { root: "/nowhere/else" }],
+    ] as [string, Partial<HostRecord>][])("takes nothing from the record of a host that %s", (_case, changed) => {
+      record(changed);
+      const answer = fixture.run("devices", {});
+      expect(answer).toMatchObject({ way: "open" });
+      expect(answer).not.toHaveProperty("why");
+    });
   });
 });
 

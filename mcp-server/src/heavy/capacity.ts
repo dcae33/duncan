@@ -49,11 +49,13 @@ export interface CapacityOptions {
   headroomMb: number;
   readMemory?: MemoryReader;
   isAlive?: LivenessCheck;
+  /** The entries of the jobs the asker is itself part of, which it neither waits for nor counts. */
+  own?: readonly string[];
 }
 
 export function readCapacity(options: CapacityOptions): CapacityReading {
   const memory = (options.readMemory ?? (() => readAvailableMemory()))();
-  const jobs = listLiveJobs(options.registryDir, options.isAlive ?? isEntryAlive);
+  const jobs = listLiveJobs(options.registryDir, options.isAlive ?? isEntryAlive).filter((job) => !options.own?.includes(job.id));
   const reservedMb = jobs.reduce((total, job) => total + job.estimatedPeakMb, 0);
   return {
     ...memory,

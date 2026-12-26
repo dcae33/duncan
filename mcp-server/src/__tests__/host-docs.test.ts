@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SILENT_AFTER_SLEEP_MS } from "../host/run-clock";
+import { CONNECTION_LOST, HOST_RUN_LIMIT_MS } from "../host/runs";
+import { WRITTEN_BY_A_QUESTION } from "./helpers/question-writes";
 import { LINK_OPENED_ALREADY, NOT_THE_PERSONS_BROWSER, PASS_HEADER, PASS_SCRIPT_PATH } from "../host/pass";
 
 const repoRoot = join(__dirname, "..", "..", "..");
@@ -53,8 +56,22 @@ describe("the reference of serve", () => {
   const added = [section(reference, "- **One host per install**", "\n- **Card UI**"), read("mcp-server", "TOOLS.md").slice(read("mcp-server", "TOOLS.md").indexOf("## approve"), read("mcp-server", "TOOLS.md").indexOf("## sync_conventions"))];
 
   it("says one host runs per install and what a second start answers", () => {
-    expect(reference).toContain("A second `serve` of the same install, on the same port or another, starts nothing and ends with exit 1");
+    expect(reference).toContain("A second `serve` of the same install, on the same port or another, starts nothing and ends with exit 78");
     expect(reference).toContain("A host of this install is running at http://127.0.0.1:{port}, started {time} as process {pid}: its pages can be read there, its buttons need the link its own terminal printed, and it is to be stopped before another is started.");
+  });
+
+  it("says what serve does when the address is not there, the clock jumps or the connection to the model is lost", () => {
+    for (const said of [
+      "the name of one network interface",
+      "waits for it",
+      "nothing listens",
+      "`closed`",
+      `${SILENT_AFTER_SLEEP_MS / 60_000} minutes`,
+      `${HOST_RUN_LIMIT_MS / 3_600_000} hours`,
+      CONNECTION_LOST,
+    ]) {
+      expect(reference).toContain(said);
+    }
   });
 
   it("says where the record is, what it holds, and that no session can write it", () => {
@@ -149,8 +166,57 @@ describe("the reference of serve", () => {
     expect(part).toContain("`DUNCAN_HOST_ASKED`");
   });
 
+  it("says which folders another account can read are told, what is not seen and that nothing is closed", () => {
+    for (const phrase of ["**Folders another account can read**", "`chmod go-rwx`", "`chmod go-w`", "access lists beside them are not seen", "It closes nothing", "every account of the machine can read its pages", "`CLAUDE_CODE_OAUTH_TOKEN`", "**Whose host it is**"]) {
+      expect(reference).toContain(phrase);
+    }
+    expect(read("mcp-server", "src", "cli.ts")).toContain("Every account of this machine can read these pages at this address");
+  });
+
   it("is plain, with no em dash in what this release added", () => {
     for (const text of added) expect(text).not.toContain("\u2014");
+  });
+});
+
+describe("asking a question, in the documents", () => {
+  const asking = (): string => section(read("docs", "guides", "host-sessions.md"), "## Ask a question", "\n## ");
+
+  it("says when to ask, what a question reads and where that goes, what it has not, and what holds it", () => {
+    for (const phrase of [
+      "Ask when you want to know something. Start a session when something is to be done.",
+      "It reads all of the install's folders",
+      "and no other file of the machine",
+      "the command line's own sign-in file is denied to it by name",
+      "What it reads goes to the vendor of the model, as in a session.",
+      "It has no web, no shell and no way to change a file",
+      "nothing is put to you to allow",
+      "For your workspaces, your `codebases` folder and the scratch folder either alone would hold",
+      "are held by the tools alone",
+      "shows it your folders read-only",
+      "(`Read`, `Glob`, `Grep`), with nobody to ask",
+      "a question never becomes a session",
+      "It takes a place in the line",
+    ]) {
+      expect(asking()).toContain(phrase);
+    }
+  });
+
+  it("says of the list's last file when it is written and what follows", () => {
+    expect(asking()).toContain("`assistant/models/hold.json`: only where a run shows another sign-in than the setting's, after which no session starts until the models are set up again.");
+  });
+
+  it("names what is written all the same, the list the test of the real command line holds and no other", () => {
+    const list = asking().slice(asking().indexOf("Something is written all the same"), asking().indexOf("Outside the install"));
+    expect([...list.matchAll(/`(assistant\/[^`]+)`/g)].map((found) => found[1]).sort()).toEqual([...WRITTEN_BY_A_QUESTION].sort());
+  });
+
+  it("gives the address, the kind in the record and what an earlier engine does with it", () => {
+    const reference = read("mcp-server", "TOOLS.md");
+    for (const phrase of ["`session-ask` takes `{\"words\": \"{text}\"}` and nothing else", "`\"kind\": \"question\"` and `\"format\": 2`", "An engine of an earlier release reads only format 1", "never goes on with it as a session that writes"]) expect(reference).toContain(phrase);
+  });
+
+  it("is named in the guide on the home network", () => {
+    expect(read("docs", "guides", "home-network.md")).toContain("[Ask a question](host-sessions.md#ask-a-question)");
   });
 });
 
@@ -195,6 +261,11 @@ describe("the guide on the host's sessions", () => {
     expect(not).not.toContain("could use it for as long as this console runs");
   });
 
+  it("says how a second start ends, and what a sleep and a lost connection leave", () => {
+    expect(guide).toContain("with exit code 78");
+    for (const phrase of ["After a sleep", "connection to the model", "Go on", "home-network.md#"]) expect(guide).toContain(phrase);
+  });
+
   it("says how a session starts, what it is, and that no sandbox means no session", () => {
     for (const phrase of ["Start a session", "No project", "opened at the root of the install", "A machine that cannot build the sandbox starts no session: the install is a trial", "Not started"]) {
       expect(guide).toContain(phrase);
@@ -227,7 +298,7 @@ describe("the guide on the host's sessions", () => {
   });
 
   it("says what messages, the stop, the line, an interrupted session, the cost and the desk sessions do", () => {
-    for (const phrase of ["Take back", "Stop", "At most three sessions run at once", "`hostSessionsAtOnce`", "Interrupted", "Go on", "counted", "Opened elsewhere", "last seven days", "can be read"]) {
+    for (const phrase of ["the words you wrote go with it", "A question is told instead that nothing was changed", "Take back", "Stop", "At most three sessions run at once", "`hostSessionsAtOnce`", "Interrupted", "Go on", "counted", "Opened elsewhere", "last seven days", "can be read"]) {
       expect(guide).toContain(phrase);
     }
   });
@@ -261,6 +332,13 @@ describe("the guide on the host's sessions", () => {
     }
     expect(guide).not.toContain("It names no model, so the command line chooses its own default.");
     expect(guide).not.toMatch(/\bmembers?\b|administrator|\bpaid\b|fixedClassOf/i);
+  });
+
+  it("says of two people where the steps are, what stands in place of the form and what another account sees", () => {
+    for (const phrase of ["home-network.md#two-people-on-one-machine", "`hostPerson`", '"No session can start yet"', "sessions on hold", "A sign-in that has run out is not seen", "**Another account of the machine.**", "What you write to a session is not on one."]) {
+      expect(guide).toContain(phrase);
+    }
+    expect(read("mcp-server", "src", "dashboard", "sessions-view.ts")).toContain("<h2>No session can start yet</h2>");
   });
 
   it("is plain, with no em dash, and holds no identifier of a task or a requirement", () => {

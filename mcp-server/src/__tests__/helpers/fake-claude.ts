@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 /**
  * A program named like the Claude CLI that starts no model. It prints a first event that names the
- * source of its credential as the CLI does, then a result, and logs what it was given. Its environment
+ * source of its credential as the CLI does, then a result, and logs what it was given: its input too,
+ * where the starter gives one. Its environment
  * may hold FAKE_SOURCE (the source to name instead; "absent" leaves the field out), FAKE_HANG (wait after
  * the first event), FAKE_ASK (ask the service for a message, and give its answer as the result), FAKE_ECHO
  * (repeat the pass in the result and on stderr, and fail) FAKE_FAIL_WITH (end as an error with these words as the result), FAKE_COST (the cost it reports, 0.01 when absent), FAKE_SUBTYPE (the kind of end its result names, success when absent) and FAKE_FIND (a word in hexadecimal to look for
@@ -15,7 +16,10 @@ import { join } from "node:path";
  * FAKE_MODEL (the model its ready line names; the --model it was given when absent), FAKE_RETRY (the retries to print after
  * the ready line, comma separated, each an attempt with its status after a colon when it has one: "1,2:529"), FAKE_THINKING
  * (print two thinking_tokens lines and a first output) and FAKE_PAUSE (with FAKE_HOLD: after each line it prints before its
- * result it writes <pid>.paused-<n> there, counted from 1, and waits for <pid>.go-<n>).
+ * result it writes <pid>.paused-<n> there, counted from 1, and waits for <pid>.go-<n>), FAKE_WAIT (a file it waits for before
+ * its result, which needs no writable folder), and FAKE_TRY (as JSON, \`files\` by name to write, replace, make beside,
+ * rename and remove, and \`look\` paths to look for; its result is then what came of each, the system's own code for a refusal). Where it
+ * cannot write its log, as in a run that only reads, it goes on without it.
  */
 const PROGRAM = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -26,8 +30,11 @@ const settings = at >= 0 && fs.existsSync(argv[at + 1]) ? JSON.parse(fs.readFile
 const kept = Object.fromEntries(Object.entries(environment).filter(([name]) => /^(ANTHROPIC_|AWS_|CLAUDE_CODE_(USE|OAUTH|SUBPROCESS|SUBAGENT)_)/.test(name)));
 const word = environment.FAKE_FIND ? Buffer.from(environment.FAKE_FIND, "hex").toString() : undefined;
 const given = { ...environment, "the arguments": argv.join(" "), "the settings": JSON.stringify(settings) };
+const stdin = fs.fstatSync(0);
+const input = stdin.isFIFO() || stdin.isSocket() ? fs.readFileSync(0, "utf-8") : null;
 const found = word === undefined ? [] : Object.keys(given).filter((name) => given[name].includes(word));
-fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, argv, environment: kept, started: environment.DUNCAN_STARTED_SESSION ?? null, quiet: environment.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found }) + "\\n");
+const log = (entry) => { try { fs.appendFileSync(LOG, JSON.stringify(entry) + "\\n"); } catch (error) { if (!["EROFS", "ENOENT"].includes(error.code)) throw error; } };
+log({ pid: process.pid, argv, input, environment: kept, started: environment.DUNCAN_STARTED_SESSION ?? null, quiet: environment.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null, noProxy: [environment.NO_PROXY, environment.no_proxy], settings, settingsPath: at >= 0 ? argv[at + 1] : null, found });
 const source = environment.FAKE_SOURCE ?? (environment.ANTHROPIC_API_KEY ? "ANTHROPIC_API_KEY" : "none");
 const say = (event) => console.log(JSON.stringify({ ...(environment.FAKE_NO_SESSION ? {} : { session_id: "fake-" + process.pid }), ...event }));
 const resumeAt = argv.indexOf("--resume");
@@ -72,8 +79,31 @@ const connectThrough = (target) => new Promise((resolve) => {
 const checks = Promise.all([
   Promise.all((environment.FAKE_REACH || "").split(",").filter(Boolean).map((url) => reach(url).then((reached) => [url, reached]))),
   environment.FAKE_CONNECT ? connectThrough(environment.FAKE_CONNECT) : Promise.resolve(null),
-]).then(([reached, connected]) => { if (reached.length > 0 || connected !== null) fs.appendFileSync(LOG, JSON.stringify({ pid: process.pid, reached: Object.fromEntries(reached), connected }) + "\\n"); });
-const answered = printed.then(() => checks).then(() => (environment.FAKE_ASK ? ask() : undefined));
+]).then(([reached, connected]) => { if (reached.length > 0 || connected !== null) log({ pid: process.pid, reached: Object.fromEntries(reached), connected }); });
+const came = (act) => { try { act(); return "done"; } catch (error) { return error.code; } };
+const attempt = () => {
+  const { files = {}, look = [] } = JSON.parse(environment.FAKE_TRY);
+  const path = require("node:path");
+  const tried = Object.fromEntries(Object.entries(files).map(([name, file]) => {
+    const beside = (suffix) => path.join(path.dirname(file), path.basename(file) + suffix + process.pid);
+    const program = require("node:child_process").spawnSync("/bin/sh", ["-c", "echo x >> \\"$0\\"", file], { encoding: "utf-8" });
+    return [name, {
+      write: came(() => fs.appendFileSync(file, "x")),
+      program: program.status === 0 ? "done" : /Read-only file system/.test(program.stderr) ? "EROFS" : program.stderr.trim(),
+      make: came(() => fs.writeFileSync(beside(".made-"), "x")),
+      folder: came(() => fs.mkdirSync(beside(".folder-"))),
+      replace: came(() => { fs.writeFileSync(beside(".new-"), "x"); fs.renameSync(beside(".new-"), file); }),
+      rename: came(() => { fs.renameSync(file, beside(".moved-")); fs.renameSync(beside(".moved-"), file); }),
+      remove: came(() => fs.unlinkSync(file)),
+    }];
+  }));
+  return JSON.stringify({ tried, seen: Object.fromEntries(look.map((at) => [at, came(() => fs.statSync(at))])) });
+};
+const waited = () => new Promise((resolve) => {
+  if (!environment.FAKE_WAIT) return resolve();
+  const check = setInterval(() => { if (fs.existsSync(environment.FAKE_WAIT)) { clearInterval(check); resolve(); } }, 20);
+});
+const answered = printed.then(() => checks).then(waited).then(() => (environment.FAKE_TRY ? attempt() : environment.FAKE_ASK ? ask() : undefined));
 const held = () => new Promise((resolve) => {
   if (!environment.FAKE_HOLD) return resolve();
   const at = (name) => require("node:path").join(environment.FAKE_HOLD, process.pid + name);
@@ -86,6 +116,8 @@ answered.then((answer) => held().then(() => setTimeout(() => finish(answer), env
 export interface FakeClaudeCall {
   pid: number;
   argv: string[];
+  /** What it read on its input, or null when the starter gave none. */
+  input: string | null;
   environment: Record<string, string>;
   /** The value of the variable that marks a session Duncan started, or null when it is not set. */
   started: string | null;

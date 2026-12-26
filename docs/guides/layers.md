@@ -36,6 +36,7 @@ The map is `mcp-server/src/layers.ts`: one line for each folder of the source an
 | `commands/` | Holds the steps of the workflow that the command line and the console share |
 | `find/` | Answers a question with the passages of the records that decide it |
 | `governor/` | Measures how full a session's context is and warns |
+| `hand-over/` | Hands a piece of work to another install, with names masked |
 | `heavy/` | Runs test suites and builds one after another, fitted to the free memory |
 | `knowledge/` | Finds, checks and scaffolds the pages of a project's knowledge base |
 | `memory/` | Scans and compacts the memory of a workspace |
@@ -43,6 +44,7 @@ The map is `mcp-server/src/layers.ts`: one line for each folder of the source an
 | `posture/` | Keeps the questions a plan puts to the person |
 | `product/` | Tells the product's files from an instance's and exports them |
 | `release/` | Builds and tries a release archive |
+| `room/` | Holds the records of a project within a size and moves what happened into its history |
 | `rules/` | Holds the rules, checks steps against them and saves what the person is asked to keep |
 | `scratchpad/` | Keeps files out of the host's own scratch folder |
 | `secrets/` | Lists the files of secrets and refuses commands that name them |
@@ -125,6 +127,6 @@ Run the test from `mcp-server`: `npx jest --config jest.config.cjs src/__tests__
 
 ## What is not solved
 
-- Inside the core, 22 of its folders and the files `config-root.ts` and `config.ts` use each other in a circle. None of them can be taken out or understood quite alone.
+- Inside the core, 24 of its folders and the files `config-root.ts` and `config.ts` use each other in a circle. None of them can be taken out or understood quite alone.
 - Every release still holds every part. An engine lacks one only when somebody takes its folder out of `mcp-server/dist`, and the skills of that part are still offered.
 - Which parts deserve to be in the core is open. `knowledge`, `self-improving`, `activity`, `posture` and `governor` are there for now.

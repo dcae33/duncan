@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { projectPath, fileExists, readYaml, readMarkdown, writeYaml } from "./files.js";
+import { projectPath, fileExists, readYaml, readMarkdown, writeYaml, withFileLock } from "./files.js";
 import { parsePlanTasks, type PlanTask } from "../tools/get-next-tasks.js";
 import type { DoneWhenEntry } from "../templates/plan.js";
 
@@ -246,23 +246,24 @@ export async function writeLedger(project: string, ledger: HistoryLedger): Promi
 /**
  * High-level record path used by both `complete` and `sync-history`: read (or
  * init) the ledger, build and upsert the milestone entry, and write.
- * Returns whether the entry was newly added (true) or updated in place (false),
- * together with the outcome it was recorded under.
+ * Returns whether the entry was newly added (true) or was there already (false),
+ * together with the outcome it was recorded under. With `onlyNew` an entry that
+ * is there already stays as it is.
  */
 export async function recordMilestone(
   project: string,
   milestoneState: MilestoneState,
   planTasks: PlanTask[],
   completedDate: string,
-  options: { outcome?: MilestoneOutcome; doneWhen?: DoneWhenEntry[] } = {},
+  options: { outcome?: MilestoneOutcome; doneWhen?: DoneWhenEntry[]; onlyNew?: boolean } = {},
 ): Promise<{ added: boolean; outcome: MilestoneOutcome }> {
-  const ledger = await readOrInitLedger(project);
-  const existed = ledger.milestones.some((milestone) => milestone.name === milestoneState.milestone);
-
   const entry = buildMilestoneEntry(milestoneState, planTasks, completedDate, options);
-  upsertMilestoneEntry(ledger, entry);
-  await writeLedger(project, ledger);
-  return { added: !existed, outcome: entry.outcome ?? "completed" };
+  return withFileLock(ledgerPath(project), async () => {
+    const ledger = await readOrInitLedger(project);
+    const existed = ledger.milestones.some((milestone) => milestone.name === milestoneState.milestone);
+    if (!(existed && options.onlyNew)) await writeLedger(project, upsertMilestoneEntry(ledger, entry));
+    return { added: !existed, outcome: entry.outcome ?? "completed" };
+  });
 }
 
 /**
@@ -283,14 +284,18 @@ export async function revertMilestone(
   milestone: string,
   options: { reason: string; date: string },
 ): Promise<HistoryMilestoneEntry | null> {
-  const ledger = await readOrInitLedger(project);
-  const entry = ledger.milestones.find((candidate) => candidate.name === milestone);
-  if (!entry) return null;
+  // Without a ledger there may be no folder to lock in.
+  if (!(await fileExists(ledgerPath(project)))) return null;
+  return withFileLock(ledgerPath(project), async () => {
+    const ledger = await readOrInitLedger(project);
+    const entry = ledger.milestones.find((candidate) => candidate.name === milestone);
+    if (!entry) return null;
 
-  entry.revertedOn = options.date;
-  entry.revertedReason = options.reason;
-  await writeLedger(project, ledger);
-  return entry;
+    entry.revertedOn = options.date;
+    entry.revertedReason = options.reason;
+    await writeLedger(project, ledger);
+    return entry;
+  });
 }
 
 async function planTasksFor(project: string, planFile: string | null): Promise<PlanTask[]> {
@@ -363,8 +368,8 @@ export async function reconcileHistory(project: string, confirm: string[] = []):
     // unknown — record it as such rather than fabricating today.
     const completedDate = milestoneState.completed || milestoneState.started || UNKNOWN_DATE;
     const planRef = milestoneState.plan ?? planByMilestone.get(name) ?? null;
-    await recordMilestone(project, milestoneState, await planTasksFor(project, planRef), completedDate);
-    added.push(name);
+    const recorded = await recordMilestone(project, milestoneState, await planTasksFor(project, planRef), completedDate, { onlyNew: true });
+    (recorded.added ? added : skipped).push(name);
     ledgered.add(name);
   }
 
@@ -392,8 +397,8 @@ export async function reconcileHistory(project: string, confirm: string[] = []):
       started: startedDate,
       tasks: Object.fromEntries(tasks.map((task) => [task.task, { status: "done" }])),
     };
-    await recordMilestone(project, synthetic, tasks, completedDate);
-    added.push(name);
+    const recorded = await recordMilestone(project, synthetic, tasks, completedDate, { onlyNew: true });
+    (recorded.added ? added : skipped).push(name);
     ledgered.add(name);
   }
 

@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { PageDriftStatus } from "../knowledge/drift.js";
 import type { SearchHit } from "../knowledge/search.js";
-import { esc, page } from "./templates.js";
+import { esc, page, shown } from "./templates.js";
 
 /**
  * Knowledge views for the companion server: a project's knowledge index, one page, and search
@@ -145,24 +145,24 @@ const topicHref = (context: KnowledgeContext, topic: string): string => `/knowle
  * that looks local but is not, is text, never an href.
  */
 function renderLink(text: string, target: string, context: KnowledgeContext): string {
-  if (PROTOCOL_RELATIVE.test(target)) return esc(text);
+  if (PROTOCOL_RELATIVE.test(target)) return shown(text);
   if (SCHEME.test(target)) {
-    return SAFE_SCHEME.test(target) ? `<a href="${esc(target)}">${esc(text)}</a>` : esc(text);
+    return SAFE_SCHEME.test(target) ? `<a href="${esc(target)}">${shown(text)}</a>` : shown(text);
   }
   const [path] = target.split("#");
-  if (path === "" || target.startsWith("/")) return `<a href="${esc(target)}">${esc(text)}</a>`;
+  if (path === "" || target.startsWith("/")) return `<a href="${esc(target)}">${shown(text)}</a>`;
 
   const resolved = posix.normalize(posix.join(context.knowledgeDir, path));
   const projectDir = posix.dirname(context.knowledgeDir);
   if (posix.dirname(resolved) === context.knowledgeDir && resolved.endsWith(".md")) {
     const stem = posix.basename(resolved, ".md");
-    if (stem === "INDEX") return `<a href="${indexHref(context)}">${esc(text)}</a>`;
-    if (ROUTABLE.test(stem) && !stem.startsWith("_")) return `<a href="${topicHref(context, stem)}">${esc(text)}</a>`;
+    if (stem === "INDEX") return `<a href="${indexHref(context)}">${shown(text)}</a>`;
+    if (ROUTABLE.test(stem) && !stem.startsWith("_")) return `<a href="${topicHref(context, stem)}">${shown(text)}</a>`;
   }
   if (/^(decisions|specs)\//.test(posix.relative(projectDir, resolved))) {
-    return `${esc(text)} <span class="muted">(<code>${esc(resolved)}</code>)</span>`;
+    return `${shown(text)} <span class="muted">(<code>${shown(resolved)}</code>)</span>`;
   }
-  return `<a href="${esc(target)}">${esc(text)}</a>`;
+  return `<a href="${esc(target)}">${shown(text)}</a>`;
 }
 
 const INLINE = /`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|(?<![A-Za-z0-9])_([^_\s][^_]*)_(?![A-Za-z0-9])/g;
@@ -172,15 +172,15 @@ export function renderInline(text: string, context: KnowledgeContext): string {
   let html = "";
   let at = 0;
   for (const match of text.matchAll(INLINE)) {
-    html += esc(text.slice(at, match.index));
+    html += shown(text.slice(at, match.index));
     const [, code, linkText, linkTarget, strong, strongUnderscore, emphasis, emphasisUnderscore] = match;
-    if (code !== undefined) html += `<code>${esc(code)}</code>`;
+    if (code !== undefined) html += `<code>${shown(code)}</code>`;
     else if (linkText !== undefined) html += renderLink(linkText, linkTarget, context);
-    else if (strong !== undefined || strongUnderscore !== undefined) html += `<strong>${esc(strong ?? strongUnderscore)}</strong>`;
-    else html += `<em>${esc(emphasis ?? emphasisUnderscore)}</em>`;
+    else if (strong !== undefined || strongUnderscore !== undefined) html += `<strong>${shown(strong ?? strongUnderscore)}</strong>`;
+    else html += `<em>${shown(emphasis ?? emphasisUnderscore)}</em>`;
     at = match.index + match[0].length;
   }
-  return html + esc(text.slice(at));
+  return html + shown(text.slice(at));
 }
 
 const BULLET = /^\s*[-*+]\s+(.*)$/;
@@ -240,10 +240,10 @@ function searchForm(context: KnowledgeContext, query = ""): string {
   </form>`;
 }
 
-const verifiedText = (date: string | null): string => (date === null ? "Unverified" : esc(date));
+const verifiedText = (date: string | null): string => (date === null ? "Unverified" : shown(date));
 
 function topicRow(row: TopicRow, context: KnowledgeContext): string {
-  const title = row.hasPage ? `<a href="${topicHref(context, row.topic)}">${esc(row.title)}</a>` : esc(row.title);
+  const title = row.hasPage ? `<a href="${topicHref(context, row.topic)}">${shown(row.title)}</a>` : shown(row.title);
   const flag = !row.indexed ? ` <span class="muted">Not in index</span>` : !row.hasPage ? ` <span class="muted">No page</span>` : "";
   return `<tr>
       <td>${title}${flag}</td>
@@ -255,8 +255,8 @@ function topicRow(row: TopicRow, context: KnowledgeContext): string {
 
 /** A project's knowledge index: its paragraph, Stack line, search box and every topic. Pure. */
 export function renderKnowledgeIndexPage(view: KnowledgeIndexView): string {
-  const heading = `<p class="muted"><a href="/${esc(view.project)}.html">← ${esc(view.projectTitle)}</a></p>
-    <h1>${esc(view.projectTitle)} knowledge base</h1>`;
+  const heading = `<p class="muted"><a href="/${esc(view.project)}.html">← ${shown(view.projectTitle)}</a></p>
+    <h1>${shown(view.projectTitle)} knowledge base</h1>`;
   if (!view.exists) {
     return page(
       `${view.projectTitle} knowledge base`,
@@ -279,8 +279,8 @@ export function renderKnowledgeIndexPage(view: KnowledgeIndexView): string {
 }
 
 function staleCommit(commit: StaleCommit): string {
-  const files = commit.files.length > 0 ? ` <span class="muted">${commit.files.map((file) => `<code>${esc(file)}</code>`).join(", ")}</span>` : "";
-  return `<li><code>${esc(commit.sha.slice(0, 7))}</code> <span class="muted">${esc(commit.date)}</span> ${esc(commit.subject)}${files}</li>`;
+  const files = commit.files.length > 0 ? ` <span class="muted">${commit.files.map((file) => `<code>${shown(file)}</code>`).join(", ")}</span>` : "";
+  return `<li><code>${shown(commit.sha.slice(0, 7))}</code> <span class="muted">${shown(commit.date)}</span> ${shown(commit.subject)}${files}</li>`;
 }
 
 /** The stale card: what changed in the described code since the page was verified. */
@@ -289,7 +289,7 @@ function staleCard(stale: StaleRepository[]): string {
   const groups = stale
     .map((repository) => {
       const more = repository.commitCount - repository.commits.length;
-      return `${named ? `<p class="muted">${esc(repository.repository)}</p>` : ""}
+      return `${named ? `<p class="muted">${shown(repository.repository)}</p>` : ""}
       <ul class="plain">${repository.commits.map(staleCommit).join("")}</ul>
       ${more > 0 ? `<p class="muted">${more} more ${more === 1 ? "commit" : "commits"} not listed.</p>` : ""}`;
     })
@@ -303,7 +303,7 @@ function staleCard(stale: StaleRepository[]): string {
 function stampsLine(stamps: StampView[]): string {
   if (stamps.length === 0) return '<p class="muted">Unverified</p>';
   return `<p class="muted">Verified ${stamps
-    .map((stamp) => `${esc(stamp.repository)} ${esc(stamp.date)} at <code>${esc(stamp.commit.slice(0, 7))}</code>`)
+    .map((stamp) => `${shown(stamp.repository)} ${shown(stamp.date)} at <code>${shown(stamp.commit.slice(0, 7))}</code>`)
     .join(" · ")}</p>`;
 }
 
@@ -312,14 +312,14 @@ export function renderKnowledgePage(view: KnowledgePageView): string {
   const sections = view.sections
     .map((section) => {
       const content = renderMarkdown(section.lines, view);
-      return `<h2>${esc(section.heading)}</h2>
+      return `<h2>${shown(section.heading)}</h2>
     <div class="card">${content === "" ? '<p class="muted">Nothing recorded yet.</p>' : content}</div>`;
     })
     .join("");
   const body = `<div class="knowledge">
     <p class="muted"><a href="${indexHref(view)}">← knowledge base</a></p>
-    <h1>${esc(view.title)} ${statusPill(view.status)}</h1>
-    ${view.aliases.length > 0 ? `<p class="muted">Also called: ${view.aliases.map(esc).join(", ")}</p>` : ""}
+    <h1>${shown(view.title)} ${statusPill(view.status)}</h1>
+    ${view.aliases.length > 0 ? `<p class="muted">Also called: ${view.aliases.map(shown).join(", ")}</p>` : ""}
     ${stampsLine(view.stamps)}
     ${view.status === "stale" && view.stale.length > 0 ? staleCard(view.stale) : ""}
     ${sections}
@@ -329,11 +329,11 @@ export function renderKnowledgePage(view: KnowledgePageView): string {
 
 function searchHit(hit: SearchHit, context: KnowledgeContext): string {
   const lines = hit.lines
-    .map((line) => `<li><span class="muted">${esc(line.section)}:</span> ${renderInline(line.text, context)}</li>`)
+    .map((line) => `<li><span class="muted">${shown(line.section)}:</span> ${renderInline(line.text, context)}</li>`)
     .join("");
   return `<div class="card">
-    <h3><a href="${topicHref(context, hit.topic)}">${esc(hit.title)}</a></h3>
-    <p class="muted">${hit.verified === "unverified" ? "Unverified" : `Verified ${esc(hit.verified)}`}</p>
+    <h3><a href="${topicHref(context, hit.topic)}">${shown(hit.title)}</a></h3>
+    <p class="muted">${hit.verified === "unverified" ? "Unverified" : `Verified ${shown(hit.verified)}`}</p>
     ${lines === "" ? "" : `<ul class="plain">${lines}</ul>`}
   </div>`;
 }
@@ -345,10 +345,10 @@ export function renderKnowledgeSearchPage(view: KnowledgeSearchView): string {
     ? ""
     : view.hits.length > 0
       ? view.hits.map((hit) => searchHit(hit, view)).join("")
-      : `<p>No page answers "${esc(view.query)}". Ask the steward: it will answer from code and record a gap.</p>`;
+      : `<p>No page answers "${shown(view.query)}". Ask the steward: it will answer from code and record a gap.</p>`;
   const body = `<div class="knowledge">
     <p class="muted"><a href="${indexHref(view)}">← knowledge base</a></p>
-    <h1>Search ${esc(view.projectTitle)} knowledge base</h1>
+    <h1>Search ${shown(view.projectTitle)} knowledge base</h1>
     ${searchForm(view, view.query)}
     ${results}
   </div>`;

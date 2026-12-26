@@ -31,25 +31,30 @@ export function writeHold(rootDir: string, hold: Hold): void {
 
 const said = (hold: Hold): string => `on ${hold.at} the session ${hold.run} used ${hold.found} where ${hold.expected} was expected.`;
 
-/** Why no session may start, in a line, or undefined when nothing holds them. A file that cannot be read holds as well. */
-export function holdReason(rootDir: string): string | undefined {
+/** What was found, when sessions are held: no path in it. A file that cannot be read holds as well. */
+export function holdFinding(rootDir: string): string | undefined {
   const path = holdPath(rootDir);
-  const after = `Look at it, then run models-setup again to lift the hold in ${path}`;
   const kept = unwritten.get(rootDir);
   if (kept !== undefined) {
     try {
       // Once it is in its file, whoever sets the models up again can lift it.
       writeHold(rootDir, kept);
     } catch {
-      return `${said(kept)} ${after}`;
+      return said(kept);
     }
   }
   if (!existsSync(path)) return undefined;
   try {
-    return `${said(JSON.parse(readFileSync(path, "utf-8")) as Hold)} ${after}`;
+    return said(JSON.parse(readFileSync(path, "utf-8")) as Hold);
   } catch {
-    return `a session was found with the wrong sign-in, and the record of it cannot be read. ${after}`;
+    return "a session was found with the wrong sign-in, and the record of it cannot be read.";
   }
+}
+
+/** Why no session may start, in a line, or undefined when nothing holds them. */
+export function holdReason(rootDir: string): string | undefined {
+  const found = holdFinding(rootDir);
+  return found === undefined ? undefined : `${found} Look at it, then run models-setup again to lift the hold in ${holdPath(rootDir)}`;
 }
 
 /** Whether there was a hold to lift. */

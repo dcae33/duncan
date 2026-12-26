@@ -90,6 +90,15 @@ node mcp-server/dist/cli.js complete '{
 
 ### 4. Update Context Files
 
+**In a project with a page of now** (`now.md` in its folder), a session reads one page and asks for the rest. Read `now.md` and `todos.md`, and ask for the past with `node mcp-server/dist/cli.js find '{"question":"...","project":"{project}"}'` rather than reading `summary.md` or `history/` whole. In a project without `now.md` none of this applies, and the files below are updated as described.
+
+- **`now.md` is written over, never added to**, within 6,000 characters, in four parts: where the work stands, what comes next, what waits for the person, and what must not be done.
+- **`todos.md` holds open items alone**, within 12,000 characters and 50 items, each one or two lines with a link to what says more, the one chosen last first.
+- **An idea nobody has chosen** goes to `later.md`.
+- **What is done or happened** leaves by `node mcp-server/dist/cli.js history-move '{"project":"{project}","file":"todos.md"}'`: without a list it says what could move; with `take` it moves those pieces word for word into `history/`.
+- Where the steps below say to write flags or a list into `todos.md`, write them into the milestone's notes and keep one item that links there.
+- **Say in your answer what left the page**, and where each part of it lies now.
+
 **summary.md** — if a milestone was completed or had meaningful progress, append or update the milestone entry with:
 - Tasks done (both planned and unplanned)
 - Key decisions made during implementation
@@ -308,6 +317,7 @@ Display what was captured:
 ### Context Files Updated
 - summary.md: {what was appended}
 - todos.md: {items added/removed}
+- now.md: {written over; what left the page and where it lies now} (a project with the page)
 - roadmap.md: {if touched}
 
 ### Decisions Logged

@@ -129,6 +129,8 @@ Commands:
   update-status   Update task status (requires: project, milestone, taskId, status)
   complete        Complete a milestone (requires: project, milestone; optional reader: { by, found }, who read the proofs and did not build the plan); a plan with looks left is built, and done on the person's yes through keep
   found-later     Record a fault found in a task that closed as proven (requires: project, milestone, taskId, by: later-task | second-reader | release-checks | person, missed: in one line, what the proof had missed, in the finder's own words and never the person's) — refuses a task that never closed as proven; or, in its second form, work in place of taskId: one line of at most 120 characters naming the work of the plan the fault lay in when it had no task, taken for a plan the project knows, open or closed; refuses both taskId and work, and neither; answers the record and the plan's figures (closedAsProven, foundWrong, withoutTask)
+  history-move    Move headings and items of a project's file word for word into its history, one file a month (requires: project, file; optional take: headings or item lines as they stand, or ids; without take it says what could move)
+  room-start      The lines the start of a session prints of the projects that have a page of now (now.md): the page of the project the folder cwd belongs to, else which projects have one, and each file over its size limit (optional cwd, limit: the most characters of the page); nothing where no project has the page
   looks           The plans whose looks wait for the person (optional project; startLines with limit, the lines the start of a session prints)
   checkpoint      Write or refresh the milestone's working-notes file (state/notes/{milestone}.md) from its plan and state, keeping the agent-written part (requires: project, milestone; optional handoff:true) — returns notesPath and changed; with handoff also records it and returns handoffId and a one-line resumePrompt for a fresh session
   resume          Start a fresh session on a milestone from its working-notes file: refreshes the generated part, records the resume (requires: project, milestone; optional handoff id from checkpoint's resumePrompt) — returns notesPath, nextAction, inProgress, handoff {id, found} or null, notesBehind (activity since the last checkpoint, so the agent-written part may be behind); an unknown handoff id is found:false, not an error; the notes themselves are read from the file
@@ -176,7 +178,7 @@ Commands:
   night-stop      Stop the live night — SIGTERMs the runner, which ends the current job's whole process group, records the job as interrupted and writes its report; a runner still alive after 30 seconds is killed with its job's group; only a runner confirmed as the night's own is signalled, and benchmark runs started by hand are left alone
   night-report   Print a night's morning report (optional date YYYY-MM-DD, default the latest night; format text|json, default text) — first any change outside the night's own files from the before-and-after snapshots, then the usage at the start and the end, each job with kind, start and end, outcome, tokens, cost (notional only on the subscription) and the change in five-hour and weekly use, the skips with their rules, and the queue left; recomputed from the records, read-only (the runner writes the same into report.md and report.json); exit 1 only for a night with no record
   night-shift-install Print the Windows Task Scheduler commands for the night shift (no input) — create: a daily task named "duncan night shift" at 00:55 that runs wsl.exe -d <WSL_DISTRO_NAME> -- bash -l '<root>/scripts/night-shift.sh', the script that runs night-shift-run and appends its output to nights/runner-launch.log (in an install the action names the launcher at the root instead: bash -l '<root>/duncan' night, and the launcher hands night over to the script of the engine version in use), and delete: the matching remove; the action is kept under the scheduler's 261-character cap or the command refuses; paste into cmd, not PowerShell; runs nothing and creates no task; exit 1 when WSL_DISTRO_NAME is not set
-  heavy-run      Run a heavy job (test suite, build, type-check, lint) sized to the memory left (requires: command as an argv array; optional cwd, kind test|build|typecheck|lint|other, timeoutMinutes default 30, format text|json): a Jest or Vitest run is split into shards that fit and run one at a time, any other job waits until its estimated peak fits and runs whole; every running job is entered in the machine-wide registry; the job's output passes through and a summary follows; it always runs what it is given, and a whole suite of a project's package that passes is remembered as tests-for remembers its own, which a line on stderr says, or why not; exit is the job's own code, 75 when the wait timed out or the job can never fit
+  heavy-run      Run a heavy job (test suite, build, type-check, lint) sized to the memory left (requires: command as an argv array; optional cwd, kind test|build|typecheck|lint|other, timeoutMinutes default 30 for the wait, limitMinutes for the run itself, none by default, format text|json): a Jest or Vitest run is split into shards that fit and run one at a time, any other job waits until its estimated peak fits and runs whole; every running job is entered in the machine-wide registry; the job's output passes through and a summary follows; it always runs what it is given, and a whole suite of a project's package that passes is remembered as tests-for remembers its own, which a line on stderr says, or why not; exit is the job's own code, 75 when the wait timed out or the job can never fit, 124 when heavy-run ended the run, at its limit or after Jest said it did not exit
   tests-for      Pick the tests of a project's change, each with its reason, and with run run them (requires: project; optional files as paths from the project's codebases folder, since a commit, all, run, again, folder: a working copy to read, else the copies the tasks in progress name, else codebases; seen true alone marks the failed whole runs of the night as seen, on the person's word; started by the night, a run of all takes every working copy without a remembered whole pass, newest work first, inside the job's time): per package, the test files that changed, that reach a changed file through imports as the package's own Jest tells, that name a changed file nothing imports, or that a line of the project's test-map.yaml picks, how many of how many test files that is, the changed files no test was found for, and the heavy-run command line that runs them; the whole suite is picked when the map marks a changed file as shared, the configuration of the tests or the packages changed, more than half of the test files are picked, or all is given; the change is what differs from the files as they were when their tests last passed through this command, or from the last commit the first time; with run the picks go through heavy-run's own function, after the build the map names when a file it builds from is newer than the last build made here, and the exit code is the tests'; a pass keeps the state of the files, so the next call says what passed and when and runs nothing, unless again is given, which runs the last picks once more; a failure keeps the earlier state; a runner other than Jest is named and nothing is picked; a wrong map, an unknown project or one with no codebase is refused by name; the project's repository is only read
   env-names      The names an env file defines, and the host of a value that is an address, never a value (requires: project, file as a path from the project's codebase): a file outside the codebase, one that does not exist and one that does not parse as an env file are refused by name, a line that cannot be read by its number alone
   what-changed   Make the page that shows what changed in a project's code (requires: project, name kebab-case, title that states the outcome, lead of one to three sentences, repositories as a list of {folder, from, optional to} where folder is the codebases folder or one below it and from is the commit the change starts from, stops as one to seven of {title, before, now, code: a list of {file, from, to, optional repository, notes as a list of {line, say}, leftOut}}): the change is read from git, from the starting commit up to the ending one or, with none, up to the files as they are now (staged, unstaged and new files that are not ignored); any problem with the input (a file or lines that are not in the change, a note on a line the piece does not show, a stop without its before or now, words that name a task, requirement, criterion or milestone by its identifier) is reported at once and nothing is written; on success writes index.html and record.json under assistant/what-changed/{project}/{name}/ (replacing a page of that name) and answers with their paths, the counts of files and lines and of stops; reads git and never writes it, starts no model run, needs no network
@@ -220,6 +222,7 @@ Commands:
   gen-stats       Regenerate docs/feature-map/stats.json from the repo and inject the figures into the feature-map page (no args) — idempotent
   gen-dashboard   Render project state into self-contained HTML under assistant/dashboard/ (optional: project) — read-only, regenerable
   serve           Start the local companion server, live-rendering project state (optional: port, default 7317) — long-running; localhost-only unless hostNetwork in config.json opens it to paired devices of the home network, encrypted
+  host-service    Print the description of a systemd service for the host of this install, with the lines that put it in; it installs nothing
   devices         The paired devices of the host (optional: action list|remove|remove-all|shut, default list; device, the id or name, with remove); shut also closes the way from the network; it shows no code
   devices-code    Show the code that pairs a device, to a person in their own terminal only (optional: reopen:true, which opens a shut way again)
   annotate-proxy  Front an already-running dev server, injecting the selection overlay so the operator can point at an element and say what is wrong with it (requires: alias from the launch registry, or target origin + project, project alias the marks belong to; optional port, default 7318) — long-running, localhost-only, never modifies the project it proxies
@@ -230,13 +233,18 @@ Commands:
   memory-compact-check Check a compaction plan and print what would be refused (requires: workspace, plan path or object; optional firstPass) — read-only
   memory-compact-apply Apply a compaction plan to one workspace: refuses the whole plan if anything is wrong, leaves anything major unapplied, commits inside the workspace (requires: workspace, plan path or object; optional firstPass)
   memory-fold     Count a workspace's logged rule uses into the use count and last-used fields of its kept files and commit once inside the workspace, with no model (requires: workspace) — not a compaction run, never makes a workspace due
-  proposal-save   Save what the person will be asked to keep, writing nothing else (requires: kind, input): kind learned takes what apply-proposal takes, established what promote takes, retired-skill what retire takes, rules-settings what rules-set takes, each without approved, and repository-hook takes repository and action put|take-out, for git's own check of each commit message there; refuses what its keeping would refuse, and answers the proposal's name, its mark, the text to show the person and the command that keeps it
+  proposal-save   Save what the person will be asked to keep, writing nothing else (requires: kind, input): kind learned takes what apply-proposal takes, established what promote takes, retired-skill what retire takes, rules-settings what rules-set takes, each without approved, repository-hook takes repository and action put|take-out, for git's own check of each commit message there, and hand-over-allowance takes action allow|take-back, workspace and receiver, a name in handOver of config.json; refuses what its keeping would refuse, and answers the proposal's name, its mark, the text to show the person and the command that keeps it
   rules-propose   Propose a rule the person gave, or a change of one, and save it for their yes, writing nothing into the memory. A new rule takes the fields of its record (requires: name, rule, level always|moment|checked, given-by, given-on, reason in the person's words; when for a moment; check, acts and instead for a check; optional: applies, lets-through, workspace or project, why-not-stronger, how-it-differs). A change takes changes with the rule's name, the fields that change or taken-away:true, reason, given-by and given-on. Names each fault with its field, names a rule that says the same, tries the rule on the past four weeks' sessions on this machine, and answers as proposal-save does
   rules-signs     Count signs in the messages of the past weeks' sessions on this machine, before a rule names one, read only (requires: at least one of words, phrases, signs, patterns, each a list under the limits of a rule's check; optional: weeks (4), records, the folder of the host's records when not your own, sample, a number): for each sign in how many of the person's own messages and of the agent's to them it stands, and on how many days; says what was left out, could not be read or was not reached in time; sample gives the session, day and line of that many messages taken as the person's, to be looked at, and never a word of one
   rules-move-check Check the plan of a move of the rules a workspace keeps today into records (requires: plan, its path), read only: refuses, naming the line, a rule left out or listed twice, a record that does not read or takes a name that is there, a line whose words change without both versions, and a file of another workspace; answers with the count before and after, those let go with nothing in their place among them, each bullet the plan lists nowhere, and for each record held by a check what it would have done in the past weeks
   rules-move-save Save one group of such a plan for the person's yes (requires: plan, its path; group): runs the check first and answers with name, mark, the text to show the person whole and the keep command; refuses a group too long for one question, and one whose rule goes before the rule that says the same is kept; writes nothing into the memory
   rules-move-back Save the taking back of a kept group for the person's yes (requires: group; optional workspace): answers as rules-move-save does; its keeping puts the group's files back as they were and removes its records, and is refused when one of them changed since; the same command puts back a move that stopped halfway
   rules-note      Write down what the person said of a rule, beside what code counted (requires: rule, what in-the-way|broken|looked-at; optional place, session): the rule, the day and the session, never the words; changes no rule and asks nobody, refuses a name that fits no rule
+  hand-over       Make a request to another install, mask it and save it for the person's yes; nothing leaves (requires: receiver, a name in handOver of config.json; project; wanted; done, what done would look like; allowed, answer-only|work-with-a-yes; optional pieces, each {text, source, writtenBy asker|other}; pointedOut, names the person saw, which go onto the project's masking.yaml; instead, the name of the proposal made again): answers name, mark, text, to show the person as it stands, and keep, the line to run after their yes
+  hand-over-in    The requests of the places this install takes from (handOver.takesFrom), listed, or one shown whole (optional: from, id); read-only
+  hand-over-answer  Save a result for one of those requests for the person's yes; nothing leaves and nothing is masked (requires: from, id, project, the one the work was done in, outcome done|refused|needs-an-answer|failed, text; optional files, plain names, doneOutside, instead): answers name, mark, text and keep, as hand-over does
+  hand-over-back  The results of this install's receivers with their stand-ins as they are (no input), the files that are not taken and why, and the tables past their time
+  hand-over-open  For the person, at a terminal, never for an agent: one result with the real values and the stand-ins the table does not know (requires: id; optional close, true to end the request and delete its table)
   keep            Keep a saved proposal on the person's yes to its text (requires: name, mark, approved:true): does what the command of its kind does and closes it; refuses one that changed after it was shown, was kept already or is not there
   rules-set       Change the owner's settings for rules in rules-settings.yaml, one change a call (requires: action off|on, rule): says the setting before and after and writes it, keeping a person's other lines; refuses the guard of that file, the sandbox and the protection of secrets, a name that fits no rule, a folder that is no repository and a file that cannot be read, writing nothing
   rules-called    The whole list of the rules the last step of a session or subagent called, when more applied than a hook's text could name (requires: listener, as the hook's text gives it): each rule's name, line and file; read only
@@ -1024,7 +1032,8 @@ async function closeChecks(): Promise<CloseChecks> {
     projectDir: (project: string) => findProject(config.instance, project)?.dir ?? null,
     cliPath: fileURLToPath(import.meta.url),
   };
-  const heavy = { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates };
+  const { workspaceFinder } = await import("./heavy/workspace.js");
+  const heavy = { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates, workspaceOf: workspaceFinder(config.instance, context) };
   return closeChecksFor(context, heavy, (text) => void process.stderr.write(text));
 }
 
@@ -1079,6 +1088,30 @@ async function cmdLooks(data: unknown): Promise<void> {
   if (input.startLines !== true) succeed({ waiting: plans });
   const limit = typeof input.limit === "number" && input.limit > 0 ? input.limit : 1500;
   const text = waitingLines(plans, limit);
+  return finishWith(0, "stdout", text === "" ? "" : `${text}\n`);
+}
+
+async function cmdHistoryMove(data: unknown): Promise<void> {
+  const { project, file, take } = onlyFields(data, "history-move", ["project", "file", "take"]);
+  if (typeof project !== "string" || typeof file !== "string") fail("Missing required: project, file");
+  if (take !== undefined && (!Array.isArray(take) || take.some((one) => typeof one !== "string"))) fail("Invalid history-move input: take must be a list of headings, item lines or ids");
+  const { projectPath, fileExists } = await import("./utils/files.js");
+  const { config } = await import("./config.js");
+  const projectDir = projectPath(project as string);
+  if (!(await fileExists(projectDir))) fail(`Unknown project: ${project}`);
+  const { historyMove } = await import("./room/history.js");
+  try {
+    succeed(await historyMove({ rootDir: config.rootDir, projectDir, project: project as string, file: file as string, ...(take === undefined ? {} : { take: take as string[] }) }));
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+async function cmdRoomStart(data: unknown): Promise<void> {
+  const { cwd, limit } = onlyFields(data, "room-start", ["cwd", "limit"]);
+  const { startLines } = await import("./room/start.js");
+  const { config } = await import("./config.js");
+  const text = startLines(config.rootDir, { ...(typeof cwd === "string" ? { cwd } : {}), ...(typeof limit === "number" ? { limit } : {}) });
   return finishWith(0, "stdout", text === "" ? "" : `${text}\n`);
 }
 
@@ -1398,8 +1431,10 @@ async function cmdApplyProposal(data: any): Promise<void> {
   if (!validation.valid) fail("Proposal validation failed", validation.errors);
 
   const { keepLearned } = await import("./rules/keep.js");
+  const { refuseWholeInput } = await import("./rules/asked.js");
   const { config } = await import("./config.js");
   try {
+    refuseWholeInput("apply-proposal", "learned", config.rootDir);
     succeed(await keepLearned({ proposal, date, source: data.source, workspace: named(data.workspace), project: named(data.project), replace: data.replace === true }, config));
   } catch (error: any) {
     fail(error?.message ?? String(error));
@@ -1921,13 +1956,18 @@ async function cmdHeavyRun(data: unknown): Promise<void> {
     fail((error as Error).message);
   }
   const { request, format } = parsed;
+  // Writing to a terminal that has closed fails, which must not end the runner before it has ended its job.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
   // In json format stdout carries only the summary, so the job's stdout and the runner's lines go to stderr.
   const toStdout = format === "text";
   const write = (chunk: string): void => {
     (toStdout ? process.stdout : process.stderr).write(chunk);
   };
+  const { workspaceFinder } = await import("./heavy/workspace.js");
+  const places = { rootDir: config.rootDir, codebasesDir: config.codebasesDir, projectDir: (project: string) => findProject(config.instance, project)?.dir ?? null };
   const run = () =>
     runHeavy(request, {
+      workspaceOf: workspaceFinder(config.instance, places),
       registryDir: config.heavyJobsDir,
       headroomMb: config.heavyHeadroomMb,
       estimates: config.heavyJobEstimates,
@@ -1969,8 +2009,9 @@ async function cmdTestsFor(data: unknown): Promise<void> {
       succeed({ project: input.project, seen: await markNightFailuresSeen(config.rootDir, input.project) });
     }
     if ((data as { run?: unknown } | null)?.run !== true) succeed(await testsForListing(data ?? {}, context));
+    const { workspaceFinder } = await import("./heavy/workspace.js");
     const runJob = heavyJobRunner(
-      { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates },
+      { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates, workspaceOf: workspaceFinder(config.instance, context) },
       (text) => void process.stdout.write(text),
     );
     if (!Number.isNaN(nightEnds) && input.all === true && input.folder === undefined) {
@@ -2051,6 +2092,62 @@ async function cmdProposalSave(data: unknown): Promise<void> {
   }
 }
 
+async function cmdHandOver(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { makeHandOver } = await import("./hand-over/make.js");
+  try {
+    succeed(await makeHandOver(data, config));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdHandOverIn(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { handOverIn } = await import("./hand-over/receive.js");
+  try {
+    succeed(handOverIn(data, config.rootDir));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdHandOverAnswer(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { handOverAnswer } = await import("./hand-over/receive.js");
+  try {
+    succeed(await handOverAnswer(data, config));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdHandOverBack(): Promise<void> {
+  const { config } = await import("./config.js");
+  const { handOverBack } = await import("./hand-over/back.js");
+  try {
+    succeed(handOverBack(config.rootDir));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
+async function cmdHandOverOpen(data: unknown): Promise<void> {
+  // Before anything is read: what it prints holds the names.
+  const { agentVariableOf } = await import("./utils/agent-session.js");
+  const { STARTED_SESSION_VARIABLE } = await import("./tests-for/send-back.js");
+  const agent = agentVariableOf(process.env, [STARTED_SESSION_VARIABLE]);
+  if (agent !== undefined) fail(`hand-over-open prints names, and ${agent} says an agent is running it. Type it in your own terminal.`);
+  if (!process.stdin.isTTY || !process.stdout.isTTY) fail("hand-over-open prints names, so it answers only at a terminal where a person reads it. Type it in your own terminal.");
+  const { config } = await import("./config.js");
+  const { handOverOpen } = await import("./hand-over/back.js");
+  try {
+    process.stdout.write(handOverOpen(data, config.rootDir));
+  } catch (error: any) {
+    fail(error?.message ?? String(error));
+  }
+}
+
 async function cmdRulesNote(data: any): Promise<void> {
   const { config } = await import("./config.js");
   const { noteRule } = await import("./rules/follow.js");
@@ -2118,7 +2215,9 @@ async function cmdRulesMoveBack(data: unknown): Promise<void> {
 async function cmdKeep(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
   const { keep } = await import("./rules/keep.js");
+  const { refuseUnasked } = await import("./rules/asked.js");
   try {
+    refuseUnasked(data, config.rootDir);
     succeed(await keep(data, config, handedIn(hasPart).core));
   } catch (error: any) {
     fail(error?.message ?? String(error));
@@ -2128,10 +2227,13 @@ async function cmdKeep(data: unknown): Promise<void> {
 async function cmdRulesSet(data: unknown): Promise<void> {
   const { config } = await import("./config.js");
   const { parseSetInput, rulesSet, RulesSetRefusal } = await import("./rules/set.js");
+  const { refuseWholeInput } = await import("./rules/asked.js");
+  const { ProposalFault } = await import("./rules/proposals.js");
   try {
+    refuseWholeInput("rules-set", "rules-settings", config.rootDir);
     succeed(rulesSet(parseSetInput(data), { rootDir: config.rootDir, engineDir: config.engineDir }));
   } catch (error) {
-    if (error instanceof RulesSetRefusal) fail(error.message);
+    if (error instanceof RulesSetRefusal || error instanceof ProposalFault) fail(error.message);
     throw error;
   }
 }
@@ -2741,6 +2843,7 @@ async function cmdUpgrade(data: unknown): Promise<void> {
       engineVersion: packageVersion(),
       dryRun: (input.dryRun as boolean | undefined) ?? true,
       sandboxStatus: handedIn(hasPart).sandboxStatus,
+      service: ((ask) => ask && ((engineDir: string) => ask(config.rootDir, engineDir)))(handedIn(hasPart).service),
     });
     const failed = report.status === "refused" || report.status === "failed";
     if (failed) return finishWith(1, "stderr", JSON.stringify({ error: report.message, details: report }, null, 2) + "\n");
@@ -2931,8 +3034,10 @@ async function cmdPromote(data: any): Promise<void> {
   }
 
   const { keepEstablished } = await import("./rules/keep.js");
+  const { refuseWholeInput } = await import("./rules/asked.js");
   const { config } = await import("./config.js");
   try {
+    refuseWholeInput("promote", "established", config.rootDir);
     succeed(await keepEstablished({ target, date, scope: data.scope }, config, data.telemetryDb));
   } catch (error: any) {
     fail(error?.message ?? String(error));
@@ -3034,8 +3139,10 @@ async function cmdRetire(data: any): Promise<void> {
   }
 
   const { keepRetired } = await import("./rules/keep.js");
+  const { refuseWholeInput } = await import("./rules/asked.js");
   const { config } = await import("./config.js");
   try {
+    refuseWholeInput("retire", "retired-skill", config.rootDir);
     succeed(await keepRetired({ target, date, reason: data.reason, workspace: named(data.workspace), project: named(data.project) }, config));
   } catch (error: any) {
     fail(error?.message ?? String(error));
@@ -3178,18 +3285,43 @@ async function cmdTimeline(data: any): Promise<void> {
 // Long-running: starts the local companion server and stays alive (does NOT
 // call succeed/exit). Localhost-only; distinct from the MCP stdio mode.
 async function cmdServe(data: any): Promise<void> {
+  const { SERVE_ENDS, endOfFault, endWithin } = await import("./host/ends.js");
+  const endWith = (code: number, message: string): never => {
+    console.error(JSON.stringify({ error: plainly(message) }, null, 2));
+    process.exit(code);
+  };
+  // Without a terminal everything printed lands in a log, so no link and no code may be printed at all.
+  const { hasPersonsTerminal } = await import("./host/devices-command.js");
+  const hasTerminal = hasPersonsTerminal(process.platform, { stdin: process.stdin.isTTY === true, stdout: process.stdout.isTTY === true, stderr: process.stderr.isTTY === true }, process.env);
   const { DEFAULT_SERVE_PORT } = await import("./dashboard/server.js");
-  const { startHost, endHost } = await import("./host/instance.js");
-  const { config } = await import("./config.js");
+  const { startHost, endHost, releaseHostRecord } = await import("./host/instance.js");
+  const { isWayShut } = await import("./host/devices.js");
+  const { commandAt } = await import("./self-improving/paths.js");
+  const { config } = await import("./config.js").catch((error: Error) => endWith(SERVE_ENDS.willNotPass, error.message));
   const port = typeof data?.port === "number" ? data.port : DEFAULT_SERVE_PORT;
-  if ("problem" in config.hostNetwork) fail(config.hostNetwork.problem);
+  const { unreadableSettingsFile } = await import("./config-root.js");
+  const unreadable = unreadableSettingsFile(config.rootDir);
+  if (unreadable !== undefined) endWith(SERVE_ENDS.willNotPass, `The settings file ${unreadable} cannot be read as a JSON object, so none of its settings holds: mend it, then start again.`);
+  if ("problem" in config.hostNetwork) endWith(SERVE_ENDS.willNotPass, config.hostNetwork.problem);
+  if ("problem" in config.hostPerson) endWith(SERVE_ENDS.willNotPass, config.hostPerson.problem);
+  const person = "name" in config.hostPerson ? config.hostPerson.name : undefined;
   const { core, pages } = handedIn(hasPart);
-  const network = config.hostNetwork.setting;
+  const network = "setting" in config.hostNetwork ? config.hostNetwork.setting : undefined;
+  const shutWithoutTerminal = `The way from the network is shut. With no terminal the host prints no link, so the host for this machine alone is started by hand, in a terminal: ${commandAt(config.rootDir)} serve. To open the way again, in your own terminal: ${commandAt(config.rootDir)} devices-code '{"reopen":true}'.`;
+  if (!hasTerminal && network !== undefined && isWayShut(config.rootDir)) endWith(SERVE_ENDS.willNotPass, shutWithoutTerminal);
+  // Said and never closed: whose folders they are is the person's to decide.
+  const { openSentence, partsOfAPerson, whoElseCanRead } = await import("./host/openness.js");
+  const sayOpenFolders = (): void => whoElseCanRead(partsOfAPerson(config.rootDir, config.workspaces ?? [])).forEach((found) => console.error(openSentence(found)));
+  // An install that names its person shares its machine, and its pages for this machine ask nothing for reading.
+  const sayOpenPages = (): void => {
+    if (person !== undefined) console.error("Every account of this machine can read these pages at this address: nothing is asked for reading them.");
+  };
   const sayLink = (port: number, link: string): void => {
     console.error(`companion server on http://127.0.0.1:${port} (localhost only), Ctrl-C to stop`);
     console.error("Open this link in your browser to let that browser change things here. It opens once, and it is printed only now:");
     console.error(link);
   };
+  let stop = (_code?: number): void => {};
   let start: Awaited<ReturnType<typeof startHost>>;
   try {
     start = await startHost(config.rootDir, port, {
@@ -3198,40 +3330,84 @@ async function cmdServe(data: any): Promise<void> {
       pages,
       runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses },
       ...(network === undefined ? {} : { network }),
+      ...(person === undefined ? {} : { person }),
+      looksForSignIn: true,
+      hasTerminal,
+      onShutFailed: (fault) => {
+        console.error(`Every device is taken off. The way from the network is shut, and the host for this machine could not be started, so the host ends: ${(fault as Error).message}`);
+        stop(endOfFault(fault));
+      },
       onShut: (link) => {
+        if (!hasTerminal) {
+          console.error(`Every device is taken off. ${shutWithoutTerminal}`);
+          stop();
+          return;
+        }
         console.error("The way from the network is shut and every device is taken off. The host goes on for this machine alone.");
         sayLink(Number(new URL(link).port), link);
+        sayOpenPages();
       },
     });
   } catch (error) {
-    fail((error as Error).message);
+    return endWith(endOfFault(error), (error as Error).message);
   }
-  if (!start.started) fail(start.sentence);
-  // An interrupt from the terminal too ends the runs first, so none outlives its host.
-  const stop = (): void => {
-    void endHost(config.rootDir, start).finally(() => process.exit(0));
+  if (!start.started) return endWith(SERVE_ENDS.willNotPass, start.sentence);
+  const started = start;
+  // An interrupt from the terminal too ends the runs first, so none outlives its host; a run that does not end does not hold the host.
+  stop = (code: number = SERVE_ENDS.orderly): void => {
+    void endWithin(() => endHost(config.rootDir, started)).then(() => {
+      releaseHostRecord(config.rootDir);
+      process.exit(code);
+    });
   };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  process.once("SIGINT", () => stop());
+  process.once("SIGTERM", () => stop());
+  // Shut between the look above and the start: the link there is now is for a terminal alone.
+  if (!hasTerminal && network !== undefined && start.link !== "") {
+    await endWithin(() => endHost(config.rootDir, started));
+    endWith(SERVE_ENDS.willNotPass, shutWithoutTerminal);
+  }
   if (network !== undefined && start.link === "") {
-    const { commandAt } = await import("./self-improving/paths.js");
     const { readDevices } = await import("./host/devices.js");
     const read = readDevices(config.rootDir);
-    console.error(`companion server on ${start.record.address}, for paired devices of the network and nothing unencrypted, Ctrl-C to stop`);
+    const state = start.record.closed === undefined ? "companion server on" : "companion server, not listening yet, for";
+    console.error(`${state} ${start.record.address}, for paired devices of the network and nothing unencrypted, Ctrl-C to stop`);
     if ("problem" in read) console.error(read.problem);
     else if (read.devices.length === 0) console.error(`To pair the first device, type in your own terminal: ${commandAt(config.rootDir)} devices-code`);
     else console.error(`${read.devices.length} paired ${read.devices.length === 1 ? "device" : "devices"}. A new one gets its code on the page of devices, or with: ${commandAt(config.rootDir)} devices-code`);
   } else {
     if (network !== undefined) console.error("The way from the network is shut, so the host is for this machine alone.");
-    sayLink(start.handle.port, start.link);
+    if (hasTerminal) sayLink(start.handle.port, start.link);
+    else console.error(`companion server on ${start.record.address} (localhost only): with no terminal it prints no link, so its pages can be read here and its buttons need a start in a terminal, ${commandAt(config.rootDir)} serve.`);
+    sayOpenPages();
   }
+  sayOpenFolders();
   // Resolve never: the process stays up serving until interrupted.
   await new Promise<void>(() => {});
 }
 
 async function devicesContext() {
   const { config } = await import("./config.js");
-  return { rootDir: config.rootDir, network: config.hostNetwork };
+  const { readHostRecord, isRunningHost } = await import("./host/instance.js");
+  const closedBecause = (): string | undefined => {
+    const record = readHostRecord(config.rootDir);
+    return record !== undefined && isRunningHost(record, config.rootDir) ? record.closed : undefined;
+  };
+  return { rootDir: config.rootDir, network: config.hostNetwork, closedBecause };
+}
+
+/** The description of the host's service, on standard output so that it can be put into the service's file as it is. */
+async function cmdHostService(): Promise<void> {
+  const { describeService, ServiceError } = await import("./host/service.js");
+  const { config } = await import("./config.js");
+  try {
+    const text = describeService({ rootDir: config.rootDir, engineDir: config.engineDir, environment: process.env });
+    if (!("setting" in config.hostNetwork) || config.hostNetwork.setting === undefined) console.error("hostNetwork in config.json is not set: a service would then serve pages that can only be read, on this machine, so set it before the service is put in.");
+    process.stdout.write(text);
+  } catch (error) {
+    if (error instanceof ServiceError) fail(error.message);
+    throw error;
+  }
 }
 
 /** The paired devices: named, taken off, and the way from the network shut. */
@@ -3864,6 +4040,8 @@ async function main(): Promise<void> {
     "update-status": cmdUpdateStatus,
     "complete": cmdComplete,
     "looks": cmdLooks,
+    "history-move": cmdHistoryMove,
+    "room-start": cmdRoomStart,
     "found-later": cmdFoundLater,
     "checkpoint": cmdCheckpoint,
     "resume": cmdResume,
@@ -3954,6 +4132,7 @@ async function main(): Promise<void> {
     "gen-dashboard": cmdGenDashboard,
     "serve": cmdServe,
     "devices": cmdDevices,
+    "host-service": cmdHostService,
     "devices-code": cmdDevicesCode,
     "annotate-proxy": cmdAnnotateProxy,
     "launch-ui": cmdLaunchUi,
@@ -3965,6 +4144,11 @@ async function main(): Promise<void> {
     "memory-compact-apply": cmdMemoryCompactApply,
     "memory-fold": cmdMemoryFold,
     "proposal-save": cmdProposalSave,
+    "hand-over": cmdHandOver,
+    "hand-over-in": cmdHandOverIn,
+    "hand-over-answer": cmdHandOverAnswer,
+    "hand-over-back": cmdHandOverBack,
+    "hand-over-open": cmdHandOverOpen,
     "rules-propose": cmdRulesPropose,
     "rules-signs": cmdRulesSigns,
     "rules-move-check": cmdRulesMoveCheck,

@@ -15,12 +15,15 @@ Duncan runs on your machine, under your user, and helps AI agents work on your f
 |---|---|---|
 | Files with secrets | On Claude Code, an agent is refused them by its settings, and a shell command that names one is refused; on other assistants nothing refuses it. A script that opens such a file by itself is stopped only in a session Duncan starts in its sandbox, and the settings do not reach a session started inside a project folder | [Secrets and checks](docs/guides/secrets-and-checks.md) |
 | Git and your memory | An agent is refused a commit, a push and whatever loses work, and changes the memory only on your yes. This is held by code on Claude Code; on other assistants it is a written rule and nothing checks it | [Rules](docs/guides/rules.md) |
+| Text you hand to another install | E-mail addresses, telephone numbers, account numbers, web addresses that carry a name or a token and the names you listed are masked before a request leaves for an install that is not your own. A name on no list, or in another form, stays, pictures are not looked at and results are not masked. It leaves on your yes to the whole text, a question held by code on Claude Code alone, and whoever may write in the shared folder needs no question. The tables from stand-ins to names are refused to an agent on Claude Code by the settings and the hook, and the command that prints the names by the rules guard. A script that puts the path together is stopped only in the sandbox, and on other assistants nothing refuses any of this | [Handing work over](docs/guides/hand-over.md) |
 | Sessions Duncan starts | They run in a sandbox that shows them only the folders their work needs, on Linux only | [The sandbox](docs/guides/sandbox.md) |
 | Spending on a key or a gateway | A limit that only you can raise, for the sessions Duncan starts | [The model setting](docs/guides/model-setting.md) |
 
 A session you open yourself runs with your own rights and outside the sandbox. Each guide has a part on what it does not cover. Read those before you rely on one of these.
 
 The console listens on your machine only. If you set `hostNetwork`, it also answers devices on your home network, over TLS and only to devices you paired; whoever is paired can start sessions that write your files. What that holds against and what not is in [`docs/guides/home-network.md`](docs/guides/home-network.md).
+
+Where two people share a machine, each needs an account of the operating system with an install of its own. Whoever administers the machine can open any folder on it. Every account can see the command lines of running programs, which hold paths and the commands an agent runs. On WSL the accounts hold against mistakes and not against a person with a terminal. See [Two people on one machine](docs/guides/home-network.md#two-people-on-one-machine).
 
 ## What leaves your machine
 

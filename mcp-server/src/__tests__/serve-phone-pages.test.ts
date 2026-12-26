@@ -12,8 +12,8 @@ jest.mock("../config.js", () => ({
   },
 }));
 
-import { SESSION_SCRIPT } from "../dashboard/session-script";
-import { drawItem } from "../dashboard/session-view";
+import { answerScroll, isJustShown, SESSION_SCRIPT } from "../dashboard/session-script";
+import { drawItem, SESSION_STYLE } from "../dashboard/session-view";
 import { renderFirstPage, type FirstPageView } from "../dashboard/sessions-view";
 import { startServer } from "../dashboard/server";
 import type { StepItem } from "../host/reading";
@@ -42,6 +42,12 @@ describe("the first page", () => {
     expect(at("asking work")).toBeLessThan(at('id="start-words"'));
     expect(at('id="start-words"')).toBeLessThan(at("finished work"));
     expect(html.match(/asking work/g)).toHaveLength(1);
+  });
+
+  it("has the box of both asking and starting after what waits", () => {
+    const html = renderFirstPage(view([record("b", "waiting-for-person", "asking work")]));
+    expect(html.indexOf("asking work")).toBeLessThan(html.indexOf('id="ask-button"'));
+    expect(html.indexOf('id="start-words"')).toBeLessThan(html.indexOf('id="ask-button"'));
   });
 
   it("begins with the box when nothing waits", () => {
@@ -87,8 +93,60 @@ describe("a step that waits", () => {
   });
 });
 
+describe("the buttons of a step beside the box", () => {
+  // Heights as measured on a phone's page: a view of 664 pixels, of which the box leaves 570.
+  it.each([
+    ["a step that fits is shown from its start", 120, { top: 560, bottom: 604 }, 570, 120],
+    ["a step whose buttons the box would cut moves on until they are whole", 120, { top: 680, bottom: 724 }, 570, 162],
+    ["a step much longer than the view is read from its start", 120, { top: 1400, bottom: 1444 }, 570, 120],
+    ["buttons that end where the box begins are whole", 0, { top: 526, bottom: 570 }, 570, 0],
+  ])("%s", (_case, stepTop, buttons, free, moved) => {
+    expect(answerScroll(stepTop, buttons, free)).toBe(moved);
+  });
+
+  it("takes no tap for a moment on a step that came while the page was open, since a finger may have been on its way to what stood there", () => {
+    expect(isJustShown(10_000, 10_000)).toBe(true);
+    expect(isJustShown(10_000, 11_100)).toBe(true);
+    expect(isJustShown(10_000, 11_200)).toBe(false);
+    // What the page was opened with came long ago.
+    expect(isJustShown(0, Date.now())).toBe(false);
+  });
+
+  it("tells on a phone, while something waits, that the box is not the answer to it", () => {
+    const phone = SESSION_STYLE.slice(SESSION_STYLE.indexOf("@media (max-width: 640px)"));
+    const wide = SESSION_STYLE.slice(0, SESSION_STYLE.indexOf("@media (max-width: 640px)"));
+    expect(wide).toContain(".not-the-answer { display: none; }");
+    expect(phone).toContain(".wrap:has(form.answer) .message .not-the-answer { display: inline; }");
+  });
+
+  it("makes the box small on a phone while something waits, whether it is written in or not", () => {
+    const phone = SESSION_STYLE.slice(SESSION_STYLE.indexOf("@media (max-width: 640px)"));
+    expect(phone).toContain(".wrap:has(form.answer) .message textarea { height: auto; min-height: 44px;");
+    expect(phone).not.toMatch(/form\.answer\)[^{]*:focus/);
+  });
+});
+
 /** The session's script run over a page of stand-ins, to see what it does when the page was away. */
-function runPage(answers: { status: number }) {
+interface Stands {
+  /** What the page asked for answers with. */
+  part?: unknown;
+  /** Where the page is read, in a view of 600 pixels on a page of 2000. */
+  scrollY?: number;
+  /** Whether the line that says whose host it is stands on the page. */
+  named?: boolean;
+  /** The buttons of a step that the part brings. */
+  buttons?: { disabled: boolean }[];
+  /** What the conversation element says of itself, how wide the view is, and the answers that stand in it. */
+  answered?: boolean;
+  wide?: boolean;
+  answers?: number;
+}
+
+function runPage(answers: { status: number }, stands: Stands = {}) {
+  const scrolled: number[] = [];
+  const opened: string[] = [];
+  const agents = Array.from({ length: stands.answers ?? 0 }, (_, index) => ({ scrollIntoView: (how: { block: string }) => opened.push(`answer ${index + 1} at its ${how.block}`) }));
+  const put: string[] = [];
   const windowListeners: Record<string, () => void> = {};
   const documentListeners: Record<string, () => void> = {};
   const streams: { address: string; closed: boolean; readyState: number; on: Record<string, () => void> }[] = [];
@@ -96,24 +154,38 @@ function runPage(answers: { status: number }) {
   const gone: string[] = [];
   const intervals: { run: () => void; ms: number }[] = [];
   let clock = 1_000_000;
+  let steady = 5_000;
+  const later: (() => void)[] = [];
   const element = (attributes: Record<string, string> = {}): Record<string, unknown> => ({
     getAttribute: (name: string) => attributes[name] ?? null,
     setAttribute: () => {},
+    replaceWith: () => {},
     querySelectorAll: () => [],
     querySelector: () => null,
     hidden: false,
     innerHTML: "",
   });
-  const elements: Record<string, unknown> = { conversation: element({ "data-session": "abc", "data-last": "7" }), "needs-script": element(), "work-sign": element() };
+  const elements: Record<string, unknown> = { conversation: element({ "data-session": "abc", "data-last": "7", ...(stands.answered === true ? { "data-answered": "" } : {}) }), "needs-script": element(), "work-sign": element(), "work-news": element(), "session-news": element() };
+  const box = (top: number): { getBoundingClientRect: () => { top: number; bottom: number } } => ({ getBoundingClientRect: () => ({ top, bottom: top + 44 }) });
+  const buttons = (stands.buttons ?? []).map((button) =>
+    Object.assign(button, { hasAttribute: (name: string) => name === "data-decision", closest: () => ({ getAttribute: () => "step-1" }) }),
+  );
+  const disabled = (selector: string): unknown[] => (selector === "button[disabled]" ? buttons.filter((button) => button.disabled) : selector === ".item.agent" ? agents : []);
+  const step = { ...box(300), closest: () => null, querySelector: () => box(400) };
+  const holding = (where: string) => ({ prepend: (made: unknown) => put.push(`${where}: ${String(made)}`), after: (made: unknown) => put.push(`${where}: ${String(made)}`) });
   const document = {
     hidden: false,
     title: "Session",
     getElementById: (id: string) => elements[id] ?? null,
-    querySelector: () => null,
-    querySelectorAll: () => [],
+    querySelector: (selector: string) =>
+      selector === "form.answer" ? (stands.part === undefined ? null : step) : selector === ".host-person" ? (stands.named === true ? holding("under the name") : null) : selector === ".wrap" ? holding("first on the page") : null,
+    querySelectorAll: disabled,
     addEventListener: (kind: string, listener: () => void) => void (documentListeners[kind] = listener),
-    createElement: () => ({ content: {} }),
-    body: { scrollHeight: 0 },
+    createElement: () => {
+      const holder = { content: "", set innerHTML(html: string) { holder.content = html; } };
+      return holder;
+    },
+    body: { scrollHeight: 2000 },
   };
   class EventSource {
     closed = false;
@@ -130,12 +202,18 @@ function runPage(answers: { status: number }) {
       this.readyState = 2;
     }
   }
+  (elements.conversation as { querySelectorAll: typeof disabled }).querySelectorAll = disabled;
   runInNewContext(SESSION_SCRIPT, {
     document,
     window: {
       addEventListener: (kind: string, listener: () => void) => void (windowListeners[kind] = listener),
       location: { replace: (to: string) => gone.push(to) },
       localStorage: { getItem: () => null },
+      innerHeight: 600,
+      scrollY: stands.scrollY ?? 0,
+      scrollBy: (move: { top: number }) => scrolled.push(move.top),
+      getComputedStyle: () => ({ position: "static" }),
+      matchMedia: (query: string) => ({ matches: query === "(max-width: 640px)" && stands.wide !== true }),
     },
     EventSource,
     Date: class extends Date {
@@ -143,27 +221,99 @@ function runPage(answers: { status: number }) {
         return clock;
       }
     },
+    performance: { now: () => steady },
     fetch: async (address: string) => {
       fetched.push(address);
-      return { status: answers.status, ok: answers.status === 200, json: async () => null };
+      return { status: answers.status, ok: answers.status === 200, json: async () => stands.part ?? null };
     },
     setInterval: (run: () => void, ms: number) => intervals.push({ run, ms }),
-    setTimeout: () => 0,
+    setTimeout: (run: () => void) => later.push(run),
   });
   return {
     streams,
+    scrolled,
+    opened,
+    put,
     fetched,
     gone,
     document,
     wake: () => documentListeners.visibilitychange(),
     online: () => windowListeners.online(),
+    /** The device's clock is set, while the steady one goes on. */
+    setClock: (by: number) => void (clock += by),
+    /** Time goes by on both clocks, and what waited for a moment is run. */
+    wait: (ms: number) => {
+      clock += ms;
+      steady += ms;
+      for (const run of later.splice(0)) run();
+    },
     pass: (ms: number) => {
       clock += ms;
+      steady += ms;
       for (const timer of intervals) timer.run();
     },
   };
 }
 const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+const WAITS = { last: 8, state: "waiting-for-person", items: [], "session-top": "", "work-sign": "", "held-apart": "", controls: "", mark: "<p>A session waits.</p>" };
+
+describe("what the host's answer does to the page followed", () => {
+  /** The page asks for its part, and the answer is put in. */
+  async function answered(stands: Stands): Promise<ReturnType<typeof runPage>> {
+    const page = runPage({ status: 200 }, stands);
+    page.streams[0].on.open();
+    await settled();
+    await settled();
+    return page;
+  }
+
+  it("moves to a step that comes to wait for a person who reads at the end, and not for one who reads higher up", async () => {
+    expect((await answered({ part: WAITS, scrollY: 1400 })).scrolled).toEqual([300]);
+    expect((await answered({ part: WAITS, scrollY: 200 })).scrolled).toEqual([]);
+  });
+
+  it("puts the mark of a session that waits under the line that says whose host it is, and first where there is none", async () => {
+    expect((await answered({ part: WAITS, named: true, scrollY: 200 })).put).toEqual(["under the name: <p>A session waits.</p>"]);
+    expect((await answered({ part: WAITS, scrollY: 200 })).put).toEqual(["first on the page: <p>A session waits.</p>"]);
+  });
+});
+
+describe("the buttons of a step that came to the open page", () => {
+  it("are on after their moment, though the device's clock was set back meanwhile", async () => {
+    const buttons = [{ disabled: false }];
+    const page = runPage({ status: 200 }, { part: WAITS, buttons, scrollY: 200 });
+    // As the part brings them: off.
+    buttons[0].disabled = true;
+    page.streams[0].on.open();
+    await settled();
+    await settled();
+    expect(buttons[0].disabled).toBe(true);
+    page.setClock(-600_000);
+    page.wait(2_000);
+    expect(buttons[0].disabled).toBe(false);
+  });
+
+  it("are on at once where the page was opened with them, however lately", () => {
+    const buttons = [{ disabled: true }];
+    runPage({ status: 200 }, { buttons });
+    expect(buttons[0].disabled).toBe(false);
+  });
+});
+
+describe("where a page opens", () => {
+  it("is at the start of the last answer for a question that is answered, on a phone", () => {
+    expect(runPage({ status: 200 }, { answered: true, answers: 2 }).opened).toEqual(["answer 2 at its start"]);
+  });
+
+  it.each([
+    ["on a wide view", { answered: true, wide: true, answers: 1 }],
+    ["for a page that does not say it is answered, as a session's and a running question's", { answers: 1 }],
+    ["where no answer stands", { answered: true }],
+  ])("is left as it is %s", (_case, stands) => {
+    expect(runPage({ status: 200 }, stands).opened).toEqual([]);
+  });
+});
 
 describe("a page that was away", () => {
   it.each(["wake", "online"] as const)("takes up from its place on %s, with one stream only", (event) => {

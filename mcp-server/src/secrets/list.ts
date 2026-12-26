@@ -2,7 +2,10 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadInstance } from "../workspaces/instance.js";
 import { readModelSetting, type WorkspaceFolder } from "../workspaces/model-setting.js";
+import { SECRET_INSTALL_FOLDERS } from "./install-folders.js";
 import { readDenials } from "./vendor-files.js";
+
+export { SECRET_INSTALL_FOLDERS };
 
 /**
  * The list of files that hold secrets, in one place. Each entry is written once here and turned into
@@ -49,11 +52,12 @@ export const SECRET_HOME_PATHS: readonly string[] = [
   ".claude/remote/",
 ];
 
-/** The vendor's rule forms: a path from the filesystem's root starts with two slashes, one from the home with a tilde, and `**` crosses folders. */
+/** The vendor's rule forms: a path from the filesystem's root starts with two slashes, one from the home with a tilde, and `**` crosses folders; a folder of an install is denied at any depth. */
 export function secretListDenials(): string[] {
   return [
     ...SECRET_FILE_NAMES.map((name) => `Read(//**/${name})`),
     ...SECRET_HOME_PATHS.map((path) => (path.endsWith("/") ? `Read(~/${path}**)` : `Read(~/${path})`)),
+    ...SECRET_INSTALL_FOLDERS.map((folder) => `Read(//**/${folder}**)`),
   ];
 }
 

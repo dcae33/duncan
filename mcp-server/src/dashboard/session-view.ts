@@ -3,7 +3,7 @@ import type { HeldStep, HostSessionRecord } from "../host/sessions.js";
 import type { WorkSign } from "../host/work-sign.js";
 import { drawSign, type SignDoing } from "./session-script.js";
 import { agentText, hideKnown, SESSION_TEXT_STYLE, textBox, textLine } from "./session-text.js";
-import { agoOf, costOf, figuresOf, KEYBOARD_VIEWPORT, SESSIONS_STYLE, statePill } from "./sessions-view.js";
+import { agoOf, ASK_SENTENCE, costOf, figuresOf, KEYBOARD_VIEWPORT, SESSIONS_STYLE, statePill } from "./sessions-view.js";
 import { esc, page, THEME } from "./templates.js";
 
 /**
@@ -228,6 +228,8 @@ function workSignPlace(view: Pick<SessionPageView, "work" | "hidden" | "now">): 
 function sessionControls(view: SessionPageView): string {
   const { record } = view;
   const id = esc(record.id);
+  const isQuestion = record.kind === "question";
+  const sent = isQuestion ? "question" : "message";
   const waiting =
     record.waiting.length === 0
       ? ""
@@ -237,13 +239,13 @@ function sessionControls(view: SessionPageView): string {
   const canStop = record.state === "running" || record.state === "waiting-for-person" || record.state === "waiting-turn";
   const goOn =
     record.state === "interrupted"
-      ? `<div class="card go-on"><p>The host stopped while this session ran. Going on sends the agent these words:</p>${textBox(view.goOnWords ?? "", view.hidden)}<div class="actions"><button type="button" class="primary" data-go-on disabled>Go on</button></div></div>`
+      ? `<div class="card go-on"><p>${record.lostConnection === true ? "The connection to the model was lost while" : "The host stopped while"} this ${isQuestion ? "question" : "session"} ran. Going on sends the agent these words:</p>${textBox(view.goOnWords ?? "", view.hidden)}<div class="actions"><button type="button" class="primary" data-go-on disabled>Go on</button></div></div>`
       : "";
   return `<div id="controls">${waiting}${goOn}
     <form class="card message" id="message-form">
-      <label for="message-text">Message to the agent</label>
+      <label for="message-text">${isQuestion ? "Ask on" : 'Message to the agent<span class="not-the-answer">, not the answer above</span>'}</label>
       <textarea id="message-text" name="text" rows="3"></textarea>
-      <p class="muted">${record.state === "running" || record.state === "waiting-for-person" ? "A message sent while a run goes waits for it to end." : record.state === "interrupted" ? "A message goes on first with the words above, then sends yours." : "A message starts the next run."}</p>
+      <p class="muted">${record.state === "running" || record.state === "waiting-for-person" ? `A ${sent} sent while a run goes waits for it to end.` : record.state === "interrupted" ? `A ${sent} goes on first with the words above, then sends yours.` : `A ${sent} starts the next run.`}</p>
       <div class="actions">${canStop ? `<button type="button" data-stop disabled>${record.state === "waiting-turn" ? "Leave the line" : "Stop"}</button>` : ""}<button type="submit" class="primary" disabled>Send</button></div>
     </form>
     <p class="refusal" id="session-refusal" role="alert" data-session="${id}"></p></div>`;
@@ -276,7 +278,10 @@ export const SESSION_STYLE = `
 input[type="text"] { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; width: 100%; min-width: 0; }
 input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .message { display: flex; flex-direction: column; gap: 6px; }
+/* A finger's size without moving the lines of the sentence apart. */
+.asks a { padding: 14px 0; }
 .message p, .go-on p { margin: 0 0 6px; }
+.not-the-answer { display: none; }
 .waiting { display: grid; gap: 10px; margin-bottom: var(--gap); }
 .waiting .card { margin: 0; }
 .heard-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -296,6 +301,14 @@ input[type="text"] { min-height: 44px; }
   .message textarea { height: 64px; }
   .message p { font-size: 0.8rem; margin: 0; }
   html { scroll-padding-bottom: 220px; }
+  /* While something waits for an answer the box is small, so that it leaves the step and its buttons their room. It keeps this size while it is written in: one that changed on a tap would move its own buttons away. */
+  .wrap:has(form.answer) .message { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 2px 8px; padding: 6px 12px 8px; }
+  .wrap:has(form.answer) .message label { grid-column: 1 / -1; font-size: 0.8rem; }
+  .wrap:has(form.answer) .message p { display: none; }
+  .wrap:has(form.answer) .message .not-the-answer { display: inline; }
+  .wrap:has(form.answer) .message textarea { height: auto; min-height: 44px; max-height: 96px; field-sizing: content; }
+  .wrap:has(form.answer) .message .actions { flex-wrap: nowrap; margin: 0; }
+  html:has(form.answer) { scroll-padding-bottom: 110px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .work-sign[data-moving] .work-mark { animation-duration: 6s; }
@@ -329,18 +342,20 @@ export function renderSessionPart(view: SessionPageView, everything: Reading): {
 export function renderSessionPage(view: SessionPageView): string {
   const { record, reading } = view;
   const context = contextOf(view);
+  const isQuestion = record.kind === "question";
   const body = `
     <p class="muted"><a href="/">&larr; Console</a></p>
-    <h1>Session</h1>
+    <h1>${isQuestion ? "Question" : "Session"}</h1>${isQuestion ? `
+    <p class="muted asks">${ASK_SENTENCE} To have something done, <a href="/">start a session</a>.</p>` : ""}
     ${sessionTop(view)}
     <p class="needs-script muted" id="needs-script">The buttons on this page need its script, which has not loaded. Reload the page.</p>
     <h2>Conversation</h2>
     <p class="muted" id="session-news" role="status"></p>
-    <div class="conversation" id="conversation" data-session="${esc(record.id)}" data-last="${reading.last}">${reading.items.map((item) => drawItem(item, context, record.id)).join("")}</div>
+    <div class="conversation" id="conversation" data-session="${esc(record.id)}"${isQuestion && record.state === "done" && record.lastEnd?.how === "answered" ? " data-answered " : " "}data-last="${reading.last}">${reading.items.map((item) => drawItem(item, context, record.id)).join("")}</div>
     <p class="heard-only" id="work-news" role="status"></p>
     ${workSignPlace(view)}
     ${unmatchedHeld(record, reading, view.hidden)}
     ${sessionControls(view)}
     <script src="${SESSION_SCRIPT_PATH}"></script>`;
-  return page("Session", body, SESSION_PAGE_STYLE, KEYBOARD_VIEWPORT);
+  return page(isQuestion ? "Question" : "Session", body, SESSION_PAGE_STYLE, KEYBOARD_VIEWPORT);
 }

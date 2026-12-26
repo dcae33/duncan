@@ -125,7 +125,7 @@ const READING_PROGRAMS = new Set(["cd", "pushd", "cat", "less", "more", "head", 
 const READING_GIT = new Set(["log", "show", "diff", "status", "blame", "grep", "ls-files", "cat-file", "rev-parse", "describe", "shortlog", "whatchanged"]);
 /** Steps of git that record or send files and leave each as it is on disk. */
 const LEAVING_GIT = new Set(["add", "commit", "push", "fetch", "tag", "branch"]);
-const WRITING_REDIRECTIONS = new Set([">", ">>", ">|", "<>", "&>", "&>>"]);
+export const WRITING_REDIRECTIONS = new Set([">", ">>", ">|", "<>", "&>", "&>>"]);
 
 const AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
 
@@ -257,7 +257,7 @@ function pathsInCode(code: string): string[] {
 }
 
 /** The words of a run that it could write to. */
-function writtenWords(run: ProgramRun): string[] {
+export function writtenWords(run: ProgramRun): string[] {
   if (COPYING_PROGRAMS.has(run.program) && !run.arguments.includes("--remove-source-files")) {
     const target = run.arguments.find((argument, index) => ["-t", "--target-directory"].includes(run.arguments[index - 1]) || argument.startsWith("--target-directory="));
     const places = run.arguments.filter((argument) => !argument.startsWith("-"));
@@ -270,7 +270,7 @@ function writtenWords(run: ProgramRun): string[] {
 }
 
 /** A word with each name the line gives a value put in place, once for each value. */
-function withValues(word: string, values: Record<string, string[]>): string[] {
+export function withValues(word: string, values: Record<string, string[]>): string[] {
   const name = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/.exec(word);
   const known = name === null ? undefined : values[name[1]];
   if (name === null || known === undefined) return [word];

@@ -13,6 +13,7 @@ import { RULES_EVENTS_FILE } from "../rules/events.js";
 import { RULES_NOTES_FILE } from "../rules/follow.js";
 import { CALLED_FOLDER } from "../rules/moments.js";
 import { PROPOSALS_FOLDER } from "../rules/proposals.js";
+import { SECRET_INSTALL_FOLDERS } from "../secrets/list.js";
 import { SLIPS_FOLDER } from "../rules/slips.js";
 import { Unguardable, findRepositories, gitPlaces, lookedAt, standing, type GitPlaces } from "./git-names.js";
 
@@ -46,6 +47,8 @@ export interface SandboxPath {
   placed?: true;
   /** A folder laid on itself, which adds nothing to what may be written there: it is there so that the folder cannot be renamed or removed. */
   pin?: true;
+  /** A folder the starter makes at the path itself, with those above it, and leaves: taking it away would lift it from a session still running. */
+  stays?: true;
 }
 
 /** A folder the starter made at a placed path, told from one made later at the same path by its device and inode. */
@@ -139,6 +142,12 @@ export interface SandboxRequest {
   writesWorkingFolder?: boolean;
   /** A session of the host, at the install's root: it writes what a person working there writes, and nothing that guards it. */
   isHostSession?: boolean;
+  /**
+   * A session at the install's root that only reads: it sees what a session of the host sees and writes
+   * none of it. Of the install's records only those its hooks write stay writable, it has no registry
+   * of heavy jobs, and nothing is placed in a repository.
+   */
+  readsOnly?: boolean;
   /** A folder outside that holds the session's conversation, shown where the CLI keeps the transcripts of the working folder. */
   transcriptsFolder?: string;
   /** The folders the job writes besides its working folder. */
@@ -294,6 +303,7 @@ function ordered(candidates: Candidate[]): SandboxPath[] {
       ...(candidate.content === undefined ? {} : { content: candidate.content }),
       ...(candidate.placed === undefined ? {} : { placed: candidate.placed }),
       ...(candidate.pin === undefined ? {} : { pin: candidate.pin }),
+      ...(candidate.stays === undefined ? {} : { stays: candidate.stays }),
     };
     const holder = nearest(keptByPath, entry.path);
     const isRedundant = holder !== undefined && holder.from === undefined && entry.from === undefined && entry.made === undefined && entry.pin === undefined && holder.access === entry.access;
@@ -334,13 +344,17 @@ function hostCandidates(host: NonNullable<MachineFacts["host"]>, workingFolder: 
   ];
 }
 
+/** Of the records above, those that only a command writes, and no hook: a session that only reads has no shell to run one. */
+const COMMAND_RECORDS: readonly string[] = [PROPOSALS_FOLDER, RULES_NOTES_FILE];
+
 /** The records the install's hooks write, for a session run in the install itself, where the hooks find their root; a session elsewhere has no hook of the install. */
-function hookRecords(install: SandboxInstall | undefined, workingFolder: string): Candidate[] {
+function hookRecords(install: SandboxInstall | undefined, workingFolder: string, readsOnly: boolean): Candidate[] {
   if (install === undefined || realPathOf(install.rootDir) !== workingFolder) return [];
   const root = realPathOf(install.rootDir);
+  const isWritten = (record: string): boolean => !readsOnly || !COMMAND_RECORDS.includes(record);
   return [
-    ...HOOK_RECORD_FOLDERS.map((folder): Candidate => ({ path: join(root, folder), access: "writable", made: true, rank: RANK.writable })),
-    ...HOOK_RECORD_FILES.map((file): Candidate => ({ path: join(root, file), access: "writable", made: true, file: true, rank: RANK.writable })),
+    ...HOOK_RECORD_FOLDERS.filter(isWritten).map((folder): Candidate => ({ path: join(root, folder), access: "writable", made: true, rank: RANK.writable })),
+    ...HOOK_RECORD_FILES.filter(isWritten).map((file): Candidate => ({ path: join(root, file), access: "writable", made: true, file: true, rank: RANK.writable })),
   ];
 }
 
@@ -488,6 +502,31 @@ function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): 
   return { candidates, notes, written, repositories: guardable, whole };
 }
 
+/** What a session that only reads is shown beside the root and the workspaces: what a session of the host sees and may lie elsewhere, all of it read-only. */
+function readersView(install: SandboxInstall): { folders: string[]; notes: string[] } {
+  const root = realPathOf(install.rootDir);
+  const codebases = join(root, CODEBASES_FOLDER);
+  const workspaces = install.workspaces.map((workspace) => realPathOf(workspace.dir));
+  const folders = [codebases, join(root, SCRATCH_FOLDER), ...childFolders(join(root, ENGINE_FOLDER))].filter(isFolder);
+  return { folders, notes: codebasesOf(realPathOf(codebases), [realPathOf(codebases), ...workspaces], [root, ...workspaces]).notes };
+}
+
+/** The folders of the install a session that only reads is allowed to read: each as it is written here and by its real path, since either form can be asked for. */
+export function foldersAReaderSees(install: SandboxInstall): string[] {
+  const codebases = join(install.rootDir, CODEBASES_FOLDER);
+  const written = [install.rootDir, ...install.workspaces.map((workspace) => workspace.dir), codebases, join(install.rootDir, SCRATCH_FOLDER), ...childFolders(join(install.rootDir, ENGINE_FOLDER))];
+  return [...new Set(written.flatMap((folder) => [resolve(folder), realPathOf(folder)]))];
+}
+
+/**
+ * The folders of the install no session reads: an empty folder of the session's own lies over each whole,
+ * since the hidden files are found once at the start and a table written later would be seen.
+ */
+function keptFromEverySession(install: SandboxInstall, sessionFolder: string): Candidate[] {
+  const root = realPathOf(install.rootDir);
+  return SECRET_INSTALL_FOLDERS.map((folder): Candidate => ({ path: realPathOf(join(root, folder)), access: "read-only", from: join(sessionFolder, EMPTY_FOLDER), made: true, stays: true, rank: RANK.guarded }));
+}
+
 /** The sandbox a session gets, from the install, the session's request and the machine's facts. Its hidden files are added by the search for secrets files. */
 export function describeSandbox(install: SandboxInstall | undefined, request: SandboxRequest, facts: MachineFacts): SandboxDescription {
   const readOnly = (path: string): Candidate => ({ path: realPathOf(path), access: "read-only", rank: RANK.readOnly });
@@ -495,7 +534,8 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
 
   const workingFolder = realPathOf(request.workingFolder);
   const isHostSession = request.isHostSession === true && install !== undefined;
-  const writesWorkingFolder = request.writesWorkingFolder !== false && !isHostSession;
+  const readsOnly = request.readsOnly === true && install !== undefined;
+  const writesWorkingFolder = request.writesWorkingFolder !== false && !isHostSession && !readsOnly;
   const seenInstall = request.withoutInstall === true ? undefined : install;
   // The registry of heavy jobs is the machine's, shared by every session and the night: where the install's settings and the environment put it.
   const sharedHeavyJobsFolder = realPathOf(resolveHeavyJobsDir(install === undefined ? undefined : loadSettings(install.rootDir).heavyJobsDir, facts.heavyJobs?.fromEnvironment, facts.heavyJobs?.cacheBase ?? join(facts.home, ".cache")));
@@ -505,6 +545,7 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
   const ownTemporary = join(request.sessionFolder, "tmp");
 
   const hostSession = isHostSession ? hostSessionCandidates(install, request.sessionFolder) : undefined;
+  const reader = readsOnly ? readersView(install) : undefined;
 
   const candidates: Candidate[] = [
     ...facts.systemFolders.map(readOnly),
@@ -516,8 +557,10 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
     writesWorkingFolder ? writable(workingFolder) : readOnly(workingFolder),
     ...(writesWorkingFolder ? STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => existsSync(path)).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })) : []),
     ...(hostSession?.candidates ?? []),
-    ...hookRecords(seenInstall, workingFolder),
-    ...(request.withoutInstall === true ? [] : [{ path: heavyJobsFolder, access: "writable" as const, made: true as const, rank: RANK.writable }]),
+    ...(reader?.folders ?? []).map(readOnly),
+    ...hookRecords(seenInstall, workingFolder, readsOnly),
+    ...(seenInstall === undefined ? [] : keptFromEverySession(seenInstall, request.sessionFolder)),
+    ...(request.withoutInstall === true || readsOnly ? [] : [{ path: heavyJobsFolder, access: "writable" as const, made: true as const, rank: RANK.writable }]),
     ...(request.writable ?? []).map(writable),
     { path: TEMPORARY_FOLDER, access: "writable", from: ownTemporary, made: true, rank: RANK.own },
     ...(facts.host === undefined ? [] : hostCandidates(facts.host, workingFolder, ownCliFolder, request.signIn, isPersonsFolder(install, workingFolder), request.transcriptsFolder === undefined ? undefined : realPathOf(request.transcriptsFolder), request.withoutInstall !== true)),
@@ -545,7 +588,7 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
     links: [...facts.systemLinks, ...programLinks],
     hidden: [],
     spared: { folders: spared, ...(root === undefined ? {} : { filesOf: root }) },
-    notes: hostSession?.notes ?? [],
+    notes: hostSession?.notes ?? reader?.notes ?? [],
     ...(hostSession === undefined ? {} : { written: hostSession.written, repositories: hostSession.repositories, whole: hostSession.whole }),
     home: facts.home,
     workingFolder,
@@ -708,6 +751,7 @@ export async function makeSandboxFolders(description: SandboxDescription, placed
       // A session may have left a pipe there, which a plain open would wait on.
       appendPlain(path, entry.content ?? "");
     } else await mkdir(path, entry.from === undefined ? { recursive: true } : { recursive: true, mode: 0o700 });
+    if (entry.stays === true) await mkdir(entry.path, { recursive: true });
     if (entry.placed !== true) continue;
     // Several entries are shown from one file of the session's own, which holds its content once.
     if (entry.content !== undefined) await writeFile(path, entry.content);

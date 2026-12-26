@@ -243,7 +243,7 @@ describe("going on", () => {
     await runs.idle();
     const [call] = fake.calls();
     expect(call.argv[call.argv.indexOf("--resume") + 1]).toBe("c-1");
-    expect(call.argv[1]).toContain("The step that was open then was Bash: make deploy.");
+    expect(call.input).toContain("The step that was open then was Bash: make deploy.");
     expect(readSession(root, id)).toMatchObject({ state: "done", lastEnd: { how: "answered" } });
     expect(readSession(root, id)).not.toHaveProperty("waited");
     expect(runs.goOn(id)).toEqual({ refused: "The session was not interrupted: send it a message to go on." });
@@ -261,7 +261,7 @@ describe("going on", () => {
     for (const pid of await held()) writeFileSync(join(hold, `${pid}.release`), "");
     for (const pid of await held(2)) writeFileSync(join(hold, `${pid}.release`), "");
     await runs.idle();
-    const said = fake.calls().map((call) => call.argv[1]);
+    const said = fake.calls().map((call) => call.input);
     expect(said).toHaveLength(2);
     expect(said[0]).toContain("The step that was open then was Bash: make deploy.");
     expect(said[1]).toBe("Do the other thing instead.");

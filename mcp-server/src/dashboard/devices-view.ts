@@ -1,4 +1,5 @@
 import type { Device } from "../host/devices.js";
+import { openClaim, openRemedy, type OpenFolder } from "../host/openness.js";
 import { strangerAnswer, type StrangerAnswer } from "../host/who-asks.js";
 import { STRANGER_SCRIPT, STRANGER_STYLE, DEVICES_SCRIPT_PATH } from "./devices-script.js";
 import { esc, page, THEME } from "./templates.js";
@@ -30,11 +31,12 @@ export function whenWords(at: string): string {
 const tries = (count: number): string => (count === 1 ? "1 try to get in was refused" : `${count} tries to get in were refused`);
 
 /** The notices of a page's top: a new device, refused tries since the devices were looked at, and a certificate near its end. */
-export function noticesOf(said: { newDevices: readonly Device[]; refused: number; certificateEnds?: string }): string {
+export function noticesOf(said: { newDevices: readonly Device[]; refused: number; certificateEnds?: string; closure?: { from: string; until: string; why: string } }): string {
   const notice = (text: string): string => `<p class="card notice" role="status">${text}</p>`;
   return [
     ...said.newDevices.map((device) => notice(`A new device was paired: <b>${esc(device.name)}</b>, ${esc(whenWords(device.pairedAt))}. <a href="/devices">Your devices</a>`)),
     ...(said.refused === 0 ? [] : [notice(`${tries(said.refused)} since you last looked. <a href="/devices">See from where</a>`)]),
+    ...(said.closure === undefined ? [] : [notice(`The way from the network was closed from ${esc(whenWords(said.closure.from))} to ${esc(whenWords(said.closure.until))}: ${esc(said.closure.why)}`)]),
     ...(said.certificateEnds === undefined ? [] : [notice(`The host's certificate ends on <b>${esc(whenWords(said.certificateEnds))}</b>. Renew it before then, or the devices will not reach the host.`)]),
   ].join("");
 }
@@ -51,10 +53,18 @@ export interface DevicesPageView {
   problem?: string;
   currentId: string;
   refused: { count: number; addresses: readonly string[] };
+  /** The folders of the install another account of the machine can read. */
+  open?: readonly OpenFolder[];
 }
 
 export function devicesStyleElement(style: string): string {
   return THEME + style + DEVICES_STYLE;
+}
+
+function openCard(found: OpenFolder): string {
+  const claim = openClaim(found, (folder) => `<code class="address">${esc(folder)}</code>`, esc);
+  const remedy = openRemedy(found);
+  return `<div class="card notice"><p>${claim}</p>${"line" in remedy ? `<p>To close it, type in a terminal:</p><p><code class="address">${esc(remedy.line)}</code></p>` : `<p>${esc(remedy.words)}</p>`}</div>`;
 }
 
 export function renderDevicesPage(view: DevicesPageView, style: string): string {
@@ -62,6 +72,7 @@ export function renderDevicesPage(view: DevicesPageView, style: string): string 
     view.refused.count === 0
       ? ""
       : `<p class="card notice">${tries(view.refused.count)} since you last looked, from ${view.refused.addresses.map(esc).join(", ")}. A refused try got nothing.</p>`;
+  const open = (view.open ?? []).map(openCard).join("");
   const cards = view.devices
     .map((device) => {
       const isCurrent = device.id === view.currentId;
@@ -73,7 +84,7 @@ export function renderDevicesPage(view: DevicesPageView, style: string): string 
   const body = `
     <p class="muted"><a href="/">&larr; Console</a></p>
     <h1>Your devices</h1>
-    ${refused}
+    ${refused}${open}
     <div class="card">
       <h2>Add a device</h2>
       <p>Show a code here, then type it on the new phone or computer.</p>

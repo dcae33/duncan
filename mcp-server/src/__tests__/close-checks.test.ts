@@ -112,6 +112,37 @@ describe("the checks of a task", () => {
     expect((await readKnownFailures(root, project.name))[0]).toMatchObject({ judgement: "flaky", task: "P1.1", door: "task" });
   });
 
+  it("keeps a task open when its tests' run was ended, though the failing test passes at a second run", async () => {
+    const project = changed();
+    const runners = stubs([ok], [{ exitCode: 124, output: FAIL_A }, ok]);
+    const checked = await task(project, "npm run check", runners);
+    expect(checked.closes).toBe(false);
+    expect(checked.checks.failed).toMatchObject([{ check: "tests", exitCode: 124 }]);
+    expect(checked.checks.outside).toEqual([]);
+  });
+
+  it("calls no test flaky whose second run was ended", async () => {
+    const project = changed();
+    const runners = stubs([ok], [failedA, { exitCode: 124, output: "Tests:       1 passed, 1 total\n" }, { exitCode: 124, output: "Tests:       1 passed, 1 total\n" }]);
+    const checked = await task(project, "npm run check", runners);
+    expect(checked.closes).toBe(false);
+    expect(checked.checks.outside).toEqual([]);
+  });
+
+  it("calls no test flaky whose second run was ended and named another file", async () => {
+    const project = changed();
+    const other = "FAIL src/__tests__/b.test.js\n  ● b\n";
+    const checked = await task(project, "npm run check", stubs([ok], [failedA, { exitCode: 124, output: other }, ok]));
+    expect(checked.closes).toBe(false);
+    expect(checked.checks.outside).toEqual([]);
+  });
+
+  it("says of a run that was ended with all its tests passed that it was ended", async () => {
+    const project = changed();
+    const checked = await task(project, "npm run check", stubs([ok], [{ exitCode: 124, output: "Tests:       1 passed, 1 total\n" }]));
+    expect(checked.checks.failed[0].failing).toEqual([`${project.name}: the run was ended and is no pass`]);
+  });
+
   it("closes a task whose failing test was broken before it, and names it", async () => {
     const project = changed();
     const runners = stubs([ok], [failedA, failedA, failedA]);

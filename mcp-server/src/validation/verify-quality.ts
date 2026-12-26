@@ -93,13 +93,13 @@ const ALWAYS_SUCCEED = new Set([...PRINTERS, "tee", "cat", "head", "tail", "sort
 const LOOKERS = new Set(["grep", "egrep", "fgrep", "rg", "test", "[", "[[", "ls", "find", "stat", "file", "cat", "wc", "head", "tail", "cd"]);
 
 /** The command a run of heavy-run is given, and the folder it names, or null when the run is none. */
-export function heavyRunOf(run: ProgramRun): { command: string[]; cwd?: string } | null {
+export function heavyRunOf(run: ProgramRun): { command: string[]; cwd?: string; limitMinutes?: number } | null {
   const at = run.arguments.indexOf("heavy-run");
   if (at === -1) return null;
   try {
-    const given = JSON.parse(run.arguments[at + 1] ?? "") as { command?: unknown; cwd?: unknown };
+    const given = JSON.parse(run.arguments[at + 1] ?? "") as { command?: unknown; cwd?: unknown; limitMinutes?: unknown };
     if (!Array.isArray(given.command) || given.command.length === 0 || !given.command.every((word) => typeof word === "string")) return null;
-    return { command: given.command as string[], ...(typeof given.cwd === "string" ? { cwd: given.cwd } : {}) };
+    return { command: given.command as string[], ...(typeof given.cwd === "string" ? { cwd: given.cwd } : {}), ...(typeof given.limitMinutes === "number" && given.limitMinutes > 0 ? { limitMinutes: given.limitMinutes } : {}) };
   } catch {
     return null;
   }

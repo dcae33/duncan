@@ -171,6 +171,17 @@ export function signNews(before: string, after: string): string | undefined {
   return after !== "" && after !== before ? after : undefined;
 }
 
+/** Whether a step came on the open page so lately that a tap could still be meant for what stood in its place. */
+export function isJustShown(shownAt: number, now: number): boolean {
+  return now - shownAt < 1200;
+}
+
+/** How far the page moves to show a step that waits: to the step's start, and where the box would then cut through its buttons, on until they are whole. */
+export function answerScroll(stepTop: number, buttons: { top: number; bottom: number }, free: number): number {
+  const over = buttons.bottom - stepTop - free;
+  return stepTop + (over > 0 && over < buttons.bottom - buttons.top ? over + 8 : 0);
+}
+
 /** The host speaks every 15 seconds, so this long a silence means the stream is gone. */
 export function isSilent(lastHeard: number, now: number): boolean {
   return now - lastHeard > 40000;
@@ -191,10 +202,34 @@ const THIN = `
   var signAt = Date.now();
   var lost = false;
 
+  // When each step's buttons came; those the page was opened with came long ago.
+  var shownAt = {};
+  var isOpened = false;
   function enable(root) {
-    root.querySelectorAll("button[disabled]").forEach(function (button) { if (!button.hasAttribute("data-sent")) button.disabled = false; });
+    var isHeld = false;
+    root.querySelectorAll("button[disabled]").forEach(function (button) {
+      if (button.hasAttribute("data-sent")) return;
+      var form = button.hasAttribute("data-decision") ? button.closest("form.answer") : null;
+      if (form) {
+        var step = form.getAttribute("data-step");
+        if (shownAt[step] === undefined) shownAt[step] = isOpened ? performance.now() : -Infinity;
+        // The steady clock, which no setting of the device moves.
+        if (isJustShown(shownAt[step], performance.now())) { isHeld = true; return; }
+      }
+      button.disabled = false;
+    });
+    if (isHeld) setTimeout(function () { enable(document); }, 300);
   }
   function atEnd() { return window.innerHeight + window.scrollY >= document.body.scrollHeight - 40; }
+  function showAnswer(behavior) {
+    var form = document.querySelector("form.answer");
+    if (!form) return false;
+    var box = document.getElementById("message-form");
+    var covers = box && window.getComputedStyle(box).position === "sticky" ? box.offsetHeight : 0;
+    var step = form.closest("details, .held") || form;
+    window.scrollBy({ top: answerScroll(step.getBoundingClientRect().top, form.querySelector(".actions").getBoundingClientRect(), window.innerHeight - covers), behavior: behavior });
+    return true;
+  }
   function fromHtml(html) { var holder = document.createElement("template"); holder.innerHTML = html; return holder.content; }
   var handed = {};
   // A part is put in again only when the host draws it otherwise, so what the person is typing stays.
@@ -246,13 +281,20 @@ const THIN = `
     tell(before);
     var mark = document.getElementById("waiting-mark");
     if (mark) mark.remove();
-    if (answer.mark) document.querySelector(".wrap").prepend(fromHtml(answer.mark));
+    if (answer.mark) {
+      // Under the line that says whose host it is, where there is one.
+      var whose = document.querySelector(".host-person");
+      if (whose) whose.after(fromHtml(answer.mark));
+      else document.querySelector(".wrap").prepend(fromHtml(answer.mark));
+    }
     enable(conversation);
-    if (isNewlyWaiting(state, answer.state)) {
+    var isNew = isNewlyWaiting(state, answer.state);
+    if (isNew) {
       document.getElementById("session-news").textContent = "The session waits for you.";
     }
     document.title = answer.state === "waiting-for-person" ? "Waits for you: " + baseTitle : baseTitle;
     state = answer.state;
+    if (wasAtEnd && isNew && showAnswer(still ? "auto" : "smooth")) return;
     if (wasAtEnd && answer.items.some(function (item, index) { return places[index].put === "append"; })) {
       var last = conversation.lastElementChild;
       if (last) last.scrollIntoView({ block: "end", behavior: still ? "auto" : "smooth" });
@@ -335,6 +377,7 @@ const THIN = `
 
   document.getElementById("needs-script").hidden = true;
   enable(document);
+  isOpened = true;
   if (state === "waiting-for-person") document.title = "Waits for you: " + baseTitle;
   var current;
   var heard = Date.now();
@@ -367,8 +410,12 @@ const THIN = `
   window.addEventListener("online", follow);
   window.addEventListener("pageshow", function (event) { if (event.persisted) follow(); });
   setInterval(function () { if (!document.hidden && isSilent(heard, Date.now())) follow(); }, 5000);
-  var waitsFor = state === "waiting-for-person" ? document.querySelector("form.answer") : null;
-  if (waitsFor) (waitsFor.closest("details") || waitsFor).scrollIntoView({ block: "start" });
+  if (state === "waiting-for-person") showAnswer("auto");
+  // On a phone an answered question opens on its answer: the figures above it would fill the view.
+  if (conversation.getAttribute("data-answered") !== null && window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {
+    var said = conversation.querySelectorAll(".item.agent");
+    if (said.length > 0) said[said.length - 1].scrollIntoView({ block: "start" });
+  }
   setInterval(count, 1000);
 })();
 `;
@@ -376,5 +423,5 @@ const THIN = `
 /** The served file: the pass's names, the functions above as they are, then the page's own part. */
 export const SESSION_SCRIPT = `"use strict";
 var WRITE_PASS = ${JSON.stringify(WRITE_PASS)};
-${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting, durationWords, signWords, signTimeWords, isMoving, escapeText, drawSign, signAtSend, signAfterAnswer, countedTime, lostSign, onStream, signNews, isSilent].map((decide) => decide.toString()).join("\n")}
+${[headersOf, writeOf, bodyOf, placeDrawn, addressesOf, placesOf, isNewlyWaiting, durationWords, signWords, signTimeWords, isMoving, escapeText, drawSign, signAtSend, signAfterAnswer, countedTime, lostSign, onStream, signNews, isSilent, isJustShown, answerScroll].map((decide) => decide.toString()).join("\n")}
 ${THIN}`;

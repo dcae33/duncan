@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
-import { EXIT_WAIT_FAILED } from "../heavy/run.js";
+import { EXIT_ENDED, EXIT_WAIT_FAILED } from "../heavy/run.js";
 import { git, resolveCommit } from "../knowledge/git.js";
 import { GitWithheld } from "../utils/own-git.js";
 import { diffStates, readState } from "./change.js";
@@ -152,7 +152,8 @@ export async function judgeFailures(request: JudgeRequest, deps: JudgeDeps): Pro
     if (moved !== null) return moved;
     const failedAgain = new Set(again.exitCode === 0 ? [] : failingTestFiles(again.output));
     // A failed run that names no test file says nothing of the rest, so none is judged flaky.
-    const unreadable = again.exitCode !== 0 && failedAgain.size === 0;
+    // A run that was ended is no pass, whatever its tests said.
+    const unreadable = again.exitCode === EXIT_ENDED || (again.exitCode !== 0 && failedAgain.size === 0);
     for (const failed of pending.filter((entry) => !unreadable && !failedAgain.has(entry.test))) {
       tests.push({ test: failed.test, verdict: "flaky", evidence: "failed once and passed on the second run" });
     }
@@ -214,6 +215,10 @@ async function judgeOnStartingCode(request: JudgeRequest, deps: JudgeDeps, commi
     const unreadable = result.exitCode !== 0 && failedThere.size === 0;
     for (const failed of present) {
       const broken = !unreadable && failedThere.has(failed.test);
+      if (!broken && result.exitCode === EXIT_ENDED) {
+        tests.push({ test: failed.test, verdict: "own", evidence: "the run on the starting code was ended, which is no pass" });
+        continue;
+      }
       tests.push(
         broken
           ? { test: failed.test, verdict: "broken-before", evidence: `fails on the starting code ${commit.slice(0, 10)} too` }

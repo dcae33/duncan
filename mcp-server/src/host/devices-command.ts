@@ -1,6 +1,6 @@
 import { commandAt } from "../self-improving/paths.js";
 import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back.js";
-import { AGENT_VARIABLE } from "../models/limit-command.js";
+import { agentVariableOf } from "../utils/agent-session.js";
 import type { HostNetwork } from "../workspaces/part-settings.js";
 import { isWayShut, readDevices, removeAllDevices, removeDevice, reopenWay, shutWay, type Device } from "./devices.js";
 import { ownNameOf } from "./network.js";
@@ -20,7 +20,17 @@ const ACTIONS = ["list", "remove", "remove-all", "shut"] as const;
 export interface DevicesContext {
   rootDir: string;
   network: HostNetwork;
+  /** Why the host that runs keeps the way closed for now, if one runs and does. */
+  closedBecause?: () => string | undefined;
   now?: () => Date;
+}
+
+const markOfAgent = (environment: NodeJS.ProcessEnv): string | undefined => agentVariableOf(environment, [STARTED_SESSION_VARIABLE]);
+
+/** Git Bash on Windows gives Node no terminal though a person sits at it, and names itself in MSYSTEM; else no terminal means nobody, as under a service manager or a task scheduler. */
+export function hasPersonsTerminal(platform: NodeJS.Platform, isTerminal: { stdin: boolean; stdout: boolean; stderr: boolean }, environment: NodeJS.ProcessEnv): boolean {
+  if (isTerminal.stderr) return true;
+  return platform === "win32" && (environment.MSYSTEM ?? "") !== "" && !isTerminal.stdin && !isTerminal.stdout && markOfAgent(environment) === undefined;
 }
 
 export interface CodeContext extends DevicesContext {
@@ -40,7 +50,12 @@ function toPair(context: DevicesContext): string {
   return address === undefined ? `No way from the network is set (hostNetwork in config.json), so there is nothing to pair.` : `A paired device shows a code on its page of devices (${address}/devices); ${first}.`;
 }
 
-const wayOf = (context: DevicesContext): "open" | "shut" | "not set" => (isWayShut(context.rootDir) ? "shut" : addressOf(context.network) === undefined ? "not set" : "open");
+function wayOf(context: DevicesContext): { way: "open" | "shut" | "not set" } | { way: "closed"; why: string } {
+  if (isWayShut(context.rootDir)) return { way: "shut" };
+  if (addressOf(context.network) === undefined) return { way: "not set" };
+  const why = context.closedBecause?.();
+  return why === undefined ? { way: "open" } : { way: "closed", why };
+}
 
 function listed(context: DevicesContext): Device[] {
   const read = readDevices(context.rootDir);
@@ -62,7 +77,7 @@ export function devicesCommand(given: Record<string, unknown>, context: DevicesC
   const unknown = Object.keys(given).filter((field) => !["action", "device"].includes(field));
   if (unknown.length > 0) throw new DevicesCommandError(`Unknown field: ${unknown.join(", ")}. devices takes action (${ACTIONS.join(", ")}) and, with remove, device.`);
   const action = given.action ?? "list";
-  const way = (): Record<string, unknown> => ({ way: wayOf(context), ...(addressOf(context.network) === undefined ? {} : { address: addressOf(context.network) }) });
+  const way = (): Record<string, unknown> => ({ ...wayOf(context), ...(addressOf(context.network) === undefined ? {} : { address: addressOf(context.network) }) });
   if (action === "list") {
     return { ...way(), devices: listed(context).map(({ id, name, pairedAt, lastUsedAt }) => ({ id, name, pairedAt, lastUsedAt })), toPair: toPair(context) };
   }
@@ -91,7 +106,7 @@ export function devicesCommand(given: Record<string, unknown>, context: DevicesC
 
 export function devicesCodeCommand(given: Record<string, unknown>, context: CodeContext): Record<string, unknown> {
   const refuse = (why: string): DevicesCommandError => new DevicesCommandError(`Refused, no code was made and nothing was changed: ${why}. ${toPair(context)}`);
-  const variable = [AGENT_VARIABLE, STARTED_SESSION_VARIABLE].find((name) => (context.environment[name] ?? "") !== "");
+  const variable = markOfAgent(context.environment);
   if (variable !== undefined) throw refuse(`${variable} says an agent is running this command, and the code is the person's alone`);
   if (!context.terminal.isTerminal) throw refuse("there is no terminal to show it in, and only a person at one is shown a code");
   if (Object.keys(given).some((field) => field !== "reopen")) throw refuse("devices-code takes reopen:true and nothing else");
@@ -103,8 +118,10 @@ export function devicesCodeCommand(given: Record<string, unknown>, context: Code
   const now = context.now?.() ?? new Date();
   const { code, until } = openTerminalCode(context.rootDir, now);
   const host = !context.isHostRunning() ? "Start the host (serve) before the code ends." : reopens ? "Start the host again (serve) before the code ends: the one that runs stays on this machine alone." : "";
+  const way = wayOf(context);
+  const closed = way.way === "closed" ? `The way from the network is closed for now: ${way.why} Nothing answers at that address until the host opens it.` : "";
   context.terminal.show(
-    [`Code: ${spacedCode(code)}`, `Open ${address} on the new device and type it there. It is for one device and ends in five minutes, at ${new Date(until).toLocaleTimeString()}.`, ...(host === "" ? [] : [host])].join("\n"),
+    [`Code: ${spacedCode(code)}`, `Open ${address} on the new device and type it there. Type it nowhere else, and never into a chat. It is for one device and ends in five minutes, at ${new Date(until).toLocaleTimeString()}.`, ...[closed, host].filter((line) => line !== "")].join("\n"),
   );
-  return { shown: true, address, until };
+  return { shown: true, address, until, ...(way.way === "closed" ? way : {}) };
 }

@@ -1,6 +1,6 @@
-import type { Card } from "../posture/cards.js";
+import { unreadOf, type Card } from "../posture/cards.js";
 import { PASS_HEADER, PASS_STORAGE } from "../host/pass.js";
-import { esc } from "./templates.js";
+import { esc, shown } from "./templates.js";
 
 /**
  * Card inbox view for the companion server. Renders a milestone's decision
@@ -19,19 +19,19 @@ function optionRow(cardId: string, option: { label: string; tradeoff: string }, 
   const tags = [isRecommended ? "recommended" : "", isDefault ? "default" : ""].filter(Boolean).join(" · ");
   return `<label class="option">
     <input type="radio" name="answer-${esc(cardId)}" value="${esc(option.label)}">
-    <span><b>${esc(option.label)}</b>${tags ? ` <span class="muted">(${esc(tags)})</span>` : ""}<br>
-    <span class="muted">${esc(option.tradeoff)}</span></span>
+    <span><b>${shown(option.label)}</b>${tags ? ` <span class="muted">(${esc(tags)})</span>` : ""}<br>
+    <span class="muted">${shown(option.tradeoff)}</span></span>
   </label>`;
 }
 
 function openCard(card: Card, staleness?: StalenessNote): string {
   const stale = staleness?.stale
-    ? `<p class="stale">⚠ Premises changed since this card was filed: ${staleness.changed.map(esc).join(", ")}. Answer knowingly, or supersede and refile.</p>`
+    ? `<p class="stale">⚠ Premises changed since this card was filed: ${staleness.changed.map(shown).join(", ")}. Answer knowingly, or supersede and refile.</p>`
     : "";
   const origin = card.origin === "audit" ? ` <span class="pill">audit</span>` : "";
   return `<div class="card" data-card="${esc(card.id)}">
-    <h3>${esc(card.id)} <span class="muted">${esc(card.class)}</span>${origin}</h3>
-    <p>${esc(card.context)}</p>
+    <h3>${shown(card.id)} <span class="muted">${shown(card.class)}</span>${origin}</h3>
+    <p>${shown(card.context)}</p>
     ${stale}
     <form data-card-answer="${esc(card.id)}">
       ${card.options.map((option) => optionRow(card.id, option, option.label === card.recommendation.option, option.label === card.default)).join("")}
@@ -42,9 +42,9 @@ function openCard(card: Card, staleness?: StalenessNote): string {
 
 function settledCard(card: Card): string {
   return `<div class="card settled" data-card="${esc(card.id)}">
-    <h3>${esc(card.id)} <span class="muted">${esc(card.status)}</span></h3>
-    <p>${esc(card.context)}</p>
-    ${card.answer ? `<p><b>Answer:</b> ${esc(card.answer)}${card.answeredBy ? ` <span class="muted">— ${esc(card.answeredBy)}</span>` : ""}</p>` : ""}
+    <h3>${shown(card.id)} <span class="muted">${shown(card.status)}</span></h3>
+    <p>${shown(card.context)}</p>
+    ${card.answer ? `<p><b>Answer:</b> ${shown(card.answer)}${card.answeredBy ? ` <span class="muted">— ${shown(card.answeredBy)}</span>` : ""}</p>` : ""}
   </div>`;
 }
 
@@ -89,9 +89,12 @@ export function renderCardsPage(
 ): string {
   const open = cards.filter((card) => card.status === "open");
   const settled = cards.filter((card) => card.status !== "open");
+  const unread = unreadOf(cards);
+  const leftOut = unread === 0 ? "" : `<p class="stale">${unread === 1 ? "1 card of this file could not be read and is" : `${unread} cards of this file could not be read and are`} not shown.</p>`;
   const body = `<div class="wrap">
-    <p class="muted"><a href="/${esc(context.project)}.html">← ${esc(context.project)}</a></p>
-    <h1>Cards · ${esc(context.milestone)}</h1>
+    <p class="muted"><a href="/${esc(context.project)}.html">← ${shown(context.project)}</a></p>
+    <h1>Cards · ${shown(context.milestone)}</h1>
+    ${leftOut}
     ${open.length > 0 ? `<h2 class="muted">Open</h2>${open.map((card) => openCard(card, context.staleness?.[card.id])).join("")}` : '<p class="muted">No open cards.</p>'}
     ${settled.length > 0 ? `<h2 class="muted">Answered / superseded</h2>${settled.map(settledCard).join("")}` : ""}
   </div>`;

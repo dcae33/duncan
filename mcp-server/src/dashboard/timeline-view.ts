@@ -1,5 +1,5 @@
 import type { TimelineView, TimelineEntry } from "../activity/timeline.js";
-import { esc } from "./templates.js";
+import { esc, shown } from "./templates.js";
 
 /**
  * Timeline page render for the companion server — a milestone's derived
@@ -19,11 +19,11 @@ function minutes(ms: number): string {
 
 function entryRow(entry: TimelineEntry): string {
   const time = entry.ts.slice(11, 16); // HH:MM
-  const detail = entry.detail ? ` <span class="muted">${esc(entry.detail)}</span>` : "";
-  const ref = entry.ref ? ` <span class="ref">${esc(entry.ref)}</span>` : "";
+  const detail = entry.detail ? ` <span class="muted">${shown(entry.detail)}</span>` : "";
+  const ref = entry.ref ? ` <span class="ref">${shown(entry.ref)}</span>` : "";
   return `<li>
-    <span class="time">${esc(time)}</span>
-    <span class="label">${esc(entry.label)}${ref}${detail}</span>
+    <span class="time">${shown(time)}</span>
+    <span class="label">${shown(entry.label)}${ref}${detail}</span>
   </li>`;
 }
 
@@ -50,8 +50,8 @@ export function renderTimelinePage(
   const { active, attention, elapsed } = view.clocks;
   const landed = elapsed.filter((entry) => entry.elapsedMs !== undefined).length;
   const body = `<div class="wrap">
-    <p class="muted"><a href="/${esc(context.project)}.html">← ${esc(context.project)}</a></p>
-    <h1>Timeline · ${esc(context.milestone)}</h1>
+    <p class="muted"><a href="/${esc(context.project)}.html">← ${shown(context.project)}</a></p>
+    <h1>Timeline · ${shown(context.milestone)}</h1>
     <p class="muted">${view.basis.events} events · ${view.basis.windows} windows · ${view.basis.idleGapMinutes}m idle threshold${view.basis.corrections > 0 ? ` · ${view.basis.corrections} correction(s) applied` : ""}</p>
 
     <div class="clocks">

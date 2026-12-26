@@ -8,7 +8,7 @@ import { readCommand, wordAsWritten, type CommandReading, type ProgramRun } from
 import type { DecideContext, RuleFinding } from "./decide.js";
 import { workspaceFolders, type LoadedRule } from "./load.js";
 import { UNDERWAY_FILE } from "./move-changes.js";
-import { isOfMemory, MADE_KINDS, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, PROPOSALS_FOLDER, proposalText, type SavedProposal } from "./proposals.js";
+import { ASKED_NOTE_ENDING, isOfMemory, MADE_KINDS, MEMORY_KINDS, openProposal, PROPOSAL_KINDS, PROPOSALS_FOLDER, proposalText, type SavedProposal } from "./proposals.js";
 
 /**
  * The guard of the shipped rule on the memory: the memory folder of every workspace (its rules
@@ -177,6 +177,16 @@ function fieldsIn(input: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A write of a note that the person was asked, for while the rule on the memory is off: that switch opens the saved proposals, and the question for the other kinds stands. */
+export function askedNoteWritten(act: Act, context: DecideContext): string | undefined {
+  const guarded = { ...machineDataPaths(context.rootDir, context.platform), patterns: throughLinks(context.rootDir, [join(context.rootDir, PROPOSALS_FOLDER, `*${ASKED_NOTE_ENDING}`)]) };
+  if (act.kind === "agent") return undefined;
+  const home = context.home ?? homedir();
+  const reading = act.kind === "command" ? readCommand(act.command, act.cwd, home, context.platform) : undefined;
+  const written = act.kind === "write" ? checkWritePath(act, guarded) : checkCommandPaths(reading as CommandReading, act.cwd, guarded, home, (run) => duncanRunOf(run, reading as CommandReading) !== undefined);
+  return written.answer === "breaks" ? written.on : undefined;
 }
 
 export function memoryGuard(rule: LoadedRule, act: Act, context: DecideContext): RuleFinding | "clear" | { cannotJudge: string } {

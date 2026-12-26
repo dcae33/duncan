@@ -21,6 +21,8 @@ import { strangerAnswer, type Asker, type WhoAsks } from "../host/who-asks";
  * nobody. The addresses are the server's own list, so one added and left out of the check fails here.
  */
 
+/** The host names its person, and a stranger must not learn the name. */
+const PERSON = "Marmaduke Quill";
 const DEVICE: Asker = { id: "stand-in", name: "a test device" };
 const NOT_PAIRED = strangerAnswer("<p>Not paired.</p>", "p { margin: 0; }", "");
 const INVENTED = ["/no-such-address", "/api/no-such-write", "/scripts/no-such-script.js", "/sessions/0123456789abcdef0123456789abcdef", "/%2e%2e/secret", "/pair-not"];
@@ -55,7 +57,7 @@ beforeAll(async () => {
   await writeFile(join(project, "project.md"), "# alpha\n\nThe alpha project.\n");
   await writeFile(join(project, "state", "meta.yaml"), "version: 2\nlastUpdated: ''\nactiveMilestones: []\n");
   session = createSession(TEST_ROOT, { project: "alpha", firstWords: "the marmalade words" }).id;
-  handle = await startServer(0, { who, runs });
+  handle = await startServer(0, { who, runs, person: PERSON });
 });
 afterAll(async () => {
   await handle.close();
@@ -102,7 +104,7 @@ const withoutDate = ({ date, ...headers }: IncomingHttpHeaders): IncomingHttpHea
 describe("the list of addresses", () => {
   it("holds the pages, the reads, the streams, the scripts and every write", () => {
     const paths = hostAddresses(session).map((entry) => `${entry.method} ${entry.path}`);
-    for (const expected of ["GET /", "GET /events", "GET /host/sessions", `GET /host/sessions/${session}/stream`, `GET /sessions/${session}`, "GET /rules", "GET /scripts/session.js", "GET /scripts/first-page.js", "GET /open", "POST /api/claim-task", "POST /api/session-start", "POST /api/session-answer-step"]) {
+    for (const expected of ["GET /", "GET /events", "GET /host/sessions", `GET /host/sessions/${session}/stream`, `GET /sessions/${session}`, "GET /rules", "GET /scripts/session.js", "GET /scripts/first-page.js", "GET /open", "POST /api/claim-task", "POST /api/session-start", "POST /api/session-ask", "POST /api/session-answer-step"]) {
       expect(paths).toContain(expected);
     }
   });
@@ -119,6 +121,7 @@ describe("nobody known", () => {
         headers: { ...NOT_PAIRED.headers },
         body: NOT_PAIRED.body,
       });
+      expect({ address, named: JSON.stringify([answer.headers, answer.body]).includes(PERSON) }).toEqual({ address, named: false });
     }
     expect(started).toEqual([]);
   });

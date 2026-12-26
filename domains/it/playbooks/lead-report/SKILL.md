@@ -26,7 +26,7 @@ Run `node mcp-server/dist/cli.js effort-month '{"month":"YYYY-MM","holidays":[..
 ### 2. The narrative, per project
 
 For each project with days, in the order the command returns them, gather:
-- **Shipped** — the completed milestones the command lists; read their `summary.md` entries under `workspaces/{ws}/projects/{project}/summary.md` for the notes; add dated facts from `git -C codebases/{project} log --since={month-start} --until={month-end} --oneline` where the ledger is thin.
+- **Shipped** — the completed milestones the command lists; read their `summary.md` entries under `workspaces/{ws}/projects/{project}/summary.md` for the notes; add dated facts from `git -C codebases/{project} log --since={month-start} --until={month-end} --oneline` where the ledger is thin. In a project with `now.md`, older closings have left `summary.md`: search the month files `history/YYYY-MM.md` too for their `**Completed**` lines, so that none is missed.
 - **In Progress** — the active milestones, dated movement in `todos.md` and `roadmap.md` inside the month, and anything decided (`decisions/` files dated in the month).
 
 ### 3. Compose

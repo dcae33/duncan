@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { CHECK_KIND, type HeavyJobEntry, listJobsOf, registerJob, removeJob, startHeartbeat, withRegistryLock } from "../heavy/registry.js";
-import { EXIT_WAIT_FAILED, type HeavyRunDeps } from "../heavy/run.js";
+import { EXIT_ENDED, EXIT_WAIT_FAILED, type HeavyRunDeps } from "../heavy/run.js";
 import { parseTestOutput } from "../heavy/results.js";
 import { type PackagePlan, type TestsForContext, type TestsForInput, TestsForRefusal, answerFor, findPackage, planTestsFor } from "../tests-for/command.js";
 import { type Copies, openPlaces } from "../tests-for/copies.js";
@@ -294,6 +294,11 @@ async function runAndJudge(check: "tests" | "suite", input: TestsForInput, door:
     const output = outcome.outputs.get(result.package) ?? "";
     const files = result.build === "failed" ? [] : failingTestFiles(output);
     exitCode = exitCode || result.exitCode;
+    // Asked first: all its tests may have passed. A second run of the failing ones alone would not show what kept it open.
+    if (package_ !== undefined && result.build !== "failed" && result.exitCode === EXIT_ENDED) {
+      failing.push(`${result.package}: the run was ended and is no pass${files.length === 0 ? "" : `, with ${files.join(", ")} failing`}`);
+      continue;
+    }
     if (package_ === undefined || files.length === 0) {
       failing.push(`${result.package}: ${result.build === "failed" ? "the build failed" : "the run failed and named no test file"}`);
       continue;

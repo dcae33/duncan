@@ -57,7 +57,7 @@ Format:
 1. Read `workspaces/{ws}/growth/goals.md` for every mounted workspace
 2. Read the workspace profiles (`workspaces/{ws}/profile.md`) for context on long-term goals
 3. Cross-reference with recent work:
-   - Read recently completed milestones from each project's `summary.md` (and `git log` across `codebases/*`) — did any exercise relevant skills?
+   - Read recently completed milestones from each project's `summary.md` (and `git log` across `codebases/*`) — did any exercise relevant skills? In a project with `now.md`, older closings have left `summary.md`: search the month files `history/YYYY-MM.md` too for their `**Completed**` lines, so that none is missed.
    - Check `workspaces/{ws}/decisions/` — were decisions logged that relate to goals?
    - Check `workspaces/{ws}/journal/` — any mentions of skill practice?
 

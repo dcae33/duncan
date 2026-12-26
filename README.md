@@ -101,6 +101,10 @@ An agent can read a rule and still miss it. Duncan gives each rule a level: held
 
 Files of secrets (env files, private keys, credential folders) are out of reach of the sessions Duncan starts, and a hook refuses a shell command that names one. Guide: [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md).
 
+### Hand work to another install
+
+`hand-over` makes a request for a colleague's install or a second one of your own, with the names you listed masked, and writes it into a folder the two share once you have said yes to its whole text. The result comes back the same way. A name that nobody listed can still stand in it. Guide: [`docs/guides/hand-over.md`](docs/guides/hand-over.md).
+
 ### Run sessions from the browser
 
 `serve` opens a local console. Pick a project, write what you want and press Start: the session runs on your machine, you see it work, answer its questions and approve or refuse its steps with buttons, and it keeps going when you close the tab. You can read the sessions you opened in a terminal or VS Code, and see what each costs. Start it in your own terminal, since the link it prints is for your eyes. Guide: [`docs/guides/host-sessions.md`](docs/guides/host-sessions.md). With one setting you can use it from your phone on your home network: [`docs/guides/home-network.md`](docs/guides/home-network.md).
@@ -161,6 +165,7 @@ The table in [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) under "Rules by host" 
 | The commands used most, on one page | [`docs/quick-reference.md`](docs/quick-reference.md) |
 | Command and tool reference | [`mcp-server/TOOLS.md`](mcp-server/TOOLS.md) |
 | Rules, sandbox, secrets and models | [`docs/guides/rules.md`](docs/guides/rules.md), [`docs/guides/sandbox.md`](docs/guides/sandbox.md), [`docs/guides/secrets-and-checks.md`](docs/guides/secrets-and-checks.md), [`docs/guides/model-setting.md`](docs/guides/model-setting.md) |
+| Handing work to another install | [`docs/guides/hand-over.md`](docs/guides/hand-over.md) |
 | Sessions, tests and review | [`docs/guides/host-sessions.md`](docs/guides/host-sessions.md), [`docs/guides/targeted-tests.md`](docs/guides/targeted-tests.md), [`docs/guides/review.md`](docs/guides/review.md) |
 | Writing context, personas and agents | [`docs/guides/writing-project-contexts.md`](docs/guides/writing-project-contexts.md), [`docs/guides/creating-personas.md`](docs/guides/creating-personas.md), [`docs/guides/creating-claude-agents.md`](docs/guides/creating-claude-agents.md), [`docs/guides/creating-gemini-agents.md`](docs/guides/creating-gemini-agents.md) |
 | Token efficiency and loading | [`docs/guides/token-optimization-techniques.md`](docs/guides/token-optimization-techniques.md), [`docs/guides/loading-strategies.md`](docs/guides/loading-strategies.md) |

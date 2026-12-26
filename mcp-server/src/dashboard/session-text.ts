@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { hideCredential } from "../models/credential.js";
+import { signNumber, UNSEEN } from "../utils/unseen-signs.js";
 import { esc } from "./templates.js";
 
 /**
@@ -37,14 +38,11 @@ export function hideKnown(text: string, hidden: readonly string[] = []): string 
   return hidden.filter((secret) => secret !== "").reduce(hideCredential, text);
 }
 
-/** Signs a page draws as nothing or that turn the order of the text around them, but for the joiner inside an emoji. */
-const UNSEEN = /(?!(?<=\p{Extended_Pictographic}[\u{fe0f}\u{1f3fb}-\u{1f3ff}]?)\u200d(?=\p{Extended_Pictographic}))(?![\n\t])[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/gu;
-
 /** What a session wrote with every unseen sign shown by its number: taken out, the page would still say something other than what runs. */
 function seen(text: string, hidden: readonly string[]): string {
   return hideKnown(text, hidden)
     .replace(/\r\n/g, "\n")
-    .replace(UNSEEN, (sign) => `\u27e8U+${(sign.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}\u27e9`);
+    .replace(UNSEEN, (sign) => `\u27e8${signNumber(sign)}\u27e9`);
 }
 
 /** Text from a session on one line, such as a file's name or what a step was about. */

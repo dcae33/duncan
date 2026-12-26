@@ -36,6 +36,8 @@ for dir in codebases/*/; do ... done
 
 **Task state** — read per the **Task-status** and **In-progress / blocked** patterns in `domains/it/reading-project-state.md` (each project's `state/milestones/*.yaml` gives current `status`/`assignee`). Recent *completed* work is dated via `summary.md` + the commits above — milestone YAMLs have no per-task timestamps, so cross-reference commits to attribute "done since last standup".
 
+In a project with `now.md`, older closings have left `summary.md`: search the month files `history/YYYY-MM.md` too for their `**Completed**` lines, so that none is missed.
+
 **Check for blockers**: any `workspaces/{ws}/inbox/questions.md` items tagged as blocking, in each workspace.
 
 **Check journal**: read `workspaces/{ws}/journal/` for the most recent entry if it exists.

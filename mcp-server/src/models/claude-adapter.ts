@@ -37,6 +37,11 @@ export interface ApprovalServer {
   quietLimitMs: number;
 }
 
+export interface HostRunCommand extends SessionTools {
+  /** The person's words, which never stand on the command line: every account of the machine can read that. */
+  input: string;
+}
+
 /** One run of a session of the host: one message of a conversation. */
 export interface HostRunRequest {
   message: string;
@@ -46,6 +51,10 @@ export interface HostRunRequest {
   approvals?: ApprovalServer;
   /** The install's own allow rules, which the CLI ignores in a folder it does not hold as trusted. */
   allow?: readonly string[];
+  /** A run that only reads: it is given the tools that read, find files and search in them and no other, with nobody to ask; the two fields above do not count for it. */
+  readsOnly?: boolean;
+  /** The folders a run that only reads may read, as absolute paths; without them it is allowed none by rule. */
+  readable?: readonly string[];
 }
 
 export interface HostAdapter {
@@ -77,8 +86,8 @@ export interface HostAdapter {
   doorVariables: (doorAddress: string) => Record<string, string>;
   /** The tools of a session that reads and searches files, writes them and has a shell, given the script that guards the shell. */
   sessionTools: (guardScript: string) => SessionTools;
-  /** The command-line options and the settings of a run of a session of the host, without the program, the settings file and the model. */
-  hostRun: (request: HostRunRequest) => SessionTools;
+  /** The command-line options, the settings and the input of a run of a session of the host, without the program, the settings file and the model. */
+  hostRun: (request: HostRunRequest) => HostRunCommand;
   /** The allow rules of a folder's own settings files, as a session opened there by hand would read them. */
   folderAllowRules: (folder: string) => string[];
   /** Whether a run that was to continue a conversation ended because the CLI holds no record of it. */
@@ -178,6 +187,9 @@ function allowRulesOf(path: string): string[] {
   }
 }
 
+/** The rule that allows reading in a folder. A rule is read as a pattern, so what a folder's name holds of a pattern's marks is written as itself. */
+const readRuleOf = (folder: string): string => `Read(/${folder.replace(/[\\()[\]*?{}]/g, "\\$&")}/**)`;
+
 export const claudeAdapter: HostAdapter = {
   files: CLAUDE_FILES,
 
@@ -252,7 +264,8 @@ export const claudeAdapter: HostAdapter = {
   },
 
   hostRun: (request) => {
-    const { approvals } = request;
+    const readsOnly = request.readsOnly === true;
+    const approvals = readsOnly ? undefined : request.approvals;
     // Nobody to answer is said to the CLI, which then refuses at once what would be asked.
     const asking = approvals === undefined
       ? ["--permission-prompts", "none"]
@@ -260,7 +273,6 @@ export const claudeAdapter: HostAdapter = {
     return {
       arguments: [
         "-p",
-        request.message,
         "--output-format",
         "stream-json",
         "--verbose",
@@ -273,9 +285,13 @@ export const claudeAdapter: HostAdapter = {
         // Only the approval server starts: the install's own servers are not the run's.
         "--strict-mcp-config",
         ...asking,
+        // The finding and searching tools are there only where a run names them. A later message that begins with a slash runs no command of the install; one of the command line's own it answers itself, and nothing is done.
+        ...(readsOnly ? ["--tools", READING_TOOLS.join(","), "--disable-slash-commands"] : []),
         ...continueArguments(request.conversation),
       ],
-      settings: { permissions: { defaultMode: "default", allow: [...(request.allow ?? [])] } },
+      // A question is allowed to read by place and never by name: a folder the command line is not told of would be asked about, and nobody can be.
+      settings: { permissions: { defaultMode: "default", allow: readsOnly ? (request.readable ?? []).map(readRuleOf) : [...(request.allow ?? [])] } },
+      input: request.message,
     };
   },
 

@@ -165,6 +165,7 @@ async function hostRun(request: Omit<HostRunRequest, "approvals"> & { withApprov
   let argv: string[] = [];
   const result = await startSession({
     argv: (values) => (argv = [join(binDir, CLAUDE_PROGRAM), ...tools.arguments, "--settings", values.settingsPath ?? settingsPath, ...(values.model === undefined ? [] : ["--model", values.model])]),
+    input: tools.input,
     cwd: fixture.root,
     timeoutMs: 150_000,
     settingsPath,
@@ -179,10 +180,10 @@ async function hostRun(request: Omit<HostRunRequest, "approvals"> & { withApprov
   return { argv, result, results: toolResults(result.stdout), end: endOf(result.stdout), settingsGiven: tools.settings };
 }
 
-/** The argv as the notes give it: the guard's path, the prompt and the settings file named for what they are. */
+/** The argv as the notes give it: the guard's path and the settings file named for what they are. */
 const shown = (argv: string[]): string =>
   argv
-    .map((argument, index) => (index === 0 ? CLAUDE_PROGRAM : argv[index - 1] === "-p" ? JSON.stringify(argument) : argv[index - 1] === "--settings" ? "<the session's settings>" : argv[index - 1] === "--mcp-config" ? `'${argument.replaceAll(fixture.base, "<base>")}'` : argument))
+    .map((argument, index) => (index === 0 ? CLAUDE_PROGRAM : argv[index - 1] === "--settings" ? "<the session's settings>" : argv[index - 1] === "--mcp-config" ? `'${argument.replaceAll(fixture.base, "<base>")}'` : argument))
     .join(" ");
 
 const summary = (ran: HostRun): Record<string, unknown> => ({
@@ -289,17 +290,20 @@ const scratch = (name: string): string => join(fixture.root, ".ai", "scratch", n
   });
 
   it("refuses a step the install denies, whatever else allows it, and never asks", async () => {
-    writeFileSync(join(fixture.root, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: ["Bash(git commit:*)"] } }));
-    await startStandIn([bash("git commit --allow-empty -m 'a step the install denies'"), said("done")]);
+    // A step the rules' guard has no rule for, so that it is the deny list that refuses it.
+    const mark = scratch("denied.txt");
+    writeFileSync(join(fixture.root, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: ["Bash(truncate:*)"], deny: ["Bash(truncate:*)"] } }));
+    await startStandIn([bash(`truncate -s 0 ${mark}`), said("done")]);
     stub.answerWith([{ behavior: "allow" }]);
     const allow = claudeAdapter.folderAllowRules(fixture.root);
     const ran = await hostRun({ message: "Take the step.", allow });
     seen["a step the install denies"] = { ...summary(ran), toolWasSent: stub.asked().map((question) => question.arguments) };
-    expect(allow).toContain("Bash(git commit:*)");
+    expect(allow).toContain("Bash(truncate:*)");
     expect(ran.result.exitCode).toBe(0);
     expect(stub.asked()).toEqual([]);
     expect(ran.results).toHaveLength(1);
     expect(ran.results[0]).toMatchObject({ isError: true, text: expect.stringContaining("denied") as string });
+    expect(existsSync(mark)).toBe(false);
   });
 
   it("refuses a step that would be asked when nobody answers, and says so", async () => {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { COMMANDS, LAYERS, missingFrom, neededParts, partOf } from "../layers";
 import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
 import { commandImports, topOf } from "./helpers/layer-check";
+import { AS_IN_A_TERMINAL } from "./helpers/terminal";
 
 /**
  * The built engine with folders taken out of a copy of it: the workflow goes from a spec to a closed
@@ -166,7 +167,7 @@ async function runHooks({ fixture }: Engine): Promise<Record<string, Ended>> {
 /** The console of an engine: started, a few pages read, stopped and awaited. */
 async function readConsole({ fixture, built }: Engine, pages: string[]): Promise<Record<string, number>> {
   return inTurn(async () => {
-    const child = spawn("node", [join(built, "cli.js"), "serve", '{"port":0}'], { cwd: tmpdir(), env: fixture.environment(), timeout: LIMIT_MS, killSignal: "SIGKILL" });
+    const child = spawn("node", [...AS_IN_A_TERMINAL, join(built, "cli.js"), "serve", '{"port":0}'], { cwd: tmpdir(), env: fixture.environment(), timeout: LIMIT_MS, killSignal: "SIGKILL" });
     const end = ended(child);
     let said = "";
     try {

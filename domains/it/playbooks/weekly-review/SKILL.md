@@ -22,6 +22,8 @@ File-based state has **no per-task timestamps**, so dated "this week" activity c
 
 **Milestones completed this week** — scan each project's `summary.md` for completion entries dated within `{monday}`–`{next_monday}` (the `complete` command stamps these). Cross-check with milestone YAMLs where all tasks are `done`.
 
+In a project with `now.md`, older closings have left `summary.md`: search the month files `history/YYYY-MM.md` too for their `**Completed**` lines, so that none is missed.
+
 **Work completed this week** — derive from git commits in the window (below) plus the milestones whose summary entries fall in the window; attribute by project.
 
 **Git activity across all codebases**:

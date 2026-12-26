@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { currentBootId, lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
+import { currentBootId, dropEmptyLock, lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
 // The folders of sandboxed sessions lie on disk, since a folder in memory would take from what this machine has to run on, and outside the system's temporary folder, which a session sees as its own.
 import { replacePlain } from "../utils/plain-write.js";
 import { isStarterGone, processSpaceOf, RUN_FILE, SESSION_FOLDER_PREFIX, SESSION_FOLDERS_PARENT, startTimeOf, whoseFolder, type OwnerOf } from "../utils/session-folders.js";
@@ -83,6 +83,8 @@ export interface SessionRequest {
   /** Added to the process environment for the session only. */
   environment?: NodeJS.ProcessEnv;
   pidFile?: string;
+  /** Given to the program on its input, which is closed after it; without it the program is given none. */
+  input?: string;
   settingsPath?: string;
   /** A model's own name, which wins over the class. */
   model?: string;
@@ -105,6 +107,8 @@ export interface SessionRequest {
   writesWorkingFolder?: boolean;
   /** A session of the host at the install's root, which writes what a person working there writes and nothing that guards it. */
   isHostSession?: boolean;
+  /** A session at the install's root that only reads: it sees what a session of the host sees, and writes what the install's hooks write and nothing else of the install. */
+  readsOnly?: boolean;
   /** The folder that keeps the session's conversation, so that a later run can continue it. */
   conversationFolder?: string;
   /** Told what the person should know of the run's view, before the session starts. */
@@ -212,6 +216,12 @@ function credentialOf(setting: ModelSetting, install: ModelInstall | undefined):
     if (error instanceof CredentialError) throw new Refused("model-credential", error.message);
     throw error;
   }
+}
+
+/** Where the CLI keeps its sign-in for a run of this environment: as the path names it and by its real path. */
+function signInPaths(files: HostFiles, environment: NodeJS.ProcessEnv): string[] {
+  const written = join(machineFacts(environment, environment.HOME ?? homedir(), files).host?.folder ?? "", files.signIn);
+  return [...new Set([written, realPathOf(written)])];
 }
 
 const CAP_OPTION = "--max-budget-usd";
@@ -356,11 +366,8 @@ async function underPlacedLock<T>(at: RunFolders, failed: Failed, action: (lock:
   try {
     while (!tryLock(lock, deadline)) await new Promise((wake) => setTimeout(wake, 20));
   } catch (error) {
-    try {
-      releaseLock(lock);
-    } catch {
-      // What stopped the taking stops this too.
-    }
+    // A taking that a fault stopped may have left the folder it made.
+    dropEmptyLock(lock);
     throw lockFault(error);
   }
   try {
@@ -496,6 +503,13 @@ export function engineFolder(): string | undefined {
   return entry !== undefined && basename(dirname(entry)) === "dist" ? dirname(dirname(entry)) : undefined;
 }
 
+/** The sentence of an install that is a trial, where a session of it would have to run inside; for who has to know before anything is made. */
+export function trialRefusal(install: ModelInstall): string | undefined {
+  if (install.outsideSandboxForTests === true) return undefined;
+  const standing = installStanding();
+  return standing.kind === "trial" ? trialSentence(standing) : undefined;
+}
+
 /** Whether the session runs inside, and how; a session that should and cannot is refused, before anything is set aside. */
 function fenceOf(install: ModelInstall | undefined): Fence {
   if (install?.outsideSandboxForTests === true) return { sandboxed: false };
@@ -564,6 +578,7 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
         ...(request.readable === undefined ? {} : { readable: request.readable }),
         ...(request.withoutInstall === true ? { withoutInstall: true } : {}),
         ...(request.isHostSession === true ? { isHostSession: true } : {}),
+        ...(request.readsOnly === true ? { readsOnly: true } : {}),
         ...(request.conversationFolder === undefined ? {} : { transcriptsFolder: request.conversationFolder }),
         ...(run.settingsPath === undefined || !run.settingsPath.startsWith(`${sessionFolder}/`) ? {} : { settingsFile: run.settingsPath }),
         sessionFolder,
@@ -594,7 +609,7 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
   } catch (error) {
     return notBuilt(request, error);
   }
-  const result = await runProcess(command.argv, request.cwd, request.timeoutMs, command.environment, request.pidFile, run.follow, run.stop, { environmentAlone: true });
+  const result = await runProcess(command.argv, request.cwd, request.timeoutMs, command.environment, request.pidFile, run.follow, run.stop, { environmentAlone: true, ...inputOf(request) });
   const seen = before;
   if (seen !== undefined) tellingFailure(request, () => newSince(seen, written ?? []).forEach((sentence) => say(request, sentence)));
   return toldOfChange(request, result);
@@ -692,7 +707,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
         const follow = followerOf(request, (line) => line);
         const result =
           sessionFolder === undefined
-            ? await runProcess(argv, cwd, timeoutMs, environment, pidFile, follow, stop.signal)
+            ? await runProcess(argv, cwd, timeoutMs, environment, pidFile, follow, stop.signal, inputOf(request))
             : await runInside({ fence, install, sessionFolder, argv, request, signIn: setting.signIn, settingsPath, doors: [], job: environment, folders, failed, ...(follow === undefined ? {} : { follow }), stop: stop.signal });
         end = endOf(result, request.conversationCostUsd);
         return { ...result, signInFound: "not-proven", sandbox, ...recordOf(admitted) };
@@ -701,9 +716,11 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       }
     }
 
+    // Whatever else it may read, a run that only reads is never shown the CLI's own sign-in: nobody is there to be asked.
+    const signInDenials = request.readsOnly === true ? signInPaths(adapter.files, { ...process.env, ...environment }).flatMap(adapter.readDenials) : [];
     let settingsPath = request.settingsPath;
     if (credential !== undefined && setting.credentialFile !== undefined) {
-      const denials = [...secretListDenials(), ...[...new Set([setting.credentialFile, credential.realPath])].flatMap(adapter.readDenials)];
+      const denials = [...secretListDenials(), ...signInDenials, ...[...new Set([setting.credentialFile, credential.realPath])].flatMap(adapter.readDenials)];
       const service = adapter.keptService({ ...setting, address: setting.address ?? install?.vendorAddress }, credential.value);
       const kept = { ...service, onCredentialRefused: () => ((credentialRefused = true), stop.abort(`the session was ended: ${service.address} refused the credential`)) };
       keeper = sessionFolder === undefined ? await startKeyKeeper(kept) : await startKeyKeeper(kept, { port: KEEPER_DOOR_PORT, parent: sessionFolder });
@@ -711,7 +728,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text, sessionFolder));
     } else if (setting.signIn === "subscription") {
       // A settings file in the session's folder can name another address, and a file given with the command wins over the folder's.
-      const text = await fencedSettings(request.settingsPath, secretListDenials(), adapter.vendorSettingsVariables(install?.vendorAddress));
+      const text = await fencedSettings(request.settingsPath, [...secretListDenials(), ...signInDenials], adapter.vendorSettingsVariables(install?.vendorAddress));
       ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text, sessionFolder));
       if (sessionFolder !== undefined) {
         vendorDoor = await startVendorDoor({ hosts: install?.vendorAddress === undefined ? adapter.vendorHosts : [], port: VENDOR_DOOR_PORT, parent: sessionFolder });
@@ -744,7 +761,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       };
       const result =
         sessionFolder === undefined
-          ? await runProcess(argv, cwd, timeoutMs, sessionEnvironment(adapter, setting, keeper, environment), pidFile, follow, stop.signal)
+          ? await runProcess(argv, cwd, timeoutMs, sessionEnvironment(adapter, setting, keeper, environment), pidFile, follow, stop.signal, inputOf(request))
           : await runInside({
               fence,
               install,
@@ -796,6 +813,8 @@ async function run(request: SessionRequest): Promise<SessionResult> {
   }
 }
 
+const inputOf = (request: SessionRequest): { input?: string } => (request.input === undefined ? {} : { input: request.input });
+
 /** What a stop asked by the request's signal says in the result. */
 const stoppedReason = (signal: AbortSignal | undefined): string => (typeof signal?.reason === "string" ? signal.reason : "the session was stopped");
 
@@ -827,7 +846,7 @@ async function ownCopy(settingsPath: string, sessionFolder: string): Promise<str
 
 /** How a run ended for the count: a process that could not start gives its cap back, and one with no printed cost is counted at its cap. */
 function endOf(result: ProcessResult, conversationCostUsd: number | undefined): SessionEnd {
-  if (result.spawnError !== undefined || neverStarted.has(result)) return { notStarted: true };
+  if (result.spawnError !== undefined || result.neverBegan === true || neverStarted.has(result)) return { notStarted: true };
   const end = reportedEnd(result.stdout);
   if (conversationCostUsd === undefined || end.costUsd === undefined) return end;
   // The CLI reports a continued conversation's whole total; the increase is taken here, so the conversation is not named for the count to take it again.
