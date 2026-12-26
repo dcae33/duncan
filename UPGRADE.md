@@ -2,6 +2,30 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.27 (2026-12-26)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.27 and has nothing else to apply. Handing work over, the service, the console on an interface and the page of now are each off until you set them up.
+- **The upgrade adds two lines to the generated settings file.** They keep an agent from the tables that turn the stand-ins of a hand-over back into names. A settings file with entries of your own is left as it is, and the upgrade names the lines that wait.
+- **More is refused to an agent on Claude Code:** a `keep` you were not asked about, a change of `instance.yaml` or of the `workspace.yaml` of a mounted workspace, and `rules-set`, `apply-proposal`, `promote` and `retire` given the whole text. In your own terminal they work as before.
+- **`heavy-run` has a new exit code, 124,** for a run it ended itself: at the limit you set, or because Jest had finished and did not exit. A second `serve` on one install ends with 78, before it was 1. Scripts of yours that read these codes need a look.
+
+### What you need to do
+
+- **End all sessions of the console and stop it before you start the new one,** and let heavy jobs finish first. Do not run two versions side by side on one install.
+- **Start a new agent session,** as after every upgrade.
+- **For the service, a tunnel or a second person,** follow `docs/guides/home-network.md`. Print the description of the service again after each upgrade; `upgrade` reminds you.
+- **For handing work over,** make your list of names first: `docs/guides/hand-over.md`.
+
+### Good to know
+
+- **A test that leaves something open now fails its run** where Jest says it did not exit. `--detectOpenHandles` names what is open.
+- **Add three lines to the ignore file of a workspace you keep in git** if you begin to use the page of now and do not want the new places tracked: `**/projects/*/now.md`, `**/projects/*/later.md` and `**/projects/*/history/`.
+- **What was tried of the console from outside:** one Android phone through a WireGuard tunnel, on the same WiFi as the machine. Not tried: a restart, a sleep, the way from outside the home, an iPhone, and two accounts on one machine.
+- **Not tried by a person yet:** handing work over in a real session of Claude Code, and a question asked from the phone. Both are held by tests, and the hand-over was attacked by a separate checker with two installs side by side.
+- **Going back to 1.0.26:** put an address in place of an interface's name in `hostNetwork`, and take the service out, since 1.0.26 has no part of either. It does not list questions, does not search `history/`, and does not keep an agent from the tables in `assistant/hand-over/`: close your hand-overs before, or delete that folder. The change back in `instance.yaml` is made by your own hand.
+
 ## 1.0.26 (2026-12-25)
 
 ### What changed

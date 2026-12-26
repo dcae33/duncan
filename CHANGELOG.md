@@ -2,6 +2,45 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.27 (2026-12-26)
+
+You can ask a question that changes nothing, hand work to another install, run the console as a service, and keep a project's records small.
+
+### New
+- **Ask a question from the console or your phone.** Write it in the box and press "Ask". It is answered from your files, with nothing to allow. It cannot change your workspaces, codebases or scratch folder, and has no shell and no web. What it reads goes to the vendor of the model, as in a session, and its cost counts against your spending limit.
+- **Hand work to another install.** `hand-over` writes a request into a folder that two installs share, and the result comes back the same way. The names on your lists, e-mail addresses, and telephone and account numbers in their usual forms are replaced by stand-ins. You see the whole text first, and it leaves on your yes. Masking does not find everything: a name on no list stays. The guide shows what slips through: `docs/guides/hand-over.md`.
+- **The console runs as a service.** `host-service` prints the description for systemd and the lines to type, so that the console is there after a restart. The guide also has the steps for reaching it from outside your home through a WireGuard tunnel of your own.
+- **The console follows a network that changes.** `hostNetwork` takes the name of a network interface in place of an address. When the address goes, the console closes the way and opens it again when it can; sessions go on and devices stay paired.
+- **Two people on one machine.** Each has an account, an install and a console of their own, and with `hostPerson` every page says whose it is. The console names folders of yours that other accounts can read, with the line that closes them.
+- **A page that says where a project stands.** A project with a `now.md` gets that page at the start of a session. The sizes of `now.md`, `todos.md` and `summary.md` are then held: a save over the limit is refused and says what to move. `history-move` takes what is past out of a file, word for word, into one file a month, where `find` still reads it. A project without `now.md` stays as it is. The guide: `docs/guides/room-to-grow.md`.
+
+### Changes
+- **Who waits for a heavy job reads what that job does:** how long it has used no processor time, and its last line, with what has the form of a secret hidden.
+- **A Jest that has finished and does not exit is ended** after half a minute without work, and counts as no pass. `limitMinutes` ends any run at a limit you set. Nothing else is ended for standing still.
+- **An interrupted heavy job goes with all it started,** also when its terminal is closed.
+- **An agent keeps nothing you were not asked about.** On Claude Code, `keep` in an agent's session refuses a proposal whose question never came. `rules-set`, `apply-proposal`, `promote` and `retire` given the whole text refuse there too.
+- **An agent cannot change where your workspaces lie or whether one may leave:** `instance.yaml` and the `workspace.yaml` of a mounted workspace are yours to edit.
+- **A run is not cut for the time the machine slept.** When a run loses its connection to the model it ends as interrupted, and "Go on" goes on with it.
+- **Where no session could start, the console says so first,** with what is missing, such as a sign-in or a spending limit, in place of the form.
+- **`find` answers in a new install from your records.** Duncan's own texts come only when the question is about Duncan, and it says when it held some back.
+- **More unseen signs show by their number,** on every page that shows what others wrote.
+
+### Fixes
+- **A lock left by a program that crashed opens again,** and two commands no longer hold one at the same time. Plans closed at the same moment all stand in the summary.
+- **Every answer to a card is saved** when several come at once.
+- **A stop in the first moments of a session ends it whole.** Before, the sandbox and its program could go on alone. What a session or a heavy job started in a group of its own is ended with it too.
+- **A run stopped before it began gives its share of the spending limit back.**
+- **`heavy-run` names a folder that does not exist at once,** in place of a missing program.
+- **A step on the phone takes no tap for the first 1.2 seconds** after it appears on an open page, so that a tap meant for something else allows nothing.
+
+### Known and open
+- The benchmark still runs the code of a finished run outside the sandbox when it grades it. Until that is changed, run a benchmark only on tasks and texts you trust.
+- On a subscription, a session can read the sign-in file of the vendor's command line. A question cannot.
+- A request from another install is a text somebody else wrote, and agents are not yet fenced for it. Read a stranger's request yourself before an agent does.
+
+### Guides and reference
+- New: `docs/guides/hand-over.md` and `docs/guides/room-to-grow.md`. `docs/guides/home-network.md` has the service, the tunnel, sleep and two people, and says at each part what was tried. `docs/guides/host-sessions.md`, `docs/guides/sandbox.md` and `mcp-server/TOOLS.md` have the changes above.
+
 ## 1.0.26 (2026-12-25)
 
 A release for safety. If you start sessions from the console or a phone, take it before you go on using them.
