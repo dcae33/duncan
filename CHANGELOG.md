@@ -2,6 +2,54 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.28 (2026-12-26)
+
+A plan's finished work can be reviewed with marks, a program of your own can run the console's sessions, and the benchmark grades inside the sandbox. If you use the console of 1.0.27, read the first two points under Safety.
+
+### New
+- **A review with marks for finished work.** Ask for it when the tasks of a plan are done. Duncan runs the plan's checks. One fresh session then judges five parts in words, Duncan checks that the evidence it names is there, and the risk of shipping is rated apart. Work with a gap goes back to its builder, at most twice. You get one page to approve from, send back or ask about, and your answer is kept only on your yes. The review only advises: it merges and releases nothing, and no real model has tried it yet. The guide: `docs/guides/review.md`.
+- **A script of your own can run the console's sessions.** Set `hostProgram` in `config.json` with the path of a pass file. The console then answers only a program on this machine that has the pass, and prints no link. The program starts sessions, follows them, answers what they ask and stops them. What it is promised has a number, told at `GET /host/surface`. The guide: `docs/guides/host-for-a-program.md`.
+- **On such a console a session can carry a name,** given at its start. An act with another name is refused, and a list, a session or a stream asked for one name shows nothing of another's. The console can count sessions per name, and one that waits for its person can leave its place to others.
+- **A session can be started with a reach.** Name the folders it reads and the folders it writes. It sees those, a folder of its own and what the command line needs to run, and nothing else of your install: no other project, no other session's records, none of your settings, instructions or memory. Every shell command of such a session waits for a yes, also one that only lists or searches.
+- **A message can carry a cap.** `capUsd` is the most that one run may spend. It is refused on a subscription, where nothing could hold it. The install's own limit still holds when it is smaller. Each ended run stands on the session's record with its cost, its cap and how it ended.
+- **A gateway can be told whom each session is for.** Set `nameHeader` with `models-setup`: the session's name goes into that header, and what the session itself sent there is taken out. It is refused with `key` or `subscription`. The guide: `docs/guides/model-setting.md`.
+- **A page of knowledge can name the projects its topic is connected to,** with a few words on how. The search, the graph and the console tell them, and a question that names the other project finds the page. A connection from a workspace that may be synced to a project of one that never leaves is told nowhere. The guide: `docs/guides/knowledge-base.md`.
+
+### Safety
+- **A session can hold the console of 1.0.27 still, and no longer this one.** A named pipe is a file that makes its reader wait until somebody writes into it. In 1.0.27 a session could put one where the console reads: in its folder of questions, a workspace, a codebase or the activity records. The console then waited for ever, with every session in it. Earlier versions were not tried. The console now reads what a session can write only where it is a plain file. A page that needs the file leaves it out or answers with an error until the pipe is gone, and the others go on. We know of no case.
+- **A gateway's address without the sign-in `gateway` was dropped in silence.** With `signIn` `key` or `subscription` the sessions went to the vendor, while the setting read as if they went to your gateway. Now no session starts, and a sentence says what to take out. If you meant a gateway, renew the key: see `UPGRADE.md`.
+- **The benchmark runs the code of a finished run inside the sandbox when it grades it.** Until this release that code ran outside, with all you can reach. The tests of a task now have no network, no sign-in, no home folder and nothing of the install. Where the sandbox cannot be built, nothing is graded.
+- **A credential file stays hidden and denied when the model setting is broken,** as long as the setting names it by its full path.
+- **What a reviewer leaves in its copy is kept without following a link,** and a file or folder made to be unreadable no longer loses the review.
+
+### Refused now
+- **Every session under a model setting with an entry for a gateway beside another sign-in:** `address`, `confirmedAddress`, `credentialKind` or `budgetPath` with `signIn` `key` or `subscription`.
+- **Closing a plan that was reviewed with marks before you approved it,** or after its files changed since your approval. A plan that was never reviewed closes as before.
+- **`benchmark-task-check` on a trial install,** as everything Duncan starts by itself in a sandbox.
+- **A benchmark task whose check ran outside the sandbox.** The refusal names the command that makes the check again; it starts no model.
+- **A run too large to grade:** its copy may take 2 GB, 200,000 files and folders and 120 seconds. Such a run is recorded without a grade and the round goes on.
+
+### Changes
+- **The start of a plan's work is kept at its first claim,** for every plan, so that a review can say which commits its start leaves out.
+- **The night's report names the sign-in as you wrote it** when the model setting is refused, and gives that reason.
+
+### Fixes
+- **A review ended by force no longer leaves its copy of your code behind for good.** The next review clears it away.
+
+### Known and open
+- No real model has answered the brief of the review with marks. No second reviewer looks, and no review starts by itself.
+- An agent with a full shell can write a review's answer file by hand. The review is a rail for agents that mean well and no wall.
+- On a subscription, a session can read the sign-in file of the vendor's command line. A question cannot. A session with a reach is kept from it by the command line's rules, but a shell command you allow can still print it.
+- A session without a reach, and a question, read the records of every session of the console, the own folders of sessions with a reach among them.
+- A run that ends without a report and had no cap adds nothing to the count of what was spent. Give every run a cap where the count matters.
+- Some commands in the terminal and the hooks still wait for a pipe laid in place of a file they read, until it is gone. That holds up the one command or step and not the console.
+- Safe access to the logs of your systems is not in this release.
+- What no person has tried yet stands in `UPGRADE.md`, under "Good to know".
+- A benchmark task that names a file to leave out through a link in another of its sources does not leave it out. Name each file by its own place.
+
+### Guides and reference
+- New: `docs/guides/host-for-a-program.md`. `review.md`, `sandbox.md`, `model-setting.md`, `host-sessions.md` and `knowledge-base.md` in `docs/guides/`, the page of the benchmarks and `mcp-server/TOOLS.md` have the changes above.
+
 ## 1.0.27 (2026-12-26)
 
 You can ask a question that changes nothing, hand work to another install, run the console as a service, and keep a project's records small.

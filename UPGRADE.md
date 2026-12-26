@@ -2,6 +2,46 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.28 (2026-12-26)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.28 and has nothing else to apply. The review with marks, the console for a program, names, reaches, caps and connected projects are each off or unused until you ask for them.
+- **A model setting with an entry for a gateway beside `key` or `subscription` is refused.** 1.0.27 dropped such an entry in silence and sent the sessions to the vendor. An install that has one starts no model session until it is put right.
+- **The console of 1.0.27 can be held still by a session.** A named pipe in place of a file that the console reads stops it, with every session in it. 1.0.28 reads such a file no more.
+- **The checks of your benchmark tasks have to be made again,** since they ran outside the sandbox. A task whose tests need a program in your home folder, the network or a git name fails there until you change it: read "Where a task is graded" in `domains/it/benchmarks/README.md`.
+- **The first `refresh-graph` in an install with workspaces makes the graph anew,** once.
+
+### What you need to do
+
+- **End all sessions of the console and stop it before you start the new one,** and let heavy jobs finish first. Do not run two versions side by side on one install.
+- **Run `models-status`.** If it refuses the setting, take the entry it names out of `models` in `config.json`, or set `signIn` to `gateway`.
+- **If you had meant a gateway there, renew the key.** Your sessions never reached the gateway. With `signIn` `key` the credential in your file went to the vendor, in every session and in the test that `models-setup` makes. Have the gateway give you a new one, put it into the file, and run `models-setup` again.
+- **An address that stands only in a workspace's shared part** is not refused with `key` or `subscription`. `models-status` says that it does not count.
+- **Before the next benchmark round, run `benchmark-task-check` for each task.** It starts no model. A trial install refuses it: run it in your own.
+- **If the console of 1.0.27 has stopped answering,** look for a pipe from the install's root: `find -L workspaces codebases assistant .ai/scratch -type p`. Stop the console, take the pipe away and go on with the upgrade.
+- **Start a new agent session,** as after every upgrade.
+
+### Good to know
+
+- **A grade from before and one from now were made in different places.** A record made inside says so under `sandbox`. A test may have passed outside and fail inside, so bear that in mind when you compare rounds.
+- **What no person has tried.** All of this is held by tests and by attacks written for it, with a stand-in for the model:
+  - a review with marks, by a real model or on a plan somebody waited for;
+  - a console run by a program somebody uses, over days;
+  - a session with a reach on real work, and whether being asked before every shell command is bearable;
+  - a real gateway that reads the header with the name, and a real bill beside the costs on the records;
+  - a benchmark round graded inside the sandbox with real runs;
+  - connected projects in anyone's own knowledge pages;
+  - the new pages, looked at in a browser.
+- **Still not tried from 1.0.27:** the console after a restart and after a sleep, handing work over in a real session, and a question asked from the phone.
+- **Going back to 1.0.27** was not tried. From the code:
+  - Take `hostProgram` out of `config.json` first. 1.0.27 does not know it and would start the console for a person, with a link.
+  - Take `nameHeader` and `takenOut` out of `models`.
+  - 1.0.27 does not list a session that has a name, a reach or a cap. The records stay where they are.
+  - A plan reviewed with marks closes there without your approval being asked for.
+  - A named pipe can hold the console still again.
+  - The benchmark grades outside the sandbox again: run it only on tasks and texts you trust.
+
 ## 1.0.27 (2026-12-26)
 
 ### What changed
