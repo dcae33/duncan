@@ -21,13 +21,13 @@ function placeSide(options: string[] = [], extra: Record<string, unknown> = {}):
 
 const context = (extra: Partial<BenchmarkRunContext> = {}): BenchmarkRunContext => fixture.context({ agentEnvironment: { HOME: join(fixture.base, "home") }, ...extra });
 
-async function plan(): Promise<string> {
-  await checkTask({ task: "add-total" }, context());
-  return (await planRound({ tasks: ["add-total"], configs: ["plain"], repeats: 1 }, context())).plan.planId;
+async function plan(extra: Partial<BenchmarkRunContext> = {}): Promise<string> {
+  await checkTask({ task: "add-total" }, context(extra));
+  return (await planRound({ tasks: ["add-total"], configs: ["plain"], repeats: 1 }, context(extra))).plan.planId;
 }
 
 async function runOnce(extra: Partial<BenchmarkRunContext> = {}): Promise<RunRecord> {
-  const planId = await plan();
+  const planId = await plan(extra);
   await runRound(planId, context(extra));
   return (await readRecords(fixture.benchmarksDir)).find((record) => record.roundId === planId)!;
 }

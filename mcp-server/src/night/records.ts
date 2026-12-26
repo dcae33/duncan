@@ -102,8 +102,9 @@ export interface NightPlan {
   date: string;
   dryRun: boolean;
   plannedAt: string;
-  /** Where the night's models come from; absent in a plan written before it was recorded. */
-  signIn?: SignIn;
+  /** Where the night's models come from; absent in a plan written before it was recorded. Of a refused setting, the word as written. */
+  signIn?: string;
+  signInRefusal?: string;
   /** Set when a skip file for the date planned nothing. */
   skipped?: { reason?: string };
   jobs: PlannedJob[];

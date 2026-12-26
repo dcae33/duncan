@@ -1,8 +1,8 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LineCounter, isNode, parseDocument } from "yaml";
 import { z } from "zod";
 import { globToRegExp } from "../product/manifest.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * A project's map of what no import shows: when files like these change, run tests like those. The
@@ -150,7 +150,7 @@ export function parseTestMap(text: string, source: string = MAP_FILE): TestMap {
 export async function readTestMap(projectDir: string): Promise<TestMap | null> {
   let text: string;
   try {
-    text = await readFile(join(projectDir, MAP_FILE), "utf-8");
+    text = readInstallText(join(projectDir, MAP_FILE));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw new MapError([`${MAP_FILE} cannot be read: ${(error as Error).message}`]);

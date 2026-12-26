@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 
 /**
@@ -17,7 +17,7 @@ export interface Credential {
   realPath: string;
 }
 
-const isInside = (folder: string, path: string): boolean => {
+export const isInside = (folder: string, path: string): boolean => {
   const inside = relative(folder, path);
   return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside));
 };
@@ -38,7 +38,8 @@ export function readOwnedFile(path: string, outside: readonly string[], refuse: 
 
   let descriptor: number | undefined;
   try {
-    descriptor = openSync(realPath, "r");
+    // Without the second flag the opening of a named pipe waits for a writer that may never come.
+    descriptor = openSync(realPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     const stats = fstatSync(descriptor);
     if (!stats.isFile()) throw refuse("is not a file");
     if ((stats.mode & 0o066) !== 0 || stats.uid !== process.getuid?.()) throw refuse("may be read or written by another user of this machine; make it yours alone with chmod 600");
@@ -51,14 +52,18 @@ export function readOwnedFile(path: string, outside: readonly string[], refuse: 
   }
 }
 
-/** The credential in a file, which must be outside the folders given: the install and its workspaces. */
-export function readCredential(path: string, outside: readonly string[]): Credential {
-  const refuse = (why: string): CredentialError => new CredentialError(`The credential file ${path} ${why}.`);
+/** The one line of such a file, without the newline that ends it. */
+export function readOwnedLine(path: string, outside: readonly string[], refuse: (why: string) => Error): { value: string; realPath: string } {
   const { text, realPath } = readOwnedFile(path, outside, refuse);
   const value = text.replace(/\r?\n$/, "");
   if (value.trim() === "") throw refuse("is empty");
   if (/[\r\n]/.test(value)) throw refuse("holds more than one line");
   return { value, realPath };
+}
+
+/** The credential in a file, which must be outside the folders given: the install and its workspaces. */
+export function readCredential(path: string, outside: readonly string[]): Credential {
+  return readOwnedLine(path, outside, (why) => new CredentialError(`The credential file ${path} ${why}.`));
 }
 
 /** The text with the credential replaced, also where a JSON string spells it differently. */

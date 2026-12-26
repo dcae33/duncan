@@ -11,6 +11,7 @@ import {
 } from "./snapshots.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import { ProjectConflictError, foldersToWalk, type ProjectFolder, type WorkspaceFolder } from "../workspaces/resolve.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * Assembling one metrics snapshot out of the repo's own sources.
@@ -63,7 +64,7 @@ async function projectNames(projectsDir: string): Promise<string[]> {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     try {
-      await readFile(join(projectsDir, entry.name, "project.md"), "utf-8");
+      readInstallText(join(projectsDir, entry.name, "project.md"));
       names.push(entry.name);
     } catch {
       // A directory without a project.md is not a project.
@@ -193,7 +194,7 @@ export async function captureSnapshot(options: CaptureOptions): Promise<MetricsS
     let violations = 0;
     let exempted = 0;
     for (const entry of entries) {
-      const result = await runDetect(entry.project, workspaceMode ? { projectsDir: entry.projectsDir, rootDir } : { projectsDir: entry.projectsDir });
+      const result = await runDetect(entry.project, workspaceMode ? { projectsDir: entry.projectsDir, rootDir, workspaces: options.workspaces } : { projectsDir: entry.projectsDir });
       violations += result.violations.length;
       exempted += result.exemptedCount ?? 0;
     }

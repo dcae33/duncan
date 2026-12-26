@@ -28,7 +28,7 @@ export function splitFrontmatter(content: string): SplitDocument {
   // The body is everything after the closing fence line (drop the fence and its newline).
   const afterFence = content.slice(closingIndex + 1 + FRONTMATTER_FENCE.length);
   const body = afterFence.startsWith("\n") ? afterFence.slice(1) : afterFence;
-  const parsed = (parseYaml(rawFrontmatter) as Record<string, unknown>) ?? {};
+  const parsed = (parseYaml(rawFrontmatter, { logLevel: "error" }) as Record<string, unknown>) ?? {};
   return { frontmatter: parsed, body };
 }
 

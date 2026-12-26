@@ -1,6 +1,10 @@
+// The review's modules reach the configuration, which finds its root in a way Jest cannot read.
+jest.mock("../config.js", () => ({ config: { rootDir: "/nonexistent" } }));
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { ANSWER_FIELDS } from "../review/reply";
 
 const repoRoot = join(__dirname, "..", "..", "..");
 const playbook = readFileSync(join(repoRoot, "domains", "it", "playbooks", "review-change", "SKILL.md"), "utf-8");
@@ -92,5 +96,47 @@ describe("the review-change playbook", () => {
 
   it("has no em dash", () => {
     expect(playbook).not.toContain("—");
+  });
+});
+
+describe("the review-change playbook on a review with marks", () => {
+  const marks = section("## A review with marks", "## Boundaries");
+
+  it("asks for it when the tasks are done and before the close, with a yes for each review", () => {
+    expect(marks).toContain("when every task of the plan is done and before `complete`");
+    expect(marks).toContain('review-change \'{"project":"<project>","plan":"<file>","marks":true');
+    expect(marks).toContain("Each review, the second and third too, takes its own plan and its own yes");
+    expect(marks).toContain("Ask only when the person asks for marks");
+  });
+
+  it("carries the findings to the builder with no mark, and at most two returns", () => {
+    expect(marks).toContain("no mark, no risk and no advice");
+    expect(marks).toContain("mends each or disputes it");
+    expect(marks).toContain('"disputes":[{"id":"f1","reason":"<the builder\'s reason>"}]');
+    expect(marks).toContain("At most two returns");
+  });
+
+  it("gives the page whole, answers a question from the change and has the page of a returned work", () => {
+    expect(marks).toContain("Give the page whole");
+    expect(marks).toContain("`/reviews`");
+    expect(marks).toContain("Answer a question from the change");
+    expect(marks).toContain('"page":true');
+  });
+
+  it("saves the answer in the person's words, never writes it for them, shows its text and then keeps it", () => {
+    const answer = section("### The person's answer", "### After the answer");
+    expect(answer).toContain("review-answer '{\"project\"");
+    for (const field of ANSWER_FIELDS) expect(answer).toContain(`\`${field}\``);
+    expect(answer).toContain("Never write the answer for them");
+    expect(answer).toContain("show the `text` it returns as it stands");
+    expect(answer).toContain("run the `keep` line, which asks the person");
+  });
+
+  it("gives the lines and runs none, closes after an approval and leaves the plan open after a send-back", () => {
+    const after = section("### After the answer", "## Boundaries");
+    expect(after).toContain("Give them as they stand and run none");
+    expect(after).toContain("`complete`");
+    expect(after).toContain("stays open until a new review is approved");
+    expect(after).toContain("a look was added to the plan or changed");
   });
 });

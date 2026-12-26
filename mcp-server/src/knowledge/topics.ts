@@ -1,8 +1,9 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
 import { knowledgeLine, taskFileMeetsSource, type KnowledgeLine } from "./intersect.js";
 import { isGitTopLevel, readKnowledgeBase, repoRelative, type KnowledgeRoots } from "./layout.js";
 import { stem, tokens } from "./words.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /** What a project's knowledge base says nothing of yet: topics taken from the spec of a piece of work, its decisions and the folders it changed. It names them and writes nothing. */
 
@@ -67,7 +68,7 @@ export async function lackingTopics(roots: KnowledgeRoots, project: string, work
   let told = plan;
   for (const name of recordsNamed(plan, "specs")) {
     try {
-      told += `\n${await readFile(join(projectDir, "specs", name), "utf-8")}`;
+      told += `\n${readInstallText(join(projectDir, "specs", name))}`;
       specs.push(name);
     } catch {
       // A spec the plan names and the project does not hold gives no topic.

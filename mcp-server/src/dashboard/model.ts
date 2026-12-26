@@ -15,6 +15,7 @@ import {
 } from "../knowledge/layout.js";
 import { PAGE_SECTIONS, oldestVerified, pageSectionLines, parsePage } from "../knowledge/page.js";
 import { searchKnowledge } from "../knowledge/search.js";
+import { reachOf, toldConnections } from "../knowledge/connections.js";
 import type {
   KnowledgeContext,
   KnowledgeIndexView,
@@ -31,6 +32,7 @@ import {
   readMarkdown,
   readYaml,
 } from "../utils/files.js";
+import { readInstallText } from "../utils/plain-read.js";
 import { loadProjectModel, type ProjectModel } from "../validation/invariants.js";
 import { classifyMilestones } from "../tools/list-milestones.js";
 import { listProjects } from "../workspaces/resolve.js";
@@ -369,7 +371,13 @@ export async function buildDashboardModel(onlyProject?: string): Promise<Dashboa
 
 /** The roots of a project's own workspace (the default one when no project is named). */
 function knowledgeRoots(slug?: string): KnowledgeRoots {
-  return { rootDir: config.rootDir, projectsDir: slug === undefined ? config.projectsDir : projectsDirFor(slug), codebasesDir: config.codebasesDir };
+  return {
+    rootDir: config.rootDir,
+    projectsDir: slug === undefined ? config.projectsDir : projectsDirFor(slug),
+    codebasesDir: config.codebasesDir,
+    // Left out, every name on a page would pass as one that may be told.
+    ...(config.instance?.mode === "instance" ? { workspaces: config.instance.workspaces } : {}),
+  };
 }
 
 /**
@@ -433,7 +441,7 @@ export async function loadKnowledgeIndexView(slug: string): Promise<KnowledgeInd
   let prose: { intro: string; stack: string | null } = { intro: "", stack: null };
   if (base.index) {
     try {
-      prose = indexProse(await readFile(base.index.file, "utf-8"));
+      prose = indexProse(readInstallText(base.index.file));
     } catch {
       // An index that vanished since it was parsed shows its topics without its paragraph.
     }
@@ -480,7 +488,7 @@ export async function loadKnowledgePageView(slug: string, topic: string): Promis
 
   let content: string;
   try {
-    content = await readFile(pageFile(roots.projectsDir, slug, topic), "utf-8");
+    content = readInstallText(pageFile(roots.projectsDir, slug, topic));
   } catch {
     return { found: false, missing: "topic" };
   }
@@ -488,6 +496,8 @@ export async function loadKnowledgePageView(slug: string, topic: string): Promis
   const sections = pageSectionLines(content);
   const drift = (await driftOrNull(roots, slug))?.pages.find((entry) => entry.topic === topic);
   const status: KnowledgeStatus = drift?.status ?? "unknown";
+  const reach = reachOf(roots.projectsDir, roots.workspaces);
+  const connects = toldConnections(reach, roots.projectsDir, page.connects).map((connection) => ({ ...connection, isHeld: reach.holds(connection.project) }));
 
   return {
     found: true,
@@ -506,6 +516,7 @@ export async function loadKnowledgePageView(slug: string, topic: string): Promis
           commitCount: repository.commitCount ?? repository.commits?.length ?? 0,
         })),
       sections: PAGE_SECTIONS.map((heading) => ({ heading, lines: sections.get(heading) ?? [] })),
+      ...(connects.length === 0 ? {} : { connects }),
     },
   };
 }

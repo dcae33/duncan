@@ -120,8 +120,8 @@ describe("one host for an install", () => {
   });
 
   it("replaces a record of a host that was killed and that its parent has not cleared away", async () => {
-    // The shell starts a process and becomes one that never asks how it ended, so it stays a zombie.
-    const parent = spawn("sh", ["-c", "true & echo $!; exec sleep 30"]);
+    // The shell starts a process that ends once the shell has become one that never asks how it ended, so it stays a zombie.
+    const parent = spawn("sh", ["-c", 'while [ "$(cat /proc/$$/comm)" != sleep ]; do sleep 0.01; done & echo $!; exec sleep 30']);
     children.push(parent as ChildProcessWithoutNullStreams);
     const pid = await new Promise<number>((resolve) => parent.stdout.once("data", (said: Buffer) => resolve(Number(said.toString().trim()))));
     const state = (): string => readFileSync(`/proc/${pid}/stat`, "utf-8").split(") ")[1][0];

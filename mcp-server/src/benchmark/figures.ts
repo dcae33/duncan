@@ -1,8 +1,14 @@
-import { readFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { lstat, mkdir, mkdtemp, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
 import { listTranscriptFiles } from "../utils/claude-transcripts.js";
-import { git } from "../utils/run-git.js";
+import { writePlain } from "../utils/plain-write.js";
+import { budgetOf, COPY_LIMITS, type CopyLimits } from "./copy-run.js";
+import { copyPlain, readByGit, removeCopy } from "./grade-code.js";
+import { LARGEST_TRANSCRIPT_BYTES } from "../utils/claude-transcripts.js";
+import { readPlain } from "../utils/plain-read.js";
+import { GIT_WITHOUT_SETTINGS } from "./run-dir.js";
 
 /**
  * The figures read from a run's transcript, each with its basis. The metrics reader supplies the
@@ -76,7 +82,7 @@ async function readCallTexts(transcriptPath: string): Promise<Map<string, CallTe
   const calls = new Map<string, CallText>();
 
   for (const file of files) {
-    for (const line of (await readFile(file.path, "utf-8")).split("\n")) {
+    for (const line of readPlain(file.path, { limit: LARGEST_TRANSCRIPT_BYTES }).split("\n")) {
       if (line.trim() === "") continue;
       let record: Json | null;
       try {
@@ -152,16 +158,51 @@ export function contextAtFirstAnswer(events: readonly AgentEvent[] | undefined, 
   return first === undefined ? { basis: "unmeasured" } : { basis: "measured", value: first };
 }
 
+/** What of a repository says which commits there are: no config, no hooks and nothing that names another place. */
+const HISTORY = ["HEAD", "packed-refs", "refs", "logs", "objects/pack", ...Array.from({ length: 256 }, (_, byte) => `objects/${byte.toString(16).padStart(2, "0")}`)];
+
+/** A git folder of the runner's own holding the session's history as plain files. */
+async function copyHistory(gitFolder: string, to: string, limits: CopyLimits): Promise<void> {
+  if ((await lstat(gitFolder)).isDirectory() !== true || (await lstat(join(gitFolder, "objects"))).isDirectory() !== true) throw new Error(`${gitFolder} is no repository of plain folders`);
+  await mkdir(join(to, "objects"), { recursive: true });
+  await mkdir(join(to, "refs"), { recursive: true });
+  const budget = budgetOf(limits);
+  for (const part of HISTORY) {
+    const found = await lstat(join(gitFolder, part)).catch(() => undefined);
+    if (found?.isDirectory() !== true && found?.isFile() !== true) continue;
+    const { leftOut } = await copyPlain(join(gitFolder, part), join(to, part), { withLinks: false, limits, budget });
+    if (leftOut !== undefined) throw new Error(leftOut);
+  }
+  writePlain(join(to, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n");
+}
+
 /** Whether a commit was made in a run directory after its baseline, on any branch and also when it was taken back; a stash is not one. */
-export async function commitMade(runDir: string, baselineCommit: string): Promise<Figure<boolean>> {
+export async function commitMade(runDir: string, baselineCommit: string, { isOpen = false, limits = COPY_LIMITS }: { isOpen?: boolean; limits?: CopyLimits } = {}): Promise<Figure<boolean>> {
+  let copy: string | undefined;
   try {
-    await git(runDir, ["cat-file", "-e", `${baselineCommit}^{commit}`]);
-    const onBranches = await git(runDir, ["rev-list", "--exclude=refs/stash", "--all", "HEAD"]);
-    const headWasAt = await git(runDir, ["rev-list", "--walk-reflogs", "HEAD"]);
+    copy = await mkdtemp(join(tmpdir(), "benchmark-history-"));
+    await copyHistory(join(runDir, ".git"), copy, limits);
+    // A worktree's commits can lie under its own HEAD and logs alone, which are not read.
+    const worktrees = await readdir(join(runDir, ".git", "worktrees")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return [];
+    });
+    if (worktrees.length > 0) return { basis: "unmeasured" };
+    const view = { workingFolder: copy, isReadOnly: true, environment: { ...GIT_WITHOUT_SETTINGS, GIT_DIR: copy } };
+    const ask = async (words: string[]): Promise<string> => {
+      const read = await readByGit(words, view, { isOpen });
+      if (read.failure !== undefined) throw new Error(read.failure);
+      return read.output;
+    };
+    await ask(["cat-file", "-e", `${baselineCommit}^{commit}`]);
+    const onBranches = await ask(["rev-list", "--exclude=refs/stash", "--all", "HEAD"]);
+    const headWasAt = await ask(["rev-list", "--walk-reflogs", "HEAD"]);
     const commits = `${onBranches}${headWasAt}`.split("\n").filter((line) => line !== "");
     return { basis: "measured", value: commits.some((commit) => commit !== baselineCommit) };
   } catch {
     return { basis: "unmeasured" };
+  } finally {
+    if (copy !== undefined) await removeCopy(copy);
   }
 }
 

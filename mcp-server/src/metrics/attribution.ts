@@ -1,9 +1,10 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { ActivityEvent } from "../activity/store.js";
 import { toKebabCase } from "../utils/naming.js";
 import type { AgentEvent, AgentEventWorkflow } from "./agent-event.js";
 import { foldersToWalk, type WorkspaceFolder } from "../workspaces/resolve.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * Attribution at read time: which project, milestone and task each agent event served.
@@ -464,7 +465,7 @@ export async function loadAttributionSources(
       }
       for (const file of files) {
         try {
-          const tasks = parsePlanTasks(await readFile(join(dir, file), "utf-8"));
+          const tasks = parsePlanTasks(readInstallText(join(dir, file)));
           plans[project][milestoneNameFromPlan(file)] = tasks.map((task) => task.task);
         } catch {
           // An unreadable plan corroborates nothing; its claims fall back to the activity log.

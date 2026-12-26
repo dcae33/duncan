@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { LEGACY_PLACE, workspaceFolders } from "../workspaces/folders.js";
 import { momentOfTriggers, readRule, type Moment, type Rule, type RuleFault } from "./record.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 export { workspaceFolders } from "../workspaces/folders.js";
 
@@ -71,7 +72,7 @@ function readPlace(rootDir: string, place: string, folder: string, loaded: Loade
     const file = relative(rootDir, join(folder, name));
     let text: string;
     try {
-      text = readFileSync(join(folder, name), "utf-8");
+      text = readInstallText(join(folder, name));
     } catch (error) {
       loaded.faults.push({ place, file, faults: [{ field: "file", reason: `cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"})` }] });
       continue;

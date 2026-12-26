@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { loadSettings } from "../config-root.js";
 import { TRIAL_HAS, TRIAL_LACKS, becomingFull, installStanding, trialSentence } from "../sandbox/setting.js";
 import { SANDBOX_SETTING_FILE } from "../secrets/vendor-files.js";
 import { claudeAdapter } from "./claude-adapter.js";
@@ -10,6 +11,7 @@ import { firstLimitLineFor, limitPath, readSpendingLimit } from "./limit.js";
 import { readStanding, warningOfStanding } from "./spending.js";
 import type { SandboxStatus } from "../setup/status.js";
 import { MODEL_CLASSES } from "../utils/model-classes.js";
+import { HOST_PROGRAM_KEY } from "../workspaces/part-settings.js";
 import { readModelSetting, type ModelSetting, type WorkspaceFolder } from "../workspaces/model-setting.js";
 
 /** What the next model session of an install would use, one line for each thing. It writes, starts and sends nothing. */
@@ -25,6 +27,8 @@ export interface ModelsStatus {
   spending?: SpendingStatus;
   /** Whether this install is full or a trial, and whether its sessions would be sandboxed or refused. */
   sandbox: SandboxStatus;
+  /** Said where sessions may be started with a name and no request carries it. */
+  names?: string;
   problems: string[];
 }
 
@@ -51,6 +55,12 @@ function credentialLine(setting: ModelSetting, outside: string[]): string {
     if (error instanceof CredentialError) return `not usable: ${error.message}`;
     throw error;
   }
+}
+
+/** Only a host that a program runs takes names, so only there is a missing header worth a line. */
+function namesLine(rootDir: string, setting: ModelSetting): { names?: string } {
+  if (setting.nameHeader !== undefined || (loadSettings(rootDir)[HOST_PROGRAM_KEY] ?? null) === null) return {};
+  return { names: "a program runs this install's console and may start sessions with a name, and no request carries a name: only a gateway is told one, in the header models-setup takes as nameHeader" };
 }
 
 const dollars = (amount: number): string => `${amount.toFixed(2)} dollars`;
@@ -104,12 +114,12 @@ export function sandboxStatus(rootDir: string, environment: NodeJS.ProcessEnv): 
 }
 
 export function modelsStatus(rootDir: string, workspaces: readonly WorkspaceFolder[], environment: NodeJS.ProcessEnv, now: Date = new Date()): ModelsStatus {
-  const { setting, problems, gateway } = readModelSetting(rootDir, workspaces);
+  const { setting, problems, gateway, unusedSharedAddress } = readModelSetting(rootDir, workspaces);
   const taken = claudeAdapter.interferingVariables(environment, setting?.signIn ?? "subscription");
   const sandbox = sandboxStatus(rootDir, environment);
   return {
     signIn: setting === null ? "no session starts until the problems below are solved" : `${setting.signIn}, ${setting.signInFrom === "default" ? "as nothing is set" : "set on this machine"}`,
-    address: gateway !== undefined ? `${gateway.address}, from ${gateway.from}${gateway.confirmed ? "" : ", not confirmed on this machine"}` : setting === null ? NOT_READ : `${NONE} set: the vendor's own`,
+    address: gateway !== undefined ? `${gateway.address}, from ${gateway.from}${gateway.confirmed ? "" : ", not confirmed on this machine"}` : setting === null ? NOT_READ : `${NONE} set: the vendor's own${unusedSharedAddress === undefined ? "" : `. The address workspace ${unusedSharedAddress} shares does not count with the sign-in "${setting.signIn}"`}`,
     credential: setting === null ? NOT_READ : credentialLine(setting, [rootDir, ...workspaces.map((workspace) => workspace.dir)]),
     models: setting === null ? [] : MODEL_CLASSES.map((modelClass) => `${modelClass}: ${setting.names[modelClass]}${setting.namesSet[modelClass] === undefined ? "" : " (set)"}`),
     hold: holdReason(rootDir) ?? NONE,
@@ -118,6 +128,7 @@ export function modelsStatus(rootDir: string, workspaces: readonly WorkspaceFold
       ? {}
       : { spending: { ...spendingStatus(rootDir, setting.signIn, now), ...(setting.signIn === "gateway" ? { budget: "not asked: the command is run with check to ask the gateway" } : {}) } }),
     sandbox,
+    ...(setting === null ? {} : namesLine(rootDir, setting)),
     problems,
   };
 }

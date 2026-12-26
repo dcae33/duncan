@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildRunDirectory, ensureHarnessBuild } from "../benchmark/run-dir";
 import { parsePillars, type PillarId } from "../benchmark/pillars";
@@ -44,6 +44,12 @@ function files(dir: string, base = ""): string[] {
   });
 }
 
+const commitHarness = (): void => {
+  git(fx.harnessDir, ["add", "-A", "-f", "."]);
+  git(fx.harnessDir, ["commit", "-q", "-m", "changed"]);
+  fx.harnessCommit = git(fx.harnessDir, ["rev-parse", "HEAD"]).trim();
+};
+
 const read = (runDir: string, path: string): string => readFileSync(join(runDir, path), "utf-8");
 
 describe("stripLines", () => {
@@ -61,6 +67,16 @@ describe("stripLines", () => {
     for (const path of files(full.runDir).filter((entry) => !edited.includes(entry))) {
       expect(read(routed.runDir, path)).toBe(read(full.runDir, path));
     }
+  });
+
+  it("removes the line from the plain copy of a linked .claude as well", async () => {
+    await rename(join(fx.harnessDir, ".claude"), join(fx.harnessDir, "shared"));
+    symlinkSync("shared", join(fx.harnessDir, ".claude"));
+    await rm(join(fx.harnessDir, "shared", "skills"), { recursive: true, force: true });
+    symlinkSync("../domains/it/playbooks", join(fx.harnessDir, "shared", "skills"));
+    commitHarness();
+    const routed = await build(["model-routing"], false);
+    expect(read(routed.runDir, ".claude/skills/report/SKILL.md")).toBe("---\nname: report\n---\nreport\n");
   });
 
   it("matches whole lines only", async () => {
@@ -92,6 +108,13 @@ describe("the regenerated skills map", () => {
   });
 
   it("is rebuilt without the benchmark playbook in every configuration, so configurations stay comparable", async () => {
+    const full = await build([], true);
+    expect(read(full.runDir, "domains/it/playbooks/SKILLS.md")).toBe("report: light\nsteward: standard\n");
+  });
+
+  it("is rebuilt where the source's own map still names the benchmark playbook", async () => {
+    await writeFile(join(fx.harnessDir, "domains/it/playbooks/SKILLS.md"), "benchmark: light\nreport: light\nsteward: standard\n");
+    commitHarness();
     const full = await build([], true);
     expect(read(full.runDir, "domains/it/playbooks/SKILLS.md")).toBe("report: light\nsteward: standard\n");
   });

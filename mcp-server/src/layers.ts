@@ -177,7 +177,7 @@ export const COMMANDS: Readonly<Record<string, readonly string[]>> = {
 
   dashboard: ["gen-dashboard", "serve", "devices", "devices-code", "host-service"],
   models: ["models-limit", "models-setup", "models-status"],
-  review: ["review-change"],
+  review: ["review-change", "review-answer"],
 
   annotate: ["annotate-proxy", "launch-ui", "marks"],
   benchmark: ["benchmark-report", "benchmark-run", "benchmark-status", "benchmark-stop", "benchmark-task-check", "benchmark-task-scaffold"],

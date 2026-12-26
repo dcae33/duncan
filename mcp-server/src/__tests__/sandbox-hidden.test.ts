@@ -117,6 +117,48 @@ describe("the search", () => {
     expect(withHidden(description(), install).hidden).toEqual([credential]);
   });
 
+  it("hides the pass file of the program's setting, by its path as written and by its real path", () => {
+    const real = file(join(install.rootDir, "apart", "program-pass"));
+    const link = join(root, "work", "pass-link");
+    symlinkSync(real, link);
+    writeFileSync(join(install.rootDir, "config.json"), `${JSON.stringify({ hostProgram: { passFile: link } })}\n`);
+    const found = withHidden(describeSandbox(install, { workingFolder: join(root, "work"), sessionFolder: join(root, "session"), signIn: "key" }, facts), install);
+    expect(found.hidden).toEqual([real, link].sort());
+    expect(accessOf(found, link)).toBe("hidden");
+  });
+
+  it("hides the pass file also while the setting is one the host refuses", () => {
+    const pass = file(join(root, "work", "program-pass"));
+    writeFileSync(join(install.rootDir, "config.json"), `${JSON.stringify({ hostProgram: { passFile: pass, more: 1 }, hostNetwork: {} })}\n`);
+    expect(withHidden(description(), install).hidden).toEqual([pass]);
+  });
+
+  it.each<[string, () => { workingFolder: string; isHostSession?: true; readsOnly?: true; withoutInstall?: true }]>([
+    ["a job's session", () => ({ workingFolder: join(root, "work") })],
+    ["a session of the console's host", () => ({ workingFolder: install.rootDir, isHostSession: true })],
+    ["a question", () => ({ workingFolder: install.rootDir, readsOnly: true })],
+    ["a session without the install, as a benchmark run and a review with marks are", () => ({ workingFolder: join(root, "work"), withoutInstall: true })],
+  ])("hides both the pass file and the credential file of a refused setting from %s", (_, view) => {
+    const { workingFolder } = view();
+    const folder = workingFolder === install.rootDir ? join(workingFolder, "codebases", "kept") : join(workingFolder, "kept");
+    const credential = file(join(folder, "model-credential"));
+    const pass = file(join(folder, "program-pass"));
+    writeFileSync(join(install.rootDir, "config.json"), `${JSON.stringify({ models: { signIn: "key", credentialFile: credential, address: "https://gateway.example.com" }, hostProgram: { passFile: pass } })}\n`);
+    const found = withHidden(describeSandbox(install, { ...view(), sessionFolder: join(root, "session"), signIn: "key" }, facts), install);
+    expect([accessOf(found, credential), accessOf(found, pass)]).toEqual(["hidden", "hidden"]);
+  });
+
+  const BROKEN_SHAPES: [string, Record<string, unknown>][] = [
+    ["an address of null", { address: null }],
+    ["a name header that is none", { nameHeader: "a header" }],
+  ];
+
+  it.each(BROKEN_SHAPES)("hides the credential file of a setting broken in its shape: %s", (_name, broken) => {
+    const credential = file(join(root, "work", "model-credential"));
+    writeFileSync(join(install.rootDir, "config.json"), `${JSON.stringify({ models: { signIn: "key", credentialFile: credential, ...broken } })}\n`);
+    expect(withHidden(description(), install).hidden).toEqual([credential]);
+  });
+
   it("hides an entry a person lifted in the install's settings all the same", () => {
     const placed = file(join(install.rootDir, "codebases", "billing", ".env"));
     writeFileSync(join(install.rootDir, "config.json"), `${JSON.stringify({ withoutShipped: ['permissions.deny: "Read(//**/.env)"'] })}\n`);

@@ -133,3 +133,40 @@ describe("the documentation of a comparison", () => {
     expect(sectionOf("benchmark-run")).toContain("in a copy of the run directory write the hidden tests");
   });
 });
+
+describe("the documentation of where grading runs", () => {
+  const readme = read("domains", "it", "benchmarks", "README.md");
+  const tools = read("mcp-server", "TOOLS.md");
+  const sectionOf = (name: string): string => tools.slice(tools.indexOf(`## ${name}`), tools.indexOf("\n## ", tools.indexOf(`## ${name}`) + 1));
+  const part = readme.slice(readme.indexOf("## Where a task is graded"), readme.indexOf("## A configuration"));
+
+  it("says before a task is written what its tests may use", () => {
+    for (const phrase of ["The grader's command and the check run in the sandbox", "read only", "no network", "not your home", "no variable of your shell", "reads as empty", "is refused by its check"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+  });
+
+  it("says that an earlier check is made again, with the command, and what a grade without the mark means", () => {
+    for (const phrase of ["benchmark-task-check '{\"task\":", "starts no model", "made by an earlier version", "A grade that does not say", "was made outside", "compare"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+  });
+
+  it("says how the change is read and when it is not kept", () => {
+    for (const phrase of ["`agent.diff`", "`changeNotKept`", "16 MB", "120 seconds", "your own git settings play no part", "`unmeasured`"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+  });
+
+  it("says the bounds of the copy and what a run past one, or on a full disk, is recorded as", () => {
+    for (const phrase of ["2 GB", "take or claim", "200,000 files and folders", "120 seconds", "full disk", "`interrupted` without a grade", "`failure`", "the round goes on", "nested deeper than a path can name", "`changeNotKept`"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+  });
+
+  it("says what is laid anew, where a whole link leads, and what notes and unread hold", () => {
+    for (const phrase of ["laid anew before each of its sessions", "what the runner kept", "laid anew before each command", "built output of the harness is not", "link by a whole path into the run folder leads into the copy", "`notes`", "cannot foresee a name the run chose", "`unread`", "a link, no plain file or too large"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+  });
+
+  it("says which programs are not there, and that git has no name", () => {
+    for (const phrase of ["lies in your home folder", "pyenv", "rustup", "SDKMAN", "Maven", "outside the home", "node with `npm` and `npx`", "git has no name or address"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+  });
+
+  it("has a line in the reference for each changed answer", () => {
+    for (const phrase of ["`changeNotKept`", "`grade.sandbox`", "does not say it ran inside", "`model-sandbox`", "2 GB", "200,000", "full disk", "`failure`", "`notes`", "`unread`", "laid anew"]) expect([phrase, sectionOf("benchmark-run").includes(phrase)]).toEqual([phrase, true]);
+    for (const phrase of ["in the sandbox", "`sandbox`", "trial", "`notes`"]) expect([phrase, sectionOf("benchmark-task-check").includes(phrase)]).toEqual([phrase, true]);
+    expect(sectionOf("night-shift-run")).toContain("is not a plain file of the job's folder");
+  });
+});

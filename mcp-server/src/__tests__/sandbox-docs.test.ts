@@ -95,6 +95,28 @@ describe("the guide on the sandbox", () => {
     for (const gone of ["## Running sessions open", "sessions: open", "does not endorse", "Every report then says open"]) expect(guide).not.toContain(gone);
   });
 
+  it("says that a session with a reach is a view of its own, what it is shown and what that does not hold", () => {
+    const section = guide.slice(guide.indexOf("## A session with a reach"), guide.indexOf("## Install bubblewrap"));
+    for (const phrase of [
+      "is a fourth view",
+      "its built program (`dist`)",
+      "`assistant/host/sessions/{id}/own`",
+      "Nothing else of the install is there",
+      "no settings, hooks, skills, agents or instruction files of any folder are read",
+      "A link the session leaves in its own folder is followed by whoever reads there from outside",
+      "the sign-in file is in the session's view",
+      "Every shell command of such a session is asked",
+      "A command you allow can print it",
+      "goes to the service of the model",
+      "can give it words to read",
+      "A session without a reach reads the records of every session",
+      "cannot be renamed or removed",
+      "past 1,500 mounts no run starts",
+    ]) {
+      expect(section).toContain(phrase);
+    }
+  });
+
   it("says what the sandbox does not cover", () => {
     const section = guide.slice(guide.indexOf("## What the sandbox does not cover"));
     for (const phrase of ["Sessions you open yourself", "The night's free jobs", "A filter on system calls", "in its own words"]) expect(section).toContain(phrase);
@@ -232,5 +254,15 @@ describe("the agent rules on the sandbox", () => {
       expect(rules.indexOf(kept)).toBeGreaterThan(start);
       expect(rules.indexOf(kept)).toBeLessThan(rules.indexOf("## Effort, Timeline, and Corrections"));
     }
+  });
+});
+
+describe("what the guide on the sandbox says of grading", () => {
+  const guide = read("docs", "guides", "sandbox.md");
+
+  it("names the grading, the check of a task and the reading of the change among what runs inside", () => {
+    const part = guide.slice(guide.indexOf("**Grading is no session**"), guide.indexOf("## Install bubblewrap"));
+    for (const phrase of ["the grader's command", "`benchmark-task-check`", "what a run changed", "no sign-in", "no network", "Where the sandbox cannot be built", "2 GB", "200,000 files and folders", "120 seconds", "full disk", "laid anew", "lies in your home folder"]) expect([phrase, part.includes(phrase)]).toEqual([phrase, true]);
+    expectPlain(part);
   });
 });

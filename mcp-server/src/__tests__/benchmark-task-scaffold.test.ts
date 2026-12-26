@@ -1,11 +1,12 @@
 jest.mock("../config.js", () => ({ config: { rootDir: "/tmp", domain: "it", projectsDir: "/tmp", codebasesDir: "/tmp" } }));
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { scaffoldTask, type ScaffoldContext } from "../benchmark/scaffold";
 import { checkRecordPath, checkRefusal, checkTask, hashTaskText, readCheckRecord, type CheckContext } from "../benchmark/task-check";
+import { openInstall } from "./helpers/open-sessions";
 import { benchmarkPlaces } from "../workspaces/benchmark-places";
 import { parseTask } from "../benchmark/schema";
 import { git, makeBenchmarkFixture, type BenchmarkFixture } from "./helpers/benchmark-fixture";
@@ -74,7 +75,7 @@ afterEach(async () => {
 });
 
 const scaffoldContext = (): ScaffoldContext => ({ benchmarksDir, projectsDir, codebasesDir: fx.codebasesDir });
-const checkContext = (): CheckContext => ({ benchmarksDir, codebasesDir: fx.codebasesDir, harnessDir: fx.harnessDir, runsRoot: fx.runsRoot });
+const checkContext = (): CheckContext => ({ benchmarksDir, codebasesDir: fx.codebasesDir, harnessDir: fx.harnessDir, runsRoot: fx.runsRoot, install: openInstall(join(fx.base, "install")) });
 const input = (extra: Record<string, unknown> = {}) => ({
   project: "demo",
   plan: "20261025-demo-feature.md",
@@ -183,6 +184,27 @@ describe("benchmark-task-check", () => {
     expect(record).toMatchObject({ verdict: "refused", reason: expect.stringContaining("do not pass at the shipped commit") });
   });
 
+  it("refuses a task whose hidden test needs a file left out by its name through a .claude link, as a run leaves it out", async () => {
+    await mkdir(join(appDir, "shared"));
+    await writeFile(join(appDir, "shared", "needed.cjs"), "");
+    symlinkSync("shared", join(appDir, ".claude"));
+    await writeFile(join(appDir, "src", "math.js"), "module.exports = {};\n");
+    const commit = (message: string): string => {
+      git(appDir, ["add", "-A", "-f", "."]);
+      git(appDir, ["commit", "-q", "-m", message]);
+      return git(appDir, ["rev-parse", "HEAD"]).trim();
+    };
+    const linkedBase = commit("a linked .claude");
+    await writeFile(join(appDir, "src", "math.js"), "module.exports = { add: (left, right) => left + right };\n");
+    await writeFile(join(appDir, "test", "math.test.js"), `require("../shared/needed.cjs");\n${TEST_FILE}`);
+    shippedCommit = commit("ship add again");
+    const sources = [{ repo: "app", commit: linkedBase, at: "." }];
+    await writeTask({ sources });
+    expect((await checkTask({ task: "add-task" }, checkContext())).verdict).toBe("measures");
+    await writeTask({ sources, omit: [".claude/needed.cjs"] });
+    expect((await checkTask({ task: "add-task" }, checkContext())).verdict).toBe("refused");
+  });
+
   it("writes the hidden tests into the base export, which does not hold them", async () => {
     expect(git(appDir, ["ls-tree", "-r", "--name-only", baseCommit]).split("\n")).not.toContain("test/math.test.js");
     await writeTask();
@@ -192,17 +214,17 @@ describe("benchmark-task-check", () => {
   it("reports whether a task may run: no record, a refused record, a changed task, then a current one", async () => {
     await writeTask();
     const task = parseTask(readFileSync(join(benchmarksDir, "tasks", "add-task.yaml"), "utf-8"), "add-task.yaml").item as Parameters<typeof checkRefusal>[1];
-    expect(await checkRefusal(benchmarksDir, task)).toContain("no check record");
+    expect(await checkRefusal(benchmarksDir, task, { isOpen: true })).toContain("no check record");
 
     await checkTask({ task: "add-task" }, checkContext());
-    expect(await checkRefusal(benchmarksDir, task)).toBeNull();
+    expect(await checkRefusal(benchmarksDir, task, { isOpen: true })).toBeNull();
 
     await writeFile(join(benchmarksDir, "tasks", "add-task.yaml"), `${readFileSync(join(benchmarksDir, "tasks", "add-task.yaml"), "utf-8")}tags: [changed]\n`);
-    expect(await checkRefusal(benchmarksDir, task)).toContain("changed since its check");
+    expect(await checkRefusal(benchmarksDir, task, { isOpen: true })).toContain("changed since its check");
 
     await writeTask({}, { command: "true" });
     await checkTask({ task: "add-task" }, checkContext());
-    expect(await checkRefusal(benchmarksDir, task)).toContain("refused by its check");
+    expect(await checkRefusal(benchmarksDir, task, { isOpen: true })).toContain("refused by its check");
   });
 
   it("refuses an unknown task and a missing one", async () => {

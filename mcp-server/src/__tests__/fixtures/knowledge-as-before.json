@@ -1,0 +1,2905 @@
+{
+ "plain": {
+  "pages": {
+   "demo/roles": {
+    "page": {
+     "topic": "roles",
+     "title": "Roles and permissions",
+     "aliases": [
+      "org admin",
+      "orgRole"
+     ],
+     "sources": {
+      "demo/demo-api": [
+       "src/roles.ts",
+       "src/auth/"
+      ]
+     },
+     "verified": {
+      "demo/demo-api": {
+       "date": "2026-10-01",
+       "commit": "f160821aa6604b5ffd60f0ba266bfbfec38f7317"
+      }
+     },
+     "sections": [
+      "Current truth",
+      "Where in code",
+      "Why",
+      "Common confusions",
+      "Changes"
+     ],
+     "currentTruth": [
+      "An organisation has exactly one effective administrator role.",
+      "Members can view records but never approve them."
+     ],
+     "whereInCode": [
+      "demo/demo-api src/roles.ts ROLE_TABLE"
+     ],
+     "why": [
+      {
+       "text": "Single role decision",
+       "target": "../decisions/2026-09-01-single-role.md"
+      }
+     ],
+     "commonConfusions": [
+      "The member value orgRole is dormant: nothing in the interface sets it.",
+      "Administers the organisation names one role, not several."
+     ],
+     "changes": [
+      {
+       "date": "2026-10-01",
+       "text": "Page written."
+      }
+     ]
+    },
+    "problems": []
+   },
+   "demo/stack": {
+    "page": {
+     "topic": "stack",
+     "title": "Stack and environments",
+     "aliases": [
+      "deployment"
+     ],
+     "sources": {},
+     "verified": {},
+     "sections": [
+      "Current truth",
+      "Where in code",
+      "Why",
+      "Common confusions",
+      "Changes"
+     ],
+     "currentTruth": [
+      "The API runs on Node and stores documents in a document database."
+     ],
+     "whereInCode": [],
+     "why": [],
+     "commonConfusions": [],
+     "changes": [
+      {
+       "date": "2026-10-01",
+       "text": "Page written."
+      }
+     ]
+    },
+    "problems": []
+   },
+   "garden/broken": {
+    "page": {
+     "topic": "broken",
+     "title": "Broken page",
+     "aliases": [],
+     "sources": {
+      "demo/demo-api": []
+     },
+     "verified": {},
+     "sections": [
+      "Current truth"
+     ],
+     "currentTruth": [
+      "The broken page still states one thing about roles."
+     ],
+     "whereInCode": [],
+     "why": [],
+     "commonConfusions": [],
+     "changes": []
+    },
+    "problems": [
+     {
+      "rule": "knowledge-frontmatter-invalid",
+      "identifier": "topic",
+      "message": "The topic \"elsewhere\" does not match the file name \"broken.md\"."
+     },
+     {
+      "rule": "knowledge-frontmatter-invalid",
+      "identifier": "aliases",
+      "message": "aliases must be a list of strings."
+     },
+     {
+      "rule": "knowledge-frontmatter-invalid",
+      "identifier": "sources.demo/demo-api",
+      "message": "The source \"../outside\" is not a path inside the repository."
+     },
+     {
+      "rule": "knowledge-stamp-invalid",
+      "identifier": "demo/demo-api",
+      "message": "The source repository \"demo/demo-api\" has no verification stamp."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Where in code",
+      "message": "The page has no \"## Where in code\" section."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Why",
+      "message": "The page has no \"## Why\" section."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Common confusions",
+      "message": "The page has no \"## Common confusions\" section."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Changes",
+      "message": "The page has no \"## Changes\" section."
+     }
+    ]
+   },
+   "garden/stack": {
+    "page": {
+     "topic": "stack",
+     "title": "Stack and environments",
+     "aliases": [
+      "deployment"
+     ],
+     "sources": {},
+     "verified": {},
+     "sections": [
+      "Current truth",
+      "Where in code",
+      "Why",
+      "Common confusions",
+      "Changes"
+     ],
+     "currentTruth": [
+      "The API runs on Node and stores documents in a document database."
+     ],
+     "whereInCode": [],
+     "why": [],
+     "commonConfusions": [],
+     "changes": [
+      {
+       "date": "2026-10-01",
+       "text": "Page written."
+      }
+     ]
+    },
+    "problems": []
+   }
+  },
+  "validate": {
+   "demo": [],
+   "garden": [
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "topic",
+     "message": "The topic \"elsewhere\" does not match the file name \"broken.md\"."
+    },
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "aliases",
+     "message": "aliases must be a list of strings."
+    },
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "sources.demo/demo-api",
+     "message": "The source \"../outside\" is not a path inside the repository."
+    },
+    {
+     "rule": "knowledge-stamp-invalid",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "demo/demo-api",
+     "message": "The source repository \"demo/demo-api\" has no verification stamp."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "Where in code",
+     "message": "The page has no \"## Where in code\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "Why",
+     "message": "The page has no \"## Why\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "Common confusions",
+     "message": "The page has no \"## Common confusions\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "Changes",
+     "message": "The page has no \"## Changes\" section."
+    },
+    {
+     "rule": "knowledge-page-not-indexed",
+     "artifact": "domains/it/projects/garden/knowledge/broken.md",
+     "identifier": "broken",
+     "message": "The page \"broken\" has no Topics bullet in INDEX.md."
+    }
+   ]
+  },
+  "shown": {
+   "demo/roles": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Roles and permissions · demo</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/demo\">← knowledge base</a></p>\n    <h1>Roles and permissions <span class=\"pill done\">Fresh</span></h1>\n    <p class=\"muted\">Also called: org admin, orgRole</p>\n    <p class=\"muted\">Verified demo/demo-api 2026-10-01 at <code>f160821</code></p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>An organisation has exactly one effective administrator role.</li><li>Members can view records but never approve them.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>demo/demo-api src/roles.ts ROLE_TABLE</li></ul></div><h2>Why</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>Single role decision <span class=\"muted\">(<code>domains/it/projects/demo/decisions/2026-09-01-single-role.md</code>)</span></li></ul></div><h2>Common confusions</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The member value orgRole is dormant: nothing in the interface sets it.</li><li>Administers the organisation names one role, not several.</li></ul></div><h2>Changes</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>2026-10-01 Page written.</li></ul></div>\n  </div></div></body>\n</html>"
+   },
+   "demo/stack": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Stack and environments · demo</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/demo\">← knowledge base</a></p>\n    <h1>Stack and environments <span class=\"pill pend\">Untracked</span></h1>\n    <p class=\"muted\">Also called: deployment</p>\n    <p class=\"muted\">Unverified</p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The API runs on Node and stores documents in a document database.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Why</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Common confusions</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Changes</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>2026-10-01 Page written.</li></ul></div>\n  </div></div></body>\n</html>"
+   },
+   "demo search": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Search · demo knowledge base</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/demo\">← knowledge base</a></p>\n    <h1>Search demo knowledge base</h1>\n    <form class=\"search\" method=\"get\" action=\"/knowledge/demo\" role=\"search\">\n    <label for=\"knowledge-q\">Search the knowledge base</label>\n    <div class=\"search-row\">\n      <input type=\"search\" id=\"knowledge-q\" name=\"q\" value=\"roles\">\n      <button type=\"submit\">Search</button>\n    </div>\n  </form>\n    <div class=\"card\">\n    <h3><a href=\"/knowledge/demo/roles\">Roles and permissions</a></h3>\n    <p class=\"muted\">Verified 2026-10-01</p>\n    <ul class=\"plain\"><li><span class=\"muted\">Current truth:</span> An organisation has exactly one effective administrator role.</li><li><span class=\"muted\">Common confusions:</span> Administers the organisation names one role, not several.</li></ul>\n  </div>\n  </div></div></body>\n</html>"
+   },
+   "garden/broken": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Broken page · garden</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/garden\">← knowledge base</a></p>\n    <h1>Broken page <span class=\"pill pend\">Unverifiable</span></h1>\n    \n    <p class=\"muted\">Unverified</p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The broken page still states one thing about roles.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Why</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Common confusions</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Changes</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div>\n  </div></div></body>\n</html>"
+   },
+   "garden/stack": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Stack and environments · garden</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/garden\">← knowledge base</a></p>\n    <h1>Stack and environments <span class=\"pill pend\">Untracked</span></h1>\n    <p class=\"muted\">Also called: deployment</p>\n    <p class=\"muted\">Unverified</p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The API runs on Node and stores documents in a document database.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Why</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Common confusions</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Changes</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>2026-10-01 Page written.</li></ul></div>\n  </div></div></body>\n</html>"
+   },
+   "garden search": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Search · garden knowledge base</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/garden\">← knowledge base</a></p>\n    <h1>Search garden knowledge base</h1>\n    <form class=\"search\" method=\"get\" action=\"/knowledge/garden\" role=\"search\">\n    <label for=\"knowledge-q\">Search the knowledge base</label>\n    <div class=\"search-row\">\n      <input type=\"search\" id=\"knowledge-q\" name=\"q\" value=\"roles\">\n      <button type=\"submit\">Search</button>\n    </div>\n  </form>\n    <div class=\"card\">\n    <h3><a href=\"/knowledge/garden/broken\">Broken page</a></h3>\n    <p class=\"muted\">Unverified</p>\n    <ul class=\"plain\"><li><span class=\"muted\">Current truth:</span> The broken page still states one thing about roles.</li></ul>\n  </div>\n  </div></div></body>\n</html>"
+   }
+  },
+  "search": {
+   "demo: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "domains/it/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: roles": {
+    "query": "roles",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "garden"
+    ],
+    "hits": [],
+    "truncated": false
+   },
+   "garden: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "garden"
+    ],
+    "hits": [],
+    "truncated": false
+   },
+   "garden: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "garden"
+    ],
+    "hits": [],
+    "truncated": false
+   },
+   "garden: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "domains/it/projects/garden/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: roles": {
+    "query": "roles",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 1500: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 100: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 100: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 100: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "domains/it/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "domains/it/projects/garden/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "domains/it/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "domains/it/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: roles": {
+    "query": "roles",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: roles": {
+    "query": "roles",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: roles": {
+    "query": "roles",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     },
+     {
+      "project": "demo",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "domains/it/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "domains/it/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   }
+  },
+  "graph": {
+   "sources": 10,
+   "counts": {
+    "entities": 10,
+    "relations": 5,
+    "aliases": 16
+   },
+   "skipped": [],
+   "stored": {
+    "entities": [
+     {
+      "id": "3c8a1be9-17bb-547c-8fb5-cfd0dc9a5b4e",
+      "type": "codepath",
+      "name": "demo/demo-api:src/auth/",
+      "source": "domains/it/projects/demo/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "fd285d0b-edef-53d4-8f2c-66a785e8c43d",
+      "type": "codepath",
+      "name": "demo/demo-api:src/roles.ts",
+      "source": "domains/it/projects/demo/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "type": "decision",
+      "name": "demo/2026-09-01-single-role",
+      "description": "One administrator role",
+      "source": "domains/it/projects/demo/decisions/2026-09-01-single-role.md",
+      "validFrom": "2026-09-01"
+     },
+     {
+      "id": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "type": "decision",
+      "name": "garden/2026-09-01-single-role",
+      "description": "One administrator role",
+      "source": "domains/it/projects/garden/decisions/2026-09-01-single-role.md",
+      "validFrom": "2026-09-01"
+     },
+     {
+      "id": "0e000db4-15ac-564c-9672-2e0580c61df2",
+      "type": "project",
+      "name": "demo",
+      "description": "demo",
+      "source": "domains/it/projects/demo/project.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "46438212-648b-52fa-9a1b-2cbdf7cbb382",
+      "type": "project",
+      "name": "garden",
+      "description": "garden",
+      "source": "domains/it/projects/garden/project.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "type": "topic",
+      "name": "demo/roles",
+      "description": "One effective administrator role per organisation.",
+      "title": "Roles and permissions",
+      "source": "domains/it/projects/demo/knowledge/roles.md",
+      "validFrom": "2026-10-01"
+     },
+     {
+      "id": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "type": "topic",
+      "name": "demo/stack",
+      "description": "Node API over a document database.",
+      "title": "Stack and environments",
+      "source": "domains/it/projects/demo/knowledge/stack.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "aea8ae9d-3801-5bd8-89c2-fc3fb2229d61",
+      "type": "topic",
+      "name": "garden/broken",
+      "description": "The broken page still states one thing about roles.",
+      "title": "Broken page",
+      "source": "domains/it/projects/garden/knowledge/broken.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "0323e994-097e-52ca-80fd-5ab6864006b8",
+      "type": "topic",
+      "name": "garden/stack",
+      "description": "About stack and environments.",
+      "title": "Stack and environments",
+      "source": "domains/it/projects/garden/knowledge/stack.md",
+      "validFrom": "unknown"
+     }
+    ],
+    "relations": [
+     {
+      "from": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "to": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "predicate": "cites",
+      "source": "domains/it/projects/demo/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "0e000db4-15ac-564c-9672-2e0580c61df2",
+      "to": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "predicate": "contains",
+      "source": "domains/it/projects/demo/decisions/2026-09-01-single-role.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "46438212-648b-52fa-9a1b-2cbdf7cbb382",
+      "to": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "predicate": "contains",
+      "source": "domains/it/projects/garden/decisions/2026-09-01-single-role.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "to": "3c8a1be9-17bb-547c-8fb5-cfd0dc9a5b4e",
+      "predicate": "describes",
+      "source": "domains/it/projects/demo/knowledge/roles.md",
+      "validFrom": "2026-10-01"
+     },
+     {
+      "from": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "to": "fd285d0b-edef-53d4-8f2c-66a785e8c43d",
+      "predicate": "describes",
+      "source": "domains/it/projects/demo/knowledge/roles.md",
+      "validFrom": "2026-10-01"
+     }
+    ],
+    "aliases": [
+     {
+      "alias": "2026-09-01-single-role",
+      "entityId": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "source": "domains/it/projects/demo/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "2026-09-01-single-role",
+      "entityId": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "source": "domains/it/projects/garden/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "broken",
+      "entityId": "aea8ae9d-3801-5bd8-89c2-fc3fb2229d61",
+      "source": "domains/it/projects/garden/knowledge/broken.md"
+     },
+     {
+      "alias": "Broken page",
+      "entityId": "aea8ae9d-3801-5bd8-89c2-fc3fb2229d61",
+      "source": "domains/it/projects/garden/knowledge/broken.md"
+     },
+     {
+      "alias": "deployment",
+      "entityId": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "source": "domains/it/projects/demo/knowledge/stack.md"
+     },
+     {
+      "alias": "deployment",
+      "entityId": "0323e994-097e-52ca-80fd-5ab6864006b8",
+      "source": "domains/it/projects/garden/knowledge/stack.md"
+     },
+     {
+      "alias": "org admin",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "domains/it/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "orgRole",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "domains/it/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "roles",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "domains/it/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "Roles and permissions",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "domains/it/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "single-role",
+      "entityId": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "source": "domains/it/projects/demo/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "single-role",
+      "entityId": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "source": "domains/it/projects/garden/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "stack",
+      "entityId": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "source": "domains/it/projects/demo/knowledge/stack.md"
+     },
+     {
+      "alias": "stack",
+      "entityId": "0323e994-097e-52ca-80fd-5ab6864006b8",
+      "source": "domains/it/projects/garden/knowledge/stack.md"
+     },
+     {
+      "alias": "Stack and environments",
+      "entityId": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "source": "domains/it/projects/demo/knowledge/stack.md"
+     },
+     {
+      "alias": "Stack and environments",
+      "entityId": "0323e994-097e-52ca-80fd-5ab6864006b8",
+      "source": "domains/it/projects/garden/knowledge/stack.md"
+     }
+    ]
+   },
+   "asked": [
+    "Knowledge graph: no facts for \"roles\"",
+    "Knowledge graph: 2 of 2 facts for \"what does demo contain\"\nSeeds: project demo (matched \"demo\")\n\n- project demo contains decision demo/2026-09-01-single-role (domains/it/projects/demo/decisions/2026-09-01-single-role.md)\n- topic demo/roles cites decision demo/2026-09-01-single-role (domains/it/projects/demo/knowledge/roles.md)",
+    "Stack and environments: About stack and environments. (domains/it/projects/garden/knowledge/stack.md, unverified)\n\nKnowledge graph: 1 of 1 facts for \"stack of garden\"\nSeeds: topic garden/stack (matched \"stack\"), project garden (matched \"garden\")\n\n- project garden contains decision garden/2026-09-01-single-role (domains/it/projects/garden/decisions/2026-09-01-single-role.md)"
+   ]
+  }
+ },
+ "workspaces": {
+  "pages": {
+   "demo/roles": {
+    "page": {
+     "topic": "roles",
+     "title": "Roles and permissions",
+     "aliases": [
+      "org admin",
+      "orgRole"
+     ],
+     "sources": {
+      "demo/demo-api": [
+       "src/roles.ts",
+       "src/auth/"
+      ]
+     },
+     "verified": {
+      "demo/demo-api": {
+       "date": "2026-10-01",
+       "commit": "abc1234def"
+      }
+     },
+     "sections": [
+      "Current truth",
+      "Where in code",
+      "Why",
+      "Common confusions",
+      "Changes"
+     ],
+     "currentTruth": [
+      "An organisation has exactly one effective administrator role.",
+      "Members can view records but never approve them."
+     ],
+     "whereInCode": [
+      "demo/demo-api src/roles.ts ROLE_TABLE"
+     ],
+     "why": [
+      {
+       "text": "Single role decision",
+       "target": "../decisions/2026-09-01-single-role.md"
+      }
+     ],
+     "commonConfusions": [
+      "The member value orgRole is dormant: nothing in the interface sets it.",
+      "Administers the organisation names one role, not several."
+     ],
+     "changes": [
+      {
+       "date": "2026-10-01",
+       "text": "Page written."
+      }
+     ]
+    },
+    "problems": []
+   },
+   "demo/stack": {
+    "page": {
+     "topic": "stack",
+     "title": "Stack and environments",
+     "aliases": [
+      "deployment"
+     ],
+     "sources": {},
+     "verified": {},
+     "sections": [
+      "Current truth",
+      "Where in code",
+      "Why",
+      "Common confusions",
+      "Changes"
+     ],
+     "currentTruth": [
+      "The API runs on Node and stores documents in a document database."
+     ],
+     "whereInCode": [],
+     "why": [],
+     "commonConfusions": [],
+     "changes": [
+      {
+       "date": "2026-10-01",
+       "text": "Page written."
+      }
+     ]
+    },
+    "problems": []
+   },
+   "garden/broken": {
+    "page": {
+     "topic": "broken",
+     "title": "Broken page",
+     "aliases": [],
+     "sources": {
+      "demo/demo-api": []
+     },
+     "verified": {},
+     "sections": [
+      "Current truth"
+     ],
+     "currentTruth": [
+      "The broken page still states one thing about roles."
+     ],
+     "whereInCode": [],
+     "why": [],
+     "commonConfusions": [],
+     "changes": []
+    },
+    "problems": [
+     {
+      "rule": "knowledge-frontmatter-invalid",
+      "identifier": "topic",
+      "message": "The topic \"elsewhere\" does not match the file name \"broken.md\"."
+     },
+     {
+      "rule": "knowledge-frontmatter-invalid",
+      "identifier": "aliases",
+      "message": "aliases must be a list of strings."
+     },
+     {
+      "rule": "knowledge-frontmatter-invalid",
+      "identifier": "sources.demo/demo-api",
+      "message": "The source \"../outside\" is not a path inside the repository."
+     },
+     {
+      "rule": "knowledge-stamp-invalid",
+      "identifier": "demo/demo-api",
+      "message": "The source repository \"demo/demo-api\" has no verification stamp."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Where in code",
+      "message": "The page has no \"## Where in code\" section."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Why",
+      "message": "The page has no \"## Why\" section."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Common confusions",
+      "message": "The page has no \"## Common confusions\" section."
+     },
+     {
+      "rule": "knowledge-section-missing",
+      "identifier": "Changes",
+      "message": "The page has no \"## Changes\" section."
+     }
+    ]
+   },
+   "garden/roles": {
+    "page": {
+     "topic": "roles",
+     "title": "Roles and permissions",
+     "aliases": [
+      "org admin",
+      "orgRole"
+     ],
+     "sources": {},
+     "verified": {},
+     "sections": [
+      "Current truth",
+      "Where in code",
+      "Why",
+      "Common confusions",
+      "Changes"
+     ],
+     "currentTruth": [
+      "An organisation has exactly one effective administrator role.",
+      "Members can view records but never approve them."
+     ],
+     "whereInCode": [
+      "demo/demo-api src/roles.ts ROLE_TABLE"
+     ],
+     "why": [
+      {
+       "text": "Single role decision",
+       "target": "../decisions/2026-09-01-single-role.md"
+      }
+     ],
+     "commonConfusions": [
+      "The member value orgRole is dormant: nothing in the interface sets it.",
+      "Administers the organisation names one role, not several."
+     ],
+     "changes": [
+      {
+       "date": "2026-10-01",
+       "text": "Page written."
+      }
+     ]
+    },
+    "problems": []
+   }
+  },
+  "validate": {
+   "demo": [
+    {
+     "rule": "knowledge-repository-missing",
+     "artifact": "workspaces/work/projects/demo/knowledge/roles.md",
+     "identifier": "demo/demo-api",
+     "message": "The source repository \"demo/demo-api\" is not a git repository at codebases/demo/demo-api; its 2 path(s) were not checked."
+    }
+   ],
+   "garden": [
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "topic",
+     "message": "The topic \"elsewhere\" does not match the file name \"broken.md\"."
+    },
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "aliases",
+     "message": "aliases must be a list of strings."
+    },
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "sources.demo/demo-api",
+     "message": "The source \"../outside\" is not a path inside the repository."
+    },
+    {
+     "rule": "knowledge-stamp-invalid",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "demo/demo-api",
+     "message": "The source repository \"demo/demo-api\" has no verification stamp."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "Where in code",
+     "message": "The page has no \"## Where in code\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "Why",
+     "message": "The page has no \"## Why\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "Common confusions",
+     "message": "The page has no \"## Common confusions\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "Changes",
+     "message": "The page has no \"## Changes\" section."
+    },
+    {
+     "rule": "knowledge-page-not-indexed",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "broken",
+     "message": "The page \"broken\" has no Topics bullet in INDEX.md."
+    },
+    {
+     "rule": "knowledge-repository-missing",
+     "artifact": "workspaces/life/projects/garden/knowledge/broken.md",
+     "identifier": "demo/demo-api",
+     "message": "The source repository \"demo/demo-api\" is not a git repository at codebases/demo/demo-api; its 0 path(s) were not checked."
+    }
+   ]
+  },
+  "shown": {
+   "demo/roles": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Roles and permissions · demo</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/demo\">← knowledge base</a></p>\n    <h1>Roles and permissions <span class=\"pill pend\">Unverifiable</span></h1>\n    <p class=\"muted\">Also called: org admin, orgRole</p>\n    <p class=\"muted\">Verified demo/demo-api 2026-10-01 at <code>abc1234</code></p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>An organisation has exactly one effective administrator role.</li><li>Members can view records but never approve them.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>demo/demo-api src/roles.ts ROLE_TABLE</li></ul></div><h2>Why</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>Single role decision <span class=\"muted\">(<code>workspaces/work/projects/demo/decisions/2026-09-01-single-role.md</code>)</span></li></ul></div><h2>Common confusions</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The member value orgRole is dormant: nothing in the interface sets it.</li><li>Administers the organisation names one role, not several.</li></ul></div><h2>Changes</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>2026-10-01 Page written.</li></ul></div>\n  </div></div></body>\n</html>"
+   },
+   "demo/stack": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Stack and environments · demo</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/demo\">← knowledge base</a></p>\n    <h1>Stack and environments <span class=\"pill pend\">Untracked</span></h1>\n    <p class=\"muted\">Also called: deployment</p>\n    <p class=\"muted\">Unverified</p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The API runs on Node and stores documents in a document database.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Why</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Common confusions</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Changes</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>2026-10-01 Page written.</li></ul></div>\n  </div></div></body>\n</html>"
+   },
+   "demo search": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Search · demo knowledge base</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/demo\">← knowledge base</a></p>\n    <h1>Search demo knowledge base</h1>\n    <form class=\"search\" method=\"get\" action=\"/knowledge/demo\" role=\"search\">\n    <label for=\"knowledge-q\">Search the knowledge base</label>\n    <div class=\"search-row\">\n      <input type=\"search\" id=\"knowledge-q\" name=\"q\" value=\"roles\">\n      <button type=\"submit\">Search</button>\n    </div>\n  </form>\n    <div class=\"card\">\n    <h3><a href=\"/knowledge/demo/roles\">Roles and permissions</a></h3>\n    <p class=\"muted\">Verified 2026-10-01</p>\n    <ul class=\"plain\"><li><span class=\"muted\">Current truth:</span> An organisation has exactly one effective administrator role.</li><li><span class=\"muted\">Common confusions:</span> Administers the organisation names one role, not several.</li></ul>\n  </div>\n  </div></div></body>\n</html>"
+   },
+   "garden/broken": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Broken page · garden</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/garden\">← knowledge base</a></p>\n    <h1>Broken page <span class=\"pill pend\">Unverifiable</span></h1>\n    \n    <p class=\"muted\">Unverified</p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The broken page still states one thing about roles.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Why</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Common confusions</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div><h2>Changes</h2>\n    <div class=\"card\"><p class=\"muted\">Nothing recorded yet.</p></div>\n  </div></div></body>\n</html>"
+   },
+   "garden/roles": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Roles and permissions · garden</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/garden\">← knowledge base</a></p>\n    <h1>Roles and permissions <span class=\"pill pend\">Untracked</span></h1>\n    <p class=\"muted\">Also called: org admin, orgRole</p>\n    <p class=\"muted\">Unverified</p>\n    \n    <h2>Current truth</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>An organisation has exactly one effective administrator role.</li><li>Members can view records but never approve them.</li></ul></div><h2>Where in code</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>demo/demo-api src/roles.ts ROLE_TABLE</li></ul></div><h2>Why</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>Single role decision <span class=\"muted\">(<code>workspaces/life/projects/garden/decisions/2026-09-01-single-role.md</code>)</span></li></ul></div><h2>Common confusions</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>The member value orgRole is dormant: nothing in the interface sets it.</li><li>Administers the organisation names one role, not several.</li></ul></div><h2>Changes</h2>\n    <div class=\"card\"><ul class=\"plain\"><li>2026-10-01 Page written.</li></ul></div>\n  </div></div></body>\n</html>"
+   },
+   "garden search": {
+    "status": 200,
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Search · garden knowledge base</title>\n<style>\n:root {\n  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;\n  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;\n  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;\n  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;\n  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;\n  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;\n}\n@media (prefers-color-scheme: dark) {\n  :root {\n    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;\n    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;\n    --pending: #868e96; --blocked: #ff6b6b;\n    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;\n    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;\n    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;\n  }\n}\n* { box-sizing: border-box; }\nbody { margin: 0; background: var(--bg); color: var(--text);\n  font: 15px/1.55 -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif; }\na { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }\n.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }\nh1 { font-size: 1.7rem; margin: 0 0 4px; }\nh2 { font-size: 1.15rem; margin: 28px 0 12px; }\nh3 { font-size: 1rem; margin: 0 0 6px; }\n.muted { color: var(--muted); font-size: 0.85rem; }\n.card { background: var(--surface); border: 1px solid var(--border);\n  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }\n.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }\n.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }\n.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }\n.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }\n.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }\n.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }\n.bar > span { display: block; height: 100%; }\n.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }\n.totals b { font-size: 1.4rem; display: block; }\ntable { border-collapse: collapse; width: 100%; font-size: 0.88rem; }\ntd, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }\npre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }\nul.plain { margin: 6px 0; padding-left: 18px; }\n\n.knowledge { overflow-wrap: anywhere; }\n.knowledge code { font-size: 0.88em; }\n.knowledge .card > :first-child { margin-top: 0; }\n.knowledge .card > :last-child { margin-bottom: 0; }\n.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }\n.scroll { overflow-x: auto; }\n.scroll table { min-width: 560px; }\n.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }\nform.search { margin: 16px 0 var(--gap); }\nform.search label { display: block; margin-bottom: 6px; }\n.search-row { display: flex; gap: 8px; flex-wrap: wrap; }\n.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);\n  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }\n.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);\n  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }\n.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.stale-card { border-color: var(--blocked); }\n@media (max-width: 480px) {\n  .search-row input, .search-row button { flex-basis: 100%; }\n}\n</style>\n</head>\n<body><div class=\"wrap\"><div class=\"knowledge\">\n    <p class=\"muted\"><a href=\"/knowledge/garden\">← knowledge base</a></p>\n    <h1>Search garden knowledge base</h1>\n    <form class=\"search\" method=\"get\" action=\"/knowledge/garden\" role=\"search\">\n    <label for=\"knowledge-q\">Search the knowledge base</label>\n    <div class=\"search-row\">\n      <input type=\"search\" id=\"knowledge-q\" name=\"q\" value=\"roles\">\n      <button type=\"submit\">Search</button>\n    </div>\n  </form>\n    <div class=\"card\">\n    <h3><a href=\"/knowledge/garden/roles\">Roles and permissions</a></h3>\n    <p class=\"muted\">Unverified</p>\n    <ul class=\"plain\"><li><span class=\"muted\">Current truth:</span> An organisation has exactly one effective administrator role.</li><li><span class=\"muted\">Common confusions:</span> Administers the organisation names one role, not several.</li></ul>\n  </div><div class=\"card\">\n    <h3><a href=\"/knowledge/garden/broken\">Broken page</a></h3>\n    <p class=\"muted\">Unverified</p>\n    <ul class=\"plain\"><li><span class=\"muted\">Current truth:</span> The broken page still states one thing about roles.</li></ul>\n  </div>\n  </div></div></body>\n</html>"
+   }
+  },
+  "search": {
+   "demo: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "workspaces/work/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: roles": {
+    "query": "roles",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "demo: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "garden"
+    ],
+    "hits": [],
+    "truncated": false
+   },
+   "garden: roles": {
+    "query": "roles",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "garden: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 1500: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: who counts as an org admin?": {
+    "query": "who counts as an org admin?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10200,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: what does ORGROLE do": {
+    "query": "what does ORGROLE do",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 10101,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       },
+       {
+        "section": "Current truth",
+        "text": "Members can view records but never approve them."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: is the member value dormant in the interface?": {
+    "query": "is the member value dormant in the interface?",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 4,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "workspaces/work/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "workspaces/work/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The API runs on Node and stores documents in a document database."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 100: document database node deployment": {
+    "query": "document database node deployment",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "stack",
+      "title": "Stack and environments",
+      "page": "workspaces/work/projects/demo/knowledge/stack.md",
+      "verified": "unverified",
+      "score": 10103,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: roles": {
+    "query": "roles",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: roles": {
+    "query": "roles",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: roles": {
+    "query": "roles",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 101,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "An organisation has exactly one effective administrator role."
+       },
+       {
+        "section": "Common confusions",
+        "text": "Administers the organisation names one role, not several."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: where is ROLE_TABLE": {
+    "query": "where is ROLE_TABLE",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 102,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   },
+   "all 1500: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     },
+     {
+      "project": "demo",
+      "workspace": "work",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/work/projects/demo/knowledge/roles.md",
+      "verified": "2026-10-01",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     },
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "roles",
+      "title": "Roles and permissions",
+      "page": "workspaces/life/projects/garden/knowledge/roles.md",
+      "verified": "unverified",
+      "score": 1,
+      "lines": [
+       {
+        "section": "Common confusions",
+        "text": "The member value orgRole is dormant: nothing in the interface sets it."
+       }
+      ]
+     }
+    ],
+    "truncated": false
+   },
+   "all 500: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": [
+       {
+        "section": "Current truth",
+        "text": "The broken page still states one thing about roles."
+       }
+      ]
+     }
+    ],
+    "truncated": true
+   },
+   "all 100: nothing that any page says zzz": {
+    "query": "nothing that any page says zzz",
+    "projects": [
+     "demo",
+     "garden"
+    ],
+    "hits": [
+     {
+      "project": "garden",
+      "workspace": "life",
+      "topic": "broken",
+      "title": "Broken page",
+      "page": "workspaces/life/projects/garden/knowledge/broken.md",
+      "verified": "unverified",
+      "score": 101,
+      "lines": []
+     }
+    ],
+    "truncated": true
+   }
+  },
+  "graph": {
+   "sources": 10,
+   "counts": {
+    "entities": 10,
+    "relations": 6,
+    "aliases": 17
+   },
+   "skipped": [],
+   "stored": {
+    "entities": [
+     {
+      "id": "3c8a1be9-17bb-547c-8fb5-cfd0dc9a5b4e",
+      "type": "codepath",
+      "name": "demo/demo-api:src/auth/",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "fd285d0b-edef-53d4-8f2c-66a785e8c43d",
+      "type": "codepath",
+      "name": "demo/demo-api:src/roles.ts",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "type": "decision",
+      "name": "demo/2026-09-01-single-role",
+      "description": "One administrator role",
+      "source": "workspaces/work/projects/demo/decisions/2026-09-01-single-role.md",
+      "validFrom": "2026-09-01"
+     },
+     {
+      "id": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "type": "decision",
+      "name": "garden/2026-09-01-single-role",
+      "description": "One administrator role",
+      "source": "workspaces/life/projects/garden/decisions/2026-09-01-single-role.md",
+      "validFrom": "2026-09-01"
+     },
+     {
+      "id": "0e000db4-15ac-564c-9672-2e0580c61df2",
+      "type": "project",
+      "name": "demo",
+      "description": "demo",
+      "workspace": "work",
+      "source": "workspaces/work/projects/demo/project.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "46438212-648b-52fa-9a1b-2cbdf7cbb382",
+      "type": "project",
+      "name": "garden",
+      "description": "garden",
+      "workspace": "life",
+      "source": "workspaces/life/projects/garden/project.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "type": "topic",
+      "name": "demo/roles",
+      "description": "About roles and permissions.",
+      "title": "Roles and permissions",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md",
+      "validFrom": "2026-10-01"
+     },
+     {
+      "id": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "type": "topic",
+      "name": "demo/stack",
+      "description": "About stack and environments.",
+      "title": "Stack and environments",
+      "source": "workspaces/work/projects/demo/knowledge/stack.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "aea8ae9d-3801-5bd8-89c2-fc3fb2229d61",
+      "type": "topic",
+      "name": "garden/broken",
+      "description": "The broken page still states one thing about roles.",
+      "title": "Broken page",
+      "source": "workspaces/life/projects/garden/knowledge/broken.md",
+      "validFrom": "unknown"
+     },
+     {
+      "id": "d81d99fd-ca4b-51ff-970c-df569d1964fc",
+      "type": "topic",
+      "name": "garden/roles",
+      "description": "About roles and permissions.",
+      "title": "Roles and permissions",
+      "source": "workspaces/life/projects/garden/knowledge/roles.md",
+      "validFrom": "unknown"
+     }
+    ],
+    "relations": [
+     {
+      "from": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "to": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "predicate": "cites",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "d81d99fd-ca4b-51ff-970c-df569d1964fc",
+      "to": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "predicate": "cites",
+      "source": "workspaces/life/projects/garden/knowledge/roles.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "0e000db4-15ac-564c-9672-2e0580c61df2",
+      "to": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "predicate": "contains",
+      "source": "workspaces/work/projects/demo/decisions/2026-09-01-single-role.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "46438212-648b-52fa-9a1b-2cbdf7cbb382",
+      "to": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "predicate": "contains",
+      "source": "workspaces/life/projects/garden/decisions/2026-09-01-single-role.md",
+      "validFrom": "unknown"
+     },
+     {
+      "from": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "to": "3c8a1be9-17bb-547c-8fb5-cfd0dc9a5b4e",
+      "predicate": "describes",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md",
+      "validFrom": "2026-10-01"
+     },
+     {
+      "from": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "to": "fd285d0b-edef-53d4-8f2c-66a785e8c43d",
+      "predicate": "describes",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md",
+      "validFrom": "2026-10-01"
+     }
+    ],
+    "aliases": [
+     {
+      "alias": "2026-09-01-single-role",
+      "entityId": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "source": "workspaces/work/projects/demo/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "2026-09-01-single-role",
+      "entityId": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "source": "workspaces/life/projects/garden/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "broken",
+      "entityId": "aea8ae9d-3801-5bd8-89c2-fc3fb2229d61",
+      "source": "workspaces/life/projects/garden/knowledge/broken.md"
+     },
+     {
+      "alias": "Broken page",
+      "entityId": "aea8ae9d-3801-5bd8-89c2-fc3fb2229d61",
+      "source": "workspaces/life/projects/garden/knowledge/broken.md"
+     },
+     {
+      "alias": "deployment",
+      "entityId": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "source": "workspaces/work/projects/demo/knowledge/stack.md"
+     },
+     {
+      "alias": "org admin",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "org admin",
+      "entityId": "d81d99fd-ca4b-51ff-970c-df569d1964fc",
+      "source": "workspaces/life/projects/garden/knowledge/roles.md"
+     },
+     {
+      "alias": "orgRole",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "orgRole",
+      "entityId": "d81d99fd-ca4b-51ff-970c-df569d1964fc",
+      "source": "workspaces/life/projects/garden/knowledge/roles.md"
+     },
+     {
+      "alias": "roles",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "roles",
+      "entityId": "d81d99fd-ca4b-51ff-970c-df569d1964fc",
+      "source": "workspaces/life/projects/garden/knowledge/roles.md"
+     },
+     {
+      "alias": "Roles and permissions",
+      "entityId": "411ef541-be33-5556-9694-cb6151ef4cf1",
+      "source": "workspaces/work/projects/demo/knowledge/roles.md"
+     },
+     {
+      "alias": "Roles and permissions",
+      "entityId": "d81d99fd-ca4b-51ff-970c-df569d1964fc",
+      "source": "workspaces/life/projects/garden/knowledge/roles.md"
+     },
+     {
+      "alias": "single-role",
+      "entityId": "a8954a0c-6819-5114-9139-a8cc5395c7fb",
+      "source": "workspaces/work/projects/demo/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "single-role",
+      "entityId": "55b18130-8f7a-543f-a1e6-b2e187931ff4",
+      "source": "workspaces/life/projects/garden/decisions/2026-09-01-single-role.md"
+     },
+     {
+      "alias": "stack",
+      "entityId": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "source": "workspaces/work/projects/demo/knowledge/stack.md"
+     },
+     {
+      "alias": "Stack and environments",
+      "entityId": "6deaf296-f251-5651-a45b-df569b0674f8",
+      "source": "workspaces/work/projects/demo/knowledge/stack.md"
+     }
+    ]
+   },
+   "asked": [
+    "Knowledge graph: no facts for \"roles\"",
+    "Knowledge graph: 2 of 2 facts for \"what does demo contain\"\nSeeds: project demo (matched \"demo\")\n\n- project demo contains decision demo/2026-09-01-single-role (workspaces/work/projects/demo/decisions/2026-09-01-single-role.md)\n- topic demo/roles cites decision demo/2026-09-01-single-role (workspaces/work/projects/demo/knowledge/roles.md)",
+    "Knowledge graph: 2 of 2 facts for \"stack of garden\"\nSeeds: project garden (matched \"garden\")\n\n- project garden contains decision garden/2026-09-01-single-role (workspaces/life/projects/garden/decisions/2026-09-01-single-role.md)\n- topic garden/roles cites decision garden/2026-09-01-single-role (workspaces/life/projects/garden/knowledge/roles.md)"
+   ]
+  }
+ }
+}

@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { join } from "node:path";
 import { claudeAdapter } from "../models/claude-adapter";
 import { HOOK_RECORD_FILES, HOOK_RECORD_FOLDERS, MOUNT_BOUND, accessOf, describeSandbox, foldersAReaderSees, isPersonsFolder, machineFacts, makeSandboxFolders, removePlacedFolders, type MachineFacts, type SandboxDescription, type SandboxInstall, type SandboxRequest } from "../sandbox/rules";
+import { withHidden } from "../sandbox/hidden";
 import { transcriptFolderName } from "../utils/claude-transcripts";
 
 let root: string;
@@ -166,6 +167,10 @@ describe("the description of each kind of session Duncan starts", () => {
     expect(accessOf(description, join(runDir, "agent.pid"))).toBe("read-only");
     expect(accessOf(description, join(runDir, "other.txt"))).toBe("writable");
     expect(description.paths.findIndex((entry) => entry.path === runDir)).toBeLessThan(description.paths.findIndex((entry) => entry.path === join(runDir, "agent.pid")));
+    writeFileSync(join(root, "pid-target"), "");
+    rmSync(join(runDir, "agent.pid"));
+    symlinkSync(join(root, "pid-target"), join(runDir, "agent.pid"));
+    expect(descriptionFor({ workingFolder: runDir }).paths.map((entry) => entry.path)).not.toContain(join(runDir, "agent.pid"));
   });
 
   it("a session's own working folder inside the install is writable inside a read-only folder, and says what it lies in", () => {
@@ -509,5 +514,52 @@ describe("the order and the parts of a description", () => {
     for (const entry of description.paths.filter((path) => path.made === true)) expect(realpathSync(entry.from ?? entry.path)).toBeTruthy();
     expect(realpathSync(join(home, ".claude", "projects", transcriptFolderName(workingFolder)))).toBeTruthy();
     expect(statSync(join(sessionFolder(), "cli")).mode & 0o077).toBe(0);
+  });
+});
+
+describe("the views of a job, a host's session and a question", () => {
+  const recorded = join(__dirname, "data", "sandbox-views-before.json");
+
+  const put = (path: string, content = "x\n"): void => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, content);
+  };
+
+  it("are described as they were, whole, for the same requests", () => {
+    const at = (path: string): string => join(install.rootDir, path);
+    for (const path of ["instance.yaml", "AGENTS.md", "config.json", ".claude/settings.json", "assistant/host/host.json", ".ai/rules.md"]) put(at(path));
+    put(at("workspaces/main/projects/billing/project.md"));
+    put(at("workspaces/main/.git/config"));
+    put(at("workspaces/main/.git/hooks/pre-commit"));
+    put(at("codebases/orders-api/.claude/settings.json"));
+    put(at("codebases/orders-api/.git/config"));
+    put(at("codebases/plain/a.ts"));
+    put(at("codebases/duncan/mcp-server/dist/cli.js"));
+    mkdirSync(at("engine"));
+    symlinkSync(at("codebases/duncan"), at("engine/1.0.0"));
+    symlinkSync(join(home, "documents"), at("codebases/outside"));
+    mkdirSync(at("assistant/host/sessions/one/asked"), { recursive: true });
+    const job = nightJob("probe");
+    // Invented facts, so that the descriptions are the same on every machine.
+    const invented: MachineFacts = {
+      home,
+      systemFolders: [],
+      systemLinks: [{ path: "/bin", target: "usr/bin" }],
+      programs: facts.programs,
+      host: facts.host,
+      heavyJobs: { fromEnvironment: undefined, cacheBase: join(home, ".cache") },
+    };
+    const describe = (request: Partial<SandboxRequest> & Pick<SandboxRequest, "workingFolder">): SandboxDescription =>
+      describeSandbox(install, { sessionFolder: sessionFolder(), signIn: "subscription", environment: { LANG: "C" }, ...request }, invented);
+    const requests: Record<string, Partial<SandboxRequest> & Pick<SandboxRequest, "workingFolder">> = {
+      job: { workingFolder: job.workDir, writable: [job.nightDir], settingsFile: job.settingsFile, readable: [join(home, "documents")] },
+      jobWithoutInstall: { workingFolder: job.workDir, withoutInstall: true },
+      hostSession: { workingFolder: install.rootDir, isHostSession: true, writable: [at("assistant/host/sessions/one/asked")] },
+      question: { workingFolder: install.rootDir, readsOnly: true },
+    };
+    const views = Object.fromEntries(Object.entries(requests).flatMap(([name, request]) => [[name, describe(request)], [`${name}, searched`, withHidden(describe(request), install)]]));
+    // The CLI names the folder of a transcript after the path, which is new each time.
+    const said = JSON.stringify(views, null, 1).split(root).join("<test>").split(transcriptFolderName(root)).join("<test-named>");
+    expect(JSON.parse(said)).toEqual(JSON.parse(readFileSync(recorded, "utf-8")));
   });
 });

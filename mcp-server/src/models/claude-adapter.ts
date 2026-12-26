@@ -40,6 +40,8 @@ export interface ApprovalServer {
 export interface HostRunCommand extends SessionTools {
   /** The person's words, which never stand on the command line: every account of the machine can read that. */
   input: string;
+  /** Variables of this run alone. */
+  environment?: Record<string, string>;
 }
 
 /** One run of a session of the host: one message of a conversation. */
@@ -55,6 +57,8 @@ export interface HostRunRequest {
   readsOnly?: boolean;
   /** The folders a run that only reads may read, as absolute paths; without them it is allowed none by rule. */
   readable?: readonly string[];
+  /** A run that sees only these folders and its own, by absolute paths: no folder's settings are loaded for it, and the rules above do not count. */
+  reach?: { read: readonly string[]; write: readonly string[]; own: string };
 }
 
 export interface HostAdapter {
@@ -111,6 +115,8 @@ const KEY_VARIABLE = "ANTHROPIC_API_KEY";
 const MODEL_LIST = "/v1/models";
 /** All that a session asks of the service: for a message, for a count of its tokens, and for the models. */
 const ASKED_BY_SESSIONS = ["POST /v1/messages", "POST /v1/messages/count_tokens", `GET ${MODEL_LIST}`];
+/** What the CLI puts in a query: of a message and a count of tokens, and of its own look for a gateway's models. */
+const ASKED_WITH = ["beta=true", "limit=1000"];
 const ERROR_TYPES: Record<number, string> = { 401: "authentication_error", 404: "not_found_error" };
 
 /** Matched by pattern, so a variable a later CLI adds to a family is taken away with it. */
@@ -187,8 +193,13 @@ function allowRulesOf(path: string): string[] {
   }
 }
 
-/** The rule that allows reading in a folder. A rule is read as a pattern, so what a folder's name holds of a pattern's marks is written as itself. */
-const readRuleOf = (folder: string): string => `Read(/${folder.replace(/[\\()[\]*?{}]/g, "\\$&")}/**)`;
+/** A rule that allows a tool in a folder. A rule is read as a pattern, so what a folder's name holds of a pattern's marks is written as itself. */
+const ruleOf = (tool: string, folder: string): string => `${tool}(/${folder.replace(/[\\()[\]*?{}]/g, "\\$&")}/**)`;
+
+const readRuleOf = (folder: string): string => ruleOf("Read", folder);
+
+/** A run with a reach reads what it is given and writes its own folder without a question; every other step is asked. */
+const reachRules = (reach: NonNullable<HostRunRequest["reach"]>): string[] => [...[...new Set([...reach.read, ...reach.write, reach.own])].map(readRuleOf), ...WRITING_TOOLS.map((tool) => ruleOf(tool, reach.own))];
 
 export const claudeAdapter: HostAdapter = {
   files: CLAUDE_FILES,
@@ -236,6 +247,7 @@ export const claudeAdapter: HostAdapter = {
     credential,
     credentialHeader: credentialHeader(setting, credential),
     passedOn: ASKED_BY_SESSIONS,
+    knownQuery: ASKED_WITH,
     errorBody: (status, message) => ({ type: "error", error: { type: ERROR_TYPES[status] ?? "api_error", message } }),
   }),
 
@@ -281,7 +293,8 @@ export const claudeAdapter: HostAdapter = {
         "--permission-mode",
         "default",
         "--setting-sources",
-        "project,local",
+        // With none named nothing of any folder is read: no settings, hooks, skills, agents or instruction files.
+        request.reach === undefined ? "project,local" : "",
         // Only the approval server starts: the install's own servers are not the run's.
         "--strict-mcp-config",
         ...asking,
@@ -290,8 +303,17 @@ export const claudeAdapter: HostAdapter = {
         ...continueArguments(request.conversation),
       ],
       // A question is allowed to read by place and never by name: a folder the command line is not told of would be asked about, and nobody can be.
-      settings: { permissions: { defaultMode: "default", allow: readsOnly ? (request.readable ?? []).map(readRuleOf) : [...(request.allow ?? [])] } },
+      settings: {
+        permissions: {
+          defaultMode: "default",
+          allow: request.reach !== undefined ? reachRules(request.reach) : readsOnly ? (request.readable ?? []).map(readRuleOf) : [...(request.allow ?? [])],
+          // The command line takes by itself a shell command it holds as only reading, and such a command can walk a link to a file it is denied.
+          ...(request.reach === undefined ? {} : { ask: [SHELL_TOOL] }),
+        },
+      },
       input: request.message,
+      // What the command line remembers by itself lasts with the conversation, so a run could leave words the next one obeys.
+      ...(request.reach === undefined ? {} : { environment: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }),
     };
   },
 

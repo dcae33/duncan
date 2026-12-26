@@ -83,6 +83,21 @@ describe("the status of the models", () => {
     expect(existsSync(join(root, "assistant", "models", "hold.json"))).toBe(true);
   });
 
+  it("still answers for an entry of a gateway beside a key, with the problem", () => {
+    set({ signIn: "key", credentialFile, address: ADDRESS });
+    const result = status();
+    expect(result).toMatchObject({ signIn: expect.stringContaining("no session starts"), address: "unknown while the setting has a problem", models: [] });
+    expect(result.problems).toEqual([expect.stringContaining("models.address: does not count")]);
+  });
+
+  it("says in one line that a shared address does not count for this sign-in", () => {
+    writeFileSync(join(workspaces[0].dir, "modules.yaml"), stringify({ models: { address: ADDRESS } }));
+    for (const signIn of ["key", "subscription"]) {
+      set({ signIn, workspace: "work", ...(signIn === "key" ? { credentialFile } : {}) });
+      expect(status()).toMatchObject({ address: `none set: the vendor's own. The address workspace work shares does not count with the sign-in "${signIn}"`, problems: [] });
+    }
+  });
+
   it("names the variables a session would not get, and never their values", () => {
     const { environment } = status({ ANTHROPIC_API_KEY: SECRET, ANTHROPIC_BASE_URL: SECRET, CLAUDE_CODE_OAUTH_TOKEN: SECRET });
     expect(environment).toBe("taken away from every session: ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL");

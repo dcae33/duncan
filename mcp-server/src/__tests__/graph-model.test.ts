@@ -41,6 +41,7 @@ describe("the closed type sets", () => {
       "ledgered-as",
       "describes",
       "cites",
+      "connects",
     ]);
   });
 

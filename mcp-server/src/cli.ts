@@ -159,17 +159,17 @@ Commands:
   record-funnel   Record a proposal-funnel event (requires: event, proposalType, dedupKey, date; optional telemetryDb) — creates the telemetry DB on first use
   record-question Record one operator question a session answered, with how well it was served (requires: question, date; optional timestamp, answeredBy, quality good|partial|poor|unanswered, project, note, sourceKind knowledge|code|none, gap true|false, closesGap ts of the gap it resolves) — appends to the personal questions store
   knowledge-scaffold Scaffold a project's knowledge base: knowledge/INDEX.md and _template.md when absent, plus a page and an index bullet per named topic (requires: project; optional topics[] of kebab-case names) — additive only, never overwrites a file; returns created, kept and updated
-  knowledge-propose Save the pages a session wrote of what it learned, for one yes of the person's, writing nothing into the knowledge base (requires: project, pages[] of topic, answer, facts[] of says and source, optional title, aliases[], confusions[], remove[], changed; optional leaveOut[] of topics, about for a new index): checks each page's form, that each source exists, that no text has the form of a secret and that no statement stands twice, and answers as proposal-save does; without pages it names up to five topics the knowledge base lacks, from the project's newest decisions
+  knowledge-propose Save the pages a session wrote of what it learned, for one yes of the person's, writing nothing into the knowledge base (requires: project, pages[] of topic, answer, facts[] of says and source, optional title, aliases[], confusions[], connects[] of project and how, remove[], changed; optional leaveOut[] of topics, about for a new index): checks each page's form, that each source exists, that no text has the form of a secret and that no statement stands twice, and answers as proposal-save does; without pages it names up to five topics the knowledge base lacks, from the project's newest decisions
   brief           Make the text to hand to a subagent, at most 6,000 characters (requires: task, in words, or project, plan and taskId; optional role, the name of a persona): the role's brief, the task, the facts and skills that bear on it by the weighing of find, the conventions, the guide on writing for a text, the proof, and that it starts no agents — read-only, no model, printed as text
   find            Answer a question in plain words with the passages of the records that decide it, best first, each with file, line, kind, date and workspace (requires: question; optional project, budget default 3000 characters) — read-only, no model, reads the files as they are now
-  knowledge-search Search knowledge pages by text and alias, ranked: hits with topic, title, page path, verified date and up to three matching Current truth or Common confusions lines (requires: query; optional project, absent searches every project with knowledge/, limit default 3, budget default 1500 characters) — read-only, no model, compact JSON within the budget
+  knowledge-search Search knowledge pages by text and alias, ranked: hits with topic, title, page path, verified date and up to three matching Current truth or Common confusions lines, and the connected projects that may be told (requires: query; optional project, absent searches every project with knowledge/, limit default 3, budget default 1500 characters) — read-only, no model, compact JSON within the budget
   knowledge-drift Report which knowledge pages are stale against their repositories' git history since each page's verified commit: per page fresh, stale, untracked or unverifiable, per repository the commits and files that touched the page's paths (capped at 10, with a count), a missing repository or unknown commit as a status (requires: project) — read-only, git read commands only, no model; exit 1 only for a missing project
   benchmark-run   Plan, then run, a harness benchmark round (tasks[] of ids or a set name such as smoke, configs[], optional repeats default 3) — without planId it validates, writes the round plan with a token estimate (unknown until records exist) and the confirm line, and starts no agent; with the planId from that plan it runs every run in order against its configuration and writes one immutable record per run under assistant/benchmarks/runs/ with an instance file (domains/it/benchmarks/runs/ without one), the plan going to the benchmarks folder of the workspace holding its tasks, spending model tokens (requires: tasks, configs for a plan, or planId for a run); a configuration may start from a prepared folder (start), and compare {side, against, margin} writes into the plan which side has to win and by how many tasks; exit 1 on a missing or stale plan, unknown tasks or configurations, or a runs root under a repository — start only on the operator's explicit request
   benchmark-status List the benchmark runs that are live now (no input) — round, run, process group id and minutes elapsed, found from the agent.pid file each run keeps in its run directory; read-only
   benchmark-stop  Stop the live benchmark runs (optional run id to stop one) — ends each run's whole process group, SIGTERM then SIGKILL, so nothing the agent started survives; the interrupted run is recorded as interrupted and its round stops
   benchmark-report Report a benchmark round (optional round, default the latest; format text|json, default text; figuresOnly true for the figures without a word of the tasks) — for a round planned with compare the verdict, the winner of each task and the figures of both sides; per configuration the success rate, median tokens per success, median time and turns and error ratio; per pillar the delta against full as min, median and max with a not-separable mark where the per-repeat ranges overlap, a reused pillar naming its round; the claimed-success failures; and the round's tokens against benchmarkRoundBudgetTokens (AI_BENCHMARK_ROUND_BUDGET_TOKENS) or "no budget set"; read-only, exit 1 only for an unknown round
   benchmark-task-scaffold Write a code task from a closed plan task (requires: project, plan file name, task id, shippedCommit, base; optional repo, default duncan) — the instruction from the task's name and action, the hidden tests from the test files its verify names that exist at the shipped commit, the command from its verify, the harness at head and the codebase at the base; written into the benchmarks folder of the project's workspace, refuses to overwrite a task; starts no agent
-  benchmark-task-check Check a code task measures something (requires: task) — runs its hidden tests at the base and at the shipped commit and writes assistant/benchmarks/checks/<task>.json with an instance file (domains/it/benchmarks/checks/ without one); verdict measures only when red at the base and green when shipped; exit 0 with the verdict whatever it is; starts no agent
+  benchmark-task-check Check a code task measures something (requires: task) — runs its hidden tests at the base and at the shipped commit, in the sandbox a grading runs in, and writes assistant/benchmarks/checks/<task>.json with an instance file (domains/it/benchmarks/checks/ without one); verdict measures only when red at the base and green when shipped; exit 0 with the verdict whatever it is; starts no agent
   night-queue     Manage the night shift's queue (action add|list|remove) — add takes kind (benchmark is the only kind) and planId from a benchmark plan, optional note, refuses an unknown or stale plan and any other kind, and writes assistant/night-shift/queue/<id>.yaml; list prints pending and done entries; remove takes id; starts nothing
   night-skip      Skip a night (optional date YYYY-MM-DD, default tonight: today before 00:50, else tomorrow; optional reason; undo:true removes the skip) — writes skip/<date>.yaml, a second call for the same date reports it is already skipped; starts nothing
   night-weekly-override Raise the weekly ceiling the nights may use for the current seven-day window (requires: ceiling 0 to 1) — needs a usage reading on file from an earlier night or probe, refuses otherwise; the override ends with its window
@@ -221,7 +221,7 @@ Commands:
   gen-init-files  Regenerate the per-LLM init files (AGENTS.md, GEMINI.md, .cursorrules, copilot-instructions.md) from domains/it/init-source.md and the host's settings file from the engine's template, and in an install the launcher duncan at the root (idempotent), and the way to the rules in every repository and worktree under codebases/, for a session started there by mistake: the files CLAUDE.local.md and .claude/settings.local.json, which git is told to leave out; reports the files written, the codebases that could not be given theirs with the reason, and the host settings (an existing settings file with entries of its own is left as it is, and those entries are listed as waiting for the migration)
   gen-stats       Regenerate docs/feature-map/stats.json from the repo and inject the figures into the feature-map page (no args) — idempotent
   gen-dashboard   Render project state into self-contained HTML under assistant/dashboard/ (optional: project) — read-only, regenerable
-  serve           Start the local companion server, live-rendering project state (optional: port, default 7317) — long-running; localhost-only unless hostNetwork in config.json opens it to paired devices of the home network, encrypted
+  serve           Start the local companion server, live-rendering project state (optional: port, default 7317) — long-running; localhost-only unless hostNetwork in config.json opens it to paired devices of the home network, encrypted; with hostProgram in config.json another program of this machine runs it: every address asks for the pass in the file the setting names, and no link is printed
   host-service    Print the description of a systemd service for the host of this install, with the lines that put it in; it installs nothing
   devices         The paired devices of the host (optional: action list|remove|remove-all|shut, default list; device, the id or name, with remove); shut also closes the way from the network; it shows no code
   devices-code    Show the code that pairs a device, to a person in their own terminal only (optional: reopen:true, which opens a shut way again)
@@ -250,8 +250,9 @@ Commands:
   rules-called    The whole list of the rules the last step of a session or subagent called, when more applied than a hook's text could name (requires: listener, as the hook's text gives it): each rule's name, line and file; read only
   rules-status    The status of the rules, read only (optional short): the rules by level and by where they come from, the ones that are off, the files that could not be taken with their reasons, for each rule how often it applied, was said, stopped a step, was broken and was in the way, for the past four weeks and in all, what that proposes, what code cannot see, whether this host holds them, asked of its hook, and where they reach: the codebases with their pointers and the repositories with the hook for commit messages, each looked at now; short prints only the lines a session's start says, or nothing: that the rules hold nothing here and why, the rules for the main session alone, what is off or unreadable, what changed in the sheet since the session read it, which it then makes again, and the codebases that came since, which it gives the way to the rules
   memory-recall-eval Plan, then run on confirm, headless sessions that test whether memory reaches a session (requires: workspace; optional model, repeat, confirm) — spends model tokens only with confirm
-  review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name) — spends model tokens only with confirm
-  models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
+  review-change   Plan a review of a change, then run it on confirm, one sandboxed session that reads the change in a copy of the repository and answers with findings, or show a record (requires: project, from, model; optional repository, paths, spec, plan, milestone, confirm; or project with show, true or a record's name, or with page, the same, for the page of a review with marks and its address in the console) — spends model tokens only with confirm
+  review-answer   Save the person's answer to the page of a review with marks, for their yes (requires: project; review, the record's name; answer approve|send-back; with send-back for fault|changed-wish and words; optional words with approve; title and text only where the reviewer's words cannot be used) — answers name, mark, text, to show the person, and keep, the line to run after their yes; writes no answer itself
+  models-setup    Set where this install's models come from and test it with no model run (requires: signIn subscription|key|gateway; credentialFile, the path of a file outside the install that only you can read, for a key or a gateway; optional workspace whose modules.yaml holds the shared part, address, credentialKind bearer|api-key, names {light, standard, frontier}, and for a gateway nameHeader, the header a session's name goes in, and takenOut, further headers no session may send, both kept when not given) — a gateway's address is shown first and trusted only with confirm set to it; writes the models key of config.json when the test passes and lifts a hold
   models-limit    Set the spending limit of an install that pays per use: the dollars per month, per day and per session, and the share at which it warns (optional month, day, session, warnShare; the first time month, day and session are all needed; the others keep their values) — shows the old and the new amounts side by side and writes spending-limit.yaml only after a person types yes in a terminal; refuses, changing nothing, with no terminal or when CLAUDE_CODE_CHILD_SESSION says an agent runs it, and answers with the line to run
   models-status   What the next model session would use, one line each: the sign-in, the address, the credential file, the model names, a hold, and the names of variables here that a session does not get, and the sandbox (whether the install is full or a trial, what a trial has and lacks and the line that makes it full, whether this machine can build it with bubblewrap's version or the reason it cannot, what the next session would be, and that the old file that ran sessions open is no longer read where it is still there); on a key and a gateway also the limit's amounts, what is spent and left today and this month, what sessions with no end hold and the warning (optional check true: asks a gateway for its key's budget) — read-only, starts nothing and sends nothing unless check is given
   scan-stale      Flag stale decay candidates from skill/memory frontmatter (requires: date; optional skillsDir, memoryDir, provisionalTrialDays, stalenessDays); with no skillsDir it reads the instance's own skills (the engine's playbooks and each workspace's, each the file that wins); read-only
@@ -1023,9 +1024,15 @@ async function cmdClaimTask(data: any): Promise<void> {
 
 /** The checks of a close, with the runners' own output on stderr so that stdout stays the answer. */
 async function closeChecks(): Promise<CloseChecks> {
+  const { closeChecksFor } = await import("./tasks/close-checks.js");
+  const { context, heavy } = await checkSetup();
+  return closeChecksFor(context, heavy, (text) => void process.stderr.write(text));
+}
+
+/** Where the checks of a close work and the line their heavy jobs go through. */
+async function checkSetup() {
   const { config } = await import("./config.js");
   const { findProject } = await import("./workspaces/resolve.js");
-  const { closeChecksFor } = await import("./tasks/close-checks.js");
   const context = {
     rootDir: config.rootDir,
     codebasesDir: config.codebasesDir,
@@ -1034,7 +1041,7 @@ async function closeChecks(): Promise<CloseChecks> {
   };
   const { workspaceFinder } = await import("./heavy/workspace.js");
   const heavy = { registryDir: config.heavyJobsDir, headroomMb: config.heavyHeadroomMb, estimates: config.heavyJobEstimates, workspaceOf: workspaceFinder(config.instance, context) };
-  return closeChecksFor(context, heavy, (text) => void process.stderr.write(text));
+  return { context, heavy };
 }
 
 async function cmdUpdateStatus(data: any): Promise<void> {
@@ -1085,9 +1092,11 @@ async function cmdLooks(data: unknown): Promise<void> {
   if (input.project !== undefined && typeof input.project !== "string") fail("Invalid looks input: project must be a string");
   const { waitingLines, waitingPlans } = await import("./tasks/waiting.js");
   const plans = await waitingPlans(input.project as string | undefined);
-  if (input.startLines !== true) succeed({ waiting: plans });
+  const { config } = await import("./config.js");
+  const pages = (await handedIn(hasPart).waitingPages?.(config.rootDir, input.project as string | undefined)) ?? [];
+  if (input.startLines !== true) succeed({ waiting: plans, ...(pages.length === 0 ? {} : { pages }) });
   const limit = typeof input.limit === "number" && input.limit > 0 ? input.limit : 1500;
-  const text = waitingLines(plans, limit);
+  const text = waitingLines(plans, limit, pages);
   return finishWith(0, "stdout", text === "" ? "" : `${text}\n`);
 }
 
@@ -3303,7 +3312,9 @@ async function cmdServe(data: any): Promise<void> {
   const unreadable = unreadableSettingsFile(config.rootDir);
   if (unreadable !== undefined) endWith(SERVE_ENDS.willNotPass, `The settings file ${unreadable} cannot be read as a JSON object, so none of its settings holds: mend it, then start again.`);
   if ("problem" in config.hostNetwork) endWith(SERVE_ENDS.willNotPass, config.hostNetwork.problem);
+  if ("problem" in config.hostProgram) endWith(SERVE_ENDS.willNotPass, config.hostProgram.problem);
   if ("problem" in config.hostPerson) endWith(SERVE_ENDS.willNotPass, config.hostPerson.problem);
+  const program = "setting" in config.hostProgram ? config.hostProgram.setting : undefined;
   const person = "name" in config.hostPerson ? config.hostPerson.name : undefined;
   const { core, pages } = handedIn(hasPart);
   const network = "setting" in config.hostNetwork ? config.hostNetwork.setting : undefined;
@@ -3330,6 +3341,7 @@ async function cmdServe(data: any): Promise<void> {
       pages,
       runs: { install: { workspaces: config.workspaces }, atOnce: config.hostSessionsAtOnce, classes: config.hostSessionClasses },
       ...(network === undefined ? {} : { network }),
+      ...(program === undefined ? {} : { program }),
       ...(person === undefined ? {} : { person }),
       looksForSignIn: true,
       hasTerminal,
@@ -3367,7 +3379,9 @@ async function cmdServe(data: any): Promise<void> {
     await endWithin(() => endHost(config.rootDir, started));
     endWith(SERVE_ENDS.willNotPass, shutWithoutTerminal);
   }
-  if (network !== undefined && start.link === "") {
+  if (program !== undefined) {
+    console.error(`companion server on ${start.record.address} (localhost only), run by a program: every address asks for the pass in ${program.passFile}, and no link is printed, Ctrl-C to stop`);
+  } else if (network !== undefined && start.link === "") {
     const { readDevices } = await import("./host/devices.js");
     const read = readDevices(config.rootDir);
     const state = start.record.closed === undefined ? "companion server on" : "companion server, not listening yet, for";
@@ -3393,7 +3407,8 @@ async function devicesContext() {
     const record = readHostRecord(config.rootDir);
     return record !== undefined && isRunningHost(record, config.rootDir) ? record.closed : undefined;
   };
-  return { rootDir: config.rootDir, network: config.hostNetwork, closedBecause };
+  const isRunByProgram = "problem" in config.hostProgram || config.hostProgram.setting !== undefined;
+  return { rootDir: config.rootDir, network: config.hostNetwork, isRunByProgram, closedBecause };
 }
 
 /** The description of the host's service, on standard output so that it can be put into the service's file as it is. */
@@ -3402,7 +3417,9 @@ async function cmdHostService(): Promise<void> {
   const { config } = await import("./config.js");
   try {
     const text = describeService({ rootDir: config.rootDir, engineDir: config.engineDir, environment: process.env });
-    if (!("setting" in config.hostNetwork) || config.hostNetwork.setting === undefined) console.error("hostNetwork in config.json is not set: a service would then serve pages that can only be read, on this machine, so set it before the service is put in.");
+    // A program reads and changes a host it runs with its pass, so there the network's setting is not missed.
+    if ("problem" in config.hostProgram) console.error(config.hostProgram.problem);
+    else if (config.hostProgram.setting === undefined && (!("setting" in config.hostNetwork) || config.hostNetwork.setting === undefined)) console.error("hostNetwork in config.json is not set: a service would then serve pages that can only be read, on this machine, so set it before the service is put in.");
     process.stdout.write(text);
   } catch (error) {
     if (error instanceof ServiceError) fail(error.message);
@@ -3811,25 +3828,39 @@ async function cmdMemoryRecallEval(data: unknown): Promise<void> {
   }
 }
 
+async function reviewCheckDeps(): Promise<import("./tasks/close-checks.js").CloseChecksDeps> {
+  const { closeDepsFor } = await import("./tasks/close-checks.js");
+  const { context, heavy } = await checkSetup();
+  return closeDepsFor(context, heavy, (text) => void process.stderr.write(text));
+}
+
 /** Without confirm, the plan of a review and nothing else; with the plan's confirm value, one session; with show, a record printed. */
 async function cmdReviewChange(data: unknown): Promise<void> {
-  const input = onlyFields(data, "review-change", ["project", "from", "model", "repository", "paths", "spec", "plan", "milestone", "confirm", "show"]);
-  const { confirm, show, ...given } = input;
+  const input = onlyFields(data, "review-change", ["project", "from", "model", "repository", "paths", "spec", "plan", "milestone", "marks", "disputes", "confirm", "show", "page"]);
+  const { confirm, show, page, ...given } = input;
   if (confirm !== undefined && typeof confirm !== "string") fail("Invalid review-change input: confirm must be the plan's confirm value");
   if (show !== undefined && show !== true && typeof show !== "string") fail("Invalid review-change input: show must be true, or the name of a record");
   const { config } = await import("./config.js");
   const { findProject } = await import("./workspaces/resolve.js");
   try {
+    if (page !== undefined) {
+      const isAlone = Object.keys(given).every((field) => field === "project") && confirm === undefined && show === undefined;
+      if (typeof given.project !== "string" || given.project === "" || !isAlone || (page !== true && typeof page !== "string")) fail("Invalid review-change input: page takes the project and nothing else, and is true or the name of a record");
+      const { askedPage } = await import("./review/page.js");
+      const found = await askedPage(config.rootDir, given.project as string, page as true | string);
+      if (found === null) fail(`No review with marks ${page === true ? "" : `named ${String(page)} `}is on record for ${String(given.project)}`);
+      succeed({ project: given.project, ...found });
+    }
     if (show !== undefined) {
       const others = Object.keys(given).filter((field) => field !== "project");
       if (typeof given.project !== "string" || given.project === "" || others.length > 0 || confirm !== undefined) fail("Invalid review-change input: show takes the project and nothing else");
-      const { readLastReviewRecord, readReviewRecord, printReviewRecord } = await import("./review/record.js");
-      const found = show === true ? await readLastReviewRecord(config.rootDir, given.project) : await readReviewRecord(config.rootDir, given.project, show).then((record) => (record === null ? null : { name: show, record }));
+      const { showReview } = await import("./review/rounds.js");
+      const found = await showReview(config.rootDir, given.project, show);
       if (found === null) {
         if (show === true) succeed({ project: given.project, message: `No review of ${given.project} is on record` });
         fail(`No review named ${String(show)} is on record for ${given.project}`);
       }
-      succeed({ project: given.project, record: found.name, outcome: found.record.outcome, findings: printReviewRecord(found.record) });
+      succeed({ project: given.project, ...found });
     }
     const { planReviewChange, ReviewChangeError } = await import("./review/plan.js");
     const { runReviewChange } = await import("./review/run.js");
@@ -3850,12 +3881,25 @@ async function cmdReviewChange(data: unknown): Promise<void> {
         cliPath: fileURLToPath(import.meta.url),
         now: createClock()(),
         progress: (line) => process.stderr.write(`${line}\n`),
+        ...(given.marks === true ? { checks: await reviewCheckDeps() } : {}),
       });
-      succeed({ record: result.record, outcome: result.outcome, ...(result.reason === undefined ? {} : { reason: result.reason }), findings: result.lines, tokens: result.tokens, session: result.session, keptFiles: result.keptFiles, changeFolder: result.changeFolder });
+      if (result.outcome === "check-failed") succeed({ record: result.record, outcome: result.outcome, next: result.next, checks: result.checks, findings: result.lines });
+      succeed({ record: result.record, outcome: result.outcome, ...(result.reason === undefined ? {} : { reason: result.reason }), ...(result.next === undefined ? {} : { next: result.next }), findings: result.lines, ...(result.checks === undefined ? {} : { checks: result.checks }), tokens: result.tokens, session: result.session, keptFiles: result.keptFiles, changeFolder: result.changeFolder });
     } catch (error) {
       if (error instanceof ReviewChangeError || error instanceof ReviewCopyError) fail(error.message);
       throw error;
     }
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+/** The person's answer to a review's page, saved for their yes; only keep writes it. */
+async function cmdReviewAnswer(data: unknown): Promise<void> {
+  const { config } = await import("./config.js");
+  const { saveReviewAnswer } = await import("./review/reply.js");
+  try {
+    succeed(await saveReviewAnswer(data, config));
   } catch (error) {
     fail((error as Error).message);
   }
@@ -4161,6 +4205,7 @@ async function main(): Promise<void> {
     "rules-called": cmdRulesCalled,
     "memory-recall-eval": cmdMemoryRecallEval,
     "review-change": cmdReviewChange,
+    "review-answer": cmdReviewAnswer,
     "models-setup": cmdModelsSetup,
     "models-limit": cmdModelsLimit,
     "models-status": cmdModelsStatus,

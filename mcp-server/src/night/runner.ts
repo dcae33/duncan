@@ -11,7 +11,7 @@ import type { UsageReading } from "../utils/claude-output.js";
 import type { ServiceRefusal } from "../models/session.js";
 import { atClock, clockMinutes, localDateOf, minutesOfDay } from "./clock.js";
 import { estimateFor, type GateDecision } from "./gate.js";
-import { MONEY_FILE, gateFor, nightMoney, signInOf } from "./gating.js";
+import { MONEY_FILE, gateFor, nightMoney, isOnSubscription, signInOf } from "./gating.js";
 import { compactionJobId, dueCompactions, dueFolds, foldJobId, foldSource, type CompactionContext, type DueFold } from "./compaction.js";
 import { foldUses } from "../memory/fold.js";
 import { describeEntry, runModelJobs } from "./model-jobs.js";
@@ -287,7 +287,7 @@ async function planJobs(context: NightContext, date: string): Promise<{ plan: Ni
   const compactions = await dueCompactions(context.compaction, context.paths, context.now());
   const jobs: PlannedJob[] = [];
   // The probe's one purpose is to read the subscription's usage, so a key and a gateway have none.
-  if (signInOf(context) === "subscription" && (described.some(({ description }) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined))) {
+  if (isOnSubscription(context) && (described.some(({ description }) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined))) {
     jobs.push({ jobId: probeJobId, kind: "probe", source: probeJobId, detail: "one line on the cheapest model, for a usage reading", estimate: probeEstimate ?? "unknown" });
   }
   for (const { entry, description } of described) {
@@ -323,7 +323,7 @@ async function planJobs(context: NightContext, date: string): Promise<{ plan: Ni
   }
 
   return {
-    plan: { date, dryRun: false, plannedAt: context.now().toISOString(), signIn: signInOf(context), jobs, excluded, problems: [...queue.problems, ...standing.problems] },
+    plan: { date, dryRun: false, plannedAt: context.now().toISOString(), ...signInOf(context), jobs, excluded, problems: [...queue.problems, ...standing.problems] },
     standing: today,
     folds,
   };
@@ -338,6 +338,7 @@ export function renderPlanText(plan: NightPlan): string {
     lines.push(`- ${job.jobId} [${job.kind}]${verdict}${estimate}${job.detail === undefined ? "" : ` — ${job.detail}`}`);
   }
   if (plan.jobs.length === 0 && plan.skipped === undefined) lines.push("No jobs planned.");
+  if (plan.signInRefusal !== undefined) lines.push(`- The model setting is refused, so no model session starts: ${plan.signInRefusal}.`);
   for (const entry of plan.excluded) lines.push(`- ${entry.source} left out: ${entry.reason}`);
   for (const problem of plan.problems) lines.push(`- problem: ${problem}`);
   return `${lines.join("\n")}\n`;
@@ -357,8 +358,9 @@ async function dryRun(context: NightContext, date: string, skipReason: { reason?
 
   const jobs: PlannedJob[] = [];
   for (const job of planned.jobs) {
-    if (job.skipRule !== undefined) {
-      jobs.push({ ...job, decision: "would-skip" });
+    const skipRule = job.skipRule ?? (job.kind !== "free" && planned.signInRefusal !== undefined ? "model-setting" : undefined);
+    if (skipRule !== undefined) {
+      jobs.push({ ...job, skipRule, decision: "would-skip" });
       continue;
     }
     const decision = await gateFor(context, undefined, job.kind, typeof job.estimate === "number" ? job.estimate : undefined, gateTime);
@@ -378,7 +380,7 @@ async function dryRun(context: NightContext, date: string, skipReason: { reason?
 }
 
 async function emptyPlan(context: NightContext, date: string, skipped: { reason?: string }): Promise<NightPlan> {
-  return { date, dryRun: false, plannedAt: context.now().toISOString(), signIn: signInOf(context), skipped, jobs: [], excluded: [], problems: [] };
+  return { date, dryRun: false, plannedAt: context.now().toISOString(), ...signInOf(context), skipped, jobs: [], excluded: [], problems: [] };
 }
 
 async function readSkip(paths: NightPaths, date: string): Promise<{ reason?: string } | null> {
@@ -402,7 +404,7 @@ export async function runNight(input: NightRunInput, context: NightContext): Pro
     throw new NightError(`Refusing to start at ${start.toTimeString().slice(0, 5)}: a night runs only between 00:50 and 07:30 local time. Use dryRun to plan without starting anything.`);
   }
   // Only the subscription turns a key in the environment into money: the starter takes it from the others.
-  const keys = signInOf(context) === "subscription" ? apiKeyVariablesSet(context.environment) : [];
+  const keys = isOnSubscription(context) ? apiKeyVariablesSet(context.environment) : [];
   if (keys.length > 0) {
     throw new NightError(`Refusing to start: ${keys.join(", ")} is set, and an API key would turn the night's usage into money. Unset it.`);
   }

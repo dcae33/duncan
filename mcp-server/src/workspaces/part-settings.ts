@@ -95,6 +95,50 @@ export function resolveHostNetwork(value: unknown): HostNetwork {
   return { setting: { name, address, port, certificateFile, keyFile } };
 }
 
+/** The setting that says another program runs the host, one entry of config.json at the root; absent is a host its person runs. */
+export const HOST_PROGRAM_KEY = "hostProgram";
+
+export interface ProgramSetting {
+  passFile: string;
+  /** The most sessions of one name that work at once. */
+  atOncePerName?: number;
+  /** A session that waits for its person counts neither for the host nor for its name. */
+  waitingHoldsNoPlace?: boolean;
+  /** How many waiting sessions of one name hold no place; only beside waitingHoldsNoPlace. */
+  waitingAtMost?: number;
+}
+
+/** Each waiting session keeps a process, so only so many of a name leave their places to others. */
+export const DEFAULT_WAITING_AT_MOST = 5;
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/** The setting as read, nothing when it is absent, or what is wrong with it, which the host refuses to start on. */
+export type HostProgram = { setting?: ProgramSetting } | { problem: string };
+
+/** The pass file the setting names, also where the host would refuse the setting: what keeps the file from sessions holds all the same. */
+export function namedPassFile(value: unknown): string | undefined {
+  const passFile = (value as { passFile?: unknown } | null | undefined)?.passFile;
+  return typeof passFile === "string" && isAbsolute(passFile) ? passFile : undefined;
+}
+
+export function resolveHostProgram(value: unknown, network: unknown): HostProgram {
+  if (value === undefined || value === null) return {};
+  const wrong = (what: string): HostProgram => ({ problem: `${HOST_PROGRAM_KEY} in config.json ${what}. It names "passFile", the file that holds the pass of the program that runs the host, by its full path.` });
+  const wrongInLine = (what: string): HostProgram => ({ problem: `${HOST_PROGRAM_KEY} in config.json ${what}.` });
+  if (typeof value !== "object" || Array.isArray(value)) return wrong("is not an object");
+  const { passFile, atOncePerName, waitingHoldsNoPlace, waitingAtMost, ...others } = value as Record<string, unknown>;
+  if (Object.keys(others).length > 0) return wrong(`has the entry ${Object.keys(others).join(", ")}, which nothing reads`);
+  if (typeof passFile !== "string" || !isAbsolute(passFile)) return wrong("needs the pass file by its full path");
+  if (atOncePerName !== undefined && !isCount(atOncePerName)) return wrongInLine('has atOncePerName, which must be a whole number of at least 1: the most sessions of one name that work at once');
+  if (waitingHoldsNoPlace !== undefined && typeof waitingHoldsNoPlace !== "boolean") return wrongInLine('has waitingHoldsNoPlace, which must be true or false');
+  if (waitingAtMost !== undefined && !isCount(waitingAtMost)) return wrongInLine('has waitingAtMost, which must be a whole number of at least 1');
+  if (waitingAtMost !== undefined && waitingHoldsNoPlace !== true) return wrongInLine('has waitingAtMost, which only counts where waitingHoldsNoPlace is true');
+  if (network !== undefined && network !== null) return { problem: `${HOST_PROGRAM_KEY} and ${HOST_NETWORK_KEY} are both set in config.json: a host a program runs is for this machine alone, so take one of the two out.` };
+  const line = { ...(atOncePerName === undefined ? {} : { atOncePerName }), ...(waitingHoldsNoPlace === undefined ? {} : { waitingHoldsNoPlace }), ...(waitingAtMost === undefined ? {} : { waitingAtMost }) };
+  return { setting: { passFile, ...line } };
+}
+
 /** The install's default class for the console's sessions of all projects, and the defaults of single projects, in config.json at the root. */
 export const SESSION_CLASS_KEY = "hostSessionClass";
 export const PROJECT_CLASSES_KEY = "hostProjectClasses";

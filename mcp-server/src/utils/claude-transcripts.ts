@@ -1,6 +1,7 @@
-import { open, readFile, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, open, readdir, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { STARTED_SESSION_VARIABLE } from "../tests-for/send-back.js";
+import { readPlain } from "./plain-read.js";
 import type { AgentEventTokens } from "./token-counts.js";
 import { systemPaths } from "./windows.js";
 
@@ -39,8 +40,13 @@ export async function listTranscriptFiles(dir: string): Promise<TranscriptFile[]
 
 export const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name);
 
+/** The most of one record that is read, and of one session's records together where a session of a run wrote them: under what a string can hold. */
+export const LARGEST_TRANSCRIPT_BYTES = 500_000_000;
+
 export async function listSubagentFiles(subagentsDir: string, parentSessionId: string): Promise<TranscriptFile[]> {
   try {
+    // No link on the way is followed, to the session's folder or to the one below it.
+    for (const folder of [dirname(subagentsDir), subagentsDir]) if (!(await lstat(folder)).isDirectory()) return [];
     const entries = await readdir(subagentsDir, { withFileTypes: true });
     return entries
       .filter((entry) => entry.isFile() && /^agent-.+\.jsonl$/.test(entry.name))
@@ -226,7 +232,7 @@ export async function readTurnMessages(path: string): Promise<{ ts: string; text
 /** What one file holds, each with the key that names it in every copy a resumed session makes of its record. */
 async function actsOf(file: TranscriptFile): Promise<{ acts: { key: string; act: PastAct }[]; skipped: number; folder?: string }> {
   const found: { acts: { key: string; act: PastAct }[]; skipped: number; folder?: string } = { acts: [], skipped: 0 };
-  for (const [index, line] of (await readFile(file.path, "utf-8")).split("\n").entries()) {
+  for (const [index, line] of readPlain(file.path, { limit: LARGEST_TRANSCRIPT_BYTES }).split("\n").entries()) {
     if (line.trim() === "") continue;
     let record: Json | null;
     try {

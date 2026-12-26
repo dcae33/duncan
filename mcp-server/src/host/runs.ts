@@ -1,19 +1,26 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseAgentOutput } from "../utils/claude-output.js";
 import { currentBootId, currentPidSpace } from "../heavy/registry.js";
 import { adapterFor, claudeAdapter, CLAUDE_PROGRAM } from "../models/claude-adapter.js";
 import { isModelClass, MODEL_CLASSES, type ModelClass } from "../utils/model-classes.js";
 import type { NotReady } from "../models/readiness.js";
-import { startSession, startTimeOf, trialRefusal, type ModelInstall, type SessionResult } from "../models/session.js";
-import { foldersAReaderSees } from "../sandbox/rules.js";
-import { DEFAULT_SESSIONS_AT_ONCE, type SessionClassesSetting, type SessionsAtOnce } from "../workspaces/part-settings.js";
-import { approvalServerOf, createHostApprovals, engineApprovalProgram, makeAskingFolders, type HostApprovals } from "./approvals.js";
+import { MIN_CAP_USD } from "../models/spending.js";
+import { readModelSetting } from "../workspaces/model-setting.js";
+import { engineFolder, startSession, startTimeOf, trialRefusal, type ModelInstall, type SessionResult } from "../models/session.js";
+import { withHidden } from "../sandbox/hidden.js";
+import { foldersAReaderSees, judgeReach, machineFacts, type Reach } from "../sandbox/rules.js";
+import { DEFAULT_SESSIONS_AT_ONCE, DEFAULT_WAITING_AT_MOST, type ProgramSetting, type SessionClassesSetting, type SessionsAtOnce } from "../workspaces/part-settings.js";
+import { marksOf, nextInLine, startsAtOnce, type LineRules, type Mark, type Running } from "./line.js";
+import { approvalServerOf, askingProgram, createHostApprovals, engineApprovalProgram, makeAskingFolders, type AnswerResult, type QuestionWord, type StepWord } from "./approvals.js";
 import { CONNECTION_LOST, CONNECTION_LOST_AFTER_SLEEP, goOnMessage } from "./recovery.js";
-import { SILENT_AFTER_SLEEP_MS, startRunClock, TICK_MS } from "./run-clock.js";
-import { appendSent, conversationFolder, createEventKeeper, createSession, readEvents, readSent, readSession, sessionFolder, updateSession, type HostSessionRecord, type SentMessage, type SessionEvent, type RunEnd, type SessionTokens, type WaitingMessage } from "./sessions.js";
+import { SILENT_AFTER_SLEEP_MS, startRunClock, TICK_MS, type Every } from "./run-clock.js";
+import { CAPPED_SUBTYPE, cappedReason, costOfRun, endOfResult, lostConnectionOf, ownCostUsd, REASON_CHARS, reportedFigures, withEnded } from "./run-record.js";
+import { appendEvent, appendSent, conversationFolder, createEventKeeper, createSession, isSessionName, NOT_A_NAME, noSession, readEvents, readSent, readSession, sessionFolder, updateSession, type EndedRun, type HostSessionRecord, type SentMessage, type SessionEvent, type RunEnd, type SessionTokens, type WaitingMessage } from "./sessions.js";
 import { decideSessionClass } from "./setting.js";
+import { createRunSteps, type RunSteps } from "./steps.js";
 
 /**
  * The host starts a session and runs it: one message, one run of the CLI, at the install's root as the
@@ -35,11 +42,8 @@ const GROUP_LOOKED_FOR_EVERY_MS = 100;
 const END_TRIED_AGAIN_EVERY_MS = 500;
 /** The starter's own timer counts no sleep and is left out of it: the longest a timer of Node takes. */
 const NO_TIMER_MS = 2 ** 31 - 1;
-/** How the command line words a connection that failed, which the vendor's service answered nothing to. */
-const CONNECTION_FAULT = /^(API Error: )?(Unable to connect|Connection (error|refused|dropped|lost|closed)|Couldn't connect|Request timed out|Response stalled|The response (stalled|stopped arriving)|Stream idle timeout|No response from API|Can't reach the API|No internet route|Socket is closed|Your computer went to sleep|Streaming response ended|fetch failed)/i;
-const REASON_CHARS = 300;
-/** How the CLI names, in its result, a run it ended for its cap. */
-const CAPPED_SUBTYPE = "error_max_budget_usd";
+/** The most a cap may name, far above any run and still written out in digits on the command line. */
+const MAX_CAP_USD = 1_000_000;
 
 export interface HostRunsContext {
   install: ModelInstall;
@@ -51,8 +55,12 @@ export interface HostRunsContext {
   approvalProgram?: readonly string[];
   /** How many sessions run at once, as the install's setting gives it; the default without it. */
   atOnce?: SessionsAtOnce;
+  /** How a program's host counts its line besides; without it the number at once is all. */
+  line?: Pick<ProgramSetting, "atOncePerName" | "waitingHoldsNoPlace" | "waitingAtMost">;
   /** The default classes of new sessions, as the install's settings give them; standard for every session without them. */
   classes?: SessionClassesSetting;
+  /** Who runs the host: only one a program runs takes names at a start, and only the person's lets an act leave out a session's name. Without it both are refused. */
+  runBy?: "program" | "person";
   /** The class fixed for a project, given in code by whoever starts the host; see HostOptions. */
   fixedClassOf?: FixedClassOf;
   /** What is missing for a session to start, asked anew each time; nothing where one could, or where nobody looks. */
@@ -60,6 +68,7 @@ export interface HostRunsContext {
   now?: () => Date;
   /** How often a run's time is looked at, how long it may run and how long it may say nothing after a sleep; tests give short ones. */
   tickMs?: number;
+  every?: Every;
   runLimitMs?: number;
   silentAfterSleepMs?: number;
 }
@@ -89,31 +98,38 @@ export interface StopAnswer {
   sentence: string;
 }
 
+/** The answers to what the sessions ask, each behind the same check as every other act. */
+export interface HostAnswers {
+  answerStep: (id: string, stepId: string, word: StepWord, name?: string) => AnswerResult;
+  answerQuestion: (id: string, stepId: string, word: QuestionWord, name?: string) => AnswerResult;
+}
+
+/** The acts on a session take the name it was started for, where it has one. */
 export interface HostRuns {
   /** The record as the host holds it, where what is written could not yet follow. */
   asItStands?: (record: HostSessionRecord) => HostSessionRecord;
   /** Make a session and start its first run; a project that does not exist, or a class that is none of the classes, starts nothing. */
-  start: (given: { project: string | null; words: string; modelClass?: string; device?: { id: string; name: string } }) => StartAnswer;
+  start: (given: { project: string | null; words: string; name?: string; modelClass?: string; device?: { id: string; name: string }; reach?: { read: string[]; write: string[] }; capUsd?: unknown }) => StartAnswer;
   /** Make a question and start its first run: it takes the words and nothing else, only reads, and so do its follow-ups. */
-  ask: (given: { words: string; device?: { id: string; name: string } }) => StartAnswer;
+  ask: (given: { words: string; name?: string; device?: { id: string; name: string }; capUsd?: unknown }) => StartAnswer;
   /** The class a new session of the project, or of no project, would run on when none is asked, and whether it is fixed. */
   newSessionClass: (project: string | null) => NewSessionClass;
   /** What is missing for a session to start, as whoever starts the host has it looked for. */
   notReady?: () => NotReady | undefined;
   /** A message to a session: it continues the conversation now, or waits while a run is going. */
-  send: (id: string, text: string) => SendAnswer;
+  send: (id: string, text: string, name?: string, capUsd?: unknown) => SendAnswer;
   /** Take back a message that waits, by its own identifier. */
-  takeBack: (id: string, messageId: string) => TakeBackAnswer;
+  takeBack: (id: string, messageId: string, name?: string) => TakeBackAnswer;
   /** End the run that is going, its whole process group with it, or take a session that waits its turn out of the line; the conversation stays and the waiting messages wait. */
-  stop: (id: string) => Promise<StopAnswer>;
+  stop: (id: string, name?: string) => Promise<StopAnswer>;
   /** An interrupted session goes on, on the person's word, with the one message the host writes from its events. */
-  goOn: (id: string) => SendAnswer;
+  goOn: (id: string, name?: string, capUsd?: unknown) => SendAnswer;
   /** The host's orderly end: every run that is going ends with its group and its session is interrupted; the line is left, its messages kept. */
   endAll: () => Promise<void>;
   /** Resolves once no run of this host is going. */
   idle: () => Promise<void>;
-  /** What the sessions ask the person, held while their runs go. */
-  approvals: HostApprovals;
+  /** The person's answers to what the sessions ask while their runs go. */
+  approvals: HostAnswers;
 }
 
 const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -149,7 +165,8 @@ function fixedClassFor(fixedClassOf: FixedClassOf | undefined, project: string |
   return isModelClass(answer) ? { fixed: answer } : { problem: `The class fixed for ${forProject(project)} is ${JSON.stringify(answer)}: it must be one of ${MODEL_CLASSES.join(", ")}.` };
 }
 
-const noSession = (id: string): string => `There is no session ${id} in this host.`;
+export const NO_NAMES_TAKEN = "This host takes no name: only a host that a program runs does. Nothing was started.";
+const nameMissing = (id: string): string => `The session ${id} was started for a name: the act must give it. Nothing was done.`;
 
 export const notAClass = (value: string): string => `${JSON.stringify(value)} is not a class of model: the classes are ${MODEL_CLASSES.join(", ")}. No session was started.`;
 
@@ -161,6 +178,15 @@ export const INTERRUPTED_BY_HOST_END = "The run was interrupted: the host ended,
 export const INTERRUPTED_OUTSIDE = "The run was interrupted: its process group was ended outside the host.";
 export const CONVERSATION_LOST = "The conversation could not be continued: the command line holds no record of it, which happens when a run is ended in its first moments. The message starts the conversation anew.";
 export const NOT_INTERRUPTED = "The session was not interrupted: send it a message to go on.";
+export const NOT_A_CAP = `A cap is a sum in dollars, written as a number, of at least ${MIN_CAP_USD} and at most ${MAX_CAP_USD}. Nothing was done.`;
+export const NO_CAP_ON_SUBSCRIPTION = "No cap can be held on a subscription. Nothing was done.";
+export const CAP_NEEDS_GO_ON = "The session was interrupted: let it go on first, which takes a cap of its own. Nothing was done.";
+export const CAP_BEHIND_WAITING = "A message waits in this session and would run first: take it back, or send without a cap. Nothing was done.";
+
+/** Said in the events with the message's own words, which are in no other place once it is set aside. */
+const setAsideSentence = ({ capUsd, text }: WaitingMessage): string => `A message with a cap of ${String(capUsd)} dollars was set aside and not run, since no cap can be held on a subscription. It read:\n\n${text}`;
+
+const isCap = (cap: unknown): cap is number => typeof cap === "number" && cap >= MIN_CAP_USD && cap <= MAX_CAP_USD;
 
 /** A sentence on a session, said of a question where the record is one. */
 export const ofKind = (kind: HostSessionRecord["kind"], sentence: string): string => (kind === "question" ? sentence.replace("session", "question") : sentence);
@@ -169,9 +195,22 @@ export const ofKind = (kind: HostSessionRecord["kind"], sentence: string): strin
 export const QUESTION_SENTENCE =
   "This is a question: you read and search the files of this install and have no other tool, no shell and no web, so you can change nothing and run none of the commands the instructions name; when something is to be done, say that nothing was changed and that a session has to be started for it.";
 
-/** The person's words, after one plain sentence that says what a question is, or names the project when there is one. */
-function firstMessage(record: Pick<HostSessionRecord, "kind" | "project">, words: string): string {
+/** What a session with a reach is told of where it is: the folders it has, and nothing it cannot see. */
+function reachSentence(project: string | null, { read, write, own }: NonNullable<HostSessionRecord["reach"]>): string {
+  const listed = (folders: string[]): string => folders.join(", ");
+  return [
+    ...(project === null ? [] : [`The work is about the project ${project}.`]),
+    "Of this install you see only what is named here.",
+    ...(read.length === 0 ? [] : [`You read ${listed(read)}.`]),
+    ...(write.length === 0 ? [] : [`You read and write ${listed(write)}.`]),
+    `Your own folder is ${own}: you work there, and find it again at your next run.`,
+  ].join(" ");
+}
+
+/** The person's words, after one plain sentence that says what a question is, what a reach holds, or the project when there is one. */
+function firstMessage(record: Pick<HostSessionRecord, "kind" | "project" | "reach">, words: string): string {
   if (record.kind === "question") return `${QUESTION_SENTENCE}\n\n${words}`;
+  if (record.reach !== undefined) return `${reachSentence(record.project, record.reach)}\n\n${words}`;
   return record.project === null ? words : `The work is in the project ${record.project}.\n\n${words}`;
 }
 
@@ -232,33 +271,23 @@ export const lastLineOf = (text: string): string | undefined =>
     .filter((line) => line !== "" && !/^(```|~~~)/.test(line))
     .at(-1);
 
-/** The tokens and the cost as the CLI reported them in its result; the cost is the conversation's total since it began. */
-function reportedFigures(data: Record<string, unknown> | null): { tokens: SessionTokens; costUsd?: number } {
-  const usage = (data?.usage ?? {}) as Record<string, unknown>;
-  const count = (name: string): number => (typeof usage[name] === "number" ? (usage[name] as number) : 0);
-  return {
-    tokens: { input: count("input_tokens"), output: count("output_tokens"), cacheRead: count("cache_read_input_tokens"), cacheCreation: count("cache_creation_input_tokens") },
-    ...(typeof data?.total_cost_usd === "number" ? { costUsd: data.total_cost_usd } : {}),
-  };
-}
-
-/** The words of a run whose connection failed, when the command line ended it for that. */
-function lostConnectionOf(data: Record<string, unknown> | null): string | undefined {
-  return data?.is_error === true && typeof data.result === "string" && typeof data.api_error_status !== "number" && CONNECTION_FAULT.test(data.result) ? data.result.slice(0, REASON_CHARS) : undefined;
-}
-
 /** How the run ended, and why when it did not answer. */
 function endOf(result: SessionResult, data: Record<string, unknown> | null): { how: RunEnd; reason?: string } {
   if (result.notStarted !== undefined) return { how: "refused", reason: result.notStarted.reason };
   if (result.timedOut) return { how: "cut", reason: `the run reached its limit of ${HOST_RUN_LIMIT_MS / 3_600_000} hours` };
   if (result.endedEarly !== undefined) return { how: "failed", reason: result.endedEarly };
   if (result.spawnError !== undefined) return { how: "failed", reason: `the CLI could not be started: ${result.spawnError}` };
-  // A run ended by its cap has no words of its own, and what the CLI printed beside is about something else.
-  if (data?.subtype === CAPPED_SUBTYPE) return { how: "cut", reason: `the run reached the most a run may spend${result.capUsd === undefined ? "" : `, ${String(result.capUsd)} dollars`}, and was ended before its next step` };
+  if (data?.subtype === CAPPED_SUBTYPE) return { how: "cut", reason: cappedReason(result.capUsd) };
   if (data !== null && data.is_error !== true && result.exitCode === 0) return { how: "answered" };
   if (data !== null && typeof data.result === "string") return { how: "failed", reason: data.result.slice(0, REASON_CHARS) };
   const stderr = result.stderr.trim();
   return { how: "failed", reason: stderr === "" ? `the CLI ended with exit code ${String(result.exitCode)} and no result` : stderr.slice(0, REASON_CHARS) };
+}
+
+/** Whether the program ended badly after it printed a success, with an error code or a signal, and not because the host ended it. */
+function isSuccessDisowned(result: SessionResult, data: Record<string, unknown> | null): boolean {
+  if (result.endedEarly !== undefined || result.exitCode === 0) return false;
+  return data !== null && endOfResult(data, undefined).how === "answered";
 }
 
 const sumTokens = (first: SessionTokens, second: SessionTokens): SessionTokens => ({
@@ -283,17 +312,52 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     if ("problem" in fixed) throw new HostSettingError(`${fixed.problem} The host does not start.`);
   }
   const approvalProgram = context.approvalProgram ?? engineApprovalProgram();
+  // A session that is not shown the install is asked for by a program that needs none of it.
+  const reachApprovalProgram = context.approvalProgram ?? askingProgram();
   const events = createEventKeeper(root);
-  const approvals = createHostApprovals(root, now, events);
+  /** The sessions whose run was handed to the program, which may have spent something. */
+  const handed = new Set<string>();
+  /** The sessions whose message the starter set aside, which go on with what waits behind it. */
+  const goesOn = new Set<string>();
+  const rules: LineRules = {
+    atOnce,
+    ...(context.line?.atOncePerName === undefined ? {} : { atOncePerName: context.line.atOncePerName }),
+    freedPerName: context.line?.waitingHoldsNoPlace === true ? (context.line.waitingAtMost ?? DEFAULT_WAITING_AT_MOST) : 0,
+  };
+  /** For each run that may give up its place: what it began, and what it asks. Kept only where waiting frees a place. */
+  const watched = new Map<string, { steps: RunSteps; held: readonly string[] }>();
+  /** The sessions that wait for their person with nothing else at work. */
+  const waiting = new Set<string>();
+  const approvals = createHostApprovals(root, now, events, (id, held) => {
+    const run = watched.get(id);
+    if (run === undefined) return;
+    run.held = held;
+    lookAtWaiting(id);
+  });
   const going = new Map<string, Promise<void>>();
   const stops = new Map<string, AbortController>();
   /** The sessions a stop took out of the line while their record could not be written, with the moment of it. */
   const leftUnrecorded = new Map<string, Date>();
   const hasLeftTheLine = (id: string): boolean => leftUnrecorded.has(id) && !going.has(id) && !line.includes(id) && readSession(root, id)?.state === "waiting-turn";
-  const asLeft = ({ place: _place, ...record }: HostSessionRecord, at: Date): HostSessionRecord => ({ ...record, state: "done", lastEnd: { how: "stopped", at: at.toISOString(), reason: ofKind(record.kind, LEFT_THE_LINE) } });
+  const asLeft = ({ place: _place, behindName: _behind, ...record }: HostSessionRecord, at: Date): HostSessionRecord => ({ ...record, state: "done", lastEnd: { how: "stopped", at: at.toISOString(), reason: ofKind(record.kind, LEFT_THE_LINE) } });
   /** The sessions that wait their turn, the oldest first. */
   const line: string[] = [];
+  /** Whom each session was started for, which never changes. */
+  const names = new Map<string, string | undefined>();
+  const lined = (): { name?: string }[] => line.map((id) => ({ name: names.get(id) }));
+  const runningNow = (): Running[] => [...going.keys()].map((id) => ({ name: names.get(id), isWaiting: waiting.has(id) }));
   let isEnding = false;
+
+  /** A run that begins or stops waiting changes what is taken, so the line is looked at again. */
+  function lookAtWaiting(id: string): void {
+    const run = watched.get(id);
+    if (run === undefined) return;
+    const isWaiting = run.held.length > 0 && run.steps.isOnlyWaiting(run.held);
+    if (isWaiting === waiting.has(id)) return;
+    if (isWaiting) waiting.add(id);
+    else waiting.delete(id);
+    takeTurns();
+  }
 
   /**
    * What a run's end writes, tried until it is written, so that a full disk neither ends the host nor
@@ -312,45 +376,84 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     }
   }
 
+  const isOnSubscription = (): boolean => readModelSetting(install.rootDir, install.workspaces).setting?.signIn === "subscription";
+
+  /** Why an act cannot take its cap, if it gives one. */
+  function capRefusal(capUsd: unknown): string | undefined {
+    if (capUsd === undefined) return undefined;
+    if (!isCap(capUsd)) return NOT_A_CAP;
+    return isOnSubscription() ? NO_CAP_ON_SUBSCRIPTION : undefined;
+  }
+
+  /**
+   * A cap may have been taken while a key or a gateway paid. A message whose cap cannot be held any more is
+   * set aside before its run. The host's own message to go on leaves its session interrupted, so that the
+   * agent is not sent on without being told. Whether a run may still follow.
+   */
+  function setAsideUnheld(id: string): boolean {
+    for (;;) {
+      const record = readSession(root, id);
+      const [message] = record?.waiting ?? [];
+      if (record === undefined || message?.capUsd === undefined || !isOnSubscription()) return true;
+      const isHosts = message.by === "host";
+      // Written before the message leaves the record: its words must not be lost.
+      events.flush(id);
+      appendEvent(root, id, { run: record.runs, at: now().toISOString(), host: setAsideSentence(message) });
+      updateSession(root, id, ({ place: _place, ...present }) => ({ ...present, ...(isHosts ? { state: "interrupted" as const } : {}), waiting: present.waiting.filter((waiting) => waiting.id !== message.id) }), now());
+      if (isHosts) return false;
+    }
+  }
+
   /** One run of the session with its first waiting message, from the record's start to the record of its end. */
   async function run(id: string): Promise<void> {
+    if (!setAsideUnheld(id)) return;
     const before = readSession(root, id);
     const [message] = before?.waiting ?? [];
     if (before === undefined) return;
     if (message === undefined) {
-      updateSession(root, id, ({ place: _place, ...record }) => ({ ...record, state: record.state === "waiting-turn" ? "done" : record.state }), now());
+      updateSession(root, id, ({ place: _place, ...record }) => ({ ...record, state: record.state === "waiting-turn" || record.state === "running" ? "done" : record.state }), now());
       return;
     }
     const number = before.runs + 1;
-    // Every way a session goes on comes here, and what a run is given follows from the kind in the record.
+    // Every way a session goes on comes here, and what a run is given follows from the kind and the reach in the record.
+    const { reach } = before;
     const isQuestion = before.kind === "question";
     const folder = sessionFolder(root, id);
     const pidFile = join(folder, RUN_PID_FILE);
     // A run after the first whose conversation was never named, or was lost, cannot continue it: the message starts one anew.
     const anew = before.runs > 0 && before.conversation === null ? `Run ${number} starts the conversation anew: there is no earlier conversation of this session to continue.` : undefined;
     // What may fail before the run comes before the record that says it runs.
-    const asking = isQuestion ? undefined : makeAskingFolders(root, id);
+    const made = isQuestion ? undefined : makeAskingFolders(root, id);
+    // A view with a reach names every folder by its real path.
+    const asking = made === undefined || reach === undefined ? made : { asked: realpathSync(made.asked), answers: realpathSync(made.answers) };
     // A record written before the conversation's total was kept holds the cost its conversation reported so far.
     const conversationCostUsd = before.conversation === null ? undefined : (before.conversationCostUsd ?? before.costUsd);
     const words = before.runs === 0 ? message.text : withUnreadWords(message, before.runs, readSent(root, id), readEvents(root, id));
     const tools = adapter.hostRun({
       message: before.conversation === null ? firstMessage(before, words) : words,
       ...(before.conversation === null ? {} : { conversation: before.conversation }),
-      ...(asking === undefined ? { readsOnly: true, readable: foldersAReaderSees(install) } : { approvals: approvalServerOf(approvalProgram, asking, HOST_RUN_LIMIT_MS), allow: adapter.folderAllowRules(root) }),
+      ...(asking === undefined
+        ? { readsOnly: true, readable: foldersAReaderSees(install) }
+        : { approvals: approvalServerOf(reach === undefined ? approvalProgram : reachApprovalProgram, asking, HOST_RUN_LIMIT_MS), ...(reach === undefined ? { allow: adapter.folderAllowRules(root) } : { reach }) }),
     });
     const settingsPath = join(folder, RUN_SETTINGS_FILE);
     writeFileSync(settingsPath, `${JSON.stringify(tools.settings, null, 2)}\n`);
 
+    const startedAt = now().toISOString();
     updateSession(
       root,
       id,
-      ({ place: _place, lostConnection: _lost, ...record }) => ({
+      ({ place: _place, lostConnection: _lost, uncountedUsd, ...record }) => ({
         ...record,
+        // Of the conversation that is continued, so a new one has none.
+        ...(before.conversation === null || uncountedUsd === undefined ? {} : { uncountedUsd }),
         state: "running",
         runs: number,
         waiting: record.waiting.filter((waiting) => waiting.id !== message.id),
         ...(anew === undefined ? {} : { conversationNote: anew }),
-        running: { number, startedAt: now().toISOString(), host: { pid: process.pid, processStarted: startTimeOf(process.pid) ?? null, pidSpace: currentPidSpace(), boot: currentBootId() } },
+        // A new conversation has cost nothing: what an earlier one cost must not be taken off its first total.
+        conversationCostUsd: conversationCostUsd ?? 0,
+        running: { number, startedAt, host: { pid: process.pid, processStarted: startTimeOf(process.pid) ?? null, pidSpace: currentPidSpace(), boot: currentBootId() } },
       }),
       now(),
     );
@@ -376,8 +479,22 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
         isGroupUntold = true;
       }
     };
+    handed.delete(id);
+    let admittedCap: number | undefined;
+    let isCapRecorded = false;
+    /** Tried at once and, as on a full disk, again with each look for the group. */
+    const recordCap = (): void => {
+      if (admittedCap === undefined || isCapRecorded) return;
+      try {
+        updateSession(root, id, (record) => (record.running === undefined ? record : { ...record, running: { ...record.running, capUsd: admittedCap } }), now());
+        isCapRecorded = true;
+      } catch {
+        // The next look tries again.
+      }
+    };
     // A file a killed host left would name another program's group by now.
     rmSync(pidFile, { force: true });
+    if (rules.freedPerName > 0) watched.set(id, { steps: createRunSteps(), held: [] });
     const endWatch = isQuestion ? () => [] : approvals.watch(id, number);
     const stop = new AbortController();
     const limitMs = context.runLimitMs ?? HOST_RUN_LIMIT_MS;
@@ -386,6 +503,7 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     const clock = startRunClock({
       now,
       tickMs: context.tickMs ?? TICK_MS,
+      ...(context.every === undefined ? {} : { every: context.every }),
       limitMs,
       silentMs: context.silentAfterSleepMs ?? SILENT_AFTER_SLEEP_MS,
       isHeld: () => (readSession(root, id)?.held?.length ?? 0) > 0,
@@ -401,6 +519,8 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     const follow = (line: string): void => {
       clock.line(line);
       events.note(id, { run: number, at: now().toISOString(), line });
+      watched.get(id)?.steps.read(line);
+      lookAtWaiting(id);
       seekGroup();
       if (conversation !== null) return;
       try {
@@ -414,24 +534,35 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     };
 
     // The file is written beside the start, so a run may have said all it will say before it is there.
-    const seeking = setInterval(seekGroup, GROUP_LOOKED_FOR_EVERY_MS);
+    const seeking = setInterval(() => {
+      seekGroup();
+      recordCap();
+    }, GROUP_LOOKED_FOR_EVERY_MS);
     stops.set(id, stop);
     let dropped: ReturnType<typeof endWatch> = [];
     const result: SessionResult = await startSession({
       argv: (values) => [...program, ...tools.arguments, ...(values.model === undefined ? [] : ["--model", values.model])],
       input: tools.input,
-      cwd: root,
+      cwd: reach?.own ?? root,
       timeoutMs: NO_TIMER_MS,
-      ...(context.environment === undefined ? {} : { environment: context.environment }),
+      ...(context.environment === undefined && tools.environment === undefined ? {} : { environment: { ...context.environment, ...tools.environment } }),
       settingsPath,
       pidFile,
       purpose: isQuestion ? "a question of the host" : "a session of the host",
-      ...(conversationCostUsd === undefined ? {} : { conversationCostUsd }),
+      // The count is told the total it last heard of, so that what it takes holds the runs a killed host left.
+      ...(conversationCostUsd === undefined ? {} : { conversationCostUsd: conversationCostUsd - (before.uncountedUsd ?? 0) }),
+      ...(before.name === undefined ? {} : { name: before.name }),
       ...(before.modelClass === undefined ? {} : { modelClass: before.modelClass }),
+      ...(message.capUsd === undefined ? {} : { capUsd: message.capUsd, mustHoldCap: true }),
+      beforeRun: (capUsd) => {
+        handed.add(id);
+        admittedCap = capUsd;
+        recordCap();
+      },
       install,
       conversationFolder: conversationFolder(root, id),
       // The approval server writes what is asked from inside; the answers stay the host's alone.
-      ...(asking === undefined ? { readsOnly: true, writesWorkingFolder: false } : { isHostSession: true, writable: [asking.asked] }),
+      ...(asking === undefined ? { readsOnly: true, writesWorkingFolder: false } : reach === undefined ? { isHostSession: true, writable: [asking.asked] } : { reach: { read: reach.read, write: reach.write, asking } }),
       follow,
       tell: (sentence) => events.note(id, { run: number, at: now().toISOString(), host: sentence }),
       stop: stop.signal,
@@ -454,37 +585,58 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     const isStopped = stop.signal.aborted && !isSilent && cut === undefined;
     const lost = result.notStarted !== undefined || isEnding || isStopped ? undefined : isSilent ? CONNECTION_LOST_AFTER_SLEEP : failed === undefined ? undefined : `${CONNECTION_LOST} The command line said: ${failed}`;
     const isInterrupted = result.notStarted === undefined && (isEnding || result.interrupted || lost !== undefined);
-    if (isInterrupted) events.note(id, { run: number, at: now().toISOString(), host: lost ?? (isEnding ? INTERRUPTED_BY_HOST_END : INTERRUPTED_OUTSIDE) });
     const end = isStopped && result.notStarted === undefined ? { how: "stopped" as const } : cut !== undefined ? { how: "cut" as const, reason: cut } : endOf(result, data);
     // The CLI writes a conversation down only some moments into its first run: one ended before that cannot be continued.
     const isLost = before.conversation !== null && end.how === "failed" && adapter.conversationMissing(result.stderr);
     if (isLost) events.note(id,{ run: number, at: now().toISOString(), host: CONVERSATION_LOST });
     const figures = reportedFigures(data);
+    const isSetAside = result.notStarted?.rule === "model-cap";
+    const isHosts = message.by === "host";
+    const endedAt = now().toISOString();
+    const interruption = isInterrupted ? (lost ?? (isEnding ? INTERRUPTED_BY_HOST_END : INTERRUPTED_OUTSIDE)) : undefined;
+    const reason = interruption ?? (isLost ? CONVERSATION_LOST : end.reason);
+    const entry: EndedRun = {
+      run: number,
+      startedAt,
+      endedAt,
+      how: isInterrupted ? "interrupted" : end.how,
+      ...(reason === undefined ? {} : { reason }),
+      ...(end.how === "cut" && cut === undefined && !isInterrupted && data?.subtype === CAPPED_SUBTYPE ? { atCap: true as const } : {}),
+      ...(admittedCap === undefined ? {} : { capUsd: admittedCap }),
+      ...costOfRun({ isWithoutRun: end.how === "refused" || isLost, isNeverStarted: !handed.has(id) || result.programNeverRan === true, isDoubted: isSuccessDisowned(result, data), ...(figures.costUsd === undefined ? {} : { totalUsd: figures.costUsd }), ...(conversationCostUsd === undefined ? {} : { beforeUsd: conversationCostUsd }), ...(admittedCap === undefined ? {} : { capUsd: admittedCap }) }),
+    };
+    if (isInterrupted) events.note(id, { run: number, at: endedAt, host: String(interruption) });
+    if (isSetAside) events.note(id, { run: number, at: endedAt, host: setAsideSentence(message) });
+    if (isSetAside && !isHosts) goesOn.add(id);
     const said = typeof data?.result === "string" && end.how !== "refused" ? lastLineOf(data.result) : undefined;
     if (end.how === "refused") events.note(id, { run: number, at: now().toISOString(), host: `${NOT_STARTED} ${String(end.reason)}` });
     const atEnd = (record: HostSessionRecord): HostSessionRecord => {
       const { running: _running, ...withCost } = record;
-      const { conversationCostUsd: _lostCost, ...withoutCost } = withCost;
+      const { uncountedUsd, ...withoutUncounted } = withCost;
+      const { conversationCostUsd: _lostCost, ...withoutCost } = withoutUncounted;
       return {
-        ...(isLost ? withoutCost : withCost),
+        ...(isLost ? withoutCost : withoutUncounted),
+        // The count has taken it once a run of the conversation has told a total.
+        ...(uncountedUsd === undefined || isLost || figures.costUsd !== undefined ? {} : { uncountedUsd }),
         // Named during the run, where the record could not be written then.
         ...(conversation === null ? {} : { conversation }),
-        // A message the starter refused, or one whose conversation was lost, never ran, so it waits again first.
-        ...(end.how === "refused" || isLost ? { waiting: [message, ...record.waiting] } : {}),
+        // A message the starter refused, or one whose conversation was lost, never ran, so it waits again first;
+        // one set aside for its cap does not.
+        ...((end.how === "refused" && !isSetAside) || isLost ? { waiting: [message, ...record.waiting] } : {}),
         ...(isLost ? { conversation: null } : {}),
         // An interrupted run has no end to tell: the session says interrupted, and its last end stays the one before.
         // The steps that waited for the person were not taken: the message that goes on says so.
         ...(isInterrupted && dropped.length > 0 ? { waited: dropped.map((step) => step.id) } : {}),
         ...(lost === undefined ? {} : { lostConnection: true as const }),
-        ...(isInterrupted ? { state: "interrupted" as const } : { state: "done" as const, lastEnd: { how: end.how, at: now().toISOString(), ...(isLost ? { reason: CONVERSATION_LOST } : end.reason === undefined ? {} : { reason: end.reason }) } }),
+        ...(isInterrupted || (isSetAside && isHosts) ? { state: "interrupted" as const } : { state: "done" as const, lastEnd: { how: end.how, at: now().toISOString(), ...(isLost ? { reason: CONVERSATION_LOST } : end.reason === undefined ? {} : { reason: end.reason }) } }),
         ...(said === undefined ? {} : { lastLine: said }),
         tokens: sumTokens(record.tokens, figures.tokens),
         ...(figures.costUsd === undefined || isLost
           ? {}
-          : { costUsd: record.costUsd + Math.max(0, figures.costUsd - (conversationCostUsd ?? 0)), conversationCostUsd: Math.max(figures.costUsd, conversationCostUsd ?? 0) }),
+          : { costUsd: record.costUsd + ownCostUsd(figures.costUsd, conversationCostUsd), conversationCostUsd: figures.costUsd }),
       };
     };
-    await writtenAtEnd(() => updateSession(root, id, atEnd, now()));
+    await writtenAtEnd(() => updateSession(root, id, (record) => withEnded(atEnd(record), entry), now()));
     await writtenAtEnd(() => events.flush(id));
   }
 
@@ -507,7 +659,19 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       // Left as running by either of its two marks, as the pause before a start tells it too.
       if (left === undefined || (left.state !== "running" && left.running === undefined)) return;
       const at = now();
-      updateSession(root, id, ({ running: _running, place: _place, ...record }) => ({ ...record, state: "done", lastEnd: { how: "failed", at: at.toISOString(), reason: faultSentence(id, error) } }), at);
+      const reason = faultSentence(id, error);
+      updateSession(
+        root,
+        id,
+        ({ running, place: _place, ...record }) => {
+          const failed = { ...record, state: "done" as const, lastEnd: { how: "failed" as const, at: at.toISOString(), reason } };
+          if (running === undefined) return failed;
+          const { number, startedAt, capUsd } = running;
+          const cap = capUsd === undefined ? {} : { capUsd };
+          return withEnded(failed, { run: number, startedAt, endedAt: at.toISOString(), how: "failed", reason, ...cap, ...costOfRun({ isWithoutRun: false, isNeverStarted: !handed.has(id), ...cap }) });
+        },
+        at,
+      );
     });
   }
 
@@ -579,40 +743,59 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
         .catch((error: unknown) => endFaulted(id, error))
         .finally(() => {
           going.delete(id);
+          watched.delete(id);
+          waiting.delete(id);
           // Its last end is of a run before, and says nothing of the one that is tried again.
+          const isPastSetAside = goesOn.delete(id);
           if (isTriedAgain) ask(id);
-          else if (!heldBack.delete(id)) goOnIfWaiting(id);
+          else if (heldBack.delete(id)) return takeTurns();
+          else if (isPastSetAside) askIfWaiting(id);
+          else goOnIfWaiting(id);
           takeTurns();
         })
         .catch((error: unknown) => console.error(`What follows the end of a run could not be done: ${(error as Error).message}. The host goes on.`)),
     );
   }
 
-  /** A session with a message to run starts now if a place is free and nobody waits before it, or takes its place at the end of the line. */
+  /** A session with a message to run starts now if there is room for it and nobody before it may start, or takes its place at the end of the line. */
   function ask(id: string): void {
     if (isEnding || going.has(id) || line.includes(id)) return;
     leftUnrecorded.delete(id);
-    if (going.size < atOnce && line.length === 0) return launch(id);
+    names.set(id, readSession(root, id)?.name);
+    if (startsAtOnce(rules, runningNow(), lined(), names.get(id))) return launch(id);
     line.push(id);
     tellPlaces();
   }
 
-  /** The oldest of the line start while places are free. */
+  /** The oldest of the line whose name has room start while places are free. */
   function takeTurns(): void {
-    while (!isEnding && going.size < atOnce && line.length > 0) launch(String(line.shift()));
+    for (let next: number; !isEnding && (next = nextInLine(rules, runningNow(), lined())) >= 0; ) launch(line.splice(next, 1)[0]);
     tellPlaces();
   }
 
   let placesTold: NodeJS.Timeout | undefined;
   let isPlaceUntold = false;
 
+  /**
+   * A program reads for one name, which is shown no place: a record whose place alone moved keeps its time
+   * on a program's host, since a new one would tell that others moved.
+   */
+  function tellPlace(id: string, { place, behindName }: Mark): void {
+    const record = readSession(root, id);
+    if (record === undefined) return;
+    const saysTheSame = context.runBy === "program" && record.state === "waiting-turn" && record.behindName === behindName;
+    if (saysTheSame && record.place === place) return;
+    updateSession(root, id, (present) => ({ ...present, state: "waiting-turn", place, behindName }), saysTheSame ? new Date(record.changedAt) : now());
+  }
+
   /** Write each place in the line; one that cannot be written holds up neither the line nor the host, and is written later. */
   function tellPlaces(): void {
     clearTimeout(placesTold);
     let fault: Error | undefined;
+    const marks = marksOf(rules, runningNow(), lined());
     line.forEach((id, index) => {
       try {
-        updateSession(root, id, (record) => ({ ...record, state: "waiting-turn", place: index + 1 }), now());
+        tellPlace(id, marks[index]);
       } catch (error) {
         fault = error as Error;
       }
@@ -622,6 +805,11 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     if (isPlaceUntold && !isEnding) placesTold = setTimeout(tellPlaces, END_TRIED_AGAIN_EVERY_MS);
   }
 
+  /** What waited behind a message set aside goes on, whatever the end of that run says. */
+  function askIfWaiting(id: string): void {
+    if ((readSession(root, id)?.waiting.length ?? 0) > 0) ask(id);
+  }
+
   /** The first waiting message starts the next run by itself, unless the starter refused the last or the person stopped it. */
   function goOnIfWaiting(id: string): void {
     const record = readSession(root, id);
@@ -629,35 +817,77 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     ask(id);
   }
 
-  const newMessage = (text: string, by?: "host"): WaitingMessage => ({ id: randomBytes(8).toString("hex"), text, at: now().toISOString(), ...(by === undefined ? {} : { by }) });
+  const newMessage = (text: string, by?: "host", capUsd?: number): WaitingMessage => ({ id: randomBytes(8).toString("hex"), text, at: now().toISOString(), ...(by === undefined ? {} : { by }), ...(capUsd === undefined ? {} : { capUsd }) });
+
+  /** The one check before every act on a session and before anything of it is told; nothing may be awaited between it and the act. */
+  function reach(id: string, name: string | undefined): { record: HostSessionRecord } | { refused: string } {
+    const record = readSession(root, id);
+    if (record === undefined) return { refused: noSession(id) };
+    if (name === undefined) return record.name === undefined || context.runBy === "person" ? { record } : { refused: ofKind(record.kind, nameMissing(id)) };
+    return name === record.name ? { record } : { refused: noSession(id) };
+  }
+
+  const answers: HostAnswers = {
+    answerStep: (id, stepId, word, name) => {
+      const reached = reach(id, name);
+      return "refused" in reached ? reached : approvals.answerStep(id, stepId, word);
+    },
+    answerQuestion: (id, stepId, word, name) => {
+      const reached = reach(id, name);
+      return "refused" in reached ? reached : approvals.answerQuestion(id, stepId, word);
+    },
+  };
+
+  /** The reach by its real paths, or why it cannot be held. */
+  function judgedReach(asked: Reach): { read: string[]; write: string[] } | { refused: string } {
+    const facts = machineFacts({ ...process.env, ...context.environment }, context.environment?.HOME ?? homedir(), adapter.files);
+    try {
+      return judgeReach(install, asked, engineFolder() ?? "", (view) => withHidden(view, install), facts);
+    } catch (error) {
+      return { refused: `The reach could not be checked: ${(error as Error).message}.` };
+    }
+  }
 
   /** The one way a session and a question are made, once their words may start: the record with the words waiting in it, and its turn. */
-  function begin(given: Parameters<typeof createSession>[1]): StartAnswer {
+  function begin(given: Parameters<typeof createSession>[1] & { capUsd?: unknown }): StartAnswer {
+    if (given.name !== undefined && context.runBy !== "program") return { refused: NO_NAMES_TAKEN };
+    if (given.name !== undefined && !isSessionName(given.name)) return { refused: NOT_A_NAME };
     const lacking = context.notReady?.();
     if (lacking !== undefined) return { refused: `${lacking.missing} ${lacking.todo}` };
-    const created = createSession(root, { ...given, state: "running", now: now() });
-    updateSession(root, created.id, (present) => ({ ...present, waiting: [newMessage(given.firstWords)] }), now());
+    const capped = capRefusal(given.capUsd);
+    if (capped !== undefined) return { refused: capped };
+    let { reach } = given;
+    if (reach !== undefined) {
+      // Everything that can refuse does so before a record is made, so that nothing is left behind.
+      const trial = trialRefusal(install);
+      if (trial !== undefined) return { refused: trial };
+      const judged = judgedReach(reach);
+      if ("refused" in judged) return { refused: `${judged.refused} No session was started.` };
+      reach = judged;
+    }
+    const created = createSession(root, { ...given, ...(reach === undefined ? {} : { reach }), state: "running", now: now() });
+    updateSession(root, created.id, (present) => ({ ...present, waiting: [newMessage(given.firstWords, undefined, given.capUsd as number | undefined)] }), now());
     ask(created.id);
     return { session: readSession(root, created.id) ?? created };
   }
 
   return {
-    start: ({ project, words, modelClass, device }) => {
+    start: ({ project, words, name, modelClass, device, reach, capUsd }) => {
       const fixed = fixedClassFor(context.fixedClassOf, project);
       if ("problem" in fixed) return { refused: `${fixed.problem} No session was started.` };
       // A class sent for a project whose class is fixed is set aside: a refusal would tell of a choice the form does not show.
       const asked = fixed.fixed === undefined ? modelClass : undefined;
       if (asked !== undefined && !isModelClass(asked)) return { refused: notAClass(asked) };
       if (project !== null && !projectExists(install, project)) return { refused: `There is no project ${project} in this install: no session was started.` };
-      return begin({ project, firstWords: words, ...(device === undefined ? {} : { device }), modelClass: decideSessionClass({ project, ...(asked === undefined ? {} : { asked }), classes, ...fixed }) });
+      return begin({ capUsd, project, firstWords: words, ...(name === undefined ? {} : { name }), ...(reach === undefined ? {} : { reach }), ...(device === undefined ? {} : { device }), modelClass: decideSessionClass({ project, ...(asked === undefined ? {} : { asked }), classes, ...fixed }) });
     },
-    ask: ({ words, device }) => {
+    ask: ({ words, name, device, capUsd }) => {
       // A question that could not start leaves nothing behind, so a trial is looked at before its record is made.
       const trial = trialRefusal(install);
       if (trial !== undefined) return { refused: trial };
       const fixed = fixedClassFor(context.fixedClassOf, null);
       if ("problem" in fixed) return { refused: `${fixed.problem} No question was asked.` };
-      return begin({ kind: "question", project: null, firstWords: words, ...(device === undefined ? {} : { device }), modelClass: decideSessionClass({ project: null, classes, ...fixed }) });
+      return begin({ capUsd, kind: "question", project: null, firstWords: words, ...(name === undefined ? {} : { name }), ...(device === undefined ? {} : { device }), modelClass: decideSessionClass({ project: null, classes, ...fixed }) });
     },
     ...(context.notReady === undefined ? {} : { notReady: context.notReady }),
     asItStands: (record) => (hasLeftTheLine(record.id) ? asLeft(record, leftUnrecorded.get(record.id) as Date) : record),
@@ -667,10 +897,18 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       const fixed = "fixed" in answer ? answer.fixed : undefined;
       return { modelClass: decideSessionClass({ project, classes, ...(fixed === undefined ? {} : { fixed }) }), fixed: fixed !== undefined };
     },
-    send: (id, text) => {
-      const message = newMessage(text);
-      const before = readSession(root, id);
-      if (before === undefined) return { refused: noSession(id) };
+    send: (id, text, name, capUsd) => {
+      const reached = reach(id, name);
+      if ("refused" in reached) return reached;
+      const before = reached.record;
+      const capped = capRefusal(capUsd);
+      if (capped !== undefined) return { refused: capped };
+      // Going on starts a run of its own before the message's, and an act with a cap never leads to two.
+      if (capUsd !== undefined && before.state === "interrupted") return { refused: CAP_NEEDS_GO_ON };
+      // At rest, what waits starts with this message and runs before it.
+      const isAtRest = !going.has(id) && !line.includes(id);
+      if (capUsd !== undefined && isAtRest && before.waiting.length > 0) return { refused: ofKind(before.kind, CAP_BEHIND_WAITING) };
+      const message = newMessage(text, undefined, capUsd as number | undefined);
       // A message to an interrupted session goes on first: the agent is told what was open before it reads the person's words.
       const isInterrupted = before.state === "interrupted";
       const first = isInterrupted ? [newMessage(goOnMessage(before, readEvents(root, id)), "host")] : [];
@@ -687,9 +925,10 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       ask(id);
       return { message, waits: isInterrupted || !going.has(id) };
     },
-    takeBack: (id, messageId) => {
-      const record = readSession(root, id);
-      if (record === undefined) return { refused: noSession(id) };
+    takeBack: (id, messageId, name) => {
+      const reached = reach(id, name);
+      if ("refused" in reached) return reached;
+      const { record } = reached;
       if (!record.waiting.some((message) => message.id === messageId)) return { refused: `The message ${messageId} is not waiting in this session: it has run, or was taken back.` };
       const left = updateSession(root, id, (present) => ({ ...present, waiting: present.waiting.filter((message) => message.id !== messageId) }), now());
       // A session in the line with nothing left to run has no turn to wait for.
@@ -700,9 +939,10 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       }
       return { takenBack: messageId };
     },
-    stop: async (id) => {
-      const kind = readSession(root, id)?.kind;
-      if (readSession(root, id) === undefined) return { stopped: false, sentence: noSession(id) };
+    stop: async (id, name) => {
+      const reached = reach(id, name);
+      if ("refused" in reached) return { stopped: false, sentence: reached.refused };
+      const { kind } = reached.record;
       const left = { stopped: true, sentence: ofKind(kind, LEFT_THE_LINE) };
       if (line.includes(id)) {
         line.splice(line.indexOf(id), 1);
@@ -736,11 +976,14 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
       await running;
       return { stopped: true, sentence: STOPPED_SENTENCE };
     },
-    goOn: (id) => {
-      const record = readSession(root, id);
-      if (record === undefined) return { refused: noSession(id) };
+    goOn: (id, name, capUsd) => {
+      const reached = reach(id, name);
+      if ("refused" in reached) return reached;
+      const { record } = reached;
       if (record.state !== "interrupted") return { refused: ofKind(record.kind, NOT_INTERRUPTED) };
-      const message = newMessage(goOnMessage(record, readEvents(root, id)), "host");
+      const capped = capRefusal(capUsd);
+      if (capped !== undefined) return { refused: capped };
+      const message = newMessage(goOnMessage(record, readEvents(root, id)), "host", capUsd as number | undefined);
       updateSession(root, id, ({ waited: _waited, ...present }) => ({ ...present, state: "done", waiting: [message, ...present.waiting] }), now());
       ask(id);
       return { message, waits: !going.has(id) };
@@ -763,6 +1006,6 @@ export function createHostRuns(context: HostRunsContext): HostRuns {
     idle: async () => {
       while (going.size > 0) await Promise.all(going.values());
     },
-    approvals,
+    approvals: answers,
   };
 }

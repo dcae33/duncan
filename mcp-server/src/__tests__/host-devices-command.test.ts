@@ -124,6 +124,16 @@ describe("devices-code: the person's alone", () => {
     expect(() => devicesCodeCommand({}, codeContext({ network: {} }))).toThrow("hostNetwork");
     expect(existsSync(pendingCodeFile(root))).toBe(false);
   });
+
+  it("has nothing to pair on a host a program runs, also beside a way the network setting names", () => {
+    for (const changed of [{ network: {} }, {}]) {
+      expect(() => devicesCodeCommand({}, codeContext({ ...changed, isRunByProgram: true }))).toThrow("A program runs this host");
+      expect(devicesCommand({}, context({ ...changed, isRunByProgram: true }))).toMatchObject({ toPair: expect.stringContaining("no device is paired") as string });
+    }
+    expect(devicesCommand({ action: "shut" }, context({ isRunByProgram: true }))).not.toHaveProperty("toOpenAgain");
+    expect(shown).toEqual([]);
+    expect(existsSync(pendingCodeFile(root))).toBe(false);
+  });
 });
 
 describe("a way that is closed for now", () => {

@@ -79,7 +79,7 @@ What stays open inside the sandbox:
 
 - What a session sends to the model service in its own words. A session that can read a file can put what it read into a message, and the service receives it. The sandbox decides what a session can read, not what it says.
 - A flaw in the kernel. The sandbox is the kernel's own separation, and a flaw there could let a session out of it.
-- The subscription's sign-in, within the session's own reach. The CLI renews its sign-in by writing its file, so on the subscription that file is laid in the sandbox for the session to read and write.
+- The subscription's sign-in, within the session's own reach. The CLI renews its sign-in by writing its file, so on the subscription that file is laid in the sandbox for the session to read and write. A session of the console with a [reach](host-for-a-program.md#a-reach) is denied to read it by the command line's rules, which refuse its read tool and a shell command that names the file. Every other shell command of such a session waits for your answer, and a command you allow can print the file through a link without naming it.
 - Whatever a session writes in its own folders: its working folder and the folders its job names. It may leave anything there.
 
 Four smaller things, said plainly:
@@ -93,7 +93,7 @@ Four smaller things, said plainly:
 
 When a session works in the install, the hooks run inside and these records are written: `assistant/activity`, `assistant/self-improving/reminder-uses.jsonl`, `assistant/rules/events.jsonl`, and the rules guard's notes for the look after a shell step and lists of the rules a step called, in `assistant/rules/after` and `assistant/rules/called`, what a message held that a rule forbids, in `assistant/rules/slips`, the saved proposals, in `assistant/rules/proposals`, and your word on a rule, in `assistant/rules/notes.jsonl`. The records that say what an agent may do or what it has spent cannot be written from inside: the spending limit and its count, the known failures of the tests, the generated settings and hooks, the engine and the sandbox's own setting. Two things follow. A session's start no longer refreshes the graph index, and the hook that sends an agent back to its tests remembers nothing from inside.
 
-The registry of heavy jobs is seen and written by every sandboxed session. A session can read other jobs' command lines and folders there, and the last line each of them wrote, with what has the form of a secret hidden, and could make a job wait or let one start too soon. That is the price of counting heavy jobs across the whole machine. Where heavy-run ends a run whose Jest did not exit, a process a test left running that works too little to be counted, such as one that only sends a little each second, is ended with it.
+The registry of heavy jobs is seen and written by every sandboxed session except a benchmark run, a question, a session with a reach and a review with marks. A session can read other jobs' command lines and folders there, and the last line each of them wrote, with what has the form of a secret hidden, and could make a job wait or let one start too soon. That is the price of counting heavy jobs across the whole machine. Where heavy-run ends a run whose Jest did not exit, a process a test left running that works too little to be counted, such as one that only sends a little each second, is ended with it.
 
 A session's own folder is kept under the system's lasting temporary folder and removed when the session ends, or at the next session's start when its starter was killed.
 

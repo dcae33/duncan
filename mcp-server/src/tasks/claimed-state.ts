@@ -47,7 +47,7 @@ export async function treeOfFiles(repository: string): Promise<string | null> {
     // The repository's index is copied, never written, so that the files git already hashed are not read again. The copy
     // keeps the time of the original, or git would trust an entry written in the same second as a change of its file.
     const original = own === undefined ? null : await stat(own).catch(() => null);
-    if (own !== undefined && original !== null) {
+    if (own !== undefined && original?.isFile()) {
       await copyFile(own, index);
       await utimes(index, original.atime, original.mtime);
     }

@@ -26,7 +26,9 @@
 
 import { posix } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { mayBeTold } from "../knowledge/connections.js";
 import { KNOWLEDGE_RULES, oldestVerified, parseIndex, parsePage } from "../knowledge/page.js";
+import type { Boundary } from "../workspaces/instance.js";
 import { parsePlanTasks } from "../tools/get-next-tasks.js";
 import { milestoneNameFromPlan, planDateFromFilename } from "../utils/history.js";
 import { extractFrIds, parseSpecRef } from "../validation/invariants.js";
@@ -78,6 +80,8 @@ export interface GraphSource {
    * belongs to. Workspace mode only.
    */
   readonly workspace?: string;
+  /** How far that workspace's data may travel. Workspace mode only. */
+  readonly boundary?: Boundary;
 }
 
 /** A source, or a fact inside one, that could not be derived — with why. Never silently dropped. */
@@ -130,6 +134,9 @@ class GraphBuilder {
   readonly topicAnswers = new Map<string, string>();
   /** Each project's workspace by normalised project name, set once from the sources before any node is built. */
   private readonly projectWorkspaces = new Map<string, string>();
+
+  /** The projects there are sources of, by the name their folder has, each with its workspace's boundary. */
+  readonly projects = new Map<string, Boundary | undefined>();
 
   /** Record which workspace holds a project, so every mention of its node carries the same one. */
   assignWorkspace(project: string, workspace: string): void {
@@ -252,6 +259,7 @@ export function deriveGraph(sources: readonly GraphSource[]): DeriveResult {
   const graph = new GraphBuilder();
   for (const source of sources) {
     if (source.project && source.workspace) graph.assignWorkspace(source.project.trim(), source.workspace);
+    if (source.project) graph.projects.set(source.project.trim(), source.boundary);
   }
 
   // Definitions before references, and specs before the plans that point at them. A node is cited to
@@ -952,7 +960,8 @@ function deriveKnowledgePage(graph: GraphBuilder, source: GraphSource): void {
 const EXTERNAL_LINK = /^([a-z][a-z0-9+.-]*:|\/[/\\])/i;
 
 /**
- * The cites edges out of a page's Why links, once every spec and decision exists. A link is resolved
+ * The edges out of a page once every project, spec and decision exists: connects to each project
+ * the page names that is there and may be told, and the cites edges of its Why links. A link is resolved
  * the way a reader's browser would, relative to the page and in the case it is written in, and cites
  * only when it lands on the very file a spec or decision of the same project was read from: a node
  * that exists only because something else named it, or a link whose case differs from the file's,
@@ -970,6 +979,14 @@ function linkKnowledgePage(graph: GraphBuilder, source: GraphSource): void {
   }
 
   const topicId = entityId("topic", qualify(project, stem(source.path)));
+  // A source of no workspace is of an install without them, which never leaves.
+  const pageKind = source.workspace === undefined ? "never-leaves" : (source.boundary ?? "may-sync");
+  for (const connection of page.connects ?? []) {
+    const target = entityId("project", connection.project);
+    if (!graph.projects.has(connection.project) || !graph.has(target) || !mayBeTold(pageKind, [graph.projects.get(connection.project)])) continue;
+    graph.relation({ from: topicId, to: target, predicate: "connects", source: source.path, validFrom: oldestVerified(page) ?? undefined });
+  }
+
   const projectDir = posix.dirname(posix.dirname(source.path));
   for (const link of page.why) {
     if (EXTERNAL_LINK.test(link.target)) continue;

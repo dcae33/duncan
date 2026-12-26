@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
 import { realOf } from "../secrets/install-folders.js";
 import { appendPlain, replacePlain } from "../utils/plain-write.js";
 import { charactersOf, isProjectsFolder, limitedFile, realFolder, textAt } from "./limits.js";
+import { LARGEST_INSTALL_TEXT_BYTES, readPlainBytes } from "../utils/plain-read.js";
 
 /**
  * What happened leaves a file of a project word for word, into the project's history, one file a
@@ -66,7 +67,7 @@ const markOf = (text: string): string => createHash("sha256").update(text, "lati
 
 const readBytes = (path: string): string | null => {
   try {
-    return readFileSync(path, "latin1");
+    return readPlainBytes(path, { follow: true, limit: LARGEST_INSTALL_TEXT_BYTES }).bytes.toString("latin1");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

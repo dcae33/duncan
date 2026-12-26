@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
-import { DEFAULT_MODEL_NAMES, readModelSetting, type WorkspaceFolder } from "../workspaces/model-setting";
+import { DEFAULT_MODEL_NAMES, joinModelSetting, readModelSetting, type WorkspaceFolder } from "../workspaces/model-setting";
 
 let root: string;
 let workspaces: WorkspaceFolder[];
@@ -117,6 +117,46 @@ describe("the address of a gateway", () => {
     expect(problems).toContain("must hold no user name, password");
     expect(problems).not.toContain("invented-secret");
     expect(problemsOf({ ...gateway, address: "no address" })).toContain("is not an address");
+  });
+});
+
+describe("an entry of a gateway beside another sign-in", () => {
+  const entries = { address: ADDRESS, confirmedAddress: ADDRESS, credentialKind: "bearer", budgetPath: "/budget" };
+
+  it.each(Object.entries(entries))("is refused with a key and with the subscription: %s", (field, value) => {
+    const entry = { [field]: value };
+    expect(joinModelSetting({ signIn: "key", credentialFile: FILE, ...entry }, []).problems).toEqual([
+      `models.${field}: does not count with the sign-in "key", so sessions would go to the vendor's own address with the key and not to a gateway; take it out of models, or set models.signIn to "gateway"`,
+    ]);
+    expect(problemsOf({ signIn: "subscription", ...entry })).toBe(
+      `models.${field}: does not count with the sign-in "subscription", so sessions would go to the vendor on the subscription and not to a gateway; take it out of models, or set models.signIn to "gateway"`,
+    );
+  });
+
+  it("names every such entry in one line, repeats none of their values and still names the credential file", () => {
+    machine({ signIn: "key", credentialFile: FILE, ...entries, address: "https://invented-secret@gateway.example.com" });
+    const reading = read();
+    expect(reading).toMatchObject({ setting: null, credentialFile: FILE });
+    expect(reading).not.toHaveProperty("gateway");
+    expect(reading.problems).toEqual([expect.stringMatching(/^models\.address, models\.confirmedAddress, models\.credentialKind, models\.budgetPath: do not count with .* take them out of models, /)]);
+    expect(reading.problems[0]).not.toContain("invented-secret");
+  });
+
+  it("is said beside a workspace that cannot be read", () => {
+    const problems = problemsOf({ signIn: "key", credentialFile: FILE, address: ADDRESS, workspace: "elsewhere" });
+    expect(problems).toContain("models.address: does not count");
+    expect(problems).toContain("is not a mounted workspace");
+  });
+
+  it("is no problem where the shared part holds it, which a team may share", () => {
+    share("work", { address: ADDRESS, credentialKind: "bearer", budgetPath: "/budget" });
+    for (const models of [{ signIn: "key", credentialFile: FILE, workspace: "work" }, { signIn: "subscription", workspace: "work" }]) {
+      machine(models);
+      expect(read()).toMatchObject({ problems: [], unusedSharedAddress: "work" });
+      expect(read().setting).not.toHaveProperty("address");
+    }
+    machine({ ...gateway, workspace: "work" });
+    expect(read()).not.toHaveProperty("unusedSharedAddress");
   });
 });
 

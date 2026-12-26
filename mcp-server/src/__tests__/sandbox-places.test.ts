@@ -63,6 +63,14 @@ function described(): SandboxDescription {
   return withHidden(describeSandbox(install, { workingFolder: root, isHostSession: true, sessionFolder: own, signIn: "key", environment: { PATH: "/usr/bin:/bin" }, starterFiles: [] }, facts), undefined);
 }
 
+describe("the credential file of a refused setting", () => {
+  it("stays hidden where it lies in a folder the session sees", () => {
+    put(at("codebases/app/credential"), "invented-value\n");
+    put(at("config.json"), JSON.stringify({ models: { signIn: "key", credentialFile: at("codebases/app/credential"), address: "https://gateway.example.com" } }));
+    expect(withHidden(described(), install).hidden).toContain(at("codebases/app/credential"));
+  });
+});
+
 describe("what is no plain file and no folder", () => {
   it.each([".git", ".git/config", ".git/commondir", ".claude", ".git/worktrees/one/gitdir"])("leaves a repository read-only whole where a pipe stands at %s, at once", (place) => {
     pipe(at(`codebases/app/${place}`));

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { shellQuote } from "../heavy/shell.js";
 import { writePlain } from "../utils/plain-write.js";
 import { ownGitSync } from "../utils/own-git.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The hook for commit messages in a repository the person named: where git reads it, what it finds
@@ -72,7 +73,7 @@ function placeOf(repository: string, rootDir: string): Place {
 
 /** Also a link that leads nowhere: it is the repository's own, and writing to it would write where it leads. */
 export const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-export const textAt = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf-8") : undefined);
+export const textAt = (path: string): string | undefined => (existsSync(path) ? readInstallText(path) : undefined);
 const isOwn = (text: string | undefined): boolean => text?.includes(`\n${OWN_LINE}\n`) === true;
 
 type Found = "none" | "current" | "other-own" | "foreign";

@@ -191,6 +191,51 @@ describe("a start over the records of a host that was killed", () => {
   });
 });
 
+describe("the result of a run a killed host left", () => {
+  const init = { type: "system", subtype: "init" };
+  const words = { type: "assistant", message: { content: [{ type: "text", text: "Looking." }] } };
+  const result = { type: "result", subtype: "success", is_error: false, result: "Done.", total_cost_usd: 0.3, usage: {} };
+
+  async function leftWith(lines: (Record<string, unknown> | string)[], extra: Partial<HostSessionRecord> = {}, run = 1): Promise<string> {
+    const id = leftByAKilledHost(undefined, extra);
+    for (const line of lines) appendEvent(root, id, { run, at: new Date().toISOString(), line: typeof line === "string" ? line : JSON.stringify(line) });
+    await recoverSessions(root);
+    return id;
+  }
+  const endOf = (id: string): unknown => readSession(root, id)?.ended?.at(-1);
+
+  it("is none where the run was cut before it printed one", async () => {
+    const id = await leftWith([init, words]);
+    expect(endOf(id)).toMatchObject({ run: 1, how: "interrupted", reason: INTERRUPTED_AT_START, costIs: "unknown" });
+  });
+
+  it("is read also where another line follows it", async () => {
+    const id = await leftWith([init, result, { type: "system", subtype: "hook_started", hook_id: "stop-1" }]);
+    expect(endOf(id)).toMatchObject({ how: "answered", costUsd: 0.3, costIs: "reported" });
+    expect(readSession(root, id)).toMatchObject({ costUsd: 0.3 });
+  });
+
+  it("is read also where a half-written line follows it", async () => {
+    const id = await leftWith([init, result, '{"type":"system","subtype":"ho']);
+    expect(endOf(id)).toMatchObject({ how: "answered", costUsd: 0.3 });
+  });
+
+  it("is not taken from a line of another type that carries the fields of one", async () => {
+    const id = await leftWith([init, { ...result, type: "system", total_cost_usd: 9 }]);
+    expect(endOf(id)).toMatchObject({ how: "interrupted", costIs: "unknown" });
+    expect(readSession(root, id)).toMatchObject({ costUsd: 0 });
+  });
+
+  it("is not taken from an earlier run of the session", async () => {
+    const left = { runs: 2, running: { number: 2, startedAt: new Date().toISOString(), host: { pid: 4_194_300, processStarted: "1", pidSpace: currentPidSpace() } } };
+    const id = leftByAKilledHost(undefined, left);
+    appendEvent(root, id, { run: 1, at: new Date().toISOString(), line: JSON.stringify(result) });
+    appendEvent(root, id, { run: 2, at: new Date().toISOString(), line: JSON.stringify(words) });
+    await recoverSessions(root);
+    expect(endOf(id)).toMatchObject({ run: 2, how: "interrupted", costIs: "unknown" });
+  });
+});
+
 describe("the message to go on with", () => {
   const at = new Date().toISOString();
   const line = (run: number, event: Record<string, unknown>): SessionEvent => ({ run, at, line: JSON.stringify(event) });

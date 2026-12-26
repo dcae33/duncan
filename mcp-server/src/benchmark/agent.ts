@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
 import { SPAWN_TOOLS, readClaudeSession } from "../metrics/hosts/claude-transcripts.js";
 import { CLAUDE_PROGRAM, continueArguments } from "../models/claude-adapter.js";
 import { startSession, type ModelInstall, type SessionRefusal, type SessionResult } from "../models/session.js";
 import type { ModelClass } from "../utils/model-classes.js";
-import { tokensOf } from "../utils/claude-transcripts.js";
+import { tokensOf, transcriptFolderName } from "../utils/claude-transcripts.js";
+import { realPathOf } from "../sandbox/rules.js";
 import { sumTokens, type AgentEventTokens } from "../utils/token-counts.js";
 import type { Figure } from "./figures.js";
 import type { Configuration } from "./schema.js";
@@ -164,17 +165,19 @@ export interface AgentRun {
   transcriptPath?: string;
   /** The subscription's usage after the run, from the stream's last rate_limit_event; absent means unknown, not zero. */
   usage?: UsageReading;
-  /** The transcript's events from the metrics reader; absent when the transcript was not found. */
+  /** The transcript's events from the metrics reader; absent when the transcript was not found or not read. */
   events?: AgentEvent[];
+  /** Why the transcript that is there was not read. */
+  transcriptUnread?: string;
 }
 
 type Json = Record<string, unknown>;
 
-/** The session file `<sessionId>.jsonl` in any project directory under the transcript root. */
-export async function findTranscript(transcriptRoot: string, sessionId: string): Promise<string | undefined> {
+/** The session file `<sessionId>.jsonl` in any project directory under the transcript root that is asked about. */
+export async function findTranscript(transcriptRoot: string, sessionId: string, isAsked: (folder: string) => boolean = () => true): Promise<string | undefined> {
   let directories: string[];
   try {
-    directories = (await readdir(transcriptRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    directories = (await readdir(transcriptRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory() && isAsked(entry.name)).map((entry) => entry.name);
   } catch {
     return undefined;
   }
@@ -218,9 +221,17 @@ function helperAgentsIn(events: readonly AgentEvent[] | undefined, before: reado
   return { basis: "measured", value: { count: recorded(events) - recorded(before), tokens: transcriptTokens(events.filter(isOfHelper), before.filter(isOfHelper)) } };
 }
 
+/** The CLI cuts a very long folder name and adds to it, so this much of one is enough to know it. */
+const CUT_NAME_CHARS = 180;
+
 async function transcriptOf(request: AgentRunRequest, sessionId: string): Promise<string | undefined> {
+  // The name is the session's own word, so one that is a path names no file.
+  if (basename(sessionId) !== sessionId) return undefined;
   const kept = request.conversationFolder === undefined ? undefined : join(request.conversationFolder, `${sessionId}.jsonl`);
-  return kept !== undefined && existsSync(kept) ? kept : findTranscript(request.transcriptRoot, sessionId);
+  if (kept !== undefined && existsSync(kept)) return kept;
+  // Only the run directory's own folder: the id is the session's word, and may name a conversation of the person's.
+  const name = transcriptFolderName(realPathOf(request.runDir));
+  return findTranscript(request.transcriptRoot, sessionId, (folder) => folder === name || (name.length > CUT_NAME_CHARS && folder.startsWith(name.slice(0, CUT_NAME_CHARS))));
 }
 
 function isBudgetStop(result: Json): boolean {
@@ -301,7 +312,13 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
 
   const sessionId = typeof result.session_id === "string" ? result.session_id : undefined;
   const transcriptPath = sessionId === undefined ? undefined : await transcriptOf(request, sessionId);
-  const read = transcriptPath === undefined ? undefined : await readClaudeSession(transcriptPath);
+  let read: Awaited<ReturnType<typeof readClaudeSession>> | undefined;
+  let transcriptUnread: string | undefined;
+  try {
+    read = transcriptPath === undefined ? undefined : await readClaudeSession(transcriptPath);
+  } catch (error) {
+    transcriptUnread = `The transcript of a session could not be read, so what only it tells is unmeasured: ${(error as Error).message}.`;
+  }
 
   const reportedTokens = result.usage === undefined ? undefined : tokensOf(result.usage);
   const helperAgents = helperAgentsIn(read?.events, continues?.events ?? []);
@@ -337,5 +354,6 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentRun> {
     ...(usage === undefined ? {} : { usage }),
     ...(transcriptPath === undefined ? {} : { transcriptPath }),
     ...(read === undefined ? {} : { events: read.events }),
+    ...(transcriptUnread === undefined ? {} : { transcriptUnread }),
   };
 }

@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, stat, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { LIMIT_DENIALS } from "../models/limit.js";
 import { secretDenials } from "../secrets/list.js";
@@ -15,6 +15,8 @@ import type { Configuration, TaskSource } from "./schema.js";
 import type { PillarId, Pillars, StripLines } from "./pillars.js";
 import { laySide } from "./side.js";
 import { appendPlain, writePlain } from "../utils/plain-write.js";
+import { readPlain } from "../utils/plain-read.js";
+import { removeTree } from "../utils/remove-tree.js";
 
 /**
  * The run directory: a fresh, self-contained copy of the sources a task names, exported from git at
@@ -186,7 +188,20 @@ async function listEntries(dir: string, base = ""): Promise<string[]> {
 }
 
 /** Leave out of a run directory what no run may have and what its task leaves out. Returns the entries removed. */
-export const leaveOut = (runDir: string, omit: string[]): Promise<string[]> => removeMatching(runDir, [...ALWAYS_OMITTED, ...omit]);
+export async function leaveOut(runDir: string, omit: string[]): Promise<string[]> {
+  const patterns = [...ALWAYS_OMITTED, ...omit];
+  return removeMatching(runDir, [...patterns, ...(await behindLinkedClaude(runDir, patterns))]);
+}
+
+/** What is named under `.claude`, named where it really lies when a source tracks that folder as a link into the project. */
+async function behindLinkedClaude(runDir: string, patterns: string[]): Promise<string[]> {
+  const folder = join(runDir, ".claude");
+  if ((await lstat(folder).catch(() => undefined))?.isSymbolicLink() !== true) return [];
+  const top = await realpath(runDir);
+  const real = await realpath(folder).catch(() => undefined);
+  if (real === undefined || real === top || !isWithin(real, top)) return [];
+  return patterns.filter((pattern) => pattern.startsWith(".claude/")).map((pattern) => `${relative(top, real)}/${pattern.slice(".claude/".length)}`);
+}
 
 /** Remove everything the patterns name from the run directory, a removed directory taking its contents with it. Returns the entries removed. */
 async function removeMatching(runDir: string, patterns: string[]): Promise<string[]> {
@@ -455,25 +470,130 @@ export async function dependencyFolders(paths: readonly string[], unseen: readon
 export const linkedPaths = (linked: readonly LinkedDependencies[], repositoryFor: (repo: string) => string): string[] =>
   linked.flatMap((link) => link.paths.map((path) => join(repositoryFor(link.repo), path)));
 
-/** Symlink dependency paths, such as mcp-server/node_modules, from a repository's working tree into a directory holding its export. */
-export async function linkDependencyPaths(directory: string, repositoryDir: string, paths: string[]): Promise<void> {
+/** A link the runner laid in a run directory: where, from its top, and what it leads to. */
+export interface PlacedLink {
+  at: string;
+  target: string;
+}
+
+/** Symlink dependency paths, such as mcp-server/node_modules, from a repository's working tree into a directory holding its export. Answers the links it made. */
+export async function linkDependencyPaths(directory: string, repositoryDir: string, paths: string[]): Promise<PlacedLink[]> {
+  const made: PlacedLink[] = [];
   for (const path of paths) {
     const target = join(repositoryDir, path);
     if (!existsSync(target)) throw new BenchmarkError(`Cannot link ${path}: ${target} does not exist. Install the dependencies there first.`);
     const link = join(directory, path);
     if (existsSync(link)) continue;
     await mkdir(dirname(link), { recursive: true });
-    await symlink(await realpath(target), link, "dir");
+    const real = await realpath(target);
+    await symlink(real, link, "dir");
+    made.push({ at: link, target: real });
   }
+  return made;
 }
 
 /** Link a code task's dependency directories, kept out of the baseline so they are not part of the run's diff. */
-async function linkDependencies(runDir: string, request: RunDirectoryRequest, { repo, paths }: LinkedDependencies): Promise<void> {
+async function linkDependencies(runDir: string, request: RunDirectoryRequest, { repo, paths }: LinkedDependencies): Promise<PlacedLink[]> {
   const source = request.sources.find((entry) => entry.repo === repo);
   if (source === undefined) throw new BenchmarkError(`linkDependencies names ${repo}, which is not one of the task's sources.`);
-  await linkDependencyPaths(join(runDir, source.at), request.repositoryFor(repo), paths);
+  const made = await linkDependencyPaths(join(runDir, source.at), request.repositoryFor(repo), paths);
   // No trailing slash: a symlink is not a directory to git's ignore rules.
   appendPlain(join(runDir, source.at, ".gitignore"), paths.map((path) => `\n${path}\n`).join(""));
+  return made;
+}
+
+/** Settings for git that reads a run's files: the person's own, the system's among them, play no part. */
+export const GIT_WITHOUT_SETTINGS: Readonly<Record<string, string>> = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_ATTR_NOSYSTEM: "1",
+  GIT_CONFIG_COUNT: "0",
+  GIT_CONFIG_PARAMETERS: "",
+  HOME: "/dev/null",
+  XDG_CONFIG_HOME: "/dev/null",
+};
+
+/** Where a run's start is kept: beside the rounds, outside every run directory, so no session is shown it. */
+export const startOfRun = (runDir: string): string => {
+  const round = dirname(runDir);
+  return join(dirname(round), ".starts", basename(round), basename(runDir));
+};
+
+/** The file of the start that names the tree of what the run directory held. */
+export const START_TREE_FILE = "start-tree";
+
+/** Keep what a run directory holds now, before its session, in a git folder of the runner's own that the change is later read against. */
+export async function keepStart(runDir: string): Promise<void> {
+  const start = startOfRun(runDir);
+  await mkdir(start, { recursive: true });
+  await git(runDir, ["init", "-q", "--bare", "--template=", start], GIT_WITHOUT_SETTINGS);
+  const environment = { ...GIT_WITHOUT_SETTINGS, GIT_DIR: start, GIT_WORK_TREE: runDir };
+  await git(runDir, ["add", "-A"], environment);
+  writePlain(join(start, START_TREE_FILE), await git(runDir, ["write-tree"], environment));
+}
+
+const LINKS_FILE = "run-links.json";
+
+/** The links the runner laid in a run directory, from its own note of them. */
+export function keptLinks(runDir: string): PlacedLink[] {
+  const note = join(startOfRun(runDir), LINKS_FILE);
+  return existsSync(note) ? (JSON.parse(readPlain(note)) as PlacedLink[]) : [];
+}
+
+/** A copy of what stands at `from`, of plain files and folders: what leads out of the run directory, or back to a folder being copied, is left out. */
+async function copyInside(from: string, to: string, runDir: string, above: readonly string[]): Promise<void> {
+  const real = await realpath(from).catch(() => undefined);
+  if (real === undefined || !isWithin(real, runDir) || above.some((folder) => isWithin(folder, real))) return;
+  const found = await stat(real);
+  if (found.isFile()) await copyFile(real, to);
+  if (!found.isDirectory()) return;
+  await mkdir(to);
+  for (const name of await readdir(real)) await copyInside(join(real, name), join(to, name), runDir, [...above, real]);
+}
+
+/** A link a source tracks: a project's own, to a place inside the run directory, becomes a plain copy; any other is taken out. */
+async function makePlain(path: string, runDir: string): Promise<void> {
+  if ((await lstat(path).catch(() => undefined))?.isSymbolicLink() !== true) return;
+  const target = await realpath(path).catch(() => undefined);
+  await unlink(path);
+  if (target !== undefined) await copyInside(target, path, runDir, [dirname(path)]);
+}
+
+/** The settings files a session opened in a run directory reads. */
+const RUN_SETTINGS = ["settings.json", "settings.local.json"];
+
+const keptSettingsOf = (runDir: string, name: string): string => join(startOfRun(runDir), `run-${name}`);
+
+/** Keep the run's settings beside its start, where no session writes, and answer the file its sessions are handed. */
+function keepRunSettings(runDir: string): string {
+  for (const name of RUN_SETTINGS) {
+    const path = join(runDir, ".claude", name);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() === true) writePlain(keptSettingsOf(runDir, name), readPlain(path));
+  }
+  return keptSettingsOf(runDir, RUN_SETTINGS[0]);
+}
+
+/** Write a run's settings anew from what the runner kept, whatever a session left at their places. */
+export async function laySettings(runDir: string): Promise<void> {
+  await chmod(runDir, 0o700);
+  const folder = join(runDir, ".claude");
+  const found = await lstat(folder).catch(() => undefined);
+  if (found !== undefined && !found.isDirectory()) await removeTree(folder);
+  await mkdir(folder, { recursive: true });
+  await chmod(folder, 0o700);
+  for (const name of RUN_SETTINGS) {
+    await removeTree(join(folder, name));
+    const kept = keptSettingsOf(runDir, name);
+    if (existsSync(kept)) writePlain(join(folder, name), readPlain(kept));
+  }
+}
+
+/** Take a run's start away once nothing reads it again. */
+export async function dropStart(runDir: string): Promise<void> {
+  const start = startOfRun(runDir);
+  await rm(start, { recursive: true, force: true });
+  // Taken away while empty: another round may keep its starts beside this one's.
+  for (const folder of [dirname(start), dirname(dirname(start))]) await rmdir(folder).catch(() => undefined);
 }
 
 /** Build a run directory: export, omit, write settings, then one baseline commit and no remote. */
@@ -496,9 +616,27 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     mediaLeftOut.push(await exportSource(request.repositoryFor(source.repo), source, join(runDir, source.at), { keep: request.keepMedia }));
   }
 
+  const off = offPillars(request.configuration, request.pillars);
+  const removedHooks = off.flatMap((pillar) => pillar.hooks);
+  const leftOut = [
+    ...(request.side === undefined ? [] : OMITTED_FROM_A_SIDE),
+    ...(request.omit ?? []),
+    ...off.flatMap((pillar) => pillar.paths),
+    ...removedHooks.map((hook) => `.claude/hooks/${hook}`),
+  ];
+  const stripped = off.flatMap((pillar) => pillar.stripLines);
+  // Taken away here so that no copy of a link carries it along, and again below for what the copy and the build bring.
+  const removedFirst = await leaveOut(runDir, leftOut);
+  const editedFirst = await stripMatchingLines(runDir, stripped);
+
+  // Before anything under .claude is read or written, and before the baseline and the start.
+  const top = await realpath(runDir);
+  for (const path of [".claude", ...RUN_SETTINGS.map((name) => join(".claude", name))]) await makePlain(join(top, path), top);
+
   await git(runDir, ["init", "-q", "-b", "main"]);
   await unignoreSources(runDir, request.sources);
 
+  const links: PlacedLink[] = [];
   for (const source of request.sources) {
     const dist = source.repo === "harness" ? request.harnessDist?.[source.commit] : undefined;
     if (dist === undefined) continue;
@@ -509,30 +647,23 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
     // The built CLI imports its dependencies, so without them every hook and the CLI itself would fail to start.
     const modules = join(dirname(dist), "node_modules");
     if (existsSync(modules)) {
-      await symlink(await realpath(modules), join(runDir, source.at, "mcp-server", "node_modules"), "dir");
+      const link = { at: join(runDir, source.at, "mcp-server", "node_modules"), target: await realpath(modules) };
+      await symlink(link.target, link.at, "dir");
+      links.push(link);
       // No trailing slash: a symlink is not a directory to git's ignore rules.
       appendPlain(join(runDir, source.at, ".gitignore"), "mcp-server/node_modules\n");
     }
   }
 
-  for (const link of linked) await linkDependencies(runDir, request, link);
+  for (const link of linked) links.push(...(await linkDependencies(runDir, request, link)));
 
-  const off = offPillars(request.configuration, request.pillars);
-  const removedHooks = off.flatMap((pillar) => pillar.hooks);
-  const removed = await leaveOut(runDir, [
-    ...(request.side === undefined ? [] : OMITTED_FROM_A_SIDE),
-    ...(request.omit ?? []),
-    ...off.flatMap((pillar) => pillar.paths),
-    ...removedHooks.map((hook) => `.claude/hooks/${hook}`),
-  ]);
-  const edited = await stripMatchingLines(
-    runDir,
-    off.flatMap((pillar) => pillar.stripLines),
-  );
+  const removedAgain = await leaveOut(runDir, leftOut);
+  const editedAgain = await stripMatchingLines(runDir, stripped);
+  const changed = [...removedFirst, ...editedFirst, ...removedAgain, ...editedAgain];
 
   for (const source of request.sources.filter((entry) => entry.repo === "harness")) {
     const sourceDir = join(runDir, source.at);
-    const playbooksChanged = [...removed, ...edited].some((entry) => entry === `${join(source.at, PLAYBOOKS_HOME)}/` || entry.startsWith(`${join(source.at, PLAYBOOKS_HOME)}/`));
+    const playbooksChanged = changed.some((entry) => entry === `${join(source.at, PLAYBOOKS_HOME)}/` || entry.startsWith(`${join(source.at, PLAYBOOKS_HOME)}/`));
     const hasBuild = request.harnessDist?.[source.commit] !== undefined;
     if (playbooksChanged && hasBuild && existsSync(join(sourceDir, PLAYBOOKS_HOME))) await regenerateSkillsMap(sourceDir);
   }
@@ -561,8 +692,11 @@ export async function buildRunDirectory(request: RunDirectoryRequest): Promise<R
   await git(runDir, ["add", "-A"], author);
   await git(runDir, ["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "baseline"], author);
   const baselineCommit = (await git(runDir, ["rev-parse", "HEAD"])).trim();
+  await keepStart(runDir);
+  const keptSettings = keepRunSettings(runDir);
+  writePlain(join(startOfRun(runDir), LINKS_FILE), JSON.stringify(links.map(({ at, target }) => ({ at: relative(runDir, at), target }))));
 
-  return { runDir, settingsPath, baselineCommit, mediaLeftOut, dependencies };
+  return { runDir, settingsPath: keptSettings, baselineCommit, mediaLeftOut, dependencies };
 }
 
 /** The full sha a repository's HEAD names. */

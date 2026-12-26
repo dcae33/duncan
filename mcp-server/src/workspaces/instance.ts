@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { readSettledClashes, type SettledClash } from "./settings.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The instance and its workspaces.
@@ -234,7 +235,7 @@ export function loadInstance(rootDir: string, domain: string): LoadedInstance {
     }
     let meta: WorkspaceFile;
     try {
-      meta = parseWorkspaceFile(readFileSync(metaPath, "utf-8"), `${entry.path}/${WORKSPACE_FILE}`);
+      meta = parseWorkspaceFile(readInstallText(metaPath), `${entry.path}/${WORKSPACE_FILE}`);
     } catch (error) {
       if (error instanceof InstanceError) issues.push(...error.issues);
       else issues.push(`${entry.path}/${WORKSPACE_FILE}: cannot be read (${(error as Error).message})`);

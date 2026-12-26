@@ -121,7 +121,7 @@ describe("a run's process group", () => {
 
   it("ends a grader command's children at its timeout", async () => {
     const file = join(base, "grader-child.pid");
-    const result = await runGraderCommand(`sleep 600 & echo $! > ${file}; wait`, base, 700);
+    const result = await runGraderCommand(`sleep 600 & echo $! > ${file}; wait`, base, 700, { isOpen: true });
     expect(result.exitCode).toBe(-1);
     await waitFor(() => existsSync(file));
     const pid = await childPid(file);

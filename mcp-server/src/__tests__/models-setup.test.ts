@@ -59,6 +59,30 @@ async function refusalOf(input: Record<string, unknown>, given: SetupContext = c
   return message;
 }
 
+describe("a set-up with an entry of a gateway beside another sign-in", () => {
+  it.each(["address", "confirm", "credentialKind"])("is refused before anything leaves the machine: %s", async (field) => {
+    const gatewayStandIn = await startModelStandIn({ credential: SECRET, models: [] });
+    try {
+      const entry = { [field]: field === "credentialKind" ? "bearer" : gatewayStandIn.address };
+      for (const input of [key(entry), { signIn: "subscription", ...entry }]) {
+        const refusal = await refusalOf(input);
+        expect(refusal).toContain("does not count with the sign-in");
+        if (field === "confirm") expect(refusal).toContain("models.confirmedAddress (your confirm)");
+      }
+      expect(standIn.received).toEqual([]);
+      expect(gatewayStandIn.received).toEqual([]);
+    } finally {
+      await gatewayStandIn.close();
+    }
+  });
+
+  it("puts a leftover entry of the file right, since it writes the machine's part anew", async () => {
+    writeFileSync(join(root, "config.json"), JSON.stringify({ ...SETTINGS, models: key({ address: standIn.address }) }));
+    expect(await setUpModels(key(), context)).toMatchObject({ configured: true });
+    expect(settings().models).toEqual({ signIn: "key", credentialFile });
+  });
+});
+
 describe("a set-up that passes", () => {
   it("sets a key, with the header a key needs, and keeps every other key of the settings file", async () => {
     const result = await setUpModels(key(), context);

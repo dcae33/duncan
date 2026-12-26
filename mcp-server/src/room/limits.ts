@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { workspaceFolders } from "../workspaces/folders.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The size the three files of a project with the page may have. A project has the page when its folder
@@ -75,7 +76,7 @@ export function isProjectsFolder(folder: string, rootDir: string): boolean {
 function limitsOf(projectDir: string, name: LimitedName): { characters: number; openItems?: number } {
   let own: Record<string, unknown> = {};
   try {
-    const meta = parseYaml(readFileSync(join(projectDir, "state", "meta.yaml"), "utf-8")) as { limits?: unknown } | null;
+    const meta = parseYaml(readInstallText(join(projectDir, "state", "meta.yaml"))) as { limits?: unknown } | null;
     if (typeof meta?.limits === "object" && meta.limits !== null) own = meta.limits as Record<string, unknown>;
   } catch {
     // Without a readable file the usual limits hold.
@@ -101,7 +102,7 @@ export function limitedFile(path: string, rootDir: string): LimitedFile | undefi
 
 export function textAt(path: string): string {
   try {
-    return readFileSync(path, "utf-8");
+    return readInstallText(path);
   } catch {
     return "";
   }

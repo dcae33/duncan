@@ -2,7 +2,9 @@ import { isGroupAlive, killGroup } from "../utils/process-group.js";
 import { uptime } from "node:os";
 import { currentBootId, currentPidSpace } from "../heavy/registry.js";
 import { startTimeOf } from "../models/session.js";
-import { appendEvent, listSessions, updateSession, type HostSessionRecord, type RunningRun, type SessionEvent } from "./sessions.js";
+import { parseAgentOutput } from "../utils/claude-output.js";
+import { costOfRun, endOfResult, lostConnectionOf, ownCostUsd, reportedFigures, withEnded } from "./run-record.js";
+import { appendEvent, listSessions, readEvents, updateSession, type EndedRun, type HostSessionRecord, type RunningRun, type SessionEvent } from "./sessions.js";
 
 /**
  * A run does not outlive its host. At its start the host reads the index: a session whose record says a
@@ -36,6 +38,34 @@ function isLeftGroup(running: RunningRun): boolean {
   return group.processStarted !== null && startTimeOf(group.pid) === group.processStarted;
 }
 
+/** The result a run printed and when, if it came that far before its host stopped. */
+function resultOf(events: SessionEvent[], run: number): { data: Record<string, unknown>; at: string } | undefined {
+  for (const event of events.filter((one) => one.run === run).reverse()) {
+    if (!("line" in event)) continue;
+    const { result } = parseAgentOutput(event.line, event.at);
+    // One line read alone is taken for the result whatever it is, which the whole output of a living run is not.
+    if (result?.type === "result") return { data: result, at: event.at };
+  }
+  return undefined;
+}
+
+/** The record with the entry of the run a killed host left, and with the cost its result told, if it has one. */
+function withLeftRun(record: HostSessionRecord, running: RunningRun, events: SessionEvent[], now: string): HostSessionRecord {
+  const { number, startedAt, capUsd } = running;
+  const result = resultOf(events, number);
+  const data = result?.data ?? null;
+  const total = reportedFigures(data).costUsd;
+  // A record of an earlier release holds no total: what its conversation cost is all of its cost.
+  const before = record.conversationCostUsd ?? (record.conversation === null ? 0 : record.costUsd);
+  const cap = capUsd === undefined ? {} : { capUsd };
+  const cost = costOfRun({ isWithoutRun: false, isNeverStarted: false, beforeUsd: before, ...(total === undefined ? {} : { totalUsd: total }), ...cap });
+  const end = data === null || lostConnectionOf(data) !== undefined ? { how: "interrupted" as const, reason: INTERRUPTED_AT_START } : endOfResult(data, capUsd);
+  const entry: EndedRun = { run: number, startedAt, endedAt: result?.at ?? now, ...end, ...cap, ...cost };
+  if (total === undefined) return withEnded(record, entry);
+  const added = ownCostUsd(total, before);
+  return withEnded({ ...record, costUsd: record.costUsd + added, conversationCostUsd: total, uncountedUsd: (record.uncountedUsd ?? 0) + added }, entry);
+}
+
 export interface Recovered {
   interrupted: string[];
   /** Sessions whose run's group was still there and was ended. */
@@ -58,7 +88,16 @@ export async function recoverSessions(rootDir: string, now: () => Date = () => n
       recovered.ended.push(record.id);
     }
     const waited = (record.held ?? []).map((step) => step.id);
-    updateSession(rootDir, record.id, ({ running: _running, held: _held, ...rest }) => ({ ...rest, state: "interrupted", ...(waited.length === 0 ? {} : { waited }) }), now());
+    const events = readEvents(rootDir, record.id);
+    updateSession(
+      rootDir,
+      record.id,
+      ({ running, held: _held, ...rest }) => {
+        const left = { ...rest, state: "interrupted" as const, ...(waited.length === 0 ? {} : { waited }) };
+        return running === undefined ? left : withLeftRun(left, running, events, now().toISOString());
+      },
+      now(),
+    );
     appendEvent(rootDir, record.id, { run: record.running?.number ?? record.runs, at: now().toISOString(), host: INTERRUPTED_AT_START });
     if (waited.length > 0) appendEvent(rootDir, record.id, { run: record.running?.number ?? record.runs, at: now().toISOString(), host: ASKED_LOST_AT_START });
     recovered.interrupted.push(record.id);

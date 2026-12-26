@@ -212,9 +212,10 @@ function programSettings(file: string): string[] {
   return names;
 }
 
-/** The hooks in a git folder that git would run: the executable ones that are no sample. */
-function hooksThatRun(gitFolder: string): string[] {
+/** The hooks in a git folder that git would run: the executable ones that are no sample. With isHeld no link is followed, and a link is named as it is. */
+function hooksThatRun(gitFolder: string, isHeld: boolean): string[] {
   const hooks = join(gitFolder, "hooks");
+  if (isHeld && lstatSync(hooks, { throwIfNoEntry: false })?.isSymbolicLink() === true) return ["hooks, which is a link"];
   let names: string[];
   try {
     names = readdirSync(hooks);
@@ -222,8 +223,8 @@ function hooksThatRun(gitFolder: string): string[] {
     return [];
   }
   return names.filter((name) => {
-    const found = statSync(join(hooks, name), { throwIfNoEntry: false });
-    return !name.endsWith(".sample") && found?.isFile() === true && (found.mode & 0o111) !== 0;
+    const found = (isHeld ? lstatSync : statSync)(join(hooks, name), { throwIfNoEntry: false });
+    return !name.endsWith(".sample") && (found?.isSymbolicLink() === true || (found?.isFile() === true && (found.mode & 0o111) !== 0));
   });
 }
 
@@ -269,7 +270,7 @@ export function lookAtRepositories(written: readonly string[]): RepositoryLook {
 }
 
 /** What the person is told of a repository that was not there when a run began. */
-function madeSentence(repository: string, written: readonly string[]): string {
+function madeSentence(repository: string, written: readonly string[], isHeld: boolean): string {
   const git = join(repository, ".git");
   const found = lookedAt(git);
   let hooks: string[] = [];
@@ -279,7 +280,7 @@ function madeSentence(repository: string, written: readonly string[]): string {
     // Anything but a plain file and a folder is told as what could not be read, and never opened.
     standing(git, "folder");
     const folder = found === "absent" ? repository : typeof found !== "string" && found.isFile() ? namedGitFolder(repository, git, written) : git;
-    hooks = folder === undefined ? [] : hooksThatRun(folder);
+    hooks = folder === undefined ? [] : hooksThatRun(folder, isHeld);
     settings = folder === undefined ? [] : [...new Set(["config", "config.worktree"].flatMap((name) => programSettings(join(folder, name))))];
   } catch (error) {
     unread = `What of its git lies at ${error instanceof Unguardable || error instanceof NotPlainFile ? error.path : repository} could not be read.`;
@@ -292,12 +293,15 @@ function madeSentence(repository: string, written: readonly string[]): string {
   return `A repository was made in this run: ${repository}. ${has.length === 0 ? "It has no hook that would run and no setting that names a program." : has.join(" ")} Look at its hooks and settings before running git there.`;
 }
 
-/** One sentence for each repository and each link out of one that was not there at the start of a run. */
-export function newSince(before: RepositoryLook, written: readonly string[]): string[] {
+/**
+ * One sentence for each repository and each link out of one that was not there at the start of a run.
+ * With isHeld, for a run that sees little, nothing is told of what a link leads to.
+ */
+export function newSince(before: RepositoryLook, written: readonly string[], isHeld = false): string[] {
   const after = lookAtRepositories(written);
   const known = new Set(before.repositories);
   return [
-    ...after.repositories.filter((repository) => !known.has(repository)).map((repository) => madeSentence(repository, written)),
-    ...[...after.links].filter(([path, target]) => before.links.get(path) !== target).map(([path, target]) => `${path} is a link that leads out of its repository, to ${target}: git run there writes through it. Look at it before running git there.`),
+    ...after.repositories.filter((repository) => !known.has(repository)).map((repository) => madeSentence(repository, written, isHeld)),
+    ...[...after.links].filter(([path, target]) => before.links.get(path) !== target).map(([path, target]) => `${path} is a link that leads out of its repository, to ${isHeld ? readlinkSync(path) : target}: git run there writes through it. Look at it before running git there.`),
   ];
 }

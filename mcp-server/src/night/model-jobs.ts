@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runAgent, type AgentRun } from "../benchmark/agent.js";
 import { interruption } from "../utils/process-group.js";
@@ -23,12 +23,13 @@ import {
   type DueCompaction,
 } from "./compaction.js";
 import { decideGate, estimateFor, type GateDecision } from "./gate.js";
-import { gateFor, signInOf } from "./gating.js";
+import { gateFor, isOnSubscription, signInOf } from "./gating.js";
 import { pendingEntries } from "./queue.js";
 import { readAllRecords, type JobOutcome, type JobRecord, type RunFigures } from "./records.js";
 import type { QueueEntry } from "./schema.js";
 import { buildCompactionSettings, writeNightSettings } from "./settings.js";
 import type { NightContext, NightRun } from "./runner.js";
+import { readPlain } from "../utils/plain-read.js";
 import { writePlain } from "../utils/plain-write.js";
 
 /**
@@ -66,8 +67,12 @@ const ENDS_MODEL_WORK: readonly string[] = ["limit-status", "near-limit", "spend
 /** The night's name for the rule of a starter's refusal; the hold is the sign-in's. */
 const nightRuleOf = (rule: string): string => (rule === "model-hold" ? SIGN_IN_RULE : rule);
 
-/** How a record names its money: counted against the limit on a key or a gateway, notional on the subscription. */
-const moneyOf = (signIn: SignIn): Pick<JobRecord, "signIn" | "costBasis"> => ({ signIn, costBasis: signIn === "subscription" ? "notional" : "counted" });
+/** How a record names its money: counted against the limit on a key or a gateway, notional on the subscription, and nothing where the setting is refused, since nothing is spent. */
+function moneyOf(context: NightRun["context"]): Pick<JobRecord, "signIn" | "costBasis"> {
+  const { signIn, signInRefusal } = signInOf(context);
+  if (signInRefusal !== undefined) return {};
+  return { signIn: signIn as SignIn, costBasis: signIn === "subscription" ? "notional" : "counted" };
+}
 
 /** How the sessions of one job ran, from the result of each that started: a job whose sessions differ says so. */
 interface HowRan {
@@ -142,7 +147,7 @@ function sameWindowChange(before: UsageReading | undefined, after: UsageReading 
 
 function skipped(run: NightRun, jobId: string, kind: JobRecord["kind"], source: string, rule: string, figures: Record<string, unknown>, detail?: string): JobRecord {
   const at = run.context.now().toISOString();
-  return { jobId, kind, source, startedAt: at, endedAt: at, outcome: "skipped", skipRule: rule, skipFigures: figures, ...(detail === undefined ? {} : { detail }), ...moneyOf(signInOf(run.context)) };
+  return { jobId, kind, source, startedAt: at, endedAt: at, outcome: "skipped", skipRule: rule, skipFigures: figures, ...(detail === undefined ? {} : { detail }), ...moneyOf(run.context) };
 }
 
 async function recordSkippedByStop(run: NightRun, jobId: string, kind: JobRecord["kind"], source: string): Promise<void> {
@@ -197,7 +202,7 @@ async function runProbe(run: NightRun): Promise<void> {
   await run.setCurrent(null);
   if (agent.notStarted !== undefined) return endByRefusal(run, "probe", "probe", "probe", agent.notStarted);
 
-  const cut = signInOf(context) === "subscription" && isCutByLimit(agent.usage, agent.outcome, agent.answer);
+  const cut = isOnSubscription(context) && isCutByLimit(agent.usage, agent.outcome, agent.answer);
   const outcome: JobOutcome = cut ? "cut" : probeOutcome(agent);
   await run.record({
     jobId: "probe",
@@ -210,7 +215,7 @@ async function runProbe(run: NightRun): Promise<void> {
     ...(agent.usage === undefined ? {} : { usageAfter: agent.usage }),
     tokens: sumTokens(agent.tokens),
     ...(agent.reportedCost === undefined ? {} : { notionalCostUsd: agent.reportedCost }),
-    ...moneyOf(signInOf(context)),
+    ...moneyOf(context),
     ...ran.fields(),
   });
   await run.log(`probe ${outcome}`);
@@ -228,7 +233,7 @@ function probeOutcome(agent: AgentRun): JobOutcome {
 async function afterModelJob(run: NightRun, cut: boolean, reading: UsageReading | undefined, what: string): Promise<void> {
   if (run.serviceRefusal !== undefined) return stopModelWork(run, serviceRule(run.serviceRefusal.kind), `${serviceWords(run.serviceRefusal.kind)} during ${what}`);
   // A key and a gateway have no usage windows: what is left to spend is read by the gate before each job.
-  if (signInOf(run.context) !== "subscription") return;
+  if (!isOnSubscription(run.context)) return;
   if (cut) return stopModelWork(run, CUT_RULE, `${what} was cut by the limit`);
   if (reading === undefined) {
     if (run.reading === undefined) await stopModelWork(run, NO_READING_RULE, `${what} gave no usage reading, so the budget cannot be checked`);
@@ -318,7 +323,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
       readingBeforeRun = record.usage;
       run.reading = record.usage;
     }
-    if (signInOf(context) === "subscription" && isCutByLimit(record.usage, record.outcome, record.answer)) cutRun = record.runId;
+    if (isOnSubscription(context) && isCutByLimit(record.usage, record.outcome, record.answer)) cutRun = record.runId;
   };
 
   const started = context.now();
@@ -399,7 +404,7 @@ async function runBenchmarkJob(run: NightRun, entry: QueueEntry): Promise<void> 
     roundId: plan.planId,
     runIds: figures.map((entry) => entry.runId),
     runs: figures,
-    ...moneyOf(signInOf(context)),
+    ...moneyOf(context),
     ...ran.fields(),
   };
   const stop = gateStop;
@@ -430,6 +435,20 @@ async function endBySkip(
   await run.record({ ...skipped(run, jobId, "benchmark", entry.id, decision.rule, decision.figures, `${done} of ${total} runs done`), runIds });
   await run.log(`${jobId} skipped by ${decision.rule}`);
   if (ENDS_MODEL_WORK.includes(decision.rule)) await stopModelWork(run, decision.rule, "the gate refused the job");
+}
+
+/** A plan is far longer than a setting and far shorter than this. */
+const LARGEST_PLAN_BYTES = 16 * 1024 * 1024;
+
+/** The plan a job handed back, read only where it is a plain file of the job's own folder. */
+function readJobPlan(path: string): string {
+  try {
+    return readPlain(path, { limit: LARGEST_PLAN_BYTES });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ELOOP" || code === "NOTPLAIN") throw new Error(`${path} is not a plain file of the job's folder`);
+    throw error;
+  }
 }
 
 /**
@@ -498,7 +517,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
   if (agent.notStarted !== undefined) return endByRefusal(run, jobId, "compaction", name, agent.notStarted);
   if (agent.usage !== undefined) run.reading = agent.usage;
 
-  const cut = signInOf(context) === "subscription" && isCutByLimit(agent.usage, agent.outcome, agent.answer);
+  const cut = isOnSubscription(context) && isCutByLimit(agent.usage, agent.outcome, agent.answer);
   let outcome: JobOutcome = cut ? "cut" : probeOutcome(agent);
   let detail = agent.failure;
   let figures: JobRecord["compaction"];
@@ -510,7 +529,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
   }
   if (outcome === "completed") {
     try {
-      const text = await readFile(join(workDir, COMPACTION_PLAN_FILE), "utf-8");
+      const text = readJobPlan(join(workDir, COMPACTION_PLAN_FILE));
       const plan = compactPlanSchema.parse(JSON.parse(text));
       const result = await applyPlan(plan, compaction.instance, due.workspace, { now: context.now() });
       figures = {
@@ -543,7 +562,7 @@ async function runCompactionJob(run: NightRun, due: DueCompaction): Promise<void
     ...(agent.reportedCost === undefined ? {} : { notionalCostUsd: agent.reportedCost }),
     ...(figures === undefined ? {} : { compaction: figures }),
     ...(refusedBy === undefined ? {} : { skipRule: refusedBy, skipFigures: {} }),
-    ...moneyOf(signInOf(context)),
+    ...moneyOf(context),
     ...ran.fields(),
   });
   await run.log(`${jobId} ${outcome}`);
@@ -560,7 +579,7 @@ export async function runModelJobs(run: NightRun): Promise<void> {
   const descriptions = await Promise.all(pending.map((entry) => describeEntry(run.context, entry)));
   // The probe's one purpose is to read the subscription's usage, so a key and a gateway run none.
   const needsProbe = descriptions.some((description) => description.refusal === undefined) || compactions.some((due) => due.refusal === undefined);
-  if (needsProbe && signInOf(run.context) === "subscription") await runProbe(run);
+  if (needsProbe && isOnSubscription(run.context)) await runProbe(run);
   for (const entry of pending) {
     if (interruption.requested) return;
     await runBenchmarkJob(run, entry);

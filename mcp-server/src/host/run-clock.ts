@@ -26,9 +26,18 @@ interface Line {
   message?: { content?: unknown };
 }
 
+/** Calls the tick again and again until the answer is called. */
+export type Every = (ms: number, tick: () => void) => () => void;
+
+const onTimer: Every = (ms, tick) => {
+  const timer = setInterval(tick, ms);
+  return () => clearInterval(timer);
+};
+
 export interface RunClockOptions {
   now: () => Date;
   tickMs: number;
+  every?: Every;
   limitMs: number;
   silentMs: number;
   /** Whether a step of the run is held for the person's answer. */
@@ -52,7 +61,7 @@ export function startRunClock(options: RunClockOptions): RunClock {
   /** A sleep was seen, and nothing has come from the model since. */
   let isDoubted = false;
 
-  const timer = setInterval(() => {
+  const stop = (options.every ?? onTimer)(options.tickMs, () => {
     const time = options.now().getTime();
     const passed = time - last;
     last = time;
@@ -68,8 +77,8 @@ export function startRunClock(options: RunClockOptions): RunClock {
     if (ran >= options.limitMs) options.onLimit();
     else if (silent >= options.silentMs) options.onLost();
     else return;
-    clearInterval(timer);
-  }, options.tickMs);
+    stop();
+  });
 
   return {
     line: (text) => {
@@ -90,6 +99,6 @@ export function startRunClock(options: RunClockOptions): RunClock {
         if (block.type === "tool_result" && block.tool_use_id !== undefined) atWork.delete(block.tool_use_id);
       }
     },
-    stop: () => clearInterval(timer),
+    stop,
   };
 }

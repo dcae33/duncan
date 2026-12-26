@@ -1,6 +1,7 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { appendPlainLater } from "./plain-write.js";
+import { readPlain } from "./plain-read.js";
 
 /**
  * The two postures every append-only JSONL store in this repo holds, in one place.
@@ -49,6 +50,9 @@ export async function appendJsonLines(storePath: string, records: readonly unkno
   }
 }
 
+/** A store only grows, and one over its limit would read as empty. */
+const LARGEST_STORE_BYTES = 512 * 1024 * 1024;
+
 export interface JsonLinesResult<T> {
   records: T[];
   /** Count of non-blank lines that failed to parse as a valid record. */
@@ -62,7 +66,7 @@ export async function readJsonLines<T>(
 ): Promise<JsonLinesResult<T>> {
   let raw: string;
   try {
-    raw = await readFile(storePath, "utf-8");
+    raw = readPlain(storePath, { follow: true, limit: LARGEST_STORE_BYTES });
   } catch {
     return { records: [], skipped: 0 };
   }

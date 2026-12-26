@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CONVERSATION_PLACEHOLDER, totalTokens, type HelperAgents } from "./agent.js";
@@ -7,7 +7,7 @@ import { commitMade, deriveFigures, type Figure } from "./figures.js";
 import { gradeQuestion, gradedParts, type CodeTask, type Grade } from "./grade.js";
 import { AGENT_DIFF_FILE, AGENT_PID_FILE, gradeCode, type CodeGrade } from "./grade-code.js";
 import { installInterruptHandlers, interruption } from "../utils/process-group.js";
-import type { ModelInstall } from "../models/session.js";
+import { runsOutsideForTests, type ModelInstall } from "../models/session.js";
 import { checkRefusal } from "./task-check.js";
 import { PILLAR_IDS, loadPillars, type PillarId } from "./pillars.js";
 import { PLANS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
@@ -27,14 +27,16 @@ import {
   readRecords,
   recordExists,
   writeRecord,
+  inWords,
   type RunRecord,
 } from "./records.js";
-import { BenchmarkError, assertRunsRootIsolated, buildRunDirectory, dependencyFolders, ensureHarnessBuild, headCommit, linkedPaths, type LinkedDependencies } from "./run-dir.js";
+import { BenchmarkError, assertRunsRootIsolated, buildRunDirectory, dependencyFolders, dropStart, ensureHarnessBuild, headCommit, laySettings, linkedPaths, type LinkedDependencies } from "./run-dir.js";
 import { workThrough, type Work } from "./sessions.js";
 import { readComparison, type Comparison } from "./verdict.js";
 import { fingerprintSide, holdingsOf, type PlannedSide } from "./side.js";
 import { HEAD_COMMIT, loadConfigurations, loadTasks, type Configuration, type Task, type TaskSource } from "./schema.js";
 import { writePlain } from "../utils/plain-write.js";
+import { removeTree } from "../utils/remove-tree.js";
 
 /**
  * A benchmark round in two steps. The plan step validates the inputs, writes the round plan with its
@@ -306,7 +308,7 @@ async function loadInputs(context: BenchmarkRunContext) {
 /** A code task runs only with a current check record that measures; the first task that does not is named. */
 async function refuseUncheckedTasks(tasks: Task[], context: BenchmarkRunContext): Promise<void> {
   for (const task of tasks) {
-    const refusal = task.kind === "code" ? await checkRefusal(context.benchmarksDir, task) : null;
+    const refusal = task.kind === "code" ? await checkRefusal(context.benchmarksDir, task, { isOpen: runsOutsideForTests(context.install) }) : null;
     if (refusal !== null) throw new BenchmarkError(refusal);
   }
 }
@@ -548,6 +550,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
   const uninstall = installInterruptHandlers();
   try {
     for (const [index, run] of plan.runs.entries()) {
+      let startKept: string | undefined;
       try {
         const decision = await hooks.beforeEachRun?.({
           run,
@@ -591,15 +594,25 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
             : {}),
         });
 
+        startKept = directory.runDir;
         const pidFile = join(directory.runDir, AGENT_PID_FILE);
         const conversationsDir = conversationsOf(context.runsRoot, plan.planId, runId);
         let diff: string | undefined;
+        let changeNotKept: string | undefined;
         const work = await workThrough({
           task,
           conversationsDir,
           // Made before the session starts, so that the sandbox can show it read-only: a session cannot put another number in it.
-          prepare: async () => writePlain(pidFile, ""),
-          finish: () => rm(pidFile, { force: true }),
+          prepare: async () => {
+            await laySettings(directory.runDir);
+            await removeTree(pidFile);
+            writePlain(pidFile, "");
+          },
+          // Opened first: in a folder the session closed, the process file would stay and be part of the change.
+          finish: async () => {
+            await chmod(directory.runDir, 0o700).catch(() => undefined);
+            await rm(pidFile, { force: true });
+          },
           session: {
             runDir: directory.runDir,
             settingsPath: directory.settingsPath,
@@ -619,16 +632,26 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
             const graded = await gradeCode({
               task,
               runDir: directory.runDir,
-              baselineCommit: directory.baselineCommit,
               placeOf: (repo) => run.sources.find((source) => source.repo === repo)!.at,
               repositoryFor,
+              dependencies: directory.dependencies,
+              isOpen: runsOutsideForTests(context.install),
             });
-            diff = graded.diff;
+            ({ diff, changeNotKept } = graded);
             return graded.grade;
           },
         });
         // Written when no session is left to find it.
-        if (diff !== undefined) writePlain(join(directory.runDir, AGENT_DIFF_FILE), diff);
+        const diffFile = join(directory.runDir, AGENT_DIFF_FILE);
+        // The session may have left something else at the name.
+        if ((await lstat(diffFile).catch(() => undefined))?.isFile() === false) await removeTree(diffFile).catch(() => undefined);
+        try {
+          if (diff !== undefined) writePlain(diffFile, diff);
+        } catch (error) {
+          changeNotKept = inWords(error);
+        }
+        // Whatever the session put there is not the change.
+        if (changeNotKept !== undefined || (task.kind === "code" && diff === undefined)) await removeTree(diffFile).catch(() => undefined);
 
         if (work.refused !== undefined && work.runs.length === 0) {
           // Nothing ran here, so nothing is left in the way of running the plan later.
@@ -644,11 +667,15 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
         const { grade, sessions } = work;
         const agent = work.runs[work.runs.length - 1];
         const transcript = work.transcripts?.at(-1);
-        const figures = await deriveFigures({
-          ...(transcript === undefined ? {} : { ...transcript, earlier: work.transcripts?.slice(0, -1) }),
+        const told = {
           answer: agent.answer,
           ...(grade === undefined ? {} : { grade }),
           claims: work.attempts.flatMap((attempt) => attempt.claimedSuccess ?? []),
+        };
+        const unread = work.runs.flatMap((entry) => entry.transcriptUnread ?? []);
+        const figures = await deriveFigures({ ...(transcript === undefined ? {} : { ...transcript, earlier: work.transcripts?.slice(0, -1) }), ...told }).catch((error: Error) => {
+          unread.push(`The figures of the transcripts could not be read: ${error.message}.`);
+          return deriveFigures(told);
         });
 
         const record: RunRecord = {
@@ -667,8 +694,10 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
           ...(work.failure === undefined ? {} : { failure: work.failure }),
           sessions,
           ...correctionsOf(task, work),
-          ...(task.noCommits === true ? { committed: await commitMade(directory.runDir, directory.baselineCommit) } : {}),
+          ...(task.noCommits === true ? { committed: await commitMade(directory.runDir, directory.baselineCommit, { isOpen: runsOutsideForTests(context.install) }) } : {}),
           ...(grade === undefined ? {} : { grade }),
+          ...(unread.length === 0 ? {} : { unread }),
+          ...(changeNotKept === undefined ? {} : { changeNotKept }),
           answer: agent.answer.slice(0, ANSWER_CAP_CHARS),
           tokens: totalTokens(sessions.map((session) => session.tokens)),
           helperAgents: helperAgentsOf(work.runs),
@@ -689,7 +718,7 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
         context.progress?.(
           `[${summaries.length + 1}/${plan.runs.length}] ${runId} ${record.outcome}${grade === undefined ? "" : grade.pass ? " pass" : " fail"}`,
         );
-        if (work.outcome === "interrupted" && work.refused === undefined) throw new BenchmarkError("the run was interrupted and recorded as interrupted; the round stops here.");
+        if (work.outcome === "interrupted" && work.refused === undefined && (work.isNotGraded !== true || interruption.requested)) throw new BenchmarkError("the run was interrupted and recorded as interrupted; the round stops here.");
 
         summaries.push({
           task: run.task,
@@ -708,6 +737,8 @@ export async function runRound(planId: string, context: BenchmarkRunContext, hoo
         throw new BenchmarkError(
           `Round stopped at ${runIdOf(run)}: ${(error as Error).message} ${summaries.length} earlier run(s) are recorded in ${recordsDir}.`,
         );
+      } finally {
+        if (startKept !== undefined) await dropStart(startKept);
       }
     }
 

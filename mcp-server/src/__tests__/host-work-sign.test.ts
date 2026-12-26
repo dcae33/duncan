@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { askedLine } from "../host/approvals";
 import type { PlacedEvent } from "../host/follow";
 import { appendEvent, createSession, sessionFolder, updateSession, type HeldStep, type HostSessionRecord, type SessionEvent } from "../host/sessions";
+import { signWords } from "../dashboard/session-script";
 import { readWorkSign, workSignOf, type WorkSign } from "../host/work-sign";
 
 /** What a run is doing, read from events made for the test alone. */
@@ -90,6 +91,9 @@ describe("the answer for each state of a run", () => {
   it("gives the place in the line while the session waits its turn", () => {
     const record = updateSession(root, id, (present) => ({ ...present, state: "waiting-turn", place: 2 }));
     expect(record === undefined ? undefined : workSignOf(record, [])).toEqual({ doing: { kind: "waiting-turn", place: 2 } });
+    const behind = updateSession(root, id, (present) => ({ ...present, state: "waiting-turn", place: undefined, behindName: true }));
+    expect(behind === undefined ? undefined : workSignOf(behind, [])).toEqual({ doing: { kind: "waiting-turn", behindName: true } });
+    expect(signWords({ kind: "waiting-turn", behindName: true })).toBe("Waits its turn: another session of its name is before it.");
   });
 
   it("says that no run is going once the run ended, however it ended", () => {

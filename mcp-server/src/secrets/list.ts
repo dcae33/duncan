@@ -1,7 +1,9 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadSettings } from "../config-root.js";
 import { loadInstance } from "../workspaces/instance.js";
 import { readModelSetting, type WorkspaceFolder } from "../workspaces/model-setting.js";
+import { HOST_PROGRAM_KEY, namedPassFile } from "../workspaces/part-settings.js";
 import { SECRET_INSTALL_FOLDERS } from "./install-folders.js";
 import { readDenials } from "./vendor-files.js";
 
@@ -78,14 +80,21 @@ function workspacesOf(rootDir: string): WorkspaceFolder[] {
   }
 }
 
+/** A file that no session reads, by its path as written and by its real path. */
+const fileDenials = (file: string | undefined): string[] => (file === undefined ? [] : [...new Set([resolve(file), realPathOf(file)])].flatMap(readDenials));
+
+/** The rules that keep the pass of the program that runs the host from being read. */
+export function passFileDenials(rootDir: string): string[] {
+  return fileDenials(namedPassFile(loadSettings(rootDir)[HOST_PROGRAM_KEY]));
+}
+
 /** The rules that keep the credential file the install's model setting names from being read, by its path as written and by its real path. */
 export function credentialFileDenials(rootDir: string, workspaces: readonly WorkspaceFolder[] = workspacesOf(rootDir)): string[] {
-  const file = readModelSetting(rootDir, workspaces).setting?.credentialFile;
-  if (file === undefined) return [];
-  return [...new Set([resolve(file), realPathOf(file)])].flatMap(readDenials);
+  const reading = readModelSetting(rootDir, workspaces);
+  return fileDenials(reading.setting?.credentialFile ?? reading.credentialFile);
 }
 
 /** Every denial the install's generated settings and the sessions Duncan starts carry for the list. */
 export function secretDenials(rootDir?: string, workspaces?: readonly WorkspaceFolder[]): string[] {
-  return [...new Set([...secretListDenials(), ...(rootDir === undefined ? [] : credentialFileDenials(rootDir, workspaces))])];
+  return [...new Set([...secretListDenials(), ...(rootDir === undefined ? [] : [...credentialFileDenials(rootDir, workspaces), ...passFileDenials(rootDir)])])];
 }

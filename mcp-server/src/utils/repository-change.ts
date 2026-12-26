@@ -47,6 +47,8 @@ export interface ChangeRequest {
   folder: string;
   from: string;
   to?: string;
+  /** Call a file binary by its content alone, a NUL anywhere in it, whatever the repository's attributes say. */
+  byContent?: boolean;
 }
 
 export class ChangeRefusal extends Error {
@@ -140,9 +142,16 @@ function splitSections(patch: string): string[][] {
   return sections;
 }
 
-async function readTracked(folder: string, from: string, to: string | null): Promise<ChangedFile[]> {
+// Git's counts follow the repository's attributes even where the lines are asked as text, so they are taken from the lines.
+function countedIn(lines: readonly ChangeLine[]): Pick<ChangedFile, "added" | "removed" | "binary"> {
+  if (lines.some((line) => line.text.includes("\0"))) return { binary: true, added: 0, removed: 0 };
+  const of = (kind: LineKind): number => lines.filter((line) => line.kind === kind).length;
+  return { binary: false, added: of("added"), removed: of("removed") };
+}
+
+async function readTracked(folder: string, from: string, to: string | null, byContent: boolean): Promise<ChangedFile[]> {
   const range = to === null ? [from] : [from, to];
-  const common = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M"];
+  const common = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", ...(byContent ? ["--text"] : [])];
   const counted = parseCounts(await git(folder, [...common, "--numstat", "-z", ...range, "--"]));
   if (counted.length === 0) return [];
   const sections = splitSections(await git(folder, [...common, WHOLE_FILE_CONTEXT, ...range, "--"]));
@@ -151,11 +160,12 @@ async function readTracked(folder: string, from: string, to: string | null): Pro
   }
   return counted.map((entry, at) => {
     const { status, lines } = parseSection(sections[at]);
-    return { ...entry, status: entry.earlierPath === null ? status : "renamed", lines: entry.binary ? [] : lines };
+    const file = { ...entry, ...(byContent ? countedIn(lines) : {}), status: entry.earlierPath === null ? status : ("renamed" as const), lines };
+    return file.binary ? { ...file, lines: [] } : file;
   });
 }
 
-async function readNew(folder: string, path: string): Promise<ChangedFile | null> {
+async function readNew(folder: string, path: string, byContent: boolean): Promise<ChangedFile | null> {
   const full = resolve(folder, path);
   const info = await lstat(full).catch(() => null);
   if (info === null || info.isDirectory()) return null;
@@ -165,7 +175,7 @@ async function readNew(folder: string, path: string): Promise<ChangedFile | null
   }
   if (info.size > LARGEST_NEW_FILE_BYTES) return { ...common, added: 0, removed: 0, binary: true, lines: [] };
   const bytes = await readFile(full);
-  if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { ...common, added: 0, removed: 0, binary: true, lines: [] };
+  if ((byContent ? bytes : bytes.subarray(0, BINARY_SNIFF_BYTES)).includes(0)) return { ...common, added: 0, removed: 0, binary: true, lines: [] };
   const text = bytes.toString("utf8");
   const rows = text === "" ? [] : text.split("\n");
   if (rows.length > 0 && rows[rows.length - 1] === "") rows.pop();
@@ -173,9 +183,9 @@ async function readNew(folder: string, path: string): Promise<ChangedFile | null
   return { ...common, added: lines.length, removed: 0, binary: false, lines };
 }
 
-async function readUntracked(folder: string): Promise<ChangedFile[]> {
+async function readUntracked(folder: string, byContent: boolean): Promise<ChangedFile[]> {
   const listed = (await git(folder, ["ls-files", "--others", "--exclude-standard", "-z"])).split("\0").filter((path) => path !== "");
-  const files = await Promise.all(listed.map((path) => readNew(folder, path)));
+  const files = await Promise.all(listed.map((path) => readNew(folder, path, byContent)));
   return files.filter((file): file is ChangedFile => file !== null);
 }
 
@@ -208,9 +218,9 @@ export async function readChanges(requests: ChangeRequest[], codebasesRoot: stri
   const changes: Change[] = [];
   for (let at = 0; at < requests.length; at++) {
     const { from, to } = checked[at] as { from: string; to: string | null };
-    const folder = requests[at].folder;
-    const tracked = await readTracked(folder, from, to);
-    const files = to === null ? [...tracked, ...(await readUntracked(folder))] : tracked;
+    const { folder, byContent = false } = requests[at];
+    const tracked = await readTracked(folder, from, to, byContent);
+    const files = to === null ? [...tracked, ...(await readUntracked(folder, byContent))] : tracked;
     files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
     changes.push({ folder, from, to, files });
   }

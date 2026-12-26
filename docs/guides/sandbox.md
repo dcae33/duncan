@@ -4,6 +4,8 @@ Every model session Duncan starts runs inside a sandbox built with bubblewrap: t
 
 ## What a session sees, writes and reaches
 
+The lists here hold for every session but one started with a reach, which is [a view of its own](#a-session-with-a-reach).
+
 Read only:
 - the system's programs, libraries and configuration (`/usr`, `/etc`, `/bin`, `/lib` and the like);
 - the programs the session runs: the CLI of the host, node and git;
@@ -17,7 +19,7 @@ Writable:
 - a folder of its own for the CLI's records, which is dropped with the session;
 - the transcripts folder the CLI keeps for the session's working folder, so the night and the benchmark find the transcript afterwards. A benchmark run with a second session or corrections has a folder of its own for each conversation, beside the round's run directories, and each session is shown the one of its conversation. A session whose working folder is the install or a workspace, such as the recall eval, writes its transcript into its own folder instead, and your conversations kept for that folder are not seen;
 - a session of the console's host, which works at the install's root, writes only the workspaces (wherever they lie), the `codebases` folder, the scratch folder `.ai/scratch`, the records of the hooks named under [Duncan's records](#duncans-records), and a folder of its own under `assistant/host/` for its conversation and for what it asks the person. The root, the engine, the rest of `assistant/`, the hooks and settings of the install and of every repository in it, and each repository's git hooks and configuration stay read-only. For one run a whole repository, workspace or `codebases` folder is read-only where `.claude`, `.gemini`, `.cursor`, `.git`, `.git/hooks` or `.git/config` is a link, wherever it leads, or cannot be looked at, as a named pipe, a socket or a device there cannot, and a codebase that is a link to a folder outside what the session writes is not followed. In every repository in what it writes, at any depth, git is held where it takes its hooks, settings and remotes from, as [`host-sessions.md`](host-sessions.md) lists. [`host-sessions.md`](host-sessions.md) has the whole list;
-- the registry of heavy jobs, which every session but a benchmark run and a question shares;
+- the registry of heavy jobs, which every session but a benchmark run and a question shares (a session with a reach and a review with marks each keep one of their own);
 - on the subscription, the CLI's sign-in file, the one file of the CLI's folder it writes.
 
 A question of the console ([`host-sessions.md`](host-sessions.md#ask-a-question)) is a third kind beside a job's session and a session of the console's host. It works at the install's root, sees what a session of the host sees and writes none of it: the workspaces, the `codebases` folder and the scratch folder are read-only. Of the install it writes only its conversation and the records that the hooks themselves write, not the saved proposals, the lines of your word on a rule or the registry of heavy jobs, which only commands write. It has no folder for requests to you, and nothing is placed in a repository for it.
@@ -44,6 +46,31 @@ Reach: a sandbox has no network of its own. Its own loopback leads to one door t
 Every sandboxed session of the CLI is also told to turn off the traffic that is not needed (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`), so an optional service does not ask the door for a host that is not on its list.
 
 What the install's own hooks write from inside, and what they cannot, is under [Duncan's records](#duncans-records) below.
+
+**Grading is no session**, and runs inside all the same: the grader's command of a code task, the two runs of `benchmark-task-check`, and the reading of what a run changed and whether it committed. Each gets a sandbox of its own with no sign-in, no door, no install, no workspace, no registry of heavy jobs and no spending. It sees the system and its programs, the copy that is graded, the folders of packages the task links (read only) and a temporary folder that is its home. It has no network, and its environment is the short list a session gets, without the marks of a session. Where the sandbox cannot be built nothing is graded and nothing runs outside. A program that lies in your home folder is not there, apart from the folders node and git are installed in.
+
+The copy that is graded is at most 2 GB, counting what files take or claim, and 200,000 files and folders, and is made within 120 seconds. Past one of these, or on a full disk, the run is recorded without a grade and the round goes on. The settings of a run are laid anew before each of its sessions, and the packages the task links before each command. [The page of the benchmarks](../../domains/it/benchmarks/README.md) says what a task's tests may use.
+
+## A session with a reach
+
+A session of the console that was started with a [reach](host-for-a-program.md#a-reach) is a fourth view, beside a job's, a session of the console's host and a question. It is shown:
+- the system's programs, libraries and configuration, and the programs the session runs;
+- of the engine its built program (`dist`), its packages (`node_modules`) and their description (`package.json`), by those paths alone, also where the engine is a checkout and its folder is the root;
+- its own folder, `assistant/host/sessions/{id}/own`, its conversation and the folder where it asks you, writable, and the folder of your answers, read-only;
+- the folders of its reach, read-only or writable as named. A folder that is only read inside a written one stays read-only.
+
+Nothing else of the install is there: not the root and its files, not the workspaces as such, not your settings of the command line, not the machine's registry of heavy jobs (it keeps one of its own in its temporary folder). A written folder is under the guards of a session of the console: what such a session is shown read-only inside it, the reach is shown read-only too. Files of secrets are hidden as everywhere. Before each run the folders are judged again by their real paths.
+
+The command line is given no settings source, so no settings, hooks, skills, agents or instruction files of any folder are read, its own memory is turned off, and the only MCP server is the one that asks you, which needs nothing of the install. Its read tool is allowed the folders of the reach and its own, and its tools that write and edit files its own, without a question. Every shell command of such a session is asked, by a rule of the run: the command line takes some commands by itself as only reading, and such a command can follow a link to a file the session is denied.
+
+What this does not hold:
+- A link the session leaves in its own folder is followed by whoever reads there from outside.
+- On the subscription the sign-in file is in the session's view. The session is denied to read it by the command line's rules, which refuse its read tool and a shell command that names the file, and every other shell command waits for your answer. A command you allow can print it, such as `grep -R` over a folder that holds a link to it.
+- What the session read goes to the service of the model, and whoever can write into a folder of its reach can give it words to read.
+- A session without a reach reads the records of every session of the console, the own folders among them.
+- A folder inside a written one that holds something read-only or a hidden file cannot be renamed or removed, and past 1,500 mounts no run starts where another session would have folders shown read-only.
+
+`host-reach-walls.test.ts` tries each wall from inside, and `host-reach-real-cli.test.ts` the installed command line, when asked for with `DUNCAN_REAL_CLI_CHECK=1`.
 
 ## Install bubblewrap and check that it works
 
@@ -97,7 +124,7 @@ A session that works in the install runs the install's hooks inside, and some of
 
 The settings' denials stay beside this as a second line. It costs two things: a session's start no longer refreshes the graph index, and the hook that sends an agent back to its failing tests remembers nothing from inside, so a second turn may run the tests again. Only a session whose working folder is the install itself has these hooks; a night job, a benchmark run and a session in a workspace or a codebase have none of the install's.
 
-The registry of heavy jobs is seen and written by every sandboxed session except a benchmark run. A heavy job started inside is counted outside, in other sandboxes and in your own shell, and theirs by it. The price is that a session can read other jobs' command lines and folders there, and the last line each of them wrote, with what has the form of a secret hidden, and could make a job wait for nothing or let one start too soon. Duncan counts heavy jobs across the whole machine for the sake of its memory, and this is what that takes.
+The registry of heavy jobs is seen and written by every sandboxed session except a benchmark run, a question, a session with a reach and a review with marks. A heavy job started inside is counted outside, in other sandboxes and in your own shell, and theirs by it. The price is that a session can read other jobs' command lines and folders there, and the last line each of them wrote, with what has the form of a secret hidden, and could make a job wait for nothing or let one start too soon. Duncan counts heavy jobs across the whole machine for the sake of its memory, and this is what that takes.
 
 ## A trial
 
@@ -105,7 +132,7 @@ An install is full or a trial, and the machine alone decides: full where it can 
 
 A trial has the workflow: specs, plans and tasks with their closes and checks, memory, conventions, knowledge, the console's pages, heavy jobs and the tests of a change, and the night's jobs that start no model.
 
-A trial lacks everything Duncan starts by itself, a model session: a review, a benchmark, the recall check, the night's model jobs (the probe, a queued round and the memory compaction) and the console's sessions. Each is refused with the trial's sentence under [What a refusal looks like](#what-a-refusal-looks-like), and nothing is started.
+A trial lacks everything Duncan starts by itself, a model session: a review, a benchmark, the recall check, the night's model jobs (the probe, a queued round and the memory compaction) and the console's sessions. It lacks `benchmark-task-check` too, which starts no model and runs a task's tests in the sandbox. Each is refused with the trial's sentence under [What a refusal looks like](#what-a-refusal-looks-like), and nothing is started.
 
 Where it says so:
 - `models-status`: `sandbox.install` begins `trial: `, and `sandbox.sessions` is `would be refused: ` with the sentence.

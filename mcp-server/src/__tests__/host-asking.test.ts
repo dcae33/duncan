@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -129,5 +130,58 @@ describe("an identifier that would leave the folder", () => {
     expect(() => writeAnswer(answers, id, { decision: "refuse" })).toThrow(StepIdError);
     expect(existsSync(join(base, "toolu_1.json"))).toBe(false);
     expect(existsSync(join(base, "session", "toolu_1.json"))).toBe(false);
+  });
+});
+
+/** A read that waits on a pipe would hold this test's process too, so it is run in one of its own, which is ended at a limit. */
+function inOwnProcess(script: string): unknown {
+  const done = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: join(__dirname, "..", ".."), encoding: "utf-8", timeout: 10_000, killSignal: "SIGKILL" });
+  if (done.status !== 0) throw new Error(done.signal === "SIGKILL" ? "the reading did not come back" : done.stderr);
+  return JSON.parse(done.stdout) as unknown;
+}
+const sourceOf = (name: string): string => JSON.stringify(join(__dirname, "..", "host", name));
+
+describe("what stands under a request's name and is no plain file", () => {
+  const NOT_PLAIN = { refused: "it is not a plain file of a size the host reads" };
+  const request = JSON.stringify({ format: 1, id: "toolu_p", tool: "Bash", input: {}, at: AT.toISOString() });
+  const places: [string, (path: string) => void][] = [
+    ["a pipe", (path) => execFileSync("mkfifo", [path])],
+    ["a link to a pipe", (path) => {
+      execFileSync("mkfifo", [join(base, "pipe")]);
+      symlinkSync(join(base, "pipe"), path);
+    }],
+    ["a link to a request", (path) => {
+      writeFileSync(join(base, "elsewhere.json"), request);
+      symlinkSync(join(base, "elsewhere.json"), path);
+    }],
+    ["a folder", (path) => mkdirSync(path)],
+    ["a request larger than is read", (path) => writeFileSync(path, request + " ".repeat(2 * 1024 * 1024))],
+  ];
+
+  it.each(places)("is refused by its reason and not waited for: %s", (_name, place) => {
+    mkdirSync(asked, { recursive: true });
+    place(join(asked, "toolu_p.json"));
+    expect(inOwnProcess(`import { readRequest } from ${sourceOf("asking.ts")}; console.log(JSON.stringify(readRequest(${JSON.stringify(asked)}, "toolu_p")));`)).toEqual(NOT_PLAIN);
+  });
+
+  it("is answered with a refusal by the host, once, and the host goes on", () => {
+    const root = join(base, "install");
+    mkdirSync(root);
+    const script = `
+      import { execFileSync } from "node:child_process";
+      import { createHostApprovals, makeAskingFolders } from ${sourceOf("approvals.ts")};
+      import { readAnswer } from ${sourceOf("asking.ts")};
+      import { createSession, readEvents } from ${sourceOf("sessions.ts")};
+      const root = ${JSON.stringify(root)};
+      const { id } = createSession(root, { project: null, firstWords: "Work." });
+      const folders = makeAskingFolders(root, id);
+      const stop = createHostApprovals(root).watch(id, 1);
+      execFileSync("mkfifo", [folders.asked + "/toolu_p.json"]);
+      setTimeout(() => {
+        stop();
+        console.log(JSON.stringify({ decision: readAnswer(folders.answers, "toolu_p")?.decision, said: readEvents(root, id).map((event) => event.host) }));
+      }, 1000);
+    `;
+    expect(inOwnProcess(script)).toEqual({ decision: "refuse", said: ["The host refused this request without showing it to the person: it is not a plain file of a size the host reads."] });
   });
 });

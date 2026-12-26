@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync, symlinkSync } from "node:fs";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   BenchmarkError,
@@ -9,6 +9,7 @@ import {
   ensureHarnessBuild,
   globToRegExp,
   isMediaPath,
+  laySettings,
   type KeepMedia,
 } from "../benchmark/run-dir";
 import type { PillarId } from "../benchmark/pillars";
@@ -83,6 +84,113 @@ describe("the run directory", () => {
     expect(git(run.runDir, ["remote"]).trim()).toBe("");
     expect(git(run.runDir, ["rev-parse", "HEAD"]).trim()).toBe(run.baselineCommit);
     expect(git(run.runDir, ["status", "--porcelain"]).trim()).toBe("");
+  });
+
+  it("takes out a settings link a source tracks, and reads nothing it leads to", async () => {
+    const outside = join(fx.harnessDir, "..", "private.json");
+    await writeFile(outside, '{"token":"private words"}\n');
+    await mkdir(join(fx.harnessDir, ".claude"), { recursive: true });
+    symlinkSync(outside, join(fx.harnessDir, ".claude", "settings.local.json"));
+    git(fx.harnessDir, ["add", "-A", "-f", ".claude/settings.local.json"]);
+    git(fx.harnessDir, ["commit", "-q", "-m", "a link"]);
+    fx.harnessCommit = git(fx.harnessDir, ["rev-parse", "HEAD"]).trim();
+    const run = await build();
+    const local = join(run.runDir, ".claude", "settings.local.json");
+    expect(lstatSync(local, { throwIfNoEntry: false })).toBeUndefined();
+    expect(git(run.runDir, ["ls-files", ".claude"])).not.toContain("settings.local.json");
+    expect(git(run.runDir, ["status", "--porcelain"]).trim()).toBe("");
+    await laySettings(run.runDir);
+    expect(lstatSync(local, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  const commitHarness = (): void => {
+    git(fx.harnessDir, ["add", "-A", "-f", "."]);
+    git(fx.harnessDir, ["commit", "-q", "-m", "links"]);
+    fx.harnessCommit = git(fx.harnessDir, ["rev-parse", "HEAD"]).trim();
+  };
+  const everyText = (run: { runDir: string; settingsPath: string }): string =>
+    [...files(run.runDir).map((path) => join(run.runDir, path)), run.settingsPath].filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile()).map((path) => readFileSync(path, "utf-8")).join("");
+
+  it("reads and writes nothing through a .claude that a source tracks as a link to a folder outside", async () => {
+    const outside = join(fx.harnessDir, "..", "person-settings");
+    const settings = '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"private words"}]}]}}\n';
+    await mkdir(outside);
+    await writeFile(join(outside, "settings.json"), settings);
+    await writeFile(join(outside, "settings.local.json"), settings);
+    await rm(join(fx.harnessDir, ".claude"), { recursive: true, force: true });
+    symlinkSync(outside, join(fx.harnessDir, ".claude"));
+    commitHarness();
+    const run = await build();
+    expect(readFileSync(join(outside, "settings.json"), "utf-8")).toBe(settings);
+    expect(lstatSync(join(run.runDir, ".claude")).isDirectory()).toBe(true);
+    expect(everyText(run)).not.toContain("private words");
+  });
+
+  for (const [name, isFolderLinked] of [[".claude and its settings.json are links", true], ["settings.json alone is a link", false]] as const) {
+    it(`holds the project's settings where ${name} to places inside it`, async () => {
+      const plain = hooksOf((await build()).settingsPath);
+      const outside = join(fx.harnessDir, "..", "private.json");
+      await writeFile(outside, '{"token":"private words"}\n');
+      const folder = join(fx.harnessDir, isFolderLinked ? "shared-claude" : ".claude");
+      if (isFolderLinked) {
+        await rename(join(fx.harnessDir, ".claude"), folder);
+        symlinkSync("shared-claude", join(fx.harnessDir, ".claude"));
+        symlinkSync(outside, join(folder, "leading-out"));
+        symlinkSync("..", join(folder, "leading-up"));
+      }
+      await rename(join(folder, "settings.json"), join(fx.harnessDir, "base-settings.json"));
+      symlinkSync("../base-settings.json", join(folder, "settings.json"));
+      commitHarness();
+      const run = await build();
+      expect(plain.length).toBeGreaterThan(0);
+      expect(hooksOf(run.settingsPath)).toEqual(plain);
+      expect(lstatSync(join(run.runDir, ".claude")).isDirectory()).toBe(true);
+      expect(lstatSync(join(run.runDir, ".claude", "settings.json")).isFile()).toBe(true);
+      expect(lstatSync(join(run.runDir, ".claude", "leading-out"), { throwIfNoEntry: false })).toBeUndefined();
+      expect(everyText(run)).not.toContain("private words");
+      expect(git(run.runDir, ["status", "--porcelain"]).trim()).toBe("");
+    });
+  }
+
+  it("leaves out what the task names where a .claude link would have copied it", async () => {
+    await rename(join(fx.harnessDir, ".claude"), join(fx.harnessDir, "shared"));
+    symlinkSync("shared", join(fx.harnessDir, ".claude"));
+    await writeFile(join(fx.harnessDir, "shared", "answer.txt"), "the answer\n");
+    await writeFile(join(fx.harnessDir, "shared", "ordinary.txt"), "ordinary\n");
+    commitHarness();
+    const run = await build([], ["shared/answer.txt"]);
+    expect(existsSync(join(run.runDir, "shared", "answer.txt"))).toBe(false);
+    expect(existsSync(join(run.runDir, ".claude", "answer.txt"))).toBe(false);
+    expect(existsSync(join(run.runDir, ".claude", "ordinary.txt"))).toBe(true);
+  });
+
+  it("leaves out at its own place what is named through a .claude link", async () => {
+    await rename(join(fx.harnessDir, ".claude"), join(fx.harnessDir, "shared"));
+    symlinkSync("shared", join(fx.harnessDir, ".claude"));
+    await writeFile(join(fx.harnessDir, "shared", "answer.txt"), "the answer\n");
+    await mkdir(join(fx.harnessDir, "shared", "skills", "benchmark"), { recursive: true });
+    await writeFile(join(fx.harnessDir, "shared", "skills", "benchmark", "SKILL.md"), "the answer\n");
+    await writeFile(join(fx.harnessDir, "shared", "ordinary.txt"), "ordinary\n");
+    commitHarness();
+    const run = await build([], [".claude/answer.txt"]);
+    expect(everyText(run)).not.toContain("the answer");
+    expect(existsSync(join(run.runDir, "shared", "ordinary.txt"))).toBe(true);
+    expect(existsSync(join((await build([], [".claude/"])).runDir, "shared"))).toBe(false);
+  });
+
+  it("leaves out of the plain copy what a link inside it brings to a place no run may have", async () => {
+    await rename(join(fx.harnessDir, ".claude"), join(fx.harnessDir, "shared"));
+    symlinkSync("shared", join(fx.harnessDir, ".claude"));
+    await rm(join(fx.harnessDir, "shared", "skills"), { recursive: true, force: true });
+    for (const name of ["benchmark", "report"]) {
+      await mkdir(join(fx.harnessDir, "own-skills", name), { recursive: true });
+      await writeFile(join(fx.harnessDir, "own-skills", name, "SKILL.md"), `${name}\n`);
+    }
+    symlinkSync("../own-skills", join(fx.harnessDir, "shared", "skills"));
+    commitHarness();
+    const run = await build();
+    expect(existsSync(join(run.runDir, ".claude", "skills", "benchmark"))).toBe(false);
+    expect(existsSync(join(run.runDir, ".claude", "skills", "report", "SKILL.md"))).toBe(true);
   });
 
   it("exports the commit it is given, not the working tree", async () => {

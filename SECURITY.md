@@ -21,7 +21,7 @@ Duncan runs on your machine, under your user, and helps AI agents work on your f
 
 A session you open yourself runs with your own rights and outside the sandbox. Each guide has a part on what it does not cover. Read those before you rely on one of these.
 
-The console listens on your machine only. If you set `hostNetwork`, it also answers devices on your home network, over TLS and only to devices you paired; whoever is paired can start sessions that write your files. What that holds against and what not is in [`docs/guides/home-network.md`](docs/guides/home-network.md).
+The console listens on your machine only. If you set `hostNetwork`, it also answers devices on your home network, over TLS and only to devices you paired; whoever is paired can start sessions that write your files. What that holds against and what not is in [`docs/guides/home-network.md`](docs/guides/home-network.md). If you set `hostProgram`, it answers only a program that has the pass from your file, on this machine; what that holds against and what not is in [`docs/guides/host-for-a-program.md`](docs/guides/host-for-a-program.md).
 
 Where two people share a machine, each needs an account of the operating system with an install of its own. Whoever administers the machine can open any folder on it. Every account can see the command lines of running programs, which hold paths and the commands an agent runs. On WSL the accounts hold against mistakes and not against a person with a terminal. See [Two people on one machine](docs/guides/home-network.md#two-people-on-one-machine).
 

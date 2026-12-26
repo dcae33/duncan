@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { gradedParts, type CodeTask, type GradedPart } from "./grade.js";
-import { runGraderCommand, writeHiddenTests, type CommandResult } from "./grade-code.js";
+import { runGraderCommand, writeHiddenTests, type CommandResult, type GraderView } from "./grade-code.js";
+import { runsOutsideForTests, type ModelInstall } from "../models/session.js";
+import { realPathOf } from "../sandbox/rules.js";
 import { BenchmarkError, assertRunsRootIsolated, exportSource, headCommit, leaveOut, linkDependencyPaths } from "./run-dir.js";
 import { CHECKS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import { HEAD_COMMIT, loadTasks } from "./schema.js";
@@ -30,6 +32,8 @@ export interface TaskCheckRecord {
   /** Why a refused task was refused. */
   reason?: string;
   checkedAt: string;
+  /** How the commands ran. A record without it was made outside the sandbox. */
+  sandbox?: "sandboxed" | "open";
 }
 
 /** Where a task's check record is written. */
@@ -66,9 +70,12 @@ export async function readCheckRecord(location: BenchmarkLocation, taskId: strin
 }
 
 /** Why a code task may not run, or null when its check record is current and measures. */
-export async function checkRefusal(location: BenchmarkLocation, task: CodeTask): Promise<string | null> {
+export async function checkRefusal(location: BenchmarkLocation, task: CodeTask, { isOpen = false }: { isOpen?: boolean } = {}): Promise<string | null> {
   const record = await readCheckRecord(location, task.id);
   if (record === null) return `Task "${task.id}" has no check record; run benchmark-task-check first.`;
+  if (record.sandbox !== "sandboxed" && !(isOpen && record.sandbox === "open")) {
+    return `The check of task "${task.id}" does not say it ran inside the sandbox. Make it again with node mcp-server/dist/cli.js benchmark-task-check '{"task":"${task.id}"}', which starts no model.`;
+  }
   if (record.verdict !== "measures") return `Task "${task.id}" was refused by its check: ${record.reason ?? "no reason recorded"}.`;
   if (record.taskHash !== (await readTaskFile(location, task.id)).hash) {
     return `Task "${task.id}" changed since its check; run benchmark-task-check again.`;
@@ -82,6 +89,8 @@ export interface CheckContext {
   harnessDir: string;
   runsRoot: string;
   now?: () => Date;
+  /** For the product's own tests only: its switch runs the commands outside the sandbox. */
+  install?: ModelInstall;
 }
 
 const CHECKS_SCRATCH = ".task-checks";
@@ -102,16 +111,27 @@ async function checkPart(task: CodeTask, part: GradedPart, scratch: string, cont
     else await Promise.all(leftOut.map((entry) => rm(join(scratch, label, entry), { recursive: true, force: true })));
     await linkDependencyPaths(directory, repositoryDir, part.linkDependencies);
     await writeHiddenTests(repositoryDir, part.shippedCommit, directory, part.hiddenTests);
-    results[label] = await runGraderCommand(part.command, directory, task.grader.timeoutMinutes * 60 * 1000);
+    const view: GraderView =
+      runsOutsideForTests(context.install)
+        ? { isOpen: true }
+        : { writable: join(scratch, label), readable: part.linkDependencies.map((path) => realPathOf(join(repositoryDir, path))) };
+    results[label] = await runGraderCommand(part.command, directory, task.grader.timeoutMinutes * 60 * 1000, view);
   }
   return results;
 }
 
 /** Why a repository's hidden tests measure nothing, or undefined when they do. */
-function partRefusal(results: PartResults): string | undefined {
+function partRefusal(results: PartResults, isOpen: boolean): string | undefined {
   if (results.base.exitCode === 0) return "the hidden tests already pass at the base, so the task measures nothing";
-  return results.shipped.exitCode === 0 ? undefined : "the hidden tests do not pass at the shipped commit, so the task cannot be solved as graded";
+  if (results.shipped.exitCode === 0) return undefined;
+  const refusal = "the hidden tests do not pass at the shipped commit, so the task cannot be solved as graded";
+  return isOpen ? refusal : [refusal, `. It ran in the sandbox, which has no network, not your home and no variable of your shell. `, ...(results.shipped.notes ?? []).map((note) => `${note} `), `Its output ended: ${lastLines(results.shipped.outputTail)}`].join("");
 }
+
+const TOLD_LINES = 5;
+const TOLD_CHARS = 500;
+
+const lastLines = (output: string): string => output.trimEnd().split("\n").slice(-TOLD_LINES).join(" / ").slice(-TOLD_CHARS) || "with nothing";
 
 /** Check a code task: red at its base and green when shipped, both with the hidden tests written in. */
 export async function checkTask(input: { task?: unknown }, context: CheckContext): Promise<TaskCheckRecord> {
@@ -135,7 +155,7 @@ export async function checkTask(input: { task?: unknown }, context: CheckContext
       parts.push({ repo: part.repo, ...(await checkPart(task, part, join(scratch, String(index)), context)) });
     }
     const refusals = parts.flatMap((part) => {
-      const refusal = partRefusal(part);
+      const refusal = partRefusal(part, runsOutsideForTests(context.install));
       return refusal === undefined ? [] : [parts.length === 1 ? refusal : `in ${part.repo}, ${refusal}`];
     });
     const refusal = refusals.length === 0 ? undefined : refusals.join("; ");
@@ -148,6 +168,7 @@ export async function checkTask(input: { task?: unknown }, context: CheckContext
       verdict: refusal === undefined ? "measures" : "refused",
       ...(refusal === undefined ? {} : { reason: refusal }),
       checkedAt: (context.now ?? (() => new Date()))().toISOString(),
+      sandbox: runsOutsideForTests(context.install) ? "open" : "sandboxed",
     };
     const path = checkRecordPath(context.benchmarksDir, taskId);
     await mkdir(dirname(path), { recursive: true });

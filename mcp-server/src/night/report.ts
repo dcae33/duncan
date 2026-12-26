@@ -76,7 +76,8 @@ export interface MoneyFigures {
 export interface NightReport {
   date: string;
   /** Where the night's models came from; absent in the report of a night before it was recorded. */
-  signIn?: SignIn;
+  signIn?: string;
+  signInRefusal?: string;
   /** How the night's sessions ran, over every job that started one; absent when none did or the night was recorded before it was. */
   sessions?: JobSandbox;
   /** Set when a skip file planned nothing. */
@@ -212,7 +213,7 @@ export async function buildNightReport(paths: NightPaths, date: string): Promise
   const jobs = records.map(jobFigures);
   const pending = await pendingEntries(paths);
   const signIn = plan.signIn ?? records.find((record) => record.signIn !== undefined)?.signIn;
-  const money = signIn === undefined || signIn === "subscription" ? undefined : moneyFigures(await readJson<NightMoney>(join(directory, MONEY_FILE)), jobs);
+  const money = signIn === undefined || signIn === "subscription" || plan.signInRefusal !== undefined ? undefined : moneyFigures(await readJson<NightMoney>(join(directory, MONEY_FILE)), jobs);
   const sessions = sessionsOf(jobs);
 
   const pictures = [before, after].filter((picture) => picture !== null);
@@ -224,6 +225,7 @@ export async function buildNightReport(paths: NightPaths, date: string): Promise
     ...(notLooked.length === 0 ? {} : { notLooked }),
     ...(switchedOff.length === 0 ? {} : { switchedOff }),
     ...(signIn === undefined ? {} : { signIn }),
+    ...(plan.signInRefusal === undefined ? {} : { signInRefusal: plan.signInRefusal }),
     ...(sessions === undefined ? {} : { sessions }),
     ...(plan.skipped === undefined ? {} : { skipped: plan.skipped }),
     changes: before === null || after === null ? null : compareSnapshots(before, after),
@@ -319,9 +321,11 @@ const OPEN_NIGHT_WORDS: Partial<Record<JobSandbox, string>> = {
 
 const SIGN_IN_NAMES: Record<SignIn, string> = { subscription: "the subscription", key: "an API key", gateway: "a gateway" };
 
+const signInName = (written: string): string => (Object.hasOwn(SIGN_IN_NAMES, written) ? SIGN_IN_NAMES[written as SignIn] : `${JSON.stringify(written)}, which is no known sign-in`);
+
 /** The usage section of a night on a key or a gateway: what was counted, what is spent and what is left. */
 function moneyLines(report: NightReport, money: MoneyFigures): string[] {
-  const lines = [`Sign-in: ${SIGN_IN_NAMES[report.signIn ?? "key"]}`, `Counted tonight: ${dollars(money.countedUsd)}, the cost the CLI reported for the night's model jobs, counted against the limit.`];
+  const lines = [`Sign-in: ${signInName(report.signIn ?? "key")}`, `Counted tonight: ${dollars(money.countedUsd)}, the cost the CLI reported for the night's model jobs, counted against the limit.`];
   if (money.limit === "set" && money.day !== undefined && money.month !== undefined) {
     const held = (period: { heldUsd: number }): string => (period.heldUsd > 0 ? `, ${dollars(period.heldUsd)} of it set aside by sessions with no end` : "");
     lines.push(
@@ -362,7 +366,10 @@ export function renderNightReportText(report: NightReport): string {
   lines.push(...compactionLines(report.jobs));
 
   if (report.money !== undefined) lines.push("## Usage", ...moneyLines(report, report.money));
-  else lines.push("## Usage", ...(report.signIn === undefined ? [] : [`Sign-in: ${SIGN_IN_NAMES[report.signIn]}`]), usageLine("Start", report.usage.start), usageLine("End", report.usage.end));
+  else {
+    const refused = report.signInRefusal === undefined ? [] : [`The model setting is refused, so no model session starts: ${report.signInRefusal}.`];
+    lines.push("## Usage", ...(report.signIn === undefined ? [] : [`Sign-in: ${signInName(report.signIn)}`]), ...refused, usageLine("Start", report.usage.start), usageLine("End", report.usage.end));
+  }
   if (report.money === undefined && report.usage.fiveHourChange !== undefined) {
     lines.push(`Change over the night: five-hour ${points(report.usage.fiveHourChange)}${report.usage.sevenDayChange === undefined ? "" : `, weekly ${points(report.usage.sevenDayChange)}`}`);
   }

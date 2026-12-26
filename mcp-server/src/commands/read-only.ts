@@ -4,6 +4,7 @@ import { CommandError } from "./core.js";
 import { ProjectConflictError, isProjectNameRefusal, projectAmong, projectNotFound, type WorkspaceFolder } from "../workspaces/resolve.js";
 import type { SkillNote } from "../find/passages.js";
 import type { DetectResult, Violation } from "../validation/invariants.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The read-only command cores — the answering half of the CLI's read commands, as callable functions.
@@ -279,7 +280,7 @@ const recall: ReadOnlyCommand = {
         const memoryDir = join(workspace.personalDir ?? dirname(workspace.projectsDir), "memory");
         let index: string | null = null;
         try {
-          index = await readFile(join(memoryDir, "MEMORY.md"), "utf-8");
+          index = readInstallText(join(memoryDir, "MEMORY.md"));
         } catch {
           // No index yet: the workspace still gets its heading.
         }
@@ -393,7 +394,7 @@ const validate: ReadOnlyCommand = {
     }
 
     // In workspace mode the projects folder is not at the legacy depth, so the root travels with it.
-    const options = workspace === undefined ? { projectsDir } : { projectsDir, rootDir: repo.rootDir };
+    const options = workspace === undefined ? { projectsDir } : { projectsDir, rootDir: repo.rootDir, workspaces: repo.workspaces };
     const report = detectReport(project, await runDetect(project, options), args.includeArchived === true);
     // Workspace mode names the workspace that holds the project; legacy mode adds nothing.
     return workspace === undefined ? report : { ...report, workspace };
@@ -482,7 +483,7 @@ const reviewPlanCommand: ReadOnlyCommand = {
   name: "review-plan",
   async run(repo, args) {
     const { join } = await import("node:path");
-    const { access, readFile } = await import("node:fs/promises");
+    const { access } = await import("node:fs/promises");
     const { reviewPlanContent, planNotFound } = await import("../validation/plan-review.js");
     const readIfPresent = async (path: string): Promise<string | null> => {
       try {
@@ -490,7 +491,7 @@ const reviewPlanCommand: ReadOnlyCommand = {
       } catch {
         return null;
       }
-      return readFile(path, "utf-8");
+      return readInstallText(path);
     };
 
     const fixture = args.fixture;

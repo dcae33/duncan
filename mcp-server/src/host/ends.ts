@@ -1,5 +1,6 @@
 import { killLiveGroups } from "../utils/process-group.js";
 import { NetworkProblem } from "./network.js";
+import { ProgramProblem } from "./program.js";
 import { HostSettingError } from "./runs.js";
 
 /**
@@ -11,7 +12,7 @@ export const SERVE_ENDS = { orderly: 0, mayPass: 75, willNotPass: 78 } as const;
 
 /** A fault nobody named counts as one that may pass: the service manager gives up after several in a row. */
 export const endOfFault = (fault: unknown): number =>
-  fault instanceof HostSettingError || (fault instanceof NetworkProblem && !fault.mayPass) ? SERVE_ENDS.willNotPass : SERVE_ENDS.mayPass;
+  fault instanceof HostSettingError || fault instanceof ProgramProblem || (fault instanceof NetworkProblem && !fault.mayPass) ? SERVE_ENDS.willNotPass : SERVE_ENDS.mayPass;
 
 /** How long an orderly stop may take before the host ends all the same. */
 export const STOP_LIMIT_MS = 20_000;

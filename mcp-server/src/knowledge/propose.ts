@@ -7,6 +7,7 @@ import { isSecretFileName } from "../secrets/list.js";
 import { splitFrontmatter } from "../self-improving/frontmatter.js";
 import { isKebabCase } from "../utils/naming.js";
 import { defaultBranch, pathsMissingAt } from "./git.js";
+import { connectionFindings, reachOf } from "./connections.js";
 import { INDEX_FILE, isGitTopLevel, knowledgeDir, listPageTopics, projectExists, repoRelative, repositoryDir, type KnowledgeRoots } from "./layout.js";
 import { PAGE_SECTIONS, bulletStatements, parseIndex, parsePage, type PageSection } from "./page.js";
 import { knowledgeText, type KnowledgeInput, type ProposedFile } from "./proposed.js";
@@ -31,6 +32,8 @@ export interface PageInput {
   answer?: string;
   facts?: Statement[];
   confusions?: Statement[];
+  /** The connected projects; when given, this list takes the place of the one that stands. */
+  connects?: unknown[];
   /** Statements of the page that no longer hold. */
   remove?: string[];
   /** What the page's log says of this change. */
@@ -49,7 +52,7 @@ export interface ProposeInput {
 export class KnowledgeFault extends Error {}
 
 const COMMIT_LENGTH = 12;
-const PAGE_FIELDS = ["topic", "title", "aliases", "answer", "facts", "confusions", "remove", "changed"];
+const PAGE_FIELDS = ["topic", "title", "aliases", "answer", "facts", "confusions", "remove", "changed", "connects"];
 const INPUT_FIELDS = ["project", "pages", "leaveOut", "about"];
 
 type Fields = Record<string, unknown>;
@@ -75,6 +78,7 @@ export function readProposeInput(data: unknown): ProposeInput {
       ...wrong(typeof page.topic === "string" && isKebabCase(page.topic), "the topic is a name in lower case with hyphens"),
       ...wrong(Object.keys(page).every((field) => PAGE_FIELDS.includes(field)), `takes only ${PAGE_FIELDS.join(", ")}`),
       ...["title", "answer", "changed"].flatMap((field) => wrong(isOptional(field, isLine), `${field} is one line of text`)),
+      ...wrong(isOptional("connects", Array.isArray), "connects is a list of entries, each with project and how"),
       ...["aliases", "remove"].flatMap((field) => wrong(isOptional(field, isLines), `${field} is a list of lines`)),
       ...["facts", "confusions"].flatMap((field) => wrong(isOptional(field, (value) => Array.isArray(value) && value.every(isStatement)), `each of its ${field} needs says and source, each one line`)),
     ];
@@ -213,7 +217,9 @@ async function makePage(page: PageInput, roots: KnowledgeRoots, projectDir: stri
     if (!paths.includes(source.path)) paths.push(source.path);
     if (!bulletStatements(listed("Where in code").split("\n")).includes(source.shown)) withBullet(lines, "Where in code", source.shown);
   }
-  withBullet(lines, "Changes", `${date} ${page.changed?.trim() ?? (was === undefined ? "Page written." : stated.length + (page.remove ?? []).length === 0 ? "Checked, nothing to change." : "Brought up to date.")}`);
+  const isReconnected = page.connects !== undefined && JSON.stringify(page.connects) !== JSON.stringify(front.connects ?? []);
+  const isUnchanged = stated.length + (page.remove ?? []).length === 0 && !isReconnected;
+  withBullet(lines, "Changes", `${date} ${page.changed?.trim() ?? (was === undefined ? "Page written." : isUnchanged ? "Checked, nothing to change." : "Brought up to date.")}`);
 
   const verified: Record<string, { date: string; commit: string }> = {};
   for (const repository of Object.keys(sources)) {
@@ -240,11 +246,25 @@ async function makePage(page: PageInput, roots: KnowledgeRoots, projectDir: stri
     }
   }
   const aliases = [...new Set([...(Array.isArray(front.aliases) ? front.aliases.map(String) : []), ...(page.aliases ?? [])])];
-  const text = `---\n${stringifyYaml({ ...front, topic, title, aliases, sources, verified }).trimEnd()}\n---\n\n${lines.join("\n")}\n`;
-  if (faults.length === 0) faults.push(...parsePage(text, topic).problems.map(({ message }) => message));
+  const fields: Fields = { ...front, topic, title, aliases, sources, verified };
+  if (page.connects !== undefined) {
+    if (page.connects.length === 0) delete fields.connects;
+    else fields.connects = page.connects;
+  }
+  const text = `---\n${stringifyYaml(fields).trimEnd()}\n---\n\n${lines.join("\n")}\n`;
+  const reach = reachOf(roots.projectsDir, roots.workspaces);
+  if (faults.length === 0) {
+    const made = parsePage(text, topic);
+    faults.push(...made.problems.map(({ message }) => message));
+    if (page.connects !== undefined) {
+      faults.push(...connectionFindings(reach, roots.projectsDir, basename(projectDir), made.page.connects).map(({ message }) => message));
+    }
+  }
+  const standing = was === undefined ? [] : (parsePage(was, topic).page.connects ?? []);
+  const heldBack = standing.filter(({ project }) => !reach.mayTell(roots.projectsDir, project)).map(({ entry }) => entry);
   const secret = scanText("", text, SECRET_RULES)[0];
   if (secret !== undefined) faults.push(`a statement has the form of a secret (${secret.pattern})`);
-  return { topic, title, answer: page.answer, brings: stated.map(({ says }) => says), faults, file: { file: repoRelative(roots, path), text, ...(was === undefined ? {} : { was }) } };
+  return { topic, title, answer: page.answer, brings: stated.map(({ says }) => says), faults, file: { file: repoRelative(roots, path), text, ...(was === undefined ? {} : { was }), ...(heldBack.length === 0 ? {} : { heldBack }) } };
 }
 
 /** Every statement that two places of the knowledge base would then hold. */

@@ -61,6 +61,7 @@ docs/
 │   ├── sandbox.md                      # the sandbox of every model session: what it sees, writes and reaches, bubblewrap, the setting that runs sessions open
 │   ├── review.md                       # review a change with a fresh session: what it is for, how to ask, what it reads, its findings and records
 │   ├── host-sessions.md                # agent sessions from the console: open it, start and answer a session, what the guard protects and what not
+│   ├── host-for-a-program.md           # a script of your own runs the console's sessions: the setting, the pass, every address, the number of the surface
 │   ├── secrets-and-checks.md           # checks at a task's and a plan's close, the files of secrets, what the sandbox closes and what stays open
 │   ├── hand-over.md                    # hand work to another install: the shared folder, what is masked and what is not, who can still get at the names
 │   ├── targeted-tests.md               # test what you changed: the tests-for command, its map, its misses

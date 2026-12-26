@@ -20,7 +20,7 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import { contentHash } from "../utils/hash.js";
 import { fileExists } from "../utils/files.js";
 import { INDEX_FILE, KNOWLEDGE_DIR } from "../knowledge/layout.js";
-import { legacyInstance } from "../workspaces/instance.js";
+import { WORKSPACE_FILE, legacyInstance } from "../workspaces/instance.js";
 import { layersOf, type Layer } from "../workspaces/layers.js";
 import { ProjectConflictError, type WorkspaceFolder } from "../workspaces/resolve.js";
 import { deriveGraph, type GraphSource, type SkippedSource } from "./derive.js";
@@ -44,11 +44,26 @@ export interface GraphDrift {
   readonly reason?: string;
 }
 
+/** A frontmatter line naming connected projects. */
+const CONNECTS_FIELD = /^["']?connects["']?[ \t]*:/m;
+
 /** Fingerprint every source by content, using the same hash a plan stamps its spec with. */
 export function fingerprintSources(sources: readonly GraphSource[]): SourceFingerprint {
   const fingerprint: SourceFingerprint = {};
   for (const source of [...sources].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
-    fingerprint[source.path] = contentHash(source.content);
+    // Marked, so that an index built before the field was read is seen to lack it.
+    const isConnected = source.kind === "knowledge-page" && CONNECTS_FIELD.test(source.content);
+    fingerprint[source.path] = contentHash(isConnected ? `${source.content}\nconnects` : source.content);
+  }
+  return fingerprint;
+}
+
+/** Each workspace's kind, under the file that states it: a changed kind changes what may be told. */
+function fingerprintKinds(rootDir: string, workspaces: readonly WorkspaceFolder[] = []): SourceFingerprint {
+  const fingerprint: SourceFingerprint = {};
+  for (const { projectsDir, boundary } of workspaces) {
+    if (boundary === undefined) continue;
+    fingerprint[relative(rootDir, join(dirname(projectsDir), WORKSPACE_FILE)).split(sep).join("/")] = contentHash(boundary);
   }
   return fingerprint;
 }
@@ -153,7 +168,9 @@ export async function collectSources(
 ): Promise<GraphSource[]> {
   const sources: GraphSource[] = [];
 
+  const boundaryOf = new Map((workspaces ?? []).map((workspace) => [workspace.name, workspace.boundary]));
   const readSource = async (relative: string, kind: GraphSource["kind"], project?: string, workspace?: string): Promise<void> => {
+    const boundary = workspace === undefined ? undefined : boundaryOf.get(workspace);
     const content = await readFile(join(rootDir, relative), "utf-8");
     sources.push({
       path: relative,
@@ -161,6 +178,7 @@ export async function collectSources(
       content,
       ...(project ? { project } : {}),
       ...(workspace ? { workspace } : {}),
+      ...(boundary ? { boundary } : {}),
     });
   };
 
@@ -274,7 +292,7 @@ export interface RefreshReport {
 export async function refreshGraph(options: RefreshOptions): Promise<RefreshReport> {
   const dbPath = options.dbPath ?? join(options.rootDir, GRAPH_DB_PATH);
   const sources = await collectSources(options.rootDir, options.domain, options.workspaces, options.conventions);
-  const fingerprint = fingerprintSources(sources);
+  const fingerprint = { ...fingerprintSources(sources), ...fingerprintKinds(options.rootDir, options.workspaces) };
 
   const db = openGraphDb(dbPath);
   try {

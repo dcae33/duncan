@@ -1,4 +1,4 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { sumTokens } from "../utils/token-counts.js";
 import { FULL_CONFIGURATION, pillarOfConfigurationName } from "./pillar-round.js";
@@ -7,6 +7,7 @@ import { placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places
 import { readRecords, type RunRecord } from "./records.js";
 import { BenchmarkError } from "./run-dir.js";
 import { decideVerdict, formatTokens, median, verdictLines, type Comparison, type Verdict } from "./verdict.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The round report: the numbers of a round with their spread and their basis. Every figure is computed
@@ -181,7 +182,7 @@ interface StoredPlan {
 async function readPlan(location: BenchmarkLocation, roundId: string): Promise<StoredPlan | null> {
   for (const folder of placesOf(location).plans) {
     try {
-      return JSON.parse(await readFile(join(folder.dir, `${roundId}.json`), "utf-8")) as StoredPlan;
+      return JSON.parse(readInstallText(join(folder.dir, `${roundId}.json`))) as StoredPlan;
     } catch {
       // Not in this workspace; another or the old folder may hold it.
     }

@@ -4,6 +4,7 @@ import { ENGINE_PLACE, engineRulesFolder, loadRules, workspaceFolders, type Load
 import { readRulesSettings } from "./settings.js";
 import { replacePlain } from "../utils/plain-write.js";
 import { ownGitSync } from "../utils/own-git.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The sheet: every rule of the level always, of the engine and of each mounted workspace, one line a
@@ -42,7 +43,7 @@ const plainLine = (line: string): string => line.replace(/^\s*[-*]\s+/, "").trim
 
 function boundaryOf(workspaceDir: string): string | undefined {
   try {
-    const found = /^boundary:\s*["']?([a-z-]+)["']?\s*$/m.exec(readFileSync(join(workspaceDir, "workspace.yaml"), "utf-8"));
+    const found = /^boundary:\s*["']?([a-z-]+)["']?\s*$/m.exec(readInstallText(join(workspaceDir, "workspace.yaml")));
     return found?.[1];
   } catch {
     return undefined;
@@ -52,7 +53,7 @@ function boundaryOf(workspaceDir: string): string | undefined {
 /** The lines of a file of core rules from before, word for word, without its blank lines. */
 function coreLines(memoryDir: string): string[] {
   try {
-    return readFileSync(join(memoryDir, CORE_FILE), "utf-8")
+    return readInstallText(join(memoryDir, CORE_FILE))
       .split(/\r?\n/)
       .filter((line) => line.trim() !== "");
   } catch {

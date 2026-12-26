@@ -13,21 +13,43 @@ jest.mock("../config.js", () => ({
 /** The named files are read slowly, so that two commands that read one without a lock both hold what was there before either wrote. */
 let mockSlow: string[] = [];
 let mockAfterRead: { name: string; run: () => Promise<void> } | null = null;
+async function mockHeld(path: unknown): Promise<void> {
+  if (mockAfterRead !== null && String(path).endsWith(mockAfterRead.name)) {
+    const { run } = mockAfterRead;
+    mockAfterRead = null;
+    await run();
+  }
+  if (mockSlow.some((name) => String(path).endsWith(name))) await new Promise((wake) => setTimeout(wake, 80));
+}
 jest.mock("node:fs/promises", () => {
   const actual = jest.requireActual("node:fs/promises");
   return {
     ...actual,
     readFile: async (path: unknown, ...rest: unknown[]) => {
       const read = await actual.readFile(path, ...rest);
-      if (mockAfterRead !== null && String(path).endsWith(mockAfterRead.name)) {
-        const { run } = mockAfterRead;
-        mockAfterRead = null;
-        await run();
-      }
-      if (mockSlow.some((name) => String(path).endsWith(name))) await new Promise((wake) => setTimeout(wake, 80));
+      await mockHeld(path);
       return read;
     },
   };
+});
+// The shared readers do not read through readFile, so they are held in the same way.
+jest.mock("../utils/files.js", () => {
+  const actual = jest.requireActual("../utils/files.js");
+  const held = (reader: (path: string) => Promise<unknown>) => async (path: string) => {
+    const read = await reader(path);
+    await mockHeld(path);
+    return read;
+  };
+  return { ...actual, readMarkdown: held(actual.readMarkdown), readYaml: held(actual.readYaml) };
+});
+jest.mock("../utils/plain-read.js", () => {
+  const actual = jest.requireActual("../utils/plain-read.js");
+  const held = async (path: string) => {
+    const read = await actual.readInstallTextLater(path);
+    await mockHeld(path);
+    return read;
+  };
+  return { ...actual, readInstallTextLater: held };
 });
 
 import { answerCardCore, completeCore, settleLooksCore } from "../commands/core";

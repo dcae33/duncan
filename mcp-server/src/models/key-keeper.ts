@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream";
 import zlib from "node:zlib";
 import { decodeForInjection } from "../utils/decode-body.js";
+import { foldedHeader } from "../utils/header-names.js";
 import { hideCredential } from "./credential.js";
 
 /**
@@ -28,6 +29,18 @@ export interface KeptService {
   errorBody: (status: number, message: string) => unknown;
   /** Called once, when the service first refuses the credential. */
   onCredentialRefused: () => void;
+  /** What the service is told of whom the session is for; absent where it is told nothing. */
+  naming?: KeptNaming;
+  /** The entries of a query that a named session's address keeps, each as written. */
+  knownQuery?: readonly string[];
+}
+
+export interface KeptNaming {
+  /** The header the name goes in; without it no name is sent. */
+  header?: string;
+  name?: string;
+  /** Further headers no session may send. */
+  takenOut: readonly string[];
 }
 
 export interface KeyKeeper {
@@ -54,11 +67,39 @@ const CREDENTIAL_HEADERS = ["x-api-key", "authorization", "cookie"];
 /** The headers of one connection, to which each message may add in its own `connection`. */
 const CONNECTION_HEADERS = ["connection", "host", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"];
 
+/**
+ * The headers a LiteLLM gateway reads whom a request is for, or the heading its cost goes under, from
+ * before any header it was set to read. From https://docs.litellm.ai/docs/proxy/request_headers and the
+ * pages /customers, /cost_tracking and /request_tags beside it, read 2026-12-26.
+ */
+const GATEWAY_PERSON_HEADERS = [
+  "x-litellm-customer-id",
+  "x-litellm-end-user-id",
+  "x-litellm-customer-org-alias",
+  "x-litellm-customer-member-id",
+  // On none of the pages read; taken out in case a release reads it.
+  "x-litellm-customer-team-id",
+  "x-litellm-tags",
+  "x-litellm-spend-logs-metadata",
+];
+
 const UNAUTHORIZED = 401;
 
 function carriedOver(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
   const ofConnection = [...CONNECTION_HEADERS, ...(headers.connection ?? "").split(",").map((name) => name.trim().toLowerCase())];
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !ofConnection.includes(name)));
+}
+
+/** The headers a session may not send itself, in their folded names. */
+function notTheSessions({ header, takenOut }: KeptNaming): Set<string> {
+  return new Set([...(header === undefined ? [] : [header, ...GATEWAY_PERSON_HEADERS]), ...takenOut].map(foldedHeader));
+}
+
+/** The address with no entry of its query but the known ones, each once. */
+function withKnownQuery(url: string, known: readonly string[]): string {
+  const [path, ...query] = url.split("?");
+  const kept = [...new Set(query.join("?").split("&"))].filter((entry) => known.includes(entry));
+  return kept.length === 0 ? path : `${path}?${kept.join("&")}`;
 }
 
 const digestOf = (text: string): Buffer => createHash("sha256").update(text).digest();
@@ -87,6 +128,9 @@ export async function startKeyKeeper(service: KeptService, sandboxed?: KeeperPla
   const [send, agent] = protocol === "https:" ? [httpsRequest, new HttpsAgent({ keepAlive: true })] : [httpRequest, new HttpAgent({ keepAlive: true })];
   const hide = (text: string): string => hideCredential(text, service.credential);
   let isCredentialRefused = false;
+  const { header, name, takenOut = [] } = service.naming ?? {};
+  const held = notTheSessions({ header, takenOut });
+  const nameSent = header === undefined || name === undefined ? undefined : { [header]: name };
 
   // Digests are of one length, so the comparison says nothing of the pass, not even how long it is.
   const holdsPass = (headers: IncomingHttpHeaders): boolean =>
@@ -139,10 +183,14 @@ export async function startKeyKeeper(service: KeptService, sandboxed?: KeeperPla
   function passOn(request: IncomingMessage, response: ServerResponse): void {
     const headers = carriedOver(request.headers);
     for (const name of CREDENTIAL_HEADERS) delete headers[name];
+    for (const sent of Object.keys(headers)) if (held.has(foldedHeader(sent))) delete headers[sent];
     // Without it Node would send a body of unknown length with nothing to mark its end.
     if (request.headers["transfer-encoding"] !== undefined) headers["transfer-encoding"] = "chunked";
 
-    const onward = send(`${service.address}${request.url}`, { method: request.method, agent, headers: { ...headers, ...service.credentialHeader } });
+    const url = request.url as string;
+    const address = `${service.address}${nameSent === undefined ? url : withKnownQuery(url, service.knownQuery ?? [])}`;
+    // The credential comes last, so that nothing put in before it takes its place.
+    const onward = send(address, { method: request.method, agent, headers: { ...headers, ...nameSent, ...service.credentialHeader } });
     let isAnswered = false;
     onward.on("response", (answer) => {
       isAnswered = true;

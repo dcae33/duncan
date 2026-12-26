@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { shellQuote } from "../heavy/shell.js";
-import { git, resolveCommit } from "../knowledge/git.js";
+import { git, isAncestor, resolveCommit } from "../knowledge/git.js";
 import { type ModelInstall } from "../models/session.js";
 import { readModelSetting, type ModelSetting, type SignIn } from "../workspaces/model-setting.js";
 import { installStanding, trialSentence, type InstallStanding } from "../sandbox/setting.js";
 import { findRepositories } from "../tests-for/command.js";
+import type { MilestoneChecksRequest } from "../tasks/close-checks.js";
+import { isSameWork, type MarksRecord, marksRecords, type Risk, type Work, workRounds } from "./record.js";
+import { foldersNamed, knowsRunner, type LeftOut, leftOutBy, mainParting, shortCommit } from "./work.js";
 import { readState } from "../tests-for/change.js";
 import type { FileState } from "../tests-for/passed.js";
 import { parseSpecRef } from "../validation/invariants.js";
@@ -35,7 +39,16 @@ export const reviewChangeInputSchema = z.strictObject({
   milestone: text("milestone").optional(),
 });
 
-export type ReviewChangeInput = z.infer<typeof reviewChangeInputSchema>;
+/** The form with marks: the same fields, a start only the first review of a work needs, and what the builder disputes. */
+const marksInputSchema = reviewChangeInputSchema.extend({
+  from: text("from").optional(),
+  marks: z.literal(true),
+  disputes: z
+    .array(z.strictObject({ id: text("the id in disputes"), reason: text("the reason in disputes") }), { error: "disputes must be a list, each with an id and a reason" })
+    .optional(),
+});
+
+export type ReviewChangeInput = Omit<z.infer<typeof reviewChangeInputSchema>, "from"> & { from?: string; marks?: true; disputes?: { id: string; reason: string }[] };
 
 export interface ReviewChangeContext {
   codebasesDir: string;
@@ -69,6 +82,34 @@ export interface ReviewChangePlan {
   confirm: string;
   command: string;
   note: string;
+  /** With marks: the folder that is checked, read and copied, from the install's root; the round; and what runs before the session. */
+  folder?: string;
+  round?: number;
+  checks?: string[];
+  /** Why the change starts where it does, where that is not simply the commit confirmed. */
+  startNote?: string;
+  /** Commits since the plan's first claim that the start leaves out. */
+  leftOut?: LeftOut;
+}
+
+/** What of a review with marks a run needs beside the change. */
+export interface PreparedWork {
+  /** The working copy that is checked, read and copied. */
+  folder: string;
+  /** The repository under codebases that the folder is, or is a copy of. */
+  home: string;
+  work: Work;
+  round: number;
+  confirmedStart: string;
+  mainPoint: string | null;
+  isMovedLocally: boolean;
+  /** What the first review of the work read of the project's file, the person's answers since then or not. */
+  firstProjectFile?: Risk["projectFile"];
+  disputes: { id: string; reason: string }[];
+  /** The rounds of the work before this one, oldest first. */
+  rounds: { name: string; record: MarksRecord }[];
+  /** What the close of the plan would run; absent with a spec alone. */
+  checks?: MilestoneChecksRequest;
 }
 
 /** What a plan was made from, which a run needs again. */
@@ -78,13 +119,17 @@ export interface PreparedReview {
   changeText: string;
   /** The state of the repository's files as it was read. */
   state: FileState;
+  /** Present for a review with marks. */
+  marks?: PreparedWork;
+  files: ChangedFile[];
 }
 
 const CONTEXT_LINES = 3;
 const LINE_PREFIX: Record<ChangeLine["kind"], string> = { added: "+", removed: "-", unchanged: " " };
 
 export function parseReviewChangeInput(data: unknown): ReviewChangeInput {
-  const checked = reviewChangeInputSchema.safeParse(data);
+  const withMarks = (data as { marks?: unknown } | null)?.marks === true;
+  const checked = (withMarks ? marksInputSchema : reviewChangeInputSchema).safeParse(data);
   if (!checked.success) throw new ReviewChangeError(`Invalid review-change input: ${checked.error.issues.map((issue) => (issue.code === "unrecognized_keys" ? `unknown field ${issue.keys.join(", ")}` : issue.message)).join("; ")}`);
   return checked.data;
 }
@@ -167,7 +212,10 @@ async function documentsOf(input: ReviewChangeInput, projectDir: string): Promis
     if (named === null) throw new ReviewChangeError(`The plan ${basename(plan)} names no spec: name one with spec`);
     specName = named;
   }
-  const spec = specName === undefined ? undefined : await fileIn("specs", specName, "spec");
+  let spec = specName === undefined ? undefined : await fileIn("specs", specName, "spec");
+  // The first of the five parts is answered for the requirements, so a review with marks takes the spec its plan names.
+  const namedByPlan = input.marks && spec === undefined && plan !== undefined ? parseSpecRef(await readFile(plan, "utf-8")) : null;
+  if (namedByPlan !== null) spec = await fileIn("specs", namedByPlan, "spec").catch(() => undefined);
   return [spec, plan].filter((path) => path !== undefined);
 }
 
@@ -176,6 +224,132 @@ function pathsKept(files: ChangedFile[], paths: string[] | undefined): ChangedFi
   const folders = paths.map((path) => path.replace(/^\.\//, "").replace(/\/+$/, ""));
   const isUnder = (path: string): boolean => folders.some((folder) => path === folder || path.startsWith(`${folder}/`));
   return files.filter((file) => isUnder(file.path) || (file.earlierPath !== null && isUnder(file.earlierPath)));
+}
+
+const PLAN_NEEDED = "Work in a worktree needs a plan: with a spec alone the project's own folder is checked and read.";
+
+/** What a plan's state says, as far as a review reads it. */
+interface PlanState {
+  plan?: string;
+  tasks?: Record<string, { status: string }>;
+  since?: { path: string; copy?: string; commit: string | null }[];
+}
+
+interface Placed {
+  folder: string;
+  home: string;
+  milestone?: string;
+  planFile?: string;
+  planned: string | null;
+  state: PlanState;
+}
+
+/** The one folder of a review with marks; a plan whose tasks are not all done, or lie in more than one place, is refused. */
+async function placeOf(input: ReviewChangeInput, context: ReviewChangeContext, projectDir: string, documents: string[]): Promise<Placed> {
+  const codebase = join(context.codebasesDir, input.project);
+  const planFile = documents.find((path) => basename(resolve(path, "..")) === "plans");
+  if (planFile === undefined) {
+    const home = await repositoryOf(input, codebase, context.codebasesDir);
+    return { folder: home, home, planned: null, state: {} };
+  }
+  const planned = await readFile(planFile, "utf-8");
+  const milestone = milestoneNameFromPlan(basename(planFile));
+  const state = await readFile(join(projectDir, "state", "milestones", `${milestone}.yaml`), "utf-8").then((content) => (parseYaml(content) ?? {}) as PlanState, () => ({}) as PlanState);
+  const { openTasksOf } = await import("../commands/core.js");
+  const { parsePlanTasks } = await import("../tools/get-next-tasks.js");
+  const tasks = parsePlanTasks(planned);
+  const unclaimed = tasks.map((task) => task.task).filter((id) => state.tasks?.[id] === undefined);
+  const open = await openTasksOf(state.tasks ?? {}, unclaimed);
+  if (open.length > 0) throw new ReviewChangeError(`Refusing to review: ${open.length} task(s) of the plan are not done: ${open.join(", ")}`);
+
+  const named = await foldersNamed(input.project, tasks.flatMap((task) => task.files ?? []), { rootDir: context.install.rootDir, codebasesDir: context.codebasesDir, projectDir: context.projectDir });
+  const fromRoot = (path: string): string => relative(context.install.rootDir, path);
+  if (named.size > 1) throw new ReviewChangeError(`Refusing to review: the plan's tasks lie in two repositories or more, ${[...named.keys()].map(fromRoot).join(" and ")}, and a review reads one`);
+  const [entry] = [...named];
+  if (entry !== undefined && entry[1].size > 1) throw new ReviewChangeError(`Refusing to review: the plan's tasks lie in two copies of one repository or more, ${[...entry[1]].map(fromRoot).join(" and ")}, and a review reads one`);
+  const home = entry?.[0] ?? (await repositoryOf(input, codebase, context.codebasesDir));
+  if (entry !== undefined && input.repository !== undefined && (await repositoryOf(input, codebase, context.codebasesDir)) !== home) {
+    throw new ReviewChangeError(`Refusing to review: the plan's tasks lie in ${fromRoot(home)}, not in the repository ${input.repository}`);
+  }
+  return { folder: entry === undefined ? home : [...entry[1]][0], home, milestone, planFile, planned, state };
+}
+
+async function commitIn(folder: string, from: string, repository: string): Promise<string> {
+  const commit = from.startsWith("-") ? null : ((await git(folder, ["rev-parse", "--verify", "--quiet", `${from}^{commit}`]))?.trim() ?? null);
+  if (commit === null) throw new ReviewChangeError(`${from} is not a tag, a branch or a commit of ${repository}`);
+  return commit;
+}
+
+const NO_START = "the starting point is missing: name a tag, a branch or a commit with from";
+
+/** Where the change of this round starts: the commit confirmed at the first round, or where the main branch parts since it was taken in. */
+async function startOf(input: ReviewChangeInput, folder: string, repository: string, rounds: { record: MarksRecord }[]): Promise<{ start: string; confirmed: string; mainPoint: string | null; isMovedLocally: boolean; note?: string }> {
+  const first = rounds[0]?.record;
+  if (first === undefined && input.from === undefined) throw new ReviewChangeError(`Invalid review-change input: ${NO_START}`);
+  const given = input.from === undefined ? undefined : await commitIn(folder, input.from, repository);
+  const confirmed = first?.confirmedStart ?? (given as string);
+  if (first !== undefined && given !== undefined && given !== confirmed && given !== rounds[rounds.length - 1].record.startCommit) {
+    throw new ReviewChangeError(`Refusing to review: ${input.from} is another start than the one of the first review of this work, ${shortCommit(confirmed)}. Leave from out`);
+  }
+  const { point, onMain, isLocal } = await mainParting(folder);
+  const isMoved = first !== undefined && !onMain && point !== null && first.mainPoint !== null && point !== first.mainPoint && (await isAncestor(folder, confirmed, point));
+  const start = isMoved ? (point as string) : confirmed;
+  const note = isMoved
+    ? `The main branch was taken in since the first review, so the change starts where the two part now, ${shortCommit(start)}, and not at ${shortCommit(confirmed)}.`
+    : point === null
+      ? "The main branch of this repository is not known (no origin/HEAD, and no main or master here or from origin), so the start stays where it was confirmed."
+      : onMain
+        ? "The work stands on the main branch, so the start stays where it was confirmed."
+        : undefined;
+  return { start, confirmed, mainPoint: point, isMovedLocally: isMoved && isLocal, ...(note === undefined ? {} : { note }) };
+}
+
+interface PlanOfMarks {
+  work: PreparedWork;
+  startCommit: string;
+  shown: Pick<ReviewChangePlan, "folder" | "round" | "checks" | "startNote" | "leftOut">;
+}
+
+async function marksOf(input: ReviewChangeInput, context: ReviewChangeContext, placed: Placed): Promise<PlanOfMarks> {
+  const { folder, home, planFile, state, milestone } = placed;
+  const rootDir = context.install.rootDir;
+  const repository = relative(context.codebasesDir, home);
+  const spec = input.spec === undefined ? undefined : basename(input.spec.endsWith(".md") ? input.spec : `${input.spec}.md`);
+  const work: Work = planFile === undefined ? { ...(spec === undefined ? {} : { spec }) } : { plan: basename(planFile), ...(milestone === undefined ? {} : { milestone }) };
+  const rounds = await workRounds(rootDir, input.project, work, repository);
+  const disputes = input.disputes ?? [];
+  if (disputes.length > 0 && rounds.length === 0) throw new ReviewChangeError("disputes name earlier findings, and this work has no review yet");
+  const open = new Set(rounds.at(-1)?.record.findings.map((finding) => finding.id));
+  const unknown = disputes.filter((dispute) => !open.has(dispute.id)).map((dispute) => dispute.id);
+  if (unknown.length > 0) throw new ReviewChangeError(`disputes name ${unknown.join(", ")}, which is not an open finding of this work`);
+  const { start, confirmed, mainPoint, isMovedLocally, note } = await startOf(input, folder, repository, rounds);
+
+  let checks: MilestoneChecksRequest | undefined;
+  if (planFile !== undefined) {
+    const { closeRequestOf } = await import("../commands/core.js");
+    checks = await closeRequestOf(input.project, milestone as string, { ...state, plan: basename(planFile) }, placed.planned);
+  }
+  const picksTests = checks === undefined || checks.files.length > 0 || (checks.copies?.some((copies) => copies.size > 0) ?? false);
+  const commands = [...new Set((checks?.commands ?? []).map((entry) => entry.command))];
+  const claimed = (state.since ?? []).filter((kept) => kept.path === repository);
+  const copy = folder === home ? undefined : relative(context.codebasesDir, folder);
+  const claimedAt = (claimed.find((kept) => kept.copy === copy) ?? claimed[0])?.commit;
+  const leftOut = claimedAt ? await leftOutBy(folder, claimedAt, start) : null;
+  const first = (await marksRecords(rootDir, input.project)).find((entry) => isSameWork(entry.record, work, repository) && entry.record.risk !== undefined);
+  // A test is promised only where a runner is known for a file the change holds.
+  const changed = (await readChanges([{ folder, from: start, byContent: true }], folder).catch(() => [])).flatMap((change) => change.files.map((file) => file.path));
+  const hasTests = picksTests && knowsRunner(folder, changed);
+  return {
+    startCommit: start,
+    work: { folder, home, work, round: rounds.length + 1, confirmedStart: confirmed, mainPoint, isMovedLocally, ...(first === undefined ? {} : { firstProjectFile: first.record.risk?.projectFile }), disputes, rounds, ...(checks === undefined ? {} : { checks }) },
+    shown: {
+      folder: relative(rootDir, folder) || ".",
+      round: rounds.length + 1,
+      checks: [...(hasTests ? ["the tests of the change"] : []), ...commands],
+      ...(note === undefined ? {} : { startNote: note }),
+      ...(leftOut === null ? {} : { leftOut }),
+    },
+  };
 }
 
 /** The plan with everything it was made from. Starts nothing and writes nothing. */
@@ -191,33 +365,41 @@ export async function prepareReview(data: unknown, context: ReviewChangeContext)
   const standing = (context.standing ?? installStanding)(context.environment);
   if (standing.kind === "trial") throw new ReviewChangeError(trialSentence(standing));
 
-  const repositoryDir = await repositoryOf(input, codebase, context.codebasesDir);
+  if (input.marks) {
+    if (input.paths !== undefined) throw new ReviewChangeError("Refusing to review: a review with marks covers the whole change, so paths cannot be given with marks");
+    if (input.plan === undefined && input.milestone === undefined && input.spec === undefined) throw new ReviewChangeError("Refusing to review: a review with marks takes a plan, a milestone or a spec");
+  }
   for (const path of input.paths ?? []) {
     if (isAbsolute(path) || path.split("/").includes("..")) throw new ReviewChangeError(`The path ${path} is not inside the repository: give paths from its top`);
   }
-  const startCommit = input.from.startsWith("-") ? null : ((await git(repositoryDir, ["rev-parse", "--verify", "--quiet", `${input.from}^{commit}`]))?.trim() ?? null);
-  if (startCommit === null) throw new ReviewChangeError(`${input.from} is not a tag, a branch or a commit of ${relative(context.codebasesDir, repositoryDir)}`);
-  const currentCommit = await resolveCommit(repositoryDir, "HEAD");
-  if (currentCommit === null) throw new ReviewChangeError(`${relative(context.codebasesDir, repositoryDir)} has no commit yet`);
-
   const documents = await documentsOf(input, projectDir);
+  const placed = input.marks ? await placeOf(input, context, projectDir, documents) : undefined;
+  const repositoryDir = placed?.folder ?? (await repositoryOf(input, codebase, context.codebasesDir));
+  const home = placed?.home ?? repositoryDir;
+  const repository = relative(context.codebasesDir, home);
+  const marks = placed === undefined ? undefined : await marksOf(input, context, placed);
+  const startCommit = marks?.startCommit ?? (await commitIn(repositoryDir, input.from as string, repository));
+  const currentCommit = await resolveCommit(repositoryDir, "HEAD");
+  if (currentCommit === null) throw new ReviewChangeError(`${repository} has no commit yet`);
+
   let files: ChangedFile[];
   try {
-    [{ files }] = await readChanges([{ folder: repositoryDir, from: startCommit }], context.codebasesDir);
+    // A working copy may lie anywhere, so it is its own root.
+    [{ files }] = await readChanges([{ folder: repositoryDir, from: startCommit, byContent: marks !== undefined }], marks === undefined ? context.codebasesDir : repositoryDir);
   } catch (error) {
     if (error instanceof ChangeRefusal) throw new ReviewChangeError(error.message);
     throw error;
   }
   files = pathsKept(files, input.paths);
-  if (files.length === 0) throw new ReviewChangeError(`The change from ${input.from} to the files as they are now is empty${input.paths === undefined ? "" : ` in ${input.paths.join(", ")}`}: there is nothing to review`);
+  if (files.length === 0) throw new ReviewChangeError(`The change from ${input.from ?? shortCommit(startCommit)} to the files as they are now is empty${input.paths === undefined ? "" : ` in ${input.paths.join(", ")}`}: there is nothing to review`);
 
   const dirty = await dirtyPaths(repositoryDir);
   const text = changeText(files);
-  const hash = createHash("sha256").update(`${basename(repositoryDir)}\n${startCommit}\n${text}`);
+  const hash = createHash("sha256").update(`${basename(home)}\n${startCommit}\n${text}`);
   for (const path of documents) hash.update(`\n${basename(path)}\n${await readFile(path, "utf-8")}`);
+  if (marks !== undefined) hash.update(`\nmarks\n${marks.work.round}\n${marks.shown.folder}\n${JSON.stringify(marks.work.disputes)}`);
   const confirm = hash.update(`\n${input.model}`).digest("hex").slice(0, 12);
   const given = { ...input, confirm };
-  const repository = relative(context.codebasesDir, repositoryDir);
   const plan: ReviewChangePlan = {
     project: input.project,
     repository,
@@ -234,9 +416,10 @@ export async function prepareReview(data: unknown, context: ReviewChangeContext)
     signIn: setting.signIn,
     confirm,
     command: `node mcp-server/dist/cli.js review-change ${shellQuote(JSON.stringify(given))}`,
-    note: "Nothing has started. This spends model usage only when run with the confirm value.",
+    note: `Nothing has started. This spends model usage only when run with the confirm value.${marks !== undefined && marks.work.work.plan === undefined ? ` ${PLAN_NEEDED}` : ""}`,
+    ...marks?.shown,
   };
-  return { plan, repositoryDir, changeText: text, state: await readState(repositoryDir) };
+  return { plan, repositoryDir, changeText: text, state: await readState(repositoryDir), files, ...(marks === undefined ? {} : { marks: marks.work }) };
 }
 
 export async function planReviewChange(data: unknown, context: ReviewChangeContext): Promise<ReviewChangePlan> {

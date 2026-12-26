@@ -129,7 +129,7 @@ describe("review-change through the built command", () => {
 describe("the reference", () => {
   const reference = readFileSync(join(treeRoot, "mcp-server", "TOOLS.md"), "utf-8");
   const section = reference.slice(reference.indexOf("\n## review-change\n"), reference.indexOf("\n## recall\n"));
-  const fields = ["project", "from", "model", "repository", "paths", "spec", "plan", "milestone", "confirm", "show"];
+  const fields = ["project", "from", "model", "repository", "paths", "spec", "plan", "milestone", "marks", "disputes", "confirm", "show", "page"];
 
   it("lists every field the command takes, as the command takes them", () => {
     expect(section.length).toBeGreaterThan(100);

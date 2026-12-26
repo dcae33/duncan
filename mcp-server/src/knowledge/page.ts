@@ -1,11 +1,13 @@
 import { posix } from "node:path";
+import { isAlias, parseDocument, visit } from "yaml";
 import { splitFrontmatter } from "../self-improving/frontmatter.js";
 
 /**
  * The knowledge page and index formats, parsed.
  *
  * A page is YAML frontmatter (topic, title, aliases, sources per repository, a verification stamp
- * per repository) and a body of five level-two sections. The index is a one-screen INDEX.md whose
+ * per repository, and optionally the projects the topic is connected to) and a body of five
+ * level-two sections. The index is a one-screen INDEX.md whose
  * Topics bullets are the only part a tool reads. See docs/guides/knowledge-base.md for the format.
  *
  * Parsing never throws on bad input. It returns what it could read plus a list of named problems,
@@ -54,6 +56,18 @@ export interface ChangeEntry {
   text: string;
 }
 
+export const CONNECTIONS_MAX = 50;
+export const CONNECTION_HOW_MAX = 200;
+/** The longest name a folder can have, and with it a project. */
+export const CONNECTION_PROJECT_MAX = 255;
+
+/** A project a page names its topic as connected to, with the place of its entry in the list, counted from 1. */
+export interface Connection {
+  project: string;
+  how: string;
+  entry: number;
+}
+
 export interface KnowledgePage {
   /** The frontmatter topic, or the file stem when the frontmatter cannot give one. */
   topic: string;
@@ -70,6 +84,8 @@ export interface KnowledgePage {
   why: WhyLink[];
   commonConfusions: string[];
   changes: ChangeEntry[];
+  /** Absent when the page states none. */
+  connects?: Connection[];
 }
 
 export interface ParsedPage {
@@ -191,10 +207,63 @@ interface FrontmatterRead {
   aliases: string[];
   sources: Record<string, string[]>;
   verified: Record<string, VerificationStamp>;
+  connects: Connection[];
+}
+
+const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
+
+/** No message quotes the entry: a page does not know whether the names in it may be told. */
+function readConnections(value: unknown, invalid: (identifier: string, message: string) => void): Connection[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    invalid("connects", "connects must be a list of entries, each with project and how.");
+    return [];
+  }
+  const connections: Connection[] = [];
+  value.slice(0, CONNECTIONS_MAX).forEach((item: unknown, index) => {
+    const entry = index + 1;
+    const wrong = (said: string): void => invalid(`connects[${entry}]`, `Connection ${entry} ${said}.`);
+    if (!isRecord(item) || !Object.keys(item).every((key) => key === "project" || key === "how")) return wrong("is not an entry of project and how alone");
+    const project = typeof item.project === "string" ? item.project.trim() : "";
+    const how = typeof item.how === "string" ? item.how.trim() : "";
+    if (project === "") return wrong("has no project");
+    if ([...project].length > CONNECTION_PROJECT_MAX) return wrong(`names a project of more than ${CONNECTION_PROJECT_MAX} characters`);
+    if (how === "") return wrong("has no words on how");
+    if (LINE_BREAK.test(how)) return wrong("says how in more than one line");
+    if ([...how].length > CONNECTION_HOW_MAX) return wrong(`says how in more than ${CONNECTION_HOW_MAX} characters`);
+    connections.push({ project, how, entry });
+  });
+  if (value.length > CONNECTIONS_MAX) invalid("connects", `connects has more than ${CONNECTIONS_MAX} entries; only the first ${CONNECTIONS_MAX} are read.`);
+  return connections;
+}
+
+const CONNECTS_FIELD = /^[ \t]*(?:\{.*?)?["']?connects["']?[ \t]*:/m;
+
+/** The page's line of an unresolved alias, the one fault the parser gives no place for. */
+function aliasLine(frontmatter: string): number | undefined {
+  const document = parseDocument(frontmatter, { logLevel: "error" });
+  let at: number | undefined;
+  visit(document, (_key, node) => {
+    if (!isAlias(node) || node.resolve(document) !== undefined) return undefined;
+    at = node.range?.[0];
+    return visit.BREAK;
+  });
+  return at === undefined ? undefined : frontmatter.slice(0, at).split("\n").length;
+}
+
+/**
+ * The parser's words quote the page, so a page with connections gets the line alone. The first line
+ * of the frontmatter is what follows the opening fence, so its lines are counted as the page's are.
+ */
+function parseFault(content: string, error: Error & { linePos?: { line: number }[] }): string {
+  const frontmatter = content.slice(3, content.indexOf("\n---", 3));
+  if (!CONNECTS_FIELD.test(frontmatter)) return `The frontmatter does not parse as YAML: ${error.message.split("\n")[0]}`;
+  const line = error.linePos?.[0].line ?? aliasLine(frontmatter);
+  return `The frontmatter does not parse as YAML${line === undefined ? "" : ` at line ${line}`}.`;
 }
 
 function readFrontmatter(content: string, stem: string, problems: KnowledgeProblem[]): { fields: FrontmatterRead; body: string } {
-  const fields: FrontmatterRead = { topic: null, title: null, aliases: [], sources: {}, verified: {} };
+  const fields: FrontmatterRead = { topic: null, title: null, aliases: [], sources: {}, verified: {}, connects: [] };
   const invalid = (identifier: string, message: string): void => {
     problems.push({ rule: KNOWLEDGE_RULES.frontmatterInvalid, identifier, message });
   };
@@ -214,7 +283,7 @@ function readFrontmatter(content: string, stem: string, problems: KnowledgeProbl
     }
     raw = split.frontmatter;
   } catch (error) {
-    invalid("frontmatter", `The frontmatter does not parse as YAML: ${(error as Error).message.split("\n")[0]}`);
+    invalid("frontmatter", parseFault(content, error as Error));
     return { fields, body: content.replace(/^---[\s\S]*?\n---\n?/, "") };
   }
 
@@ -257,6 +326,7 @@ function readFrontmatter(content: string, stem: string, problems: KnowledgeProbl
   }
 
   readStamps(raw.verified, fields, problems);
+  fields.connects = readConnections(raw.connects, invalid);
   return { fields, body };
 }
 
@@ -339,6 +409,7 @@ export function parsePage(content: string, stem: string): ParsedPage {
       why,
       commonConfusions: bulletStatements(lines("Common confusions")),
       changes,
+      ...(fields.connects.length === 0 ? {} : { connects: fields.connects }),
     },
     problems,
   };

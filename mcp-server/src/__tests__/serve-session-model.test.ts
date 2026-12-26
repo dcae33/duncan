@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,6 +82,24 @@ describe("the top of a session's page", () => {
     expect(await partTop(id)).toContain("Model reported: <span class=\"text-line\">haiku-earlier</span>.");
     ready(id, 2, "haiku-later");
     expect(await partTop(id)).toContain("Model reported: <span class=\"text-line\">haiku-later</span>.");
+  });
+
+  const BROKEN_SHAPES: [string, Record<string, unknown>][] = [
+    ["an address of null", { address: null }],
+    ["a name header that is none", { nameHeader: "a header" }],
+  ];
+
+  it.each(BROKEN_SHAPES)("hides the credential of a setting broken in its shape: %s", async (_name, broken) => {
+    const folder = await mkdtemp(join(tmpdir(), "serve-session-credential-"));
+    const credentialFile = join(folder, "credential");
+    writeFileSync(credentialFile, "invented-value-of-no-known-form\n", { mode: 0o600 });
+    writeFileSync(join(TEST_ROOT, "config.json"), JSON.stringify({ models: { signIn: "key", credentialFile, ...broken } }));
+    const id = session("standard");
+    appendEvent(TEST_ROOT, id, { run: 1, at: new Date().toISOString(), line: JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Say invented-value-of-no-known-form." }] } }) });
+    const page = await get(`/sessions/${id}`);
+    await rm(folder, { recursive: true, force: true });
+    expect(page).toContain("Say ");
+    expect(page).not.toContain("invented-value-of-no-known-form");
   });
 
   it("hides a credential in the name, as every text of a session", () => {

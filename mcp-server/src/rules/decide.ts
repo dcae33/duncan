@@ -176,6 +176,9 @@ const REPOSITORY_RULE: LoadedRule = { ...SETTINGS_RULE, name: "repository-hook",
 /** The person's own eye on what no command can judge, held the same way. */
 const LOOKS_RULE: LoadedRule = { ...SETTINGS_RULE, name: "plan-looks", rule: "A plan whose looks wait for the person is done only on the person's yes to them." };
 
+/** The person's answer to the page of a review, held the same way. */
+const REVIEW_ANSWER_RULE: LoadedRule = { ...SETTINGS_RULE, name: "review-answer", rule: "An answer to a review is kept only on the person's yes to it." };
+
 /** What a project's knowledge base says, held the same way. */
 const KNOWLEDGE_RULE: LoadedRule = { ...SETTINGS_RULE, name: "knowledge-pages", rule: "Proposed pages go into a project's knowledge base only on the person's yes to them." };
 
@@ -210,7 +213,7 @@ function tableRefusal(step: StepInput, context: Pick<DecideContext, "rootDir" | 
 
 /**
  * What is the owner's alone stops for the owner's yes in the code, so that no switch of a rule opens
- * it: a saved change of the settings or of a repository's hook, the looks of a plan, proposed pages of knowledge, a hand-over, and, while the rule on the memory is off, a keep that cannot be
+ * it: a saved change of the settings or of a repository's hook, the looks of a plan, an answer to a review, proposed pages of knowledge, a hand-over, and, while the rule on the memory is off, a keep that cannot be
  * read for what it keeps.
  */
 function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, isMemoryRuleOff: boolean): RuleFinding | undefined {
@@ -234,7 +237,7 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   if ("on" in asked) return isMemoryRuleOff ? refuse(asked.on, asked.instead) : undefined;
   const { content } = asked.saved;
   if (isOfMemory(content.kind)) return undefined;
-  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "knowledge" ? KNOWLEDGE_RULE : content.kind === "hand-over" ? HAND_OVER_RULE : content.kind === "hand-over-allowance" ? ALLOWANCE_RULE : SETTINGS_RULE;
+  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "review-answer" ? REVIEW_ANSWER_RULE : content.kind === "knowledge" ? KNOWLEDGE_RULE : content.kind === "hand-over" ? HAND_OVER_RULE : content.kind === "hand-over-allowance" ? ALLOWANCE_RULE : SETTINGS_RULE;
   if (keep.isWrapped) return refuse("keep through heavy-run", WITHOUT_HEAVY_RUN);
   try {
     const text = proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }, rules.map((rule) => rule.name));

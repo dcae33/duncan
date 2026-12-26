@@ -85,6 +85,15 @@ export interface KnowledgePageView extends KnowledgeContext {
   stale: StaleRepository[];
   /** The five sections, in order. */
   sections: PageSectionView[];
+  /** The connected projects that may be told; absent when there is none. */
+  connects?: ConnectionView[];
+}
+
+export interface ConnectionView {
+  project: string;
+  how: string;
+  /** Whether the install holds the project, which then has a page of its own. */
+  isHeld: boolean;
 }
 
 export interface KnowledgeSearchView extends KnowledgeContext {
@@ -307,7 +316,18 @@ function stampsLine(stamps: StampView[]): string {
     .join(" · ")}</p>`;
 }
 
-/** One knowledge page: heading, aliases, stamps, the stale card when drift says so, the five sections. Pure. */
+/** The words are what the page says of another project, so they show as text, never as markdown. */
+function connectionsSection(connects: ConnectionView[] = []): string {
+  if (connects.length === 0) return "";
+  const items = connects.map(({ project, how, isHeld }) => {
+    const name = isHeld && ROUTABLE.test(project) ? `<a href="/${esc(project)}.html">${shown(project)}</a>` : shown(project);
+    return `<li>${name}: ${shown(how)}</li>`;
+  });
+  return `<h2>Connected projects</h2>
+    <div class="card"><ul class="plain">${items.join("")}</ul></div>`;
+}
+
+/** One knowledge page: heading, aliases, stamps, the stale card when drift says so, the five sections, the connected projects. Pure. */
 export function renderKnowledgePage(view: KnowledgePageView): string {
   const sections = view.sections
     .map((section) => {
@@ -322,10 +342,13 @@ export function renderKnowledgePage(view: KnowledgePageView): string {
     ${view.aliases.length > 0 ? `<p class="muted">Also called: ${view.aliases.map(shown).join(", ")}</p>` : ""}
     ${stampsLine(view.stamps)}
     ${view.status === "stale" && view.stale.length > 0 ? staleCard(view.stale) : ""}
-    ${sections}
+    ${sections}${connectionsSection(view.connects)}
   </div>`;
   return page(`${view.title} · ${view.projectTitle}`, body, STYLE);
 }
+
+const hitConnections = ({ connects = [] }: SearchHit): string =>
+  connects.length === 0 ? "" : `<p class="muted">Connected projects: ${connects.map(({ project, how }) => `${shown(project)}: ${shown(how)}`).join(" · ")}</p>`;
 
 function searchHit(hit: SearchHit, context: KnowledgeContext): string {
   const lines = hit.lines
@@ -334,7 +357,7 @@ function searchHit(hit: SearchHit, context: KnowledgeContext): string {
   return `<div class="card">
     <h3><a href="${topicHref(context, hit.topic)}">${shown(hit.title)}</a></h3>
     <p class="muted">${hit.verified === "unverified" ? "Unverified" : `Verified ${shown(hit.verified)}`}</p>
-    ${lines === "" ? "" : `<ul class="plain">${lines}</ul>`}
+    ${lines === "" ? "" : `<ul class="plain">${lines}</ul>`}${hitConnections(hit)}
   </div>`;
 }
 

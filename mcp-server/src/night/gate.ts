@@ -56,6 +56,8 @@ export interface GateRequest {
   environment: NodeJS.ProcessEnv;
   /** Where the install's models come from; a request that names none is the subscription. */
   signIn?: SignIn;
+  /** The starter refuses every session of this install's model setting. */
+  isSettingRefused?: boolean;
   /** For a key and a gateway: the limit's figures; absent reads as no amounts. */
   spending?: SpendingFigures;
   /** For a gateway: the budget of its key; absent reads as not known. */
@@ -113,7 +115,7 @@ export function decideGate(request: GateRequest): GateDecision {
   const skip = (rule: GateRule, figures: GateFigures): GateDecision => ({ decision: "skip", rule, figures: { ...base, ...figures } });
 
   const signIn = request.signIn ?? "subscription";
-  const isSubscription = signIn === "subscription";
+  const isSubscription = signIn === "subscription" && request.isSettingRefused !== true;
   // Only the subscription turns a key in the environment into money: the starter takes it away from the others.
   const keys = isSubscription ? apiKeyVariablesSet(request.environment) : [];
   if (keys.length > 0) return skip("api-key", { variables: keys.join(", ") });
@@ -121,7 +123,8 @@ export function decideGate(request: GateRequest): GateDecision {
   const minutes = minutesOfDay(now);
   if (minutes >= CUTOFF_MINUTES) return skip("cutoff", { minutesOfDay: round(minutes), cutoffMinutes: CUTOFF_MINUTES });
 
-  if (!isModelJob) return { decision: "start", figures: base };
+  // A refused setting is left to the starter, which gives the reason: no rule of a sign-in is the true one.
+  if (!isModelJob || request.isSettingRefused === true) return { decision: "start", figures: base };
   if (!isSubscription) return decideByMoney(request, { ...base, signIn });
 
   if (reading !== undefined && (reading.status !== "allowed" || reading.isUsingOverage)) {

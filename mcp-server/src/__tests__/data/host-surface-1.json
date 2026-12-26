@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "parts": ["names", "reach", "caps", "costs", "line"],
+  "types": {
+    "tokens": { "input": "number", "output": "number", "cacheRead": "number", "cacheCreation": "number" },
+    "message": { "id": "string", "text": "string", "at": "string", "by?": { "is": "host" }, "capUsd?": "number" },
+    "run": { "run": "number", "startedAt": "string", "endedAt": "string", "how": { "values": ["answered", "stopped", "refused", "failed", "cut", "interrupted"] }, "reason?": "string", "atCap?": { "is": true }, "capUsd?": "number", "costUsd?": "number", "costIs": { "values": ["reported", "cap", "unknown", "nothing"] } },
+    "question": { "question": "string", "header?": "string", "options": { "list": { "label": "string", "description?": "string" } }, "multiSelect?": "boolean" },
+    "step": { "id": "string", "tool": "string", "input": "any", "at": "string", "run": "number", "questions?": { "list": "question" } },
+    "session": {
+      "format": "number",
+      "kind?": { "is": "question" },
+      "name?": "string",
+      "reach?": { "read": { "list": "string" }, "write": { "list": "string" }, "own": "string" },
+      "id": "string",
+      "project": "string|null",
+      "firstWords": "string",
+      "device?": { "id": "string", "name": "string" },
+      "modelClass?": { "values": ["light", "standard", "frontier"] },
+      "state": { "values": ["waiting-for-person", "running", "waiting-turn", "interrupted", "done"] },
+      "startedAt": "string",
+      "changedAt": "string",
+      "conversation": "string|null",
+      "conversationNote?": "string",
+      "waiting": { "list": "message" },
+      "place?": "number",
+      "behindName?": { "is": true },
+      "runs": "number",
+      "ended?": { "list": "run" },
+      "tokens": "tokens",
+      "costUsd": "number",
+      "conversationCostUsd?": "number",
+      "uncountedUsd?": "number",
+      "lastEnd?": { "how": { "values": ["answered", "stopped", "refused", "failed", "cut"] }, "at": "string", "reason?": "string" },
+      "lastLine?": "string",
+      "running?": "any",
+      "held?": { "list": "step" },
+      "waited?": { "list": "string" },
+      "lostConnection?": "boolean"
+    },
+    "event": { "either": [{ "run": "number", "at": "string", "line": "string" }, { "run": "number", "at": "string", "host": "string" }] },
+    "answered": {
+      "answered": {
+        "either": [
+          { "format": "number", "id": "string", "at": "string", "decision": { "is": "allow" }, "input": "any" },
+          { "format": "number", "id": "string", "at": "string", "decision": { "is": "refuse" }, "words?": "string" },
+          { "format": "number", "id": "string", "at": "string", "decision": { "is": "answer" }, "questions": { "list": "question" }, "answers": "any" }
+        ]
+      },
+      "session": "string",
+      "step": "step"
+    }
+  },
+  "refusals": {
+    "400": { "error": "string" },
+    "401": { "error": { "is": "refused" } },
+    "403": { "error": "string" },
+    "404": { "is": "Session not found" },
+    "413": { "error": "string" }
+  },
+  "reads": {
+    "/host/surface": { "query": [], "answers": { "version": "number", "parts": { "list": "string" } } },
+    "/host/sessions": { "query": ["name?"], "answers": { "sessions": { "list": "session" }, "hidden?": { "list": { "folder": "string", "reason": "string" } } } },
+    "/host/sessions/{id}": { "query": ["name?"], "answers": "session" },
+    "/host/sessions/{id}/events": { "query": ["name?", "after?"], "answers": { "events": { "list": { "place": "number", "event": "event" } }, "last": "number" } },
+    "/host/sessions/{id}/stream": { "query": ["name?", "after?"], "events": { "line": { "id": "number", "data": "event" }, "state": "session", "ping": {} } },
+    "/host/waiting": { "query": ["name?"], "answers": { "count": "number", "oldest": "string|null" } }
+  },
+  "writes": {
+    "/api/session-start": { "takes": [{ "project": "string|null", "words": "string", "modelClass?": { "values": ["light", "standard", "frontier"] }, "name?": "string", "reach?": { "read?": { "list": "string" }, "write?": { "list": "string" } }, "capUsd?": "number" }], "answers": { "session": "session" } },
+    "/api/session-ask": { "takes": [{ "words": "string", "name?": "string", "capUsd?": "number" }], "answers": { "session": "session" } },
+    "/api/session-send": { "takes": [{ "session": "string", "text": "string", "name?": "string", "capUsd?": "number" }], "answers": { "message": "message", "waits": "boolean" } },
+    "/api/session-take-back": { "takes": [{ "session": "string", "message": "string", "name?": "string" }], "answers": { "takenBack": "string" } },
+    "/api/session-stop": { "takes": [{ "session": "string", "name?": "string" }], "answers": { "stopped": { "is": true }, "sentence": "string" } },
+    "/api/session-go-on": { "takes": [{ "session": "string", "name?": "string", "capUsd?": "number" }], "answers": { "message": "message", "waits": "boolean" } },
+    "/api/session-answer-step": { "takes": [{ "session": "string", "step": "string", "decision": { "values": ["allow", "refuse"] }, "words?": "string", "name?": "string" }], "answers": "answered" },
+    "/api/session-answer-question": {
+      "takes": [
+        { "session": "string", "step": "string", "decision": { "is": "answer" }, "answers": "any", "name?": "string" },
+        { "session": "string", "step": "string", "decision": { "is": "refuse" }, "words?": "string", "name?": "string" }
+      ],
+      "answers": "answered"
+    }
+  }
+}

@@ -27,6 +27,8 @@ export interface PageSpec {
   changes?: string[];
   /** Section headings to leave out, for the missing-section cases. */
   omit?: string[];
+  /** The connected projects, written as given, so that a test can write what no page should. */
+  connects?: unknown;
 }
 
 const yamlList = (items: string[]): string => `[${items.map((item) => JSON.stringify(item)).join(", ")}]`;
@@ -43,6 +45,7 @@ export function renderPage(spec: PageSpec): string {
   for (const [repository, stamp] of verified) {
     lines.push(`  ${repository}:`, `    date: "${stamp.date}"`, `    commit: "${stamp.commit}"`);
   }
+  if (spec.connects !== undefined) lines.push(`connects: ${JSON.stringify(spec.connects)}`);
   lines.push("---", "", `# ${spec.title}`, "");
 
   const sections: Array<[string, string[]]> = [
@@ -200,6 +203,41 @@ export async function makeKnowledgeFixture(options: { git?: boolean } = {}): Pro
     project: PROJECT,
     repoDir,
     stampCommit,
+    cleanup: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+export interface WorkspacesFixture {
+  root: string;
+  /** The projects folder of the workspace that never leaves (work) and of the one that may be synced (life). */
+  work: string;
+  life: string;
+  cleanup(): Promise<void>;
+}
+
+/** An install with a workspace of each kind, holding the named projects, each with its project.md and no knowledge base. */
+export async function makeWorkspacesFixture(projects: { work: string[]; life: string[] }): Promise<WorkspacesFixture> {
+  const root = await mkdtemp(join(tmpdir(), "knowledge-workspaces-"));
+  for (const [name, boundary] of [["work", "never-leaves"], ["life", "may-sync"]] as const) {
+    const dir = join(root, "workspaces", name);
+    await mkdir(join(dir, "projects"), { recursive: true });
+    await writeFile(join(dir, "workspace.yaml"), `name: ${name}\nsphere: ${name}\nboundary: ${boundary}\n`, "utf-8");
+    for (const project of projects[name]) {
+      await mkdir(join(dir, "projects", project, "state", "milestones"), { recursive: true });
+      await writeFile(join(dir, "projects", project, "project.md"), `# ${project}\n\nThe ${project} project.\n`, "utf-8");
+      await writeFile(join(dir, "projects", project, "state", "meta.yaml"), "version: 1\nlastUpdated: x\nactiveMilestones: []\n", "utf-8");
+    }
+  }
+  await writeFile(
+    join(root, "instance.yaml"),
+    "version: 1\ndefault: work\nworkspaces:\n  - name: work\n    path: workspaces/work\n  - name: life\n    path: workspaces/life\n",
+    "utf-8",
+  );
+  await mkdir(join(root, "domains"), { recursive: true });
+  return {
+    root,
+    work: join(root, "workspaces", "work", "projects"),
+    life: join(root, "workspaces", "life", "projects"),
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
 }

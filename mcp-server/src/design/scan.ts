@@ -50,7 +50,7 @@ export async function scanDeclaredDesignSystem(
   const { projectPath, fileExists, readMarkdown, resolvePlanRef } = await import("../utils/files.js");
   const { config } = await import("../config.js");
   const { join } = await import("node:path");
-  const { readFile } = await import("node:fs/promises");
+  const { readInstallText } = await import("../utils/plain-read.js");
   const { parseDesignSystemDeclaration, checkPin } = await import("./resolve.js");
   const { resolveUiWork, resolveDesignSystemOverride } = await import("../tasks/plan-fields.js");
   const { scanTokenAdherence } = await import("./adherence.js");
@@ -95,7 +95,7 @@ export async function scanDeclaredDesignSystem(
       : { findings: [] };
   }
 
-  const snapshot = JSON.parse(await readFile(join(systemDir, "tokens.json"), "utf8"));
+  const snapshot = JSON.parse(readInstallText(join(systemDir, "tokens.json")));
   const base = {
     designSystem: systemName,
     // A pin belongs to the project's declaration, so it is only meaningful when the system being
@@ -118,7 +118,7 @@ export async function scanDeclaredDesignSystem(
     const { familiesInTokens } = await import("./adherence.js");
     const metadataPath = join(systemDir, "design-system.yaml");
     const metadata = (await fileExists(metadataPath))
-      ? (parse(await readFile(metadataPath, "utf8")) ?? null)
+      ? (parse(readInstallText(metadataPath)) ?? null)
       : null;
     const fundamentals = resolveFundamentalFamilies(metadata, familiesInTokens(snapshot.tokens));
 

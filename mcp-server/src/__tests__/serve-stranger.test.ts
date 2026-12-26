@@ -104,7 +104,7 @@ const withoutDate = ({ date, ...headers }: IncomingHttpHeaders): IncomingHttpHea
 describe("the list of addresses", () => {
   it("holds the pages, the reads, the streams, the scripts and every write", () => {
     const paths = hostAddresses(session).map((entry) => `${entry.method} ${entry.path}`);
-    for (const expected of ["GET /", "GET /events", "GET /host/sessions", `GET /host/sessions/${session}/stream`, `GET /sessions/${session}`, "GET /rules", "GET /scripts/session.js", "GET /scripts/first-page.js", "GET /open", "POST /api/claim-task", "POST /api/session-start", "POST /api/session-ask", "POST /api/session-answer-step"]) {
+    for (const expected of ["GET /", "GET /events", "GET /host/sessions", "GET /host/waiting", `GET /host/sessions/${session}/stream`, `GET /sessions/${session}`, "GET /rules", "GET /scripts/session.js", "GET /scripts/first-page.js", "GET /open", "POST /api/claim-task", "POST /api/session-start", "POST /api/session-ask", "POST /api/session-answer-step"]) {
       expect(paths).toContain(expected);
     }
   });

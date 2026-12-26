@@ -151,6 +151,18 @@ describe("each sign-in", () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
+  it.each<[string, () => unknown]>([
+    ["a subscription", () => undefined],
+    ["a key", key],
+  ])("denies %s session the pass file of the program that runs the host", async (_name, models) => {
+    const passFile = join(base, "program-pass");
+    writeFileSync(passFile, "Kq7#vZ2m!Rt9xLp4Wd8sHf3nGb6cJy1aUe5o\n", { mode: 0o600 });
+    writeFileSync(join(root, "config.json"), JSON.stringify({ models: models(), hostProgram: { passFile } }));
+    await startSession(request());
+    const deny = (fake.calls()[0].settings as { permissions: { deny: string[] } }).permissions.deny;
+    expect(deny).toEqual(expect.arrayContaining([`Read(/${passFile})`, `Bash(*${passFile}*)`]));
+  });
+
   it("is the subscription where the install sets nothing", async () => {
     expect(await startSession(request({ install: openInstall(join(base, "bare")) }))).toMatchObject({ exitCode: 0, signInFound: "proven" });
     expect(fake.calls()[0].environment).toEqual({});
@@ -412,6 +424,7 @@ describe("a credential the service refuses", () => {
 describe("a session that is refused", () => {
   const cases: [string, string, () => Partial<SessionRequest>][] = [
     ["a problem in the setting", "model-setting", () => (set({ signIn: "other" }), {})],
+    ["a gateway's address beside a key", "model-setting", () => (set({ ...key(), address: "https://gateway.example.com" }), {})],
     ["a hold, also one that cannot be read", "model-hold", () => (mkdirSync(join(root, "assistant", "models"), { recursive: true }), writeFileSync(holdPath(root), "not JSON"), {})],
     ["the check on spending", "model-spending", () => (set(key()), { install: { ...install, checkSpending: () => "nothing is left" } })],
     ["a key with no amounts set", "spending-limit", () => (set(key()), { install: { rootDir: root, workspaces: [], ...OUTSIDE_SANDBOX } })],

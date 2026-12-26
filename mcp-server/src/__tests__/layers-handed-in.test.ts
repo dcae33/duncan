@@ -139,10 +139,10 @@ describe("the status of the sandbox", () => {
 
 describe("what is handed in", () => {
   it("is each part's answer only when the engine has the part", () => {
-    expect(Object.keys(handedIn().core).sort()).toEqual(["compareReader", "designSystemForClaim", "snapshotMetrics"]);
-    expect(Object.keys(handedIn((part) => part !== "metrics").core)).toEqual(["designSystemForClaim"]);
-    expect(handedIn().pages.map((page) => page.path)).toEqual(["/benchmarks"]);
-    expect(handedIn((part) => part !== "benchmark").pages).toEqual([]);
+    expect(Object.keys(handedIn().core).sort()).toEqual(["compareReader", "designSystemForClaim", "keepReviewAnswer", "reviewOfPlan", "snapshotMetrics"]);
+    expect(Object.keys(handedIn((part) => part !== "metrics").core).sort()).toEqual(["designSystemForClaim", "keepReviewAnswer", "reviewOfPlan"]);
+    expect(handedIn().pages.map((page) => page.path)).toEqual(["/benchmarks", "/reviews"]);
+    expect(handedIn((part) => part !== "benchmark").pages.map((page) => page.path)).toEqual(["/reviews"]);
     expect(handedIn(() => false)).toEqual({ core: {}, pages: [] });
   });
 });

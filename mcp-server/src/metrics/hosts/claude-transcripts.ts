@@ -1,6 +1,6 @@
-import { open, readFile, readdir, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type Json, type TranscriptFile, asNumber, asObject, byName, listSubagentFiles, listTranscriptFiles, tokensOf } from "../../utils/claude-transcripts.js";
+import { LARGEST_TRANSCRIPT_BYTES, type Json, type TranscriptFile, asNumber, asObject, byName, listSubagentFiles, listTranscriptFiles, tokensOf } from "../../utils/claude-transcripts.js";
 import { commandTarget } from "../../utils/command-target.js";
 import { type AgentEventTokens, contextSizeOf, sumTokens } from "../../utils/token-counts.js";
 import {
@@ -9,6 +9,7 @@ import {
   type AgentEventImages,
   workflowCallsOf,
 } from "../agent-event.js";
+import { NotPlainFile, readPlain, readPlainBytes } from "../../utils/plain-read.js";
 
 /**
  * The Claude Code adapter: turns Claude Code's transcripts into neutral agent events. Finding the
@@ -90,7 +91,7 @@ export interface TranscriptRead {
 async function spawningToolUseId(file: TranscriptFile): Promise<string | undefined> {
   const metaPath = join(dirname(file.path), `${basename(file.path, ".jsonl")}.meta.json`);
   try {
-    const meta: unknown = JSON.parse(await readFile(metaPath, "utf-8"));
+    const meta: unknown = JSON.parse(readPlain(metaPath));
     const id = (meta as Record<string, unknown> | null)?.toolUseId;
     return typeof id === "string" ? id : undefined;
   } catch {
@@ -115,16 +116,8 @@ interface CallState {
 
 /** The bytes from `offset` to the end of the file; an offset past the end reads from the start. */
 async function readTail(path: string, offset: number): Promise<{ text: Buffer; start: number }> {
-  const handle = await open(path, "r");
-  try {
-    const { size } = await handle.stat();
-    const start = offset > size ? 0 : offset;
-    const text = Buffer.alloc(size - start);
-    if (text.length > 0) await handle.read(text, 0, text.length, start);
-    return { text, start };
-  } finally {
-    await handle.close();
-  }
+  const { bytes, start } = readPlainBytes(path, { from: offset, limit: LARGEST_TRANSCRIPT_BYTES });
+  return { text: bytes, start };
 }
 
 /** Image blocks in a tool result, estimated from the record's dimensions when there is one image. */
@@ -398,7 +391,10 @@ export async function readClaudeSession(sessionPath: string): Promise<Transcript
     ...(await listSubagentFiles(join(dirname(sessionPath), sessionId, "subagents"), sessionId)),
   ];
   const total: TranscriptRead = { events: [], skipped: 0, messagesDeduplicated: 0, resumeOffset: 0 };
+  let bytes = 0;
   for (const file of files) {
+    bytes += (await lstat(file.path)).size;
+    if (bytes > LARGEST_TRANSCRIPT_BYTES) throw new NotPlainFile(file.path);
     const read = await readTranscriptFile(file);
     total.events.push(...read.events);
     total.skipped += read.skipped;

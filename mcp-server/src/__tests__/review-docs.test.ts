@@ -1,5 +1,13 @@
+// The review's modules reach the configuration, which finds its root in a way Jest cannot read.
+jest.mock("../config.js", () => ({ config: { rootDir: "/nonexistent" } }));
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { GROWN_BY_LINES, RETURNS_AT_MOST } from "../review/outcome";
+import { LOOK_WORDS, MARK_WORDS, PARTS_NAMED } from "../review/page";
+import { ANSWER_FIELDS } from "../review/reply";
+import { PROJECT_FILE, projectFileSchema } from "../review/risk";
 
 const repoRoot = join(__dirname, "..", "..", "..");
 const read = (...segments: string[]): string => readFileSync(join(repoRoot, ...segments), "utf-8");
@@ -9,6 +17,102 @@ const section = (text: string, from: string, to?: string): string => {
   expect(start).toBeGreaterThanOrEqual(0);
   return text.slice(start, to === undefined ? undefined : text.indexOf(to, start + from.length));
 };
+
+/** What the guide and the reference have to say of a review with marks, held against the names the code goes by. */
+describe("the guide on a review with marks", () => {
+  const guide = read("docs", "guides", "review.md");
+  const marks = section(guide, "## A review with marks", "## What it costs");
+  const part = (from: string, to?: string): string => section(marks, from, to);
+
+  it("says how and when it is asked for, with the yes for each review", () => {
+    const asking = part("## A review with marks", "### What happens in a review");
+    expect(asking).toContain("when every task of the plan is done and before the plan is closed");
+    expect(asking).toContain('"marks":true');
+    for (const field of ["`plan`", "`milestone`", "`spec`"]) expect(asking).toContain(field);
+    expect(asking).toContain("`paths` cannot be given");
+    expect(asking).toContain("`from` is needed at the first review of a work");
+    expect(asking).toContain("Each review, the second and third too, needs your yes to its confirm value.");
+    expect(part("### What happens in a review", "### The marks")).toContain("no session starts");
+  });
+
+  it("names the parts, the marks and the looks as the page does, and says what they mean", () => {
+    const meaning = part("### The marks", "### The risk of shipping");
+    for (const name of [...Object.values(PARTS_NAMED), ...Object.values(MARK_WORDS)]) expect(meaning).toContain(name);
+    expect(meaning).toContain("The lowest mark decides");
+    for (const look of [LOOK_WORDS.stopped, LOOK_WORDS["full-look"], LOOK_WORDS["quick-look"]]) expect(meaning).toContain(look);
+  });
+
+  it("says what the risk is, and what the project's file does with its paths and people", () => {
+    const risk = part("### The risk of shipping", "### What the check of the evidence can tell");
+    expect(risk).toContain("`low` or `high`");
+    expect(risk).toContain("the reviewer can raise it and cannot lower it");
+    expect(risk).toContain(`\`${PROJECT_FILE}\``);
+    const example = /```yaml\n([\s\S]*?)```/.exec(risk)?.[1] as string;
+    expect(Object.keys(projectFileSchema.parse(parseYaml(example))).sort()).toEqual(["paths", "people"]);
+    expect(risk).toContain("An address is never shown");
+    expect(risk).toContain("cannot be read");
+    expect(risk).toContain("Nobody looked");
+  });
+
+  it("says what the check of the evidence can tell and what it cannot", () => {
+    const evidence = part("### What the check of the evidence can tell", "### After a review");
+    expect(evidence).toContain("It can tell");
+    expect(evidence).toContain("It cannot tell whether the evidence shows what it is said to show");
+    expect(evidence).toContain("break");
+  });
+
+  it("says what goes back to the builder, how often, and how the page is had", () => {
+    const after = part("### After a review", "### Your answer");
+    expect(after).toContain("no mark, no risk and no advice");
+    expect(after).toContain("mends each finding or disputes it");
+    expect(after).toContain("`disputes`");
+    expect(RETURNS_AT_MOST).toBe(2);
+    expect(after).toContain("At most two returns");
+    expect(after).toContain(`by more than half and by at least ${GROWN_BY_LINES} lines`);
+    expect(after).toContain("`/reviews`");
+    expect(after).toContain('"page":true');
+    expect(after).toContain("A question is answered from the change");
+  });
+
+  it("says how the answer is given, what an approval gives and when the plan closes", () => {
+    const answer = part("### Your answer", "### It only advises");
+    expect(answer).toContain("`review-answer`");
+    for (const field of ANSWER_FIELDS) expect(answer).toContain(`\`${field}\``);
+    for (const value of ["`approve`", "`send-back`", "`fault`", "`changed-wish`", "`keep`"]) expect(answer).toContain(value);
+    expect(answer).toContain("never written for you");
+    expect(answer).toContain("Nobody runs them for you");
+    expect(answer).toContain("`complete`");
+    expect(answer).toContain("stays open until a new review is approved");
+    expect(answer).toContain("a look was added to the plan or changed after the page");
+  });
+
+  it("says that it only advises, what has to be true before that changes, and where it runs", () => {
+    const advice = part("### It only advises", "### Where it runs");
+    for (const condition of ["at least 30", "sent none back for a fault", "no fault that had to be mended was found later", "the known faults came out right", "was read by a person", "you switch it on", "one project, one model and one brief", "A high risk never counts"]) expect(advice).toContain(condition);
+    expect(advice).toContain("No second reviewer looks yet.");
+    const where = part("### Where it runs");
+    expect(where).toContain("a session on your own machine");
+    expect(where).toContain("not from the console's host");
+  });
+
+  it("says for both forms what the reviewer can see", () => {
+    const given = section(guide, "## What the reviewer is given", "## What a finding is");
+    expect(given).toContain("In a review for findings alone the install is in view, read-only");
+    expect(given).toContain("In a review with marks the install is out of view");
+    for (const kept of ["the working notes", "an earlier review", "the history of the repository", "a commit message", "another project"]) expect(given).toContain(kept);
+    const can = section(guide, "## What the reviewer can do", "## When there is no review");
+    expect(can).toContain("runs one test at a time, and these are not counted with the machine's other heavy jobs");
+  });
+
+  it("is described in the reference", () => {
+    const tools = read("mcp-server", "TOOLS.md");
+    const review = section(tools, "## review-change", "## recall");
+    for (const word of ["In a review with marks the install is out of view", "`check-failed`", PROJECT_FILE]) expect(review).toContain(word);
+    const answer = section(tools, "## review-answer", "## review-change");
+    for (const field of ANSWER_FIELDS) expect(answer).toContain(`\`${field}\``);
+    expect(answer).toContain("a look was added to the plan or changed");
+  });
+});
 
 describe("the guide on reviewing a change", () => {
   const guide = read("docs", "guides", "review.md");
@@ -182,6 +286,16 @@ describe("the always-loaded instruction files", () => {
       expect(text).not.toContain("review-change");
       expect(text).not.toContain("assistant/reviews");
       expect(text).not.toMatch(/fresh session/i);
+    }
+  });
+});
+
+describe("how a reviewer's files are kept", () => {
+  it("says that a link is not followed and what stands in its place, in the guide and in the reference", () => {
+    const guide = read("docs", "guides", "review.md");
+    const tools = read("mcp-server", "TOOLS.md");
+    for (const text of [section(guide, "## Where the records are", "## What the release build says of them"), section(tools, "## review-change", "## recall")]) {
+      for (const phrase of ["plain file", "one line", "not followed", "folder that cannot be read", "nested deeper than a path can name", "the answer"]) expect([phrase, text.includes(phrase)]).toEqual([phrase, true]);
     }
   });
 });

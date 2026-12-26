@@ -1,0 +1,1616 @@
+{
+ "job": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/install",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/home/documents",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/cache/night-work/2026-01-01",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/hooks",
+    "access": "read-only",
+    "from": "<test>/home/.claude/hooks",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/settings.json",
+    "access": "read-only",
+    "from": "<test>/home/.claude/settings.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/skills",
+    "access": "read-only",
+    "from": "<test>/home/.claude/skills",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/install/assistant/hand-over",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "stays": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/records/nights/2026-01-01",
+    "access": "writable"
+   },
+   {
+    "path": "<test>/cache/night-work/2026-01-01/probe",
+    "access": "writable",
+    "within": "<test>/cache/night-work/2026-01-01"
+   },
+   {
+    "path": "<test>/home/.cache/duncan/heavy-jobs",
+    "access": "writable",
+    "made": true
+   },
+   {
+    "path": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "access": "writable",
+    "from": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "made": true,
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [],
+  "home": "<test>/home",
+  "workingFolder": "<test>/cache/night-work/2026-01-01/probe",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "<test>/home/.cache/duncan/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "job, searched": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/install",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/home/documents",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/cache/night-work/2026-01-01",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/hooks",
+    "access": "read-only",
+    "from": "<test>/home/.claude/hooks",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/settings.json",
+    "access": "read-only",
+    "from": "<test>/home/.claude/settings.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/skills",
+    "access": "read-only",
+    "from": "<test>/home/.claude/skills",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/install/assistant/hand-over",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "stays": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/records/nights/2026-01-01",
+    "access": "writable"
+   },
+   {
+    "path": "<test>/cache/night-work/2026-01-01/probe",
+    "access": "writable",
+    "within": "<test>/cache/night-work/2026-01-01"
+   },
+   {
+    "path": "<test>/home/.cache/duncan/heavy-jobs",
+    "access": "writable",
+    "made": true
+   },
+   {
+    "path": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "access": "writable",
+    "from": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "made": true,
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [],
+  "home": "<test>/home",
+  "workingFolder": "<test>/cache/night-work/2026-01-01/probe",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "<test>/home/.cache/duncan/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "jobWithoutInstall": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/cache/night-work/2026-01-01/probe",
+    "access": "writable"
+   },
+   {
+    "path": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "access": "writable",
+    "from": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "made": true,
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [],
+  "home": "<test>/home",
+  "workingFolder": "<test>/cache/night-work/2026-01-01/probe",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "/tmp/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "jobWithoutInstall, searched": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/cache/night-work/2026-01-01/probe",
+    "access": "writable"
+   },
+   {
+    "path": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "access": "writable",
+    "from": "<test>/home/.claude/projects/<test-named>-cache-night-work-2026-01-01-probe",
+    "made": true,
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [],
+  "home": "<test>/home",
+  "workingFolder": "<test>/cache/night-work/2026-01-01/probe",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "/tmp/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "hostSession": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/install",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace",
+    "access": "writable"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/install/codebases",
+    "access": "writable",
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.claude",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.git",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/hooks",
+    "access": "read-only",
+    "from": "<test>/home/.claude/hooks",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/settings.json",
+    "access": "read-only",
+    "from": "<test>/home/.claude/settings.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/skills",
+    "access": "read-only",
+    "from": "<test>/home/.claude/skills",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/install/.ai/scratch",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/activity",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/hand-over",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "stays": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/codebases/duncan",
+    "access": "read-only",
+    "within": "<test>/install/codebases"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/codebases"
+   },
+   {
+    "path": "<test>/install/codebases/plain",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/codebases"
+   },
+   {
+    "path": "<test>/install/workspaces/main",
+    "access": "writable",
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/home/.cache/duncan/heavy-jobs",
+    "access": "writable",
+    "made": true
+   },
+   {
+    "path": "<test>/install/assistant/rules/after",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/called",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/events.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/notes.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/proposals",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/slips",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/self-improving/reminder-uses.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.claude",
+    "access": "read-only",
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.claude",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.git",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.claude",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/branches",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/commondir",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-dot",
+    "made": true,
+    "file": true,
+    "content": ".\n",
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/config",
+    "access": "read-only",
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/config.worktree",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-empty",
+    "made": true,
+    "file": true,
+    "content": "",
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/hooks",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/remotes",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/branches",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/commondir",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-dot",
+    "made": true,
+    "file": true,
+    "content": ".\n",
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/config",
+    "access": "read-only",
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/config.worktree",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-empty",
+    "made": true,
+    "file": true,
+    "content": "",
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/hooks",
+    "access": "read-only",
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/remotes",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/assistant/host/sessions/one/asked",
+    "access": "writable",
+    "within": "<test>/install"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [
+   "The session cannot see <test>/install/codebases/outside: it is a link to <test>/home/documents, outside the install. A checkout or a worktree inside <test>/install/codebases can be seen."
+  ],
+  "written": [
+   "<test>/install/workspaces/main",
+   "<test>/elsewhere/home-workspace",
+   "<test>/install/codebases",
+   "<test>/install/.ai/scratch"
+  ],
+  "repositories": [
+   "<test>/install/codebases/plain",
+   "<test>/install/workspaces/main",
+   "<test>/elsewhere/home-workspace",
+   "<test>/install/codebases/orders-api"
+  ],
+  "whole": [],
+  "home": "<test>/home",
+  "workingFolder": "<test>/install",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "<test>/home/.cache/duncan/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "hostSession, searched": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/install",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace",
+    "access": "writable"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/install/codebases",
+    "access": "writable",
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.claude",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace/.git",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/elsewhere/home-workspace"
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/hooks",
+    "access": "read-only",
+    "from": "<test>/home/.claude/hooks",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/settings.json",
+    "access": "read-only",
+    "from": "<test>/home/.claude/settings.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/skills",
+    "access": "read-only",
+    "from": "<test>/home/.claude/skills",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/install/.ai/scratch",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/activity",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/hand-over",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "stays": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/codebases/duncan",
+    "access": "read-only",
+    "within": "<test>/install/codebases"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/codebases"
+   },
+   {
+    "path": "<test>/install/codebases/plain",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/codebases"
+   },
+   {
+    "path": "<test>/install/workspaces/main",
+    "access": "writable",
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/home/.cache/duncan/heavy-jobs",
+    "access": "writable",
+    "made": true
+   },
+   {
+    "path": "<test>/install/assistant/rules/after",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/called",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/events.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/notes.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/proposals",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/slips",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/self-improving/reminder-uses.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.claude",
+    "access": "read-only",
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/codebases/orders-api"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.claude",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/codebases/plain/.git",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/plain"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.claude",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.cursor",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.gemini",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git",
+    "access": "writable",
+    "pin": true,
+    "within": "<test>/install/workspaces/main"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/branches",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/commondir",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-dot",
+    "made": true,
+    "file": true,
+    "content": ".\n",
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/config",
+    "access": "read-only",
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/config.worktree",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-empty",
+    "made": true,
+    "file": true,
+    "content": "",
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/hooks",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/codebases/orders-api/.git/remotes",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/codebases/orders-api/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/branches",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/commondir",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-dot",
+    "made": true,
+    "file": true,
+    "content": ".\n",
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/config",
+    "access": "read-only",
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/config.worktree",
+    "access": "read-only",
+    "from": "<test>/sessions/one/placed-empty",
+    "made": true,
+    "file": true,
+    "content": "",
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/hooks",
+    "access": "read-only",
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/workspaces/main/.git/remotes",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "placed": true,
+    "within": "<test>/install/workspaces/main/.git"
+   },
+   {
+    "path": "<test>/install/assistant/host/sessions/one/asked",
+    "access": "writable",
+    "within": "<test>/install"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [
+   "The session cannot see <test>/install/codebases/outside: it is a link to <test>/home/documents, outside the install. A checkout or a worktree inside <test>/install/codebases can be seen."
+  ],
+  "written": [
+   "<test>/install/workspaces/main",
+   "<test>/elsewhere/home-workspace",
+   "<test>/install/codebases",
+   "<test>/install/.ai/scratch"
+  ],
+  "repositories": [
+   "<test>/install/codebases/plain",
+   "<test>/install/workspaces/main",
+   "<test>/elsewhere/home-workspace",
+   "<test>/install/codebases/orders-api"
+  ],
+  "whole": [],
+  "home": "<test>/home",
+  "workingFolder": "<test>/install",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "<test>/home/.cache/duncan/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "question": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/install",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/hooks",
+    "access": "read-only",
+    "from": "<test>/home/.claude/hooks",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/settings.json",
+    "access": "read-only",
+    "from": "<test>/home/.claude/settings.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/skills",
+    "access": "read-only",
+    "from": "<test>/home/.claude/skills",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/install/assistant/activity",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/hand-over",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "stays": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/after",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/called",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/events.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/slips",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/self-improving/reminder-uses.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [
+   "The session cannot see <test>/install/codebases/outside: it is a link to <test>/home/documents, outside the install. A checkout or a worktree inside <test>/install/codebases can be seen."
+  ],
+  "home": "<test>/home",
+  "workingFolder": "<test>/install",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "<test>/home/.cache/duncan/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ },
+ "question, searched": {
+  "paths": [
+   {
+    "path": "/tmp",
+    "access": "writable",
+    "from": "<test>/sessions/one/tmp",
+    "made": true
+   },
+   {
+    "path": "<test>/install",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/system",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/elsewhere/home-workspace",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.claude",
+    "access": "writable",
+    "from": "<test>/sessions/one/cli",
+    "made": true
+   },
+   {
+    "path": "<test>/home/.claude/.credentials.json",
+    "access": "writable",
+    "from": "<test>/home/.claude/.credentials.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/hooks",
+    "access": "read-only",
+    "from": "<test>/home/.claude/hooks",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/settings.json",
+    "access": "read-only",
+    "from": "<test>/home/.claude/settings.json",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/home/.claude/skills",
+    "access": "read-only",
+    "from": "<test>/home/.claude/skills",
+    "within": "<test>/home/.claude"
+   },
+   {
+    "path": "<test>/install/assistant/activity",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/hand-over",
+    "access": "read-only",
+    "from": "<test>/sessions/one/empty",
+    "made": true,
+    "stays": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/after",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/called",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/events.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/rules/slips",
+    "access": "writable",
+    "made": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/install/assistant/self-improving/reminder-uses.jsonl",
+    "access": "writable",
+    "made": true,
+    "file": true,
+    "within": "<test>/install"
+   },
+   {
+    "path": "<test>/home/.local/share/claude/versions",
+    "access": "read-only"
+   },
+   {
+    "path": "<test>/home/.nvm/versions/node/v24.0.0",
+    "access": "read-only"
+   }
+  ],
+  "links": [
+   {
+    "path": "/bin",
+    "target": "usr/bin"
+   },
+   {
+    "path": "<test>/home/.local/bin/claude",
+    "target": "<test>/home/.local/share/claude/versions/2.0.0"
+   }
+  ],
+  "hidden": [],
+  "spared": {
+   "folders": [
+    "<test>/home/.local/share/claude/versions",
+    "<test>/home/.nvm/versions/node/v24.0.0",
+    "<test>/system",
+    "<test>/home/.claude/settings.json",
+    "<test>/home/.claude/hooks",
+    "<test>/home/.claude/plugins",
+    "<test>/home/.claude/skills",
+    "<test>/home/.claude/commands",
+    "<test>/install/codebases/duncan",
+    "<test>/install/.claude",
+    "<test>/install/.gemini",
+    "<test>/install/.cursor",
+    "<test>/install/.ai"
+   ],
+   "filesOf": "<test>/install"
+  },
+  "notes": [
+   "The session cannot see <test>/install/codebases/outside: it is a link to <test>/home/documents, outside the install. A checkout or a worktree inside <test>/install/codebases can be seen."
+  ],
+  "home": "<test>/home",
+  "workingFolder": "<test>/install",
+  "temporaryFolder": "/tmp",
+  "environment": {
+   "LANG": "C",
+   "AI_HEAVY_JOBS_DIR": "<test>/home/.cache/duncan/heavy-jobs",
+   "HOME": "<test>/home",
+   "TMPDIR": "/tmp",
+   "CLAUDE_CONFIG_DIR": "<test>/home/.claude"
+  },
+  "doors": []
+ }
+}

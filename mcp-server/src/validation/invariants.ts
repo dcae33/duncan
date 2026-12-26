@@ -23,7 +23,7 @@ import { readOrInitLedger, isTerminalTaskStatus } from "../utils/history.js";
 import { classifyPlanArchival } from "./archived-plans.js";
 import { config } from "../config.js";
 import { checkKnowledge } from "../knowledge/checks.js";
-import { rootsFromProjectsDir } from "../knowledge/layout.js";
+import { rootsFromProjectsDir, type KnowledgeRoots } from "../knowledge/layout.js";
 
 export interface Violation {
   /** Stable rule identifier, e.g. "implements-fr-resolves". */
@@ -205,6 +205,8 @@ export interface DetectOptions {
    * (a workspace's). Omitted, the root is derived from the legacy layout.
    */
   readonly rootDir?: string;
+  /** The mounted workspaces with their boundaries, in workspace mode. Omitted, the repo config's. */
+  readonly workspaces?: KnowledgeRoots["workspaces"];
 }
 
 /**
@@ -605,7 +607,9 @@ async function knowledgeViolations(project: string, options: DetectOptions): Pro
   // mode, where the projects folder is not three levels below it. Legacy mode derives it as before.
   const projectsDir = options.projectsDir ?? projectsDirFor(project);
   const rootDir = options.rootDir ?? (options.projectsDir === undefined && config.instance?.mode === "instance" ? config.rootDir : undefined);
-  return checkKnowledge(rootsFromProjectsDir(projectsDir, rootDir), project);
+  // Left out, every name on a page would pass as one that may be told.
+  const workspaces = options.workspaces ?? (config.instance?.mode === "instance" ? config.instance.workspaces : undefined);
+  return checkKnowledge({ ...rootsFromProjectsDir(projectsDir, rootDir), ...(workspaces === undefined ? {} : { workspaces }) }, project);
 }
 
 /** Run all cross-artifact invariants for a project and aggregate violations. */

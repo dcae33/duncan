@@ -18,9 +18,11 @@ import { isNamedLocally, writeRefusal, type OwnName } from "../utils/local-reque
 import { createNetworkServer, ownNameOf, type NetworkHost, type NetworkServer } from "../host/network.js";
 import { NOT_THE_PERSONS_BROWSER, PASS_LINK_PATH, PASS_SCRIPT, PASS_SCRIPT_PATH, type HostPass } from "../host/pass.js";
 import { linkWhoAsks, type Asker, type Hold, type WhoAsks } from "../host/who-asks.js";
+import { createProgramServer, type ProgramServerOptions } from "../host/program-server.js";
 import type { HostRuns, NewSessionClass } from "../host/runs.js";
 import { eventsAfter, followSession, placeOf } from "../host/follow.js";
-import { isSessionId, listSessions, readEvents, readSession, type HostSessionRecord } from "../host/sessions.js";
+import { formSentence, NO_REACH_HERE, NOT_A_REACH, reachSchema, READS, SURFACE_PARTS, SURFACE_VERSION, WRITES, type SurfaceRead, type WriteCommand } from "../host/surface.js";
+import { isSessionId, isSessionName, listSessions, NOT_A_NAME, readEvents, readSession, type HostSessionRecord } from "../host/sessions.js";
 import { readSessionItems } from "../host/reading.js";
 import { reportedModelOf, workSignOf } from "../host/work-sign.js";
 import { goOnMessage } from "../host/recovery.js";
@@ -72,52 +74,52 @@ const WRITE_CORES: Record<string, (data: any, deps?: CoreDeps) => Promise<any>> 
 /** What a write of a session answers: the host's function's answer, or its refusal in its own words. */
 type SessionAnswer = { answer: unknown } | { refused: string };
 
-const sessionId = z.string().min(1);
-const words = z.string().optional();
-// A message of spaces alone is none: the agent's program would refuse it in its own words.
-const written = z.string().regex(/\S/);
-const questionAnswer = z.union([z.strictObject({ choices: z.array(z.string()) }), z.strictObject({ words: z.string() })]);
+type SessionWrite = (runs: HostRuns, body: unknown, device: Asker | undefined, isForProgram: boolean) => Promise<SessionAnswer>;
 
-type SessionWrite = (runs: HostRuns, body: unknown, device: Asker | undefined) => Promise<SessionAnswer>;
-
-/** A body of one of the session's writes: its form, the sentence that says the form when a body is not of it, and the host's function it calls. */
-function sessionWrite<T>(form: z.ZodType<T>, says: string, act: (runs: HostRuns, body: T, device: Asker | undefined) => Promise<SessionAnswer> | SessionAnswer): SessionWrite {
-  return async (runs, body, device) => {
-    const checked = form.safeParse(body);
-    return checked.success ? act(runs, checked.data, device) : { refused: `The request is not of the form this address takes: send ${says}.` };
+/** A write's body is read by the form the surface states for it, and handed to the host's own function. */
+function sessionWrite<C extends WriteCommand>(
+  command: C,
+  act: (runs: HostRuns, body: z.output<(typeof WRITES)[C]["body"]> & { name?: string }, device: Asker | undefined) => Promise<SessionAnswer> | SessionAnswer,
+): SessionWrite {
+  return async (runs, body, device, isForProgram) => {
+    // A reach has sentences of its own, so that one sent where none is taken is not merely a body of a wrong form.
+    if (typeof body === "object" && body !== null && "reach" in body) {
+      if (command !== "session-start") return { refused: NO_REACH_HERE };
+      if (!reachSchema.safeParse(body.reach).success) return { refused: NOT_A_REACH };
+    }
+    const checked = WRITES[command].body.safeParse(body);
+    if (!checked.success) return { refused: `The request is not of the form this address takes: send ${formSentence(command, isForProgram)}.` };
+    const given = checked.data as { name?: unknown };
+    // Before any session is looked for, so that the refusal tells nothing of one.
+    if (given.name !== undefined && !isSessionName(given.name)) return { refused: NOT_A_NAME };
+    return act(runs, checked.data as z.output<(typeof WRITES)[C]["body"]> & { name?: string }, device);
   };
 }
 
 /** Whatever a function answers that is not a refusal is its answer. */
 const answered = (result: object): SessionAnswer => ("refused" in result && typeof result.refused === "string" ? { refused: result.refused } : { answer: result });
 
+/** A start given a name is answered as a read of it is. */
+const begun = (name: string | undefined, result: ReturnType<HostRuns["start"]>): SessionAnswer => answered("session" in result ? { ...result, session: shownTo(name, result.session) } : result);
+
 /** The writes that act on the host's sessions, each calling the host's own function. */
-const SESSION_WRITES: Record<string, SessionWrite> = {
-  "session-start": sessionWrite(
-    z.strictObject({ project: z.string().nullable(), words: written, modelClass: z.string().optional() }),
-    `{"project": the name of a project or null, "words": what is wanted, "modelClass": one of ${MODEL_CLASSES.join(", ")}, which may be left out}`,
-    (runs, body, device) => answered(runs.start(device === undefined ? body : { ...body, device })),
+const SESSION_WRITES: Record<WriteCommand, SessionWrite> = {
+  "session-start": sessionWrite("session-start", (runs, { reach, ...body }, device) =>
+    begun(body.name, runs.start({ ...body, ...(device === undefined ? {} : { device }), ...(reach === undefined ? {} : { reach: { read: reach.read ?? [], write: reach.write ?? [] } }) })),
   ),
-  "session-ask": sessionWrite(z.strictObject({ words: written }), '{"words": what you want to know}', (runs, body, device) => answered(runs.ask(device === undefined ? body : { ...body, device }))),
-  "session-send": sessionWrite(z.strictObject({ session: sessionId, text: written }), '{"session": its identifier, "text": the message}', (runs, body) => answered(runs.send(body.session, body.text))),
-  "session-take-back": sessionWrite(z.strictObject({ session: sessionId, message: z.string().min(1) }), '{"session": its identifier, "message": the identifier of the waiting message}', (runs, body) => answered(runs.takeBack(body.session, body.message))),
-  "session-stop": sessionWrite(z.strictObject({ session: sessionId }), '{"session": its identifier}', async (runs, body) => {
-    const stopped = await runs.stop(body.session);
+  "session-ask": sessionWrite("session-ask", (runs, body, device) => begun(body.name, runs.ask(device === undefined ? body : { ...body, device }))),
+  "session-send": sessionWrite("session-send", (runs, body) => answered(runs.send(body.session, body.text, body.name, body.capUsd))),
+  "session-take-back": sessionWrite("session-take-back", (runs, body) => answered(runs.takeBack(body.session, body.message, body.name))),
+  "session-stop": sessionWrite("session-stop", async (runs, body) => {
+    const stopped = await runs.stop(body.session, body.name);
     return stopped.stopped ? { answer: stopped } : { refused: stopped.sentence };
   }),
-  "session-go-on": sessionWrite(z.strictObject({ session: sessionId }), '{"session": its identifier}', (runs, body) => answered(runs.goOn(body.session))),
-  "session-answer-step": sessionWrite(
-    z.strictObject({ session: sessionId, step: z.string().min(1), decision: z.enum(["allow", "refuse"]), words }),
-    '{"session": its identifier, "step": the identifier of the step, "decision": "allow" or "refuse", "words": for the agent, with a refusal only}',
-    (runs, body) => answered(runs.approvals.answerStep(body.session, body.step, body.decision === "allow" ? { decision: "allow" } : { decision: "refuse", ...(body.words === undefined ? {} : { words: body.words }) })),
+  "session-go-on": sessionWrite("session-go-on", (runs, body) => answered(runs.goOn(body.session, body.name, body.capUsd))),
+  "session-answer-step": sessionWrite("session-answer-step", (runs, body) =>
+    answered(runs.approvals.answerStep(body.session, body.step, body.decision === "allow" ? { decision: "allow" } : { decision: "refuse", ...(body.words === undefined ? {} : { words: body.words }) }, body.name)),
   ),
-  "session-answer-question": sessionWrite(
-    z.union([
-      z.strictObject({ session: sessionId, step: z.string().min(1), decision: z.literal("answer"), answers: z.record(z.string(), questionAnswer) }),
-      z.strictObject({ session: sessionId, step: z.string().min(1), decision: z.literal("refuse"), words }),
-    ]),
-    '{"session": its identifier, "step": the identifier of the question, "decision": "answer" with "answers" (for each question, {"choices": [labels]} or {"words": your own}), or "refuse" with "words" for the agent}',
-    (runs, body) => answered(runs.approvals.answerQuestion(body.session, body.step, body.decision === "answer" ? { decision: "answer", answers: body.answers } : { decision: "refuse", ...(body.words === undefined ? {} : { words: body.words }) })),
+  "session-answer-question": sessionWrite("session-answer-question", (runs, body) =>
+    answered(runs.approvals.answerQuestion(body.session, body.step, body.decision === "answer" ? { decision: "answer", answers: body.answers } : { decision: "refuse", ...(body.words === undefined ? {} : { words: body.words }) }, body.name)),
   ),
 };
 
@@ -155,6 +157,8 @@ export interface ServeContext {
   who?: WhoAsks;
   /** The name the server answers to once it is open to other devices. */
   ownName?: OwnName;
+  /** Set on a host a program runs, which refuses what an address of a session does not know. */
+  isForProgram?: boolean;
   /** The most a write's body may be; no bound on a server for this machine alone. */
   bodyBytes?: number;
   /** A known device sent the request, which was checked. */
@@ -391,7 +395,8 @@ function refuseBody(res: ServerResponse, error: unknown): void {
 }
 
 /** One write of a session: the body read and checked, the host's own function called, its refusal answered in its own words as the other writes' refusals are. */
-async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, write: SessionWrite, runs: HostRuns | undefined, device: Asker | undefined, stillKnown: () => boolean, refusal: string, bodyBytes: number | undefined): Promise<void> {
+async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, write: SessionWrite, ctx: ServeContext, device: Asker | undefined, stillKnown: () => boolean, refusal: string, inAddress: string | undefined): Promise<void> {
+  const { runs, bodyBytes, isForProgram } = ctx;
   if (runs === undefined) {
     send(res, 404, JSON.stringify({ error: "This console runs no sessions: they are started by the host that serve starts." }), "application/json");
     return;
@@ -409,7 +414,7 @@ async function handleSessionWrite(req: IncomingMessage, res: ServerResponse, wri
   }
   let answer: SessionAnswer;
   try {
-    answer = await write(runs, body, device);
+    answer = inAddress === undefined ? await write(runs, body, device, isForProgram === true) : { refused: inAddress };
   } catch (error) {
     send(res, 500, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }), "application/json");
     return;
@@ -438,57 +443,6 @@ const sessionAsHeld = (runs: HostRuns | undefined, id: string): HostSessionRecor
   const record = readSession(config.rootDir, id);
   return record === undefined ? undefined : asHeld(runs, record);
 };
-
-/**
- * The reads of the host's sessions, which change nothing and ask for no pass: the list, one session's
- * record, its events after a place, and the stream of its events as they are written. All of it comes
- * from the files under assistant/host, so it is right after the host started again too.
- */
-function handleSessionRead(req: IncomingMessage, res: ServerResponse, url: URL, id: string | undefined, part: string | undefined, held: (end: () => void) => Hold, pingMs: number = STREAM_PING_MS, runs?: HostRuns): void {
-  const root = config.rootDir;
-  if (id === undefined) {
-    sendData(res, 200, sessionsAsHeld(runs));
-    return;
-  }
-  const record = isSessionId(id) ? sessionAsHeld(runs, id) : undefined;
-  if (record === undefined) {
-    send(res, 404, "Session not found", "text/plain");
-    return;
-  }
-  if (part === undefined) {
-    sendData(res, 200, record);
-    return;
-  }
-  const named = part === "stream" && req.headers["last-event-id"] !== undefined ? String(req.headers["last-event-id"]) : (url.searchParams.get("after") ?? "0");
-  const after = placeOf(named);
-  if (after === undefined) {
-    sendData(res, 400, { error: NOT_A_PLACE });
-    return;
-  }
-  if (part === "events") {
-    const events = eventsAfter(root, id, after);
-    sendData(res, 200, { events, last: events.at(-1)?.place ?? after });
-    return;
-  }
-  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-content-type-options": "nosniff" });
-  res.write(": following\n\n");
-  const hold = held(() => res.destroy());
-  const write = (text: string): void => {
-    if (hold.stillHeld()) res.write(text);
-    else res.destroy();
-  };
-  const stop = followSession(root, id, after, {
-    event: (placed) => write(`id: ${placed.place}\nevent: line\ndata: ${JSON.stringify(placed.event)}\n\n`),
-    state: (now) => write(`event: state\ndata: ${JSON.stringify(now)}\n\n`),
-  });
-  // A stream that was cut without a word is told apart from a quiet one only by this.
-  const ping = setInterval(() => write("event: ping\ndata: {}\n\n"), pingMs).unref();
-  res.on("close", () => {
-    clearInterval(ping);
-    stop();
-    hold.release();
-  });
-}
 
 async function handleDeviceWrite(req: IncomingMessage, res: ServerResponse, name: string, ctx: ServeContext, stillKnown: () => boolean, refusal: string): Promise<void> {
   if (ctx.devices === undefined) {
@@ -522,9 +476,10 @@ function knownCredentials(): string[] {
   const root = config.rootDir;
   const workspaces = config.workspaces ?? [];
   try {
-    const { setting } = readModelSetting(root, workspaces);
-    if (setting?.credentialFile === undefined) return [];
-    return [readCredential(setting.credentialFile, [root, ...workspaces.map((workspace) => workspace.dir)]).value];
+    const reading = readModelSetting(root, workspaces);
+    const file = reading.setting?.credentialFile ?? reading.credentialFile;
+    if (file === undefined) return [];
+    return [readCredential(file, [root, ...workspaces.map((workspace) => workspace.dir)]).value];
   } catch {
     return [];
   }
@@ -546,13 +501,19 @@ function classChoice(projects: readonly string[], runs: HostRuns | undefined): C
   return { ...(names === undefined ? {} : { names }), noProject: classOf(null), projects: Object.fromEntries(projects.map((project) => [project, classOf(project)])) };
 }
 
+const isWaiting = (record: HostSessionRecord): boolean => record.state === "waiting-for-person";
+
+function longestWaiting(waiting: readonly HostSessionRecord[]): HostSessionRecord | undefined {
+  const since = (record: HostSessionRecord): string => record.held?.[0]?.at ?? record.changedAt;
+  return waiting.reduce<HostSessionRecord | undefined>((first, record) => (first === undefined || since(record) < since(first) ? record : first), undefined);
+}
+
 /** The sessions that wait for the person, for the mark at the top of every page the host draws: how many, and the one that has waited longest. */
 function waitingNow(page?: string): WaitingSessions | undefined {
-  const all = listSessions(config.rootDir).sessions.filter((record) => record.state === "waiting-for-person");
+  const all = listSessions(config.rootDir).sessions.filter(isWaiting);
   const here = all.find((record) => record.id === page)?.held?.[0]?.id;
   const waiting = here === undefined ? all : all.filter((record) => record.id !== page);
-  const since = (record: HostSessionRecord): string => record.held?.[0]?.at ?? record.changedAt;
-  const oldest = waiting.reduce<HostSessionRecord | undefined>((first, record) => (first === undefined || since(record) < since(first) ? record : first), undefined);
+  const oldest = longestWaiting(waiting);
   if (oldest === undefined && here === undefined) return undefined;
   return { count: waiting.length, oldest: oldest?.id ?? "", ...(here === undefined ? {} : { here }) };
 }
@@ -675,9 +636,188 @@ async function sendDeskPage(res: ServerResponse, id: string, ctx: ServeContext):
   sendSessionPage(res, ctx, renderDeskPage({ ...read, hidden: knownCredentials(), now: new Date() }), deskPageStyleElement());
 }
 
-/** An address for each kind of page or read the router knows: a new kind without one does not compile. */
-const EXAMPLE_ADDRESSES: Record<Exclude<ReturnType<typeof routeForPath>["kind"], "none">, (session: string) => string> = {
-  portfolio: () => "/",
+/**
+ * The reads of the host's sessions, which change nothing and ask for no pass: the list, one session's
+ * record, its events after a place, and the stream of its events as they are written. All of it comes
+ * from the files under assistant/host, so it is right after the host started again too.
+ */
+
+/** A request for one of the reads, its name already of the right form. */
+interface AskedRead {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  ctx: ServeContext;
+  /** The context that knows who asks, for a page that tells them what is new. */
+  forThis: ServeContext;
+  held: (end: () => void) => Hold;
+  /** The identifier in the address, empty where the read is of no one session. */
+  id: string;
+  name: string | undefined;
+}
+
+export interface SessionRead {
+  /** The address, for the server's list of its own. */
+  address: (session: string) => string;
+  /** The identifier in a path of this read, empty for a read of no one session; undefined for another path. */
+  of: (path: string) => string | undefined;
+  takesName: boolean;
+  /** Part of what a program is promised, which the console's own pages are not. */
+  isSurface: boolean;
+  /** The entries of the query it knows besides the name. */
+  entries: readonly string[];
+  answer: (asked: AskedRead) => void | Promise<void>;
+}
+
+/** A read given a name tells no place in the line, which would tell of others. */
+function shownTo(name: string | undefined, record: HostSessionRecord): HostSessionRecord {
+  if (name === undefined) return record;
+  const { place: _place, ...alone } = record;
+  return alone;
+}
+
+const isOfName = (name: string | undefined) => (record: HostSessionRecord): boolean => name === undefined || record.name === name;
+
+/** The session a read is for; one of another name is as one that does not exist, and is looked for before anything else is judged. */
+function sessionToRead({ res, ctx, id, name }: AskedRead): HostSessionRecord | undefined {
+  const record = isSessionId(id) ? sessionAsHeld(ctx.runs, id) : undefined;
+  if (record !== undefined && isOfName(name)(record)) return record;
+  send(res, 404, "Session not found", "text/plain");
+  return undefined;
+}
+
+function answerSessionList({ res, ctx, name }: AskedRead): void {
+  const list = sessionsAsHeld(ctx.runs);
+  // What could not be read has no name anyone can tell, so a list for one name leaves it out.
+  sendData(res, 200, name === undefined ? list : { sessions: list.sessions.filter(isOfName(name)).map((record) => shownTo(name, record)) });
+}
+
+function answerSession(asked: AskedRead): void {
+  const record = sessionToRead(asked);
+  if (record !== undefined) sendData(asked.res, 200, shownTo(asked.name, record));
+}
+
+function answerSessionEvents(asked: AskedRead): void {
+  if (sessionToRead(asked) === undefined) return;
+  const after = placeOf(asked.url.searchParams.get("after") ?? "0");
+  if (after === undefined) {
+    sendData(asked.res, 400, { error: NOT_A_PLACE });
+    return;
+  }
+  const events = eventsAfter(config.rootDir, asked.id, after);
+  sendData(asked.res, 200, { events, last: events.at(-1)?.place ?? after });
+}
+
+function answerSessionStream(asked: AskedRead): void {
+  const { req, res, url, ctx, id, name } = asked;
+  if (sessionToRead(asked) === undefined) return;
+  const last = req.headers["last-event-id"];
+  const after = placeOf(last === undefined ? (url.searchParams.get("after") ?? "0") : String(last));
+  if (after === undefined) {
+    sendData(res, 400, { error: NOT_A_PLACE });
+    return;
+  }
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-content-type-options": "nosniff" });
+  res.write(": following\n\n");
+  const hold = asked.held(() => res.destroy());
+  const write = (text: string): void => {
+    if (hold.stillHeld()) res.write(text);
+    else res.destroy();
+  };
+  const stop = followSession(config.rootDir, id, after, {
+    event: (placed) => write(`id: ${placed.place}\nevent: line\ndata: ${JSON.stringify(placed.event)}\n\n`),
+    state: (now) => write(`event: state\ndata: ${JSON.stringify(shownTo(name, now))}\n\n`),
+  });
+  // A stream that was cut without a word is told apart from a quiet one only by this.
+  const ping = setInterval(() => write("event: ping\ndata: {}\n\n"), ctx.pingMs ?? STREAM_PING_MS).unref();
+  res.on("close", () => {
+    clearInterval(ping);
+    stop();
+    hold.release();
+  });
+}
+
+/** How many of a name's sessions, or of all, wait for their person, and which has waited longest. */
+function answerWaiting({ res, name }: AskedRead): void {
+  const waiting = listSessions(config.rootDir).sessions.filter(isOfName(name)).filter(isWaiting);
+  sendData(res, 200, { count: waiting.length, oldest: longestWaiting(waiting)?.id ?? null });
+}
+
+const pathLike = (pattern: RegExp) => (path: string): string | undefined => {
+  const found = pattern.exec(path);
+  return found === null ? undefined : (found[1] ?? "");
+};
+
+function answerSurface({ res }: AskedRead): void {
+  sendData(res, 200, { version: SURFACE_VERSION, parts: SURFACE_PARTS } satisfies z.output<(typeof READS)["surface"]["answers"]>);
+}
+
+/** A read the surface states: its address and what it takes come from there. */
+const surfaceRead = ({ path, takesName, query }: SurfaceRead, answer: SessionRead["answer"]): SessionRead => ({
+  address: (session) => path.replace("{id}", session),
+  of: pathLike(new RegExp(`^${path.replace("{id}", "([^/]+)")}$`)),
+  takesName,
+  isSurface: true,
+  entries: query,
+  answer,
+});
+
+const pageOf = (kind: "portfolio" | "session" | "session-items" | "desk") => (path: string): string | undefined => {
+  const route = routeForPath(path);
+  return route.kind !== kind ? undefined : "id" in route ? route.id : "";
+};
+
+/** A page of the console's own: it takes no name and is no part of what a program is promised. */
+const consolePage = (kind: Parameters<typeof pageOf>[0], address: SessionRead["address"], answer: SessionRead["answer"]): SessionRead => ({ address, of: pageOf(kind), takesName: false, isSurface: false, entries: [], answer });
+
+/** Every read that shows sessions: the server answers them from here and lists their addresses from here. */
+export const SESSION_READS: readonly SessionRead[] = [
+  surfaceRead(READS.list, answerSessionList),
+  surfaceRead(READS.session, answerSession),
+  surfaceRead(READS.events, answerSessionEvents),
+  surfaceRead(READS.stream, answerSessionStream),
+  surfaceRead(READS.waiting, answerWaiting),
+  surfaceRead(READS.surface, answerSurface),
+  consolePage("portfolio", () => "/", ({ res, forThis }) => sendFirstPage(res, forThis)),
+  consolePage("session", (session) => `/sessions/${session}`, ({ res, forThis, id }) => sendHostSessionPage(res, forThis, id)),
+  consolePage("session-items", (session) => `/sessions/${session}/items`, ({ res, url, ctx, id }) => sendHostSessionPart(res, ctx, id, url, ctx.now?.() ?? new Date())),
+  consolePage("desk", (session) => `/desk/${session}`, ({ res, forThis, id }) => sendDeskPage(res, id, forThis)),
+];
+
+const ONE_NAME = "An address takes one name: it was given more than once. Nothing was answered.";
+const NO_NAME_HERE = "This page of the console takes no name. Nothing was answered.";
+const UNKNOWN_ENTRY = "This address does not know an entry of the query it was given. Nothing was answered.";
+const NAME_IN_BODY = "A write takes the name in the body alone, never in the address. Nothing was done.";
+const NOTHING_IN_ADDRESS = "A write takes what it is given in the body alone: its address takes no query. Nothing was done.";
+
+/** Why a write's address is refused; a person's host passes over what it does not know, as it did. */
+function refusedInAddress(url: URL, ctx: ServeContext): string | undefined {
+  if (url.searchParams.has("name")) return NAME_IN_BODY;
+  return ctx.isForProgram === true && [...url.searchParams].length > 0 ? NOTHING_IN_ADDRESS : undefined;
+}
+
+/** Judge what the query of a read says before any session is looked for, then answer it. */
+async function answerRead(read: SessionRead, asked: Omit<AskedRead, "name">): Promise<void> {
+  const { res, url, ctx } = asked;
+  const names = url.searchParams.getAll("name");
+  const known = [...read.entries, ...(read.takesName ? ["name"] : [])];
+  // A misspelt name passed over would answer for all to a program that thinks it asked for one.
+  const isUnknown = ctx.isForProgram === true && read.isSurface && [...url.searchParams.keys()].some((entry) => !known.includes(entry));
+  const refused = isUnknown
+    ? UNKNOWN_ENTRY
+    : !read.takesName
+      ? ctx.isForProgram === true && names.length > 0 ? NO_NAME_HERE : undefined
+      : names.length > 1
+        ? ONE_NAME
+        : names.length === 1 && !isSessionName(names[0])
+          ? NOT_A_NAME
+          : undefined;
+  if (refused !== undefined) sendData(res, 400, { error: refused });
+  else await read.answer({ ...asked, name: read.takesName ? names[0] : undefined });
+}
+
+/** An address for each kind of page the router knows that shows no sessions: a new kind without one, or without a read of sessions, does not compile. */
+const EXAMPLE_ADDRESSES: Record<Exclude<ReturnType<typeof routeForPath>["kind"], "none" | Parameters<typeof pageOf>[0]>, (session: string) => string> = {
   project: () => "/alpha.html",
   cards: () => "/cards/alpha/m1",
   timeline: () => "/timeline/alpha/m1",
@@ -686,9 +826,6 @@ const EXAMPLE_ADDRESSES: Record<Exclude<ReturnType<typeof routeForPath>["kind"],
   "what-changed": () => "/what-changed/alpha/page",
   rules: () => "/rules",
   devices: () => "/devices",
-  session: (session) => `/sessions/${session}`,
-  "session-items": (session) => `/sessions/${session}/items`,
-  desk: (session) => `/desk/${session}`,
 };
 
 /** The addresses the host answers, for the test that walks them all. */
@@ -697,10 +834,7 @@ export function hostAddresses(session: string): { method: "GET" | "POST"; path: 
     ...Object.values(EXAMPLE_ADDRESSES).map((address) => address(session)),
     "/index.html",
     "/events",
-    "/host/sessions",
-    `/host/sessions/${session}`,
-    `/host/sessions/${session}/events`,
-    `/host/sessions/${session}/stream`,
+    ...SESSION_READS.map((read) => read.address(session)),
     ...Object.keys(SCRIPTS),
     PASS_LINK_PATH,
   ];
@@ -735,7 +869,7 @@ export async function handleRequest(
         if (res.statusCode === 200) ctx.onKnown?.(req);
         return;
       }
-      if (!isNamed || !isFirstVisit(req)) ctx.onRefused?.(req);
+      if (who.askerIsNoDevice === true || !isNamed || !isFirstVisit(req)) ctx.onRefused?.(req);
       sendStranger(res, who);
       return;
     }
@@ -780,9 +914,9 @@ export async function handleRequest(
       return;
     }
     // Only a name of its own: a name every object has, such as toString, is no address.
-    const sessionWrite = Object.hasOwn(SESSION_WRITES, apiMatch[1]) ? SESSION_WRITES[apiMatch[1]] : undefined;
+    const sessionWrite = Object.hasOwn(SESSION_WRITES, apiMatch[1]) ? SESSION_WRITES[apiMatch[1] as WriteCommand] : undefined;
     if (Object.hasOwn(DEVICE_WRITES, apiMatch[1])) await handleDeviceWrite(req, res, apiMatch[1], ctx, stillKnown, unknown);
-    else if (sessionWrite !== undefined) await handleSessionWrite(req, res, sessionWrite, ctx.runs, who?.everyAddress === true ? changer : undefined, stillKnown, unknown, ctx.bodyBytes);
+    else if (sessionWrite !== undefined) await handleSessionWrite(req, res, sessionWrite, ctx, who?.everyAddress === true && who.askerIsNoDevice !== true ? changer : undefined, stillKnown, unknown, refusedInAddress(url, ctx));
     else await handleWrite(req, res, apiMatch[1], ctx, stillKnown, unknown);
     return;
   }
@@ -805,31 +939,16 @@ export async function handleRequest(
     return;
   }
 
-  const sessionMatch = url.pathname.match(/^\/host\/sessions(?:\/([^/]+)(?:\/(events|stream))?)?$/);
   try {
-    if (sessionMatch) {
-      handleSessionRead(req, res, url, sessionMatch[1], sessionMatch[2], held, ctx.pingMs, ctx.runs);
+    for (const read of SESSION_READS) {
+      const id = read.of(url.pathname);
+      if (id === undefined) continue;
+      await answerRead(read, { req, res, url, ctx, forThis, held, id });
       return;
     }
     if (Object.hasOwn(SCRIPTS, url.pathname)) {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" });
       res.end(SCRIPTS[url.pathname]);
-      return;
-    }
-    if (route.kind === "portfolio") {
-      await sendFirstPage(res, forThis);
-      return;
-    }
-    if (route.kind === "session") {
-      sendHostSessionPage(res, forThis, route.id);
-      return;
-    }
-    if (route.kind === "session-items") {
-      sendHostSessionPart(res, ctx, route.id, url, ctx.now?.() ?? new Date());
-      return;
-    }
-    if (route.kind === "desk") {
-      await sendDeskPage(res, route.id, forThis);
       return;
     }
     if (route.kind === "devices") {
@@ -898,7 +1017,7 @@ export async function handleRequest(
  */
 export function startServer(
   port: number = DEFAULT_SERVE_PORT,
-  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; who?: WhoAsks; runs?: HostRuns; vendorFolder?: string; now?: () => Date; network?: NetworkHost; devices?: DevicePages; pingMs?: number; person?: string } = {},
+  options: { currentVersion?: string; core?: CoreDeps; pages?: readonly HandedPage[]; pass?: HostPass; who?: WhoAsks; runs?: HostRuns; vendorFolder?: string; now?: () => Date; network?: NetworkHost; devices?: DevicePages; pingMs?: number; person?: string; program?: ProgramServerOptions } = {},
 ): Promise<ServeHandle> {
   const broadcaster = createBroadcaster();
   const ctx: ServeContext = {
@@ -922,8 +1041,18 @@ export function startServer(
   };
   // Nothing listens beyond this machine without encryption and a way in that asks on every address.
   if (options.network !== undefined && options.who?.everyAddress !== true) return Promise.reject(new Error("The host is opened to other devices only with pairing, which asks who it is on every address."));
+  const { who } = options;
+  if (options.program !== undefined && (who?.everyAddress !== true || options.network !== undefined)) return Promise.reject(new Error("A host a program runs is for this machine alone, and asks for the pass on every address."));
   const network = options.network === undefined ? undefined : createNetworkServer(options.network, onRequest);
-  const server = network?.server ?? createServer(onRequest);
+  const program = options.program === undefined ? undefined : createProgramServer(options.program, (request) => who?.asks(request) !== undefined, onRequest);
+  const server = network?.server ?? program?.server ?? createServer(onRequest);
+  if (program !== undefined && options.program !== undefined) {
+    const { refused } = options.program;
+    ctx.isForProgram = true;
+    ctx.bodyBytes = program.limits.bodyBytes;
+    ctx.onKnown = program.admit;
+    ctx.onRefused = () => refused();
+  }
   if (network !== undefined && options.network !== undefined) {
     const { refusals } = options.network;
     ctx.bodyBytes = network.limits.bodyBytes;
@@ -945,6 +1074,7 @@ export function startServer(
       // Nothing of a server that does not listen stays behind: the way tries again every few seconds.
       watcher.close();
       network?.close();
+      program?.close();
       reject(error);
     };
     server.once("error", onFailedOpening);
@@ -964,6 +1094,7 @@ export function startServer(
           new Promise<void>((res) => {
             watcher.close();
             network?.close();
+            program?.close();
             server.close(() => res());
             // Keep-alive SSE connections would otherwise hold close() open forever.
             server.closeAllConnections();

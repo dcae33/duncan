@@ -7,11 +7,11 @@ import { join } from "node:path";
  * where the starter gives one. Its environment
  * may hold FAKE_SOURCE (the source to name instead; "absent" leaves the field out), FAKE_HANG (wait after
  * the first event), FAKE_ASK (ask the service for a message, and give its answer as the result), FAKE_ECHO
- * (repeat the pass in the result and on stderr, and fail) FAKE_FAIL_WITH (end as an error with these words as the result), FAKE_COST (the cost it reports, 0.01 when absent), FAKE_SUBTYPE (the kind of end its result names, success when absent) and FAKE_FIND (a word in hexadecimal to look for
+ * (repeat the pass in the result and on stderr, and fail) FAKE_FAIL_WITH (end as an error with these words as the result), FAKE_COST (the cost it reports, 0.01 when absent, none at all for "none"), FAKE_SUBTYPE (the kind of end its result names, success when absent) and FAKE_FIND (a word in hexadecimal to look for
  * in all it was given), FAKE_TRANSCRIPT (write a transcript where the CLI keeps the working folder's),
  * FAKE_CHILD (start a process that adds a line to this file every tenth of a second), FAKE_REACH (addresses,
  * comma separated, to try and log as reached or not), FAKE_CONNECT (a host:port to ask the proxy for), FAKE_HOLD (a folder:
- * before its result it writes <pid>.held there with its arguments and waits for <pid>.release) and FAKE_USAGE (the usage
+ * before its result it writes <pid>.held there with its arguments and waits for <pid>.release), FAKE_EXIT (how it ends once it has printed its result: an exit code, SIGKILL, or STAYS to go on until it is ended) and FAKE_USAGE (the usage
  * its result reports, as JSON) FAKE_NO_SESSION (name no conversation in its events) and FAKE_NO_CONVERSATION (asked to continue a conversation, say as the CLI does that it holds none, and fail),
  * FAKE_MODEL (the model its ready line names; the --model it was given when absent), FAKE_RETRY (the retries to print after
  * the ready line, comma separated, each an attempt with its status after a colon when it has one: "1,2:529"), FAKE_THINKING
@@ -59,8 +59,10 @@ const finish = (answer = "The port is 8080, set in src/config.json.") => {
   const secret = environment.FAKE_ECHO ? environment.ANTHROPIC_API_KEY : undefined;
   if (secret) console.error("rejected " + secret);
   const failure = environment.FAKE_FAIL_WITH;
-  say({ type: "result", subtype: environment.FAKE_SUBTYPE ?? "success", is_error: Boolean(secret) || Boolean(failure), result: secret ? "bad credential " + secret : failure ?? answer, total_cost_usd: environment.FAKE_COST ? Number(environment.FAKE_COST) : 0.01, num_turns: 1, usage: environment.FAKE_USAGE ? JSON.parse(environment.FAKE_USAGE) : { input_tokens: 10, output_tokens: 5 } });
-  process.exitCode = secret || failure ? 1 : 0;
+  say({ type: "result", subtype: environment.FAKE_SUBTYPE ?? "success", is_error: Boolean(secret) || Boolean(failure), result: secret ? "bad credential " + secret : failure ?? answer, ...(environment.FAKE_COST === "none" ? {} : { total_cost_usd: environment.FAKE_COST ? Number(environment.FAKE_COST) : 0.01 }), num_turns: 1, usage: environment.FAKE_USAGE ? JSON.parse(environment.FAKE_USAGE) : { input_tokens: 10, output_tokens: 5 } });
+  process.exitCode = secret || failure ? 1 : Number(environment.FAKE_EXIT) || 0;
+  if (environment.FAKE_EXIT === "SIGKILL") process.kill(process.pid, "SIGKILL");
+  if (environment.FAKE_EXIT === "STAYS") setInterval(() => {}, 1000);
 };
 if (environment.FAKE_TRANSCRIPT) {
   const folder = require("node:path").join(environment.CLAUDE_CONFIG_DIR || require("node:path").join(environment.HOME, ".claude"), "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-"));
@@ -151,7 +153,8 @@ export function makeFakeClaude(folder: string): FakeClaude {
   const program = join(folder, "bin", "claude");
   writeFileSync(program, PROGRAM.replaceAll("LOG", JSON.stringify(log)));
   chmodSync(program, 0o755);
-  const lines = (): Record<string, unknown>[] => (existsSync(log) ? readFileSync(log, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>) : []);
+  // What stands after the last line's end is still being written.
+  const lines = (): Record<string, unknown>[] => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").slice(0, -1).map((line) => JSON.parse(line) as Record<string, unknown>) : []);
   return {
     program,
     calls: () => lines().filter((line) => !("reached" in line)) as unknown as FakeClaudeCall[],

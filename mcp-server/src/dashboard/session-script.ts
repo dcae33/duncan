@@ -107,6 +107,7 @@ export function signWords(doing: SignDoing): string {
   if (doing.kind === "step") return doing.open > 1 ? `Running ${doing.open} steps, the latest ${doing.tool}: ${doing.what}` : `Running a step: ${doing.tool}: ${doing.what}`;
   if (doing.kind === "retrying") return `A call to the service failed. Trying again, attempt ${doing.attempt} of ${doing.most}${doing.status === undefined ? "" : ` (status ${doing.status})`}`;
   if (doing.kind === "waiting-for-person") return "Waits for your answer";
+  if (doing.kind === "waiting-turn" && doing.behindName === true) return "Waits its turn: another session of its name is before it.";
   if (doing.kind === "waiting-turn") return doing.place === undefined ? "Waits for a free place in the line." : `Waits for a free place: number ${doing.place} in the line.`;
   if (doing.kind === "sending") return "Sending your message";
   if (doing.kind === "lost") return `This page no longer hears from the host, since ${doing.since}`;

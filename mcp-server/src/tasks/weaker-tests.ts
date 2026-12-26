@@ -19,6 +19,7 @@ export interface WeakerTest {
 }
 
 const TEST_FILE = /(^|\/)(__tests__|tests?|spec)\/.*\.[cm]?[jt]sx?$|\.(test|spec)\.[cm]?[jt]sx?$/;
+export const isReadTest = (path: string): boolean => TEST_FILE.test(path);
 const TEST_TITLE = /^\s*x?(?:it|test)(?:\.(?:skip|only|todo|each\([^)]*\)))?\s*\(\s*(["'`])((?:\\.|(?!\1).)*)\1/;
 const SKIP = /\b(?:x(?:it|test|describe)|(?:it|test|describe)\.(?:skip|todo))\s*\(/g;
 const EXPECTATION = /\bexpect\s*\(/;
@@ -37,7 +38,7 @@ interface FileDiff {
 }
 
 /** The diff of the test files between two trees, file by file, renames found by git. */
-async function testDiffs(repository: string, from: string, to: string): Promise<FileDiff[]> {
+async function testDiffs(repository: string, from: string, to: string, asText: boolean): Promise<FileDiff[]> {
   const names = (await git(repository, ["diff", "-M", "--name-status", "-z", from, to])) ?? "";
   const parts = names.split("\0").filter((part) => part !== "");
   const files: FileDiff[] = [];
@@ -48,7 +49,7 @@ async function testDiffs(repository: string, from: string, to: string): Promise<
     const after = paired ? parts[at + 2] : before;
     at += paired ? 3 : 2;
     if (!TEST_FILE.test(before) && !TEST_FILE.test(after)) continue;
-    const diff = status === "D" ? "" : ((await git(repository, ["diff", "-M", "--unified=0", from, to, "--", ...new Set([before, after])])) ?? "");
+    const diff = status === "D" ? "" : ((await git(repository, ["diff", "-M", "--unified=0", ...(asText ? ["--text"] : []), from, to, "--", ...new Set([before, after])])) ?? "");
     const lines = diff.split("\n");
     const afterText = status === "D" ? "" : ((await git(repository, ["show", `${to}:${after}`])) ?? "");
     files.push({
@@ -99,9 +100,9 @@ function widened(before: string, after: string): string | undefined {
   return undefined;
 }
 
-/** The tests made weaker between two trees of one repository. */
-export async function weakerBetween(repository: string, from: string, to: string, prefix = ""): Promise<WeakerTest[]> {
-  return (await testDiffs(repository, from, to)).flatMap((file) => weakeningsOf(file).map((entry) => ({ file: `${prefix}${file.after}`, ...entry })));
+/** The tests made weaker between two trees of one repository; asText reads the lines of a file the repository calls binary. */
+export async function weakerBetween(repository: string, from: string, to: string, prefix = "", asText = false): Promise<WeakerTest[]> {
+  return (await testDiffs(repository, from, to, asText)).flatMap((file) => weakeningsOf(file).map((entry) => ({ file: `${prefix}${file.after}`, ...entry })));
 }
 
 /** The tests made weaker since the claim, in each repository it kept; none where nothing was kept. */

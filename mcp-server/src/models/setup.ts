@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadSettings } from "../config-root.js";
 import { commandAt } from "../self-improving/paths.js";
 import { SETTINGS_FILE } from "../workspaces/settings.js";
 import { claudeAdapter } from "./claude-adapter.js";
@@ -15,7 +16,7 @@ import { MODELS_KEY, joinModelSetting, type ModelSetting, type SignIn, type Work
 
 export class ModelSetupError extends Error {}
 
-export const SETUP_FIELDS = ["signIn", "credentialFile", "workspace", "address", "credentialKind", "names", "confirm"] as const;
+export const SETUP_FIELDS = ["signIn", "credentialFile", "workspace", "address", "credentialKind", "names", "nameHeader", "takenOut", "confirm"] as const;
 
 export interface SetupContext {
   rootDir: string;
@@ -31,6 +32,14 @@ export type SetupResult =
   | { configured: false; address: string; from: string; confirm: string; notes: string[] };
 
 const ANSWER_TIMEOUT_MS = 15_000;
+
+/** The entries a set-up that is not given them leaves as they are. */
+const KEPT_WHEN_NOT_GIVEN = ["nameHeader", "takenOut"] as const;
+
+function keptEntries(rootDir: string): Record<string, unknown> {
+  const present = (loadSettings(rootDir)[MODELS_KEY] ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(KEPT_WHEN_NOT_GIVEN.filter((entry) => present[entry] !== undefined).map((entry) => [entry, present[entry]]));
+}
 
 /** Ask the service for its models with the credential; what there is to say of an answer that will do. */
 async function tryCredential(setting: ModelSetting, credential: string, context: SetupContext): Promise<string[]> {
@@ -92,15 +101,20 @@ function writeMachinePart(rootDir: string, part: Record<string, unknown>): strin
 }
 
 export async function setUpModels(input: Record<string, unknown>, context: SetupContext): Promise<SetupResult> {
-  const { confirm, ...part } = input;
-  const unknown = Object.keys(part).filter((field) => !(SETUP_FIELDS as readonly string[]).includes(field));
+  const { confirm, ...given } = input;
+  const unknown = Object.keys(given).filter((field) => !(SETUP_FIELDS as readonly string[]).includes(field));
   if (unknown.length > 0) throw new ModelSetupError(`Unknown field: ${unknown.join(", ")}. The fields are ${SETUP_FIELDS.join(", ")}.`);
 
+  const part = { ...keptEntries(context.rootDir), ...given };
   const first = joinModelSetting({ ...part, confirmedAddress: confirm }, context.workspaces);
   const address = first.gateway?.address;
   const isUnconfirmed = confirm === undefined && first.gateway?.confirmed === false;
   const { setting, problems } = isUnconfirmed ? joinModelSetting({ ...part, confirmedAddress: address }, context.workspaces) : first;
-  if (setting === null) throw new ModelSetupError(problems.join("; "));
+  // The person typed confirm, which the setting holds as confirmedAddress.
+  if (setting === null) throw new ModelSetupError(problems.join("; ").replace(`${MODELS_KEY}.confirmedAddress`, `${MODELS_KEY}.confirmedAddress (your confirm)`));
+  // What an earlier set-up left in the file stays for the way back to a gateway; only what this command names is refused.
+  const stray = KEPT_WHEN_NOT_GIVEN.filter((entry) => setting.signIn !== "gateway" && given[entry] !== undefined).map((entry) => `${MODELS_KEY}.${entry}`);
+  if (stray.length > 0) throw new ModelSetupError(`${stray.join(", ")}: ${stray.length === 1 ? "does" : "do"} not count with the sign-in "${setting.signIn}", which tells no gateway a session's name; leave ${stray.length === 1 ? "it" : "them"} out of the command, or set signIn to "gateway". Nothing was written.`);
 
   const credential =
     setting.credentialFile === undefined ? undefined : readCredential(setting.credentialFile, [context.rootDir, ...context.workspaces.map((workspace) => workspace.dir)]);
@@ -109,7 +123,7 @@ export async function setUpModels(input: Record<string, unknown>, context: Setup
       configured: false,
       address: first.gateway.address,
       from: first.gateway.from,
-      confirm: `${commandAt(context.rootDir)} models-setup '${JSON.stringify({ ...part, confirm: address })}'`,
+      confirm: `${commandAt(context.rootDir)} models-setup '${JSON.stringify({ ...given, confirm: address })}'`,
       notes: ["Nothing was sent and nothing was written. The credential goes to this address, so confirm it only if it is the right one."],
     };
   }

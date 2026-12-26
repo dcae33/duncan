@@ -147,6 +147,20 @@ export interface CloseChecksDeps {
 
 const CANNOT_START = "the heavy-job runner could not start for lack of memory, so nothing was checked";
 
+/** How the reason begins when another check holds the folder. */
+export const CHECK_RUNNING = "the tests were not run because a check is already running in";
+
+/** Another check running in a folder that a check of this project would hold, in words, or null. */
+export function checkRunning(deps: CloseChecksDeps, project: string): string | null {
+  if (deps.registryDir === undefined) return null;
+  const registryDir = deps.registryDir;
+  for (const folder of foldersOf(deps, project)) {
+    const running = listJobsOf(registryDir, folder).find((entry) => entry.kind === CHECK_KIND && entry.cwd === folder);
+    if (running !== undefined) return `${CHECK_RUNNING} ${relative(deps.context.rootDir, folder)}: ${describeCheck(running)}`;
+  }
+  return null;
+}
+
 const UNCHANGED_SINCE_CLAIM = "nothing in the repositories changed since the task was claimed";
 const isUnchanged = (entry: CheckedCommand): boolean => entry.provenBy === UNCHANGED_SINCE_CLAIM;
 
@@ -247,7 +261,7 @@ async function leaveOutCovered(packages: PackagePlan[], covered: Covered): Promi
 async function runTests(check: "tests" | "suite", input: TestsForInput, door: KnownFailureDoor, task: string | undefined, deps: CloseChecksDeps, checks: ChecksField, covered: Covered = new Map()): Promise<string[]> {
   const held = await holding(deps, input.project, `the ${check} of ${task === undefined ? input.project : `task ${task}`}`, () => runAndJudge(check, input, door, task, deps, checks, covered));
   if (!("running" in held)) return held.done;
-  checks.notStarted = `the tests were not run because a check is already running in ${held.where}: ${describeCheck(held.running)}`;
+  checks.notStarted = `${CHECK_RUNNING} ${held.where}: ${describeCheck(held.running)}`;
   return [];
 }
 
@@ -472,17 +486,20 @@ export function planProofs(doneWhen: readonly DoneWhenEntry[], tasks: Record<str
   };
 }
 
-/** The tests of a project's change, as at a close but with no task: what a hook runs before an agent reports. */
-export async function checkChange(project: string, deps: CloseChecksDeps): Promise<CloseChecked> {
+/**
+ * The tests of a project's change, as at a close but with no task: what a hook runs before an agent reports.
+ * With files named, from the codebase folder, those are the change in place of what differs since the last pass.
+ */
+export async function checkChange(project: string, deps: CloseChecksDeps, files?: string[]): Promise<CloseChecked> {
   const checks = emptyChecks();
   const subject = `The change of ${project}`;
-  return unlessWithheld(subject, checks, () => changeChecks(project, subject, checks, deps));
+  return unlessWithheld(subject, checks, () => changeChecks(project, subject, checks, deps, files));
 }
 
-async function changeChecks(project: string, subject: string, checks: ChecksField, deps: CloseChecksDeps): Promise<CloseChecked> {
+async function changeChecks(project: string, subject: string, checks: ChecksField, deps: CloseChecksDeps, files?: string[]): Promise<CloseChecked> {
   if (await hasCodebase(deps, project)) {
     for (const copies of deps.context.copies === undefined ? await openPlaces(project, deps.context) : [deps.context.copies]) {
-      await runTests("tests", { project }, "hook", undefined, inPlace(deps, copies), checks);
+      await runTests("tests", { project, ...(files === undefined ? {} : { files }) }, "hook", undefined, inPlace(deps, copies), checks);
       if (checks.notStarted !== undefined) break;
     }
   }

@@ -83,6 +83,41 @@ describe("in the install's generated settings", () => {
     expect(secretDenials(root)).toHaveLength(secretListDenials().length + (hasFile ? 2 : 0));
   });
 
+  it("still denies the credential file of a setting that is refused for an entry beside its sign-in", async () => {
+    const real = join(root, "credential");
+    await writeFile(real, "invented-value\n", { mode: 0o600 });
+    await setConfig({ models: { signIn: "key", credentialFile: real, address: "https://gateway.example.com" } });
+    expect(credentialFileDenials(root)).toEqual([`Read(/${real})`, `Bash(*${real}*)`]);
+  });
+
+  const BROKEN_SHAPES: [string, Record<string, unknown>][] = [
+    ["an address of null", { address: null }],
+    ["a name header that is none", { nameHeader: "a header" }],
+  ];
+
+  it.each(BROKEN_SHAPES)("still denies the credential file of a setting broken in its shape: %s", async (_name, broken) => {
+    const real = join(root, "credential");
+    await writeFile(real, "invented-value\n", { mode: 0o600 });
+    await setConfig({ models: { signIn: "key", credentialFile: real, ...broken } });
+    expect(credentialFileDenials(root)).toEqual([`Read(/${real})`, `Bash(*${real}*)`]);
+  });
+
+  it("denies the pass file the program's setting names, by the path as written and by its real path", async () => {
+    const real = join(root, "program-pass");
+    await writeFile(real, "invented-value\n", { mode: 0o600 });
+    const link = join(root, "link-to-pass");
+    await symlink(real, link);
+    await setConfig({ hostProgram: { passFile: link } });
+    await generateHostSettings(root, engineDir);
+    const { deny } = (await generated()).permissions;
+    for (const path of [link, real]) {
+      expect(deny).toContain(`Read(/${path})`);
+      expect(deny).toContain(`Bash(*${path}*)`);
+    }
+    expect(secretDenials(root)).toHaveLength(secretListDenials().length + 4);
+    expect(JSON.stringify(deny)).not.toContain("invented-value");
+  });
+
   it("denies nothing extra when the model setting cannot be read", async () => {
     await setConfig({ models: { signIn: "nonsense" } });
     expect(credentialFileDenials(root)).toEqual([]);

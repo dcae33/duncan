@@ -106,7 +106,7 @@ function isDirectoryEntry(dir: string, entry: Dirent): boolean {
 }
 
 /** The project folder names directly under a projects folder, sorted; a missing folder holds none. */
-function projectNamesIn(projectsDir: string): string[] {
+export function projectNamesIn(projectsDir: string): string[] {
   let entries: Dirent[];
   try {
     entries = readdirSync(projectsDir, { withFileTypes: true });

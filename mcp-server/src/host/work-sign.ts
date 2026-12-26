@@ -17,7 +17,7 @@ export type WorkDoing =
   | { kind: "step"; tool: string; what: string; open: number }
   | { kind: "retrying"; attempt: number; most: number; status?: number | string }
   | { kind: "waiting-for-person"; since: string }
-  | { kind: "waiting-turn"; place?: number }
+  | { kind: "waiting-turn"; place?: number; behindName?: true }
   | { kind: "none" };
 
 export interface WorkSign {
@@ -51,7 +51,7 @@ const isSignOfLife = (placed: PlacedEvent): boolean => !("line" in placed.event)
 
 /** What the session's run is doing, from its record and its events. */
 export function workSignOf(record: HostSessionRecord, events: readonly PlacedEvent[]): WorkSign {
-  if (record.state === "waiting-turn") return { doing: { kind: "waiting-turn", ...(record.place === undefined ? {} : { place: record.place }) } };
+  if (record.state === "waiting-turn") return { doing: { kind: "waiting-turn", ...(record.place === undefined ? {} : { place: record.place }), ...(record.behindName === undefined ? {} : { behindName: record.behindName }) } };
   if (record.state !== "running" && record.state !== "waiting-for-person") return { doing: { kind: "none" } };
   const number = record.running?.number ?? record.runs;
   const ofRun = events.filter((placed) => placed.event.run === number);

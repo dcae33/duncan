@@ -3,6 +3,7 @@ import { lstat, readFile, readlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { git } from "../knowledge/git.js";
 import type { FileState } from "./passed.js";
+import { readPlainBytes } from "../utils/plain-read.js";
 
 /**
  * What changed in a repository: the difference of its files from the state that last passed, or from
@@ -38,7 +39,7 @@ export async function fingerprint(path: string): Promise<string | null> {
     const entry = await lstat(path);
     if (entry.isSymbolicLink()) return `link:${await readlink(path)}`;
     if (!entry.isFile()) return null;
-    const hash = createHash("sha1").update(await readFile(path)).digest("hex");
+    const hash = createHash("sha1").update(readPlainBytes(path, { limit: Number.POSITIVE_INFINITY }).bytes).digest("hex");
     // Only an executable file gets the mark, so a record written before the bit counted still reads for every other file.
     return (entry.mode & 0o100) === 0 ? hash : `${hash}${EXECUTABLE_MARK}`;
   } catch {

@@ -10,10 +10,12 @@ import { isWayShut } from "./devices.js";
 import { ownNameOf, type Interfaces } from "./network.js";
 import { createPairing, pairedDevices, pairedWhoAsks } from "./pairing.js";
 import { makeHostPass } from "./pass.js";
+import { createWrongTries, ProgramProblem, readProgramPass } from "./program.js";
+import { programWhoAsks } from "./who-asks.js";
 import { createRefusalLog } from "./refusals.js";
 import { strangerPage } from "../dashboard/devices-view.js";
 import { writeRefusal } from "../utils/local-request.js";
-import type { NetworkSetting } from "../workspaces/part-settings.js";
+import type { NetworkSetting, ProgramSetting } from "../workspaces/part-settings.js";
 import { recoverSessions, type Recovered } from "./recovery.js";
 import { createHostRuns, type FixedClassOf, type HostRuns, type HostRunsContext } from "./runs.js";
 import { followWay, type FollowedWay } from "./way.js";
@@ -27,7 +29,8 @@ import { followWay, type FollowedWay } from "./way.js";
  * install is stale, and of any number of starts at the same moment exactly one replaces it. The record
  * holds nothing that lets a program act as the person. The host owns the sessions it starts: at its
  * start it reads their index and calls interrupted every run another host left going, and at an orderly
- * end it ends its own runs first.
+ * end it ends its own runs first. A host that a program runs asks for that program's pass on every
+ * address and prints no link.
  */
 
 export const HOST_FOLDER = join("assistant", "host");
@@ -48,6 +51,8 @@ export interface HostRecord {
   closed?: string;
   /** Set by a host that had no terminal and so printed no link. */
   noLink?: true;
+  /** Set by a host that a program runs. */
+  program?: true;
 }
 
 export const hostRecordPath = (rootDir: string): string => join(rootDir, HOST_FOLDER, RECORD_FILE);
@@ -100,7 +105,9 @@ export function alreadyRunningSentence(record: HostRecord): string {
   const how =
     record.address === null
       ? ""
-      : record.address.startsWith("https://")
+      : record.program === true
+        ? "a program runs it, so it answers that program's pass alone, and "
+        : record.address.startsWith("https://")
         ? "a paired device is used there, and "
         : record.noLink === true
           ? "its pages can be read there, it printed no link, so its buttons need a start in a terminal, and "
@@ -205,7 +212,7 @@ function updateOwnRecord(rootDir: string, record: HostRecord): void {
   if (isOwnRecord(rootDir)) replaceRecord(rootDir, written(record));
 }
 
-/** `link` carries the pass's secret: printed once in the host's terminal, and kept nowhere; empty for a host opened to other devices, which has none. */
+/** `link` carries the pass's secret: printed once in the host's terminal, and kept nowhere; empty for a host opened to other devices or run by a program, which has none. */
 export type HostStart =
   | { started: true; handle: ServeHandle; record: HostRecord; link: string; runs: HostRuns; recovered: Recovered; leave: () => Promise<void>; end: () => void }
   | { started: false; running: HostRecord; sentence: string };
@@ -220,9 +227,13 @@ export interface HostOptions {
   /** The pages of parts the console does not know. */
   pages?: readonly HandedPage[];
   /** What the host's runs are given besides the install's root: its workspaces, the setting of how many at once, and in tests the stand-in. */
-  runs?: Omit<HostRunsContext, "install" | "fixedClassOf"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
+  runs?: Omit<HostRunsContext, "install" | "fixedClassOf" | "runBy"> & { install?: Omit<HostRunsContext["install"], "rootDir"> };
   /** The setting that opens the host to other devices; without it the host is for this machine alone. */
   network?: NetworkSetting;
+  /** The setting that says a program runs the host; never beside the network's. */
+  program?: ProgramSetting;
+  /** How often a session's stream says it is still there, on a host a program runs; seconds, unless a test gives others. */
+  pingMs?: number;
   /** Whose install it is, as the pages say it; without it they name nobody. */
   person?: string;
   /** Set by the command that starts a person's host: whether a sign-in is there is then looked for, with the host's own environment. */
@@ -242,6 +253,7 @@ export interface HostOptions {
 
 /** Start the host of the install, unless one runs already; the caller ends it with endHost at an orderly end. */
 export async function startHost(rootDir: string, port: number, options: HostOptions = {}): Promise<HostStart> {
+  if (options.program !== undefined && options.network !== undefined) throw new ProgramProblem("A host a program runs is for this machine alone and is not opened to the network.");
   const startedAt = new Date().toISOString();
   const running = claimRecord(rootDir, startedAt);
   if (running !== undefined) return { started: false, running, sentence: alreadyRunningSentence(running) };
@@ -251,7 +263,8 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
     recovered = await recoverSessions(rootDir);
     const { install, ...given } = options.runs ?? {};
     const whole = { workspaces: [], ...install, rootDir };
-    runs = createHostRuns({ ...given, install: whole, ...(options.fixedClassOf === undefined ? {} : { fixedClassOf: options.fixedClassOf }), ...(options.looksForSignIn === true ? { notReady: () => missingForASession(whole, process.env, process.platform, given.program?.[0]) } : {}) });
+    const line = options.program === undefined ? {} : { line: options.program };
+    runs = createHostRuns({ ...given, ...line, install: whole, runBy: options.program === undefined ? "person" : "program", ...(options.fixedClassOf === undefined ? {} : { fixedClassOf: options.fixedClassOf }), ...(options.looksForSignIn === true ? { notReady: () => missingForASession(whole, process.env, process.platform, given.program?.[0]) } : {}) });
   } catch (error) {
     releaseHostRecord(rootDir);
     throw error;
@@ -274,8 +287,15 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
     return { handle, address, link: pass.link(address), end: () => {} };
   };
 
+  const outside = [rootDir, ...(options.runs?.install?.workspaces ?? []).map((workspace) => workspace.dir)];
+  const forProgram = async (setting: ProgramSetting): Promise<Served> => {
+    const who = programWhoAsks(readProgramPass(setting, outside));
+    const tries = createWrongTries(rootDir);
+    const handle = await startServer(port, { ...shared, who, program: { refused: tries.note }, ...(options.pingMs === undefined ? {} : { pingMs: options.pingMs }) });
+    return { handle, address: `http://127.0.0.1:${handle.port}`, link: "", end: tries.close };
+  };
+
   const forOtherDevices = async (setting: NetworkSetting): Promise<Served> => {
-    const outside = [rootDir, ...(options.runs?.install?.workspaces ?? []).map((workspace) => workspace.dir)];
     const refusals = createRefusalLog(rootDir);
     const pairing = createPairing(rootDir);
     const ownName = ownNameOf(setting.name, setting.port);
@@ -301,14 +321,15 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
 
   let served: Awaited<ReturnType<typeof forThisMachine>>;
   try {
-    served = options.network !== undefined && !isWayShut(rootDir) ? await forOtherDevices(options.network) : await forThisMachine();
+    if (options.program !== undefined) served = await forProgram(options.program);
+    else served = options.network !== undefined && !isWayShut(rootDir) ? await forOtherDevices(options.network) : await forThisMachine();
   } catch (error) {
     releaseHostRecord(rootDir);
     throw error;
   }
   const closed = served.way?.closedBecause();
   const hasTerminal = options.hasTerminal !== false;
-  const recordOfNow = (address: string): HostRecord => ({ ...ownRecord(rootDir, address, startedAt), ...(hasTerminal ? {} : { noLink: true as const }) });
+  const recordOfNow = (address: string): HostRecord => ({ ...ownRecord(rootDir, address, startedAt), ...(hasTerminal ? {} : { noLink: true as const }), ...(options.program === undefined ? {} : { program: true as const }) });
   const record = { ...recordOfNow(served.address), ...(closed === undefined ? {} : { closed }) };
   updateOwnRecord(rootDir, record);
   let watch: NodeJS.Timeout | undefined;
@@ -352,7 +373,7 @@ export async function startHost(rootDir: string, port: number, options: HostOpti
     updateOwnRecord(rootDir, start.record);
     options.onShut?.(served.link);
   };
-  if (served.link === "") {
+  if (served.way !== undefined) {
     watch = setInterval(() => {
       if (!isWayShut(rootDir)) return;
       clearInterval(watch);

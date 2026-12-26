@@ -294,6 +294,43 @@ describe("a night on the subscription", () => {
   });
 });
 
+describe("a night on a model setting that is refused", () => {
+  const REFUSAL = "The model setting is refused, so no model session starts: ";
+  const report = (path: string | undefined): string => readFileSync(path ?? "", "utf-8");
+
+  it.each([
+    ["a key setting", { signIn: "key" }, "key", "an API key", "models.credentialFile: is required for a key"],
+    ["a gateway setting", { signIn: "gateway", credentialKind: "bearer" }, "gateway", "a gateway", "models.address: is required for a gateway"],
+    ["a sign-in that is no known word", { signIn: "kee" }, "kee", '"kee", which is no known sign-in', "models.signIn: "],
+  ])("names the sign-in as written and the true reason: %s", async (_name, models, written, named, reason) => {
+    setModels(models.signIn === "gateway" ? { ...models, credentialFile } : models);
+    const planId = await queuePlan(fx, ["find-port"], 1);
+    await fx.writeStanding([nodeJob("after", "0")]);
+    const result = await night({}, { environment: { ANTHROPIC_API_KEY: "another" } });
+
+    expect(result.plan.signIn).toBe(written);
+    expect(result.plan.jobs.map((job) => job.kind)).toEqual(["benchmark", "free"]);
+    const job = byId(result.records, `benchmark-${planId.toLowerCase()}`);
+    expect(job).toMatchObject({ outcome: "skipped", skipRule: "model-setting", detail: expect.stringContaining(reason) as string });
+    expect(job).not.toHaveProperty("signIn");
+    expect(job).not.toHaveProperty("costBasis");
+    expect(byId(result.records, "free-after").outcome).toBe("completed");
+    expect(calls()).toEqual([]);
+    const text = report(result.reportPath);
+    expect(text).toContain(`Sign-in: ${named}\n${REFUSAL}`);
+    expect(text).toContain(reason);
+    expect(text).not.toContain("the subscription");
+  });
+
+  it("says so in a dry run, which would start no model job", async () => {
+    setModels({ signIn: "key" });
+    await queuePlan(fx, ["find-port"], 1);
+    const result = await night({}, { environment: { ANTHROPIC_API_KEY: "another" } }, "09:00:00", { dryRun: true });
+    expect(result.plan.jobs).toMatchObject([{ kind: "benchmark", decision: "would-skip", skipRule: "model-setting" }]);
+    expect(report(result.reportPath)).toContain(`${REFUSAL}models.credentialFile: is required for a key`);
+  });
+});
+
 describe("memory compaction on a key", () => {
   let workspace: LoadedWorkspace;
   let instance: LoadedInstance;

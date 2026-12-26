@@ -53,6 +53,29 @@ describe("a session's folder and record", () => {
     expect(readSession(root, id)?.id).toBe(id);
   });
 
+  it("keeps the name it was made with, in a format of its own, whatever a change returns, and takes none on later", () => {
+    const named = createSession(root, { project: null, firstWords: "x", name: "Ada" });
+    const question = createSession(root, { kind: "question", project: null, firstWords: "x", name: "Ada" });
+    const unnamed = createSession(root, { project: null, firstWords: "x" });
+    updateSession(root, named.id, (record) => ({ ...record, name: "Bea", format: 1 }));
+    updateSession(root, question.id, ({ name: _name, kind: _kind, ...record }) => record);
+    updateSession(root, unnamed.id, (record) => ({ ...record, name: "Bea", format: 3 }));
+    expect(readSession(root, named.id)).toMatchObject({ format: 3, name: "Ada" });
+    expect(readSession(root, question.id)).toMatchObject({ format: 3, kind: "question", name: "Ada" });
+    expect(readSession(root, unnamed.id)).toMatchObject({ format: 1 });
+    expect(readSession(root, unnamed.id)).not.toHaveProperty("name");
+  });
+
+  it.each([
+    ["a name without its format", { name: "Ada" }],
+    ["the format without a name", { format: 3 }],
+    ["a name of a wrong form", { format: 3, name: "Ada " }],
+  ])("hides a record with %s", (_what, change) => {
+    const { id } = createSession(root, { project: null, firstWords: "x" });
+    writeFileSync(join(sessionFolder(root, id), "session.json"), JSON.stringify({ ...readSession(root, id), ...change }));
+    expect(listSessions(root)).toEqual({ sessions: [], hidden: [{ folder: id, reason: "its record is not a session's" }] });
+  });
+
   it("is left whole by two changes at once, each of which lands", async () => {
     const { id } = createSession(root, { project: null, firstWords: "x" });
     await Promise.all([

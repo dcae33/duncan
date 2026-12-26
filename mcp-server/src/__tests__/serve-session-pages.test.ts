@@ -338,10 +338,18 @@ describe("the session's page", () => {
       [{ state: "running" }, '<span class="pill prog">Running</span>'],
       [{ state: "waiting-for-person" }, '<span class="pill ask">Waits for you</span>'],
       [{ state: "waiting-turn", place: 1 }, "Waits for a free place: number 1 in the line."],
+      [{ state: "waiting-turn", behindName: true }, "Waits its turn: another session of its name is before it."],
       [{ state: "interrupted" }, '<span class="pill block">Interrupted</span>'],
       [{ state: "done", lastEnd: { how: "stopped", at } }, '<span class="pill pend">Stopped</span>'],
     ];
     for (const [change, words] of states) expect((await get(`/sessions/${session(change, 1).id}`)).body).toContain(words);
+  });
+
+  it("says of a session whose name is before it why it waits, in the list and on its page", async () => {
+    const { id } = session({ state: "waiting-turn", behindName: true }, 1);
+    const words = "Waits its turn: another session of its name is before it.";
+    expect(sessionsPart((await get("/")).body)).toContain(words);
+    expect((await get(`/sessions/${id}`)).body).toContain(`0 runs. ${words}`);
   });
 
   it("shows the conversation in order: the message sent, what the agent said, each step as a line that opens, and the end of the run quietly", async () => {

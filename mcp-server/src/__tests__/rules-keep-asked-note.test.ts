@@ -47,6 +47,7 @@ const KINDS: [string, unknown][] = [
   ["rules-settings", { action: "off", rule: "git-is-the-persons" }],
   ["repository-hook", { repository: "codebases/orders", action: "put" }],
   ["plan-looks", { project: "orders", milestone: "totals", builtAt: "2026-12-16", looks: [{ outcome: "The total is shown", open: "the page of orders", see: "one total" }] }],
+  ["review-answer", { project: "orders", review: "2026-12-16T10-00-00Z-01", work: "20261201-totals", look: "A quick look is enough.", answer: "approve", title: "Totals are shown", text: "A total is shown under each order." }],
   ["knowledge", { project: "orders", place: "workspaces/home/projects/orders/knowledge", date: "2026-12-16", files: [{ file: "totals.md", text: "# Totals\n" }] }],
   ["learned", { proposal: { type: "convention-rule", target: "conventions", change: "Totals are written with two digits.", evidence: [{ kind: "operator-correction", ref: "session-1" }], dedupKey: "key:totals", confidence: 0.9, layer: "personal" }, date: "2026-12-16" }],
   ["retired-skill", { target: "skills/orders/SKILL.md", date: "2026-12-16" }],

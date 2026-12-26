@@ -103,9 +103,10 @@ export function expectedMounts(description: SandboxDescription, emptyFile: strin
   const required: Record<string, string> = {};
   const carried: Record<string, string[]> = {};
   const carry = (place: string, shows: string): void => void (carried[place] = [...(carried[place] ?? []), shows]);
+  const isChecked = (path: string): boolean => isWritten(path) || (description.checked ?? []).includes(path);
   for (const entry of description.paths) {
     const source = entry.from ?? entry.path;
-    if (isWritten(entry.path)) required[entry.path] = shownBy(mounts, source);
+    if (isChecked(entry.path)) required[entry.path] = shownBy(mounts, source);
     for (const mount of mounts) {
       if (mount.place === source || !isWithin(mount.place, source)) continue;
       const place = join(entry.path, relative(source, mount.place));

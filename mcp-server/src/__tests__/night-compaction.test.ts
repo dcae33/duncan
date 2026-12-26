@@ -53,7 +53,8 @@ beforeEach(async () => {
   agent = join(fx.benchmark.base, "compaction-agent.mjs");
   writeFileSync(
     agent,
-    `import { copyFileSync, existsSync } from "node:fs";
+    `import { copyFileSync, existsSync, symlinkSync } from "node:fs";
+if (process.env.TEST_PLAN_LINK) symlinkSync(process.env.TEST_PLAN_LINK, "plan.json");
 if (process.env.TEST_PLAN && existsSync(process.env.TEST_PLAN)) copyFileSync(process.env.TEST_PLAN, "plan.json");
 await import(${JSON.stringify(STUB_AGENT)});
 `,
@@ -227,6 +228,16 @@ describe("the night's memory compaction", () => {
     const before = git(workspace.dir, "rev-parse", "HEAD");
     const broken = await night([{ five: 0.1 }, { five: 0.15 }], "{ not json");
     expect(byId(broken.records, "compact-work").outcome).toBe("failed");
+    expect(git(workspace.dir, "rev-parse", "HEAD")).toBe(before);
+  });
+
+  it("does not read a plan that is a link, and puts none of what it leads to in the record", async () => {
+    const before = git(workspace.dir, "rev-parse", "HEAD");
+    const elsewhere = join(fx.benchmark.base, "private.json");
+    writeFileSync(elsewhere, "private words");
+    const linked = await night([{ five: 0.1 }, { five: 0.15 }], undefined, { agentEnvironment: { STUB_TRANSCRIPT_ROOT: fx.transcriptRoot, STUB_USAGE_SEQUENCE: join(fx.benchmark.base, "usage.json"), TEST_PLAN_LINK: elsewhere } });
+    expect(byId(linked.records, "compact-work")).toMatchObject({ outcome: "failed", detail: expect.stringContaining("is not a plain file of the job's folder") });
+    expect(JSON.stringify(linked.records)).not.toContain("private words");
     expect(git(workspace.dir, "rev-parse", "HEAD")).toBe(before);
   });
 

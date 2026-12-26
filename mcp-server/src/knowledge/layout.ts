@@ -1,6 +1,8 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import type { Boundary } from "../workspaces/instance.js";
 import { parseIndex, parsePage, type KnowledgeIndex, type ParsedPage } from "./page.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * Where a project's knowledge base lives, and where the repositories its pages describe live.
@@ -25,9 +27,11 @@ export interface KnowledgeRoots {
   /**
    * Workspace mode: the mounted workspaces. A search with no project then covers every one of them
    * and tags each hit with its workspace; a command about one project reads `projectsDir`, which
-   * the caller points at the project's own workspace. Absent means legacy mode.
+   * the caller points at the project's own workspace. Absent means legacy mode. Each carries its
+   * boundary, which decides the connections of its pages that may be told, so every caller in
+   * workspace mode has to pass them.
    */
-  workspaces?: readonly { readonly name: string; readonly projectsDir: string }[];
+  workspaces?: readonly { readonly name: string; readonly projectsDir: string; readonly boundary?: Boundary }[];
 }
 
 /**
@@ -151,7 +155,7 @@ export async function readKnowledgeBase(projectsDir: string, project: string): P
   for (const stem of await listPageTopics(projectsDir, project)) {
     const file = pageFile(projectsDir, project, stem);
     try {
-      pages.push({ file, stem, ...parsePage(await readFile(file, "utf-8"), stem) });
+      pages.push({ file, stem, ...parsePage(readInstallText(file), stem) });
     } catch {
       // A page that vanished or cannot be read between listing and reading contributes nothing.
     }
@@ -159,7 +163,7 @@ export async function readKnowledgeBase(projectsDir: string, project: string): P
   const indexPath = join(knowledgeDir(projectsDir, project), INDEX_FILE);
   let index: KnowledgeBase["index"] = null;
   try {
-    index = { file: indexPath, ...parseIndex(await readFile(indexPath, "utf-8")) };
+    index = { file: indexPath, ...parseIndex(readInstallText(indexPath)) };
   } catch {
     index = null;
   }

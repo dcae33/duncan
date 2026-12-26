@@ -59,7 +59,7 @@ Copy the authority's certificate (never a key) to the device.
 
 ## 3. The setting
 
-Add `hostNetwork` to `config.json` at the root of the install, with all five entries:
+Add `hostNetwork` to `config.json` at the root of the install, with all five entries. It is never set beside `hostProgram`, the entry of [a program that runs the console](host-for-a-program.md):
 
 ```json
 {

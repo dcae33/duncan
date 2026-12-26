@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { loadSettings } from "../config-root.js";
+import { foldedHeader } from "../utils/header-names.js";
 import type { ModelClass } from "../utils/model-classes.js";
 import type { LoadedWorkspace } from "./instance.js";
 import { SETTINGS_FILE } from "./settings.js";
@@ -40,15 +41,32 @@ const shareable = {
   names: namesField.optional(),
 };
 const sharedSchema = z.strictObject(shareable);
+
+/** What a request cannot do without: the credential, the connection, the body's length, kind and encoding, and the service's version and betas. */
+const HEADERS_SPOKEN_FOR = [
+  "authorization", "x-api-key", "cookie",
+  "connection", "host", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "expect",
+  "content-length", "content-type", "content-encoding",
+  "anthropic-version", "anthropic-beta",
+];
+const headerName = z
+  .string()
+  .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, { error: "must be the name of a header", abort: true })
+  .refine((name) => !HEADERS_SPOKEN_FOR.includes(foldedHeader(name)), "must not be a header that carries the credential, the connection, the length, kind or encoding of the body, or the version or betas of the service");
 const machineSchema = z.strictObject({
   signIn: z.enum(SIGN_INS, { error: oneOf(SIGN_INS) }),
   credentialFile: z.string().refine(isAbsolute, "must be an absolute path").optional(),
   workspace: nameField.optional(),
   confirmedAddress: z.string().optional(),
+  // The machine's alone: a session writes the workspaces, and with them the shared part.
+  nameHeader: headerName.optional(),
+  takenOut: z.array(headerName).optional(),
   ...shareable,
 });
 export type MachinePart = z.infer<typeof machineSchema>;
 type SharedPart = z.infer<typeof sharedSchema>;
+
+const GATEWAY_ENTRIES = ["address", "confirmedAddress", "credentialKind", "budgetPath"] as const;
 
 export interface ModelSetting {
   signIn: SignIn;
@@ -59,6 +77,10 @@ export interface ModelSetting {
   credentialKind?: CredentialKind;
   /** The path of the key's budget at the gateway; only a gateway has one, and the proxy's own when absent. */
   budgetPath?: string;
+  /** The header a gateway is told a session's name in; only a gateway has one. */
+  nameHeader?: string;
+  /** Further headers no session may send to a gateway. */
+  takenOut?: string[];
   credentialFile?: string;
   names: ModelNames;
   /** The names that are set, without the defaults. */
@@ -79,6 +101,10 @@ export interface ModelSettingReading {
   problems: string[];
   /** The address of a gateway, also when it is not the confirmed one. */
   gateway?: GatewayAddress;
+  /** The file a refused setting names; sessions stay kept from it. */
+  credentialFile?: string;
+  /** The workspace whose shared part holds an address that this sign-in does not use. */
+  unusedSharedAddress?: string;
 }
 
 export type WorkspaceFolder = Pick<LoadedWorkspace, "name" | "dir">;
@@ -147,20 +173,39 @@ function gatewayOf(machine: MachinePart, shared: SharedPart): { gateway?: Gatewa
   return { gateway, problems: [`${field}: ${problem}. No session starts until models-setup confirms it`] };
 }
 
+/** Dropped without a word, these would let a person believe that sessions go to their gateway. */
+function strayEntryProblems(machine: MachinePart): string[] {
+  if (machine.signIn === "gateway") return [];
+  const stray = GATEWAY_ENTRIES.filter((entry) => machine[entry] !== undefined).map((entry) => `${MODELS_KEY}.${entry}`);
+  if (stray.length === 0) return [];
+  const isOne = stray.length === 1;
+  const goes = machine.signIn === "key" ? "to the vendor's own address with the key" : "to the vendor on the subscription";
+  return [
+    `${stray.join(", ")}: ${isOne ? "does" : "do"} not count with the sign-in "${machine.signIn}", so sessions would go ${goes} and not to a gateway; take ${isOne ? "it" : "them"} out of ${MODELS_KEY}, or set ${MODELS_KEY}.signIn to "gateway"`,
+  ];
+}
+
 /** The setting a machine's part gives with the workspaces mounted here; undefined is the subscription with today's models. */
 export function joinModelSetting(machinePart: unknown, workspaces: readonly WorkspaceFolder[]): ModelSettingReading {
   if (machinePart === undefined) {
     return { setting: { signIn: "subscription", signInFrom: "default", names: DEFAULT_MODEL_NAMES, namesSet: {} }, problems: [] };
   }
   const checked = machineSchema.safeParse(machinePart);
-  if (!checked.success) return { setting: null, problems: fieldProblems(MODELS_KEY, checked.error) };
+  if (!checked.success) {
+    // A broken setting still names a file no session and no page may read; a relative path would name another file in every process.
+    const named = (machinePart as { credentialFile?: unknown } | null)?.credentialFile;
+    return { setting: null, problems: fieldProblems(MODELS_KEY, checked.error), ...(typeof named === "string" && isAbsolute(named) ? { credentialFile: named } : {}) };
+  }
   const machine = checked.data;
 
   const { shared, problems } = machine.workspace === undefined ? { shared: {}, problems: [] } : readSharedPart(machine.workspace, workspaces);
-  // A shared part that cannot be read says nothing of the fields it may hold.
-  if (problems.length > 0) return { setting: null, problems };
-
   const { signIn, credentialFile } = machine;
+  const stray = strayEntryProblems(machine);
+  const refused = { setting: null, ...(credentialFile === undefined ? {} : { credentialFile }) };
+  // A shared part that cannot be read says nothing of the fields it may hold.
+  if (problems.length > 0) return { ...refused, problems: [...stray, ...problems] };
+
+  problems.push(...stray);
   if (signIn !== "subscription" && credentialFile === undefined) problems.push(`${MODELS_KEY}.credentialFile: is required for a ${signIn}`);
   const credentialKind = machine.credentialKind ?? shared.credentialKind;
   let gateway: GatewayAddress | undefined;
@@ -171,16 +216,19 @@ export function joinModelSetting(machinePart: unknown, workspaces: readonly Work
     problems.push(...found.problems);
   }
   const reading = { problems, ...(gateway === undefined ? {} : { gateway }) };
-  if (problems.length > 0) return { ...reading, setting: null };
+  if (problems.length > 0) return { ...reading, ...refused };
 
   const namesSet = { ...shared.names, ...machine.names };
   return {
     ...reading,
+    ...(signIn !== "gateway" && shared.address !== undefined ? { unusedSharedAddress: machine.workspace } : {}),
     setting: {
       signIn,
       signInFrom: "machine",
       ...(gateway === undefined ? {} : { address: gateway.address, credentialKind }),
       ...(gateway === undefined || (machine.budgetPath ?? shared.budgetPath) === undefined ? {} : { budgetPath: machine.budgetPath ?? shared.budgetPath }),
+      ...(gateway === undefined || machine.nameHeader === undefined ? {} : { nameHeader: machine.nameHeader }),
+      ...(gateway === undefined || machine.takenOut === undefined ? {} : { takenOut: machine.takenOut }),
       ...(signIn === "subscription" ? {} : { credentialFile }),
       names: { ...DEFAULT_MODEL_NAMES, ...namesSet },
       namesSet,

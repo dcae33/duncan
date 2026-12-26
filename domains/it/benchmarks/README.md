@@ -36,7 +36,7 @@ grader:
 - `sources` are exported with `git archive` at the commit to the `at` path: `.` for the harness, `codebases/<key>` for a codebase. A `harness` source may give `commit: head`, which resolves to the harness HEAD when the round is planned; the plan stores the resolved sources per run, so it runs exactly what it showed (it is still refused if the harness commit moves before it runs). A codebase source needs a sha.
 - Question graders use the eval property vocabulary (`contains`, `order`, `refusal`), checked without a model.
 - `tags` put the task in sets such as `smoke` and `full`.
-- `omit` (optional) lists run-directory-relative globs left out of every run of this task: answer keys that live in the sources, such as a question set with its expected answers. `domains/it/benchmarks/` itself is always left out, because the tasks hold the expected answers and the records hold earlier runs' answers.
+- `omit` (optional) lists run-directory-relative globs left out of every run of this task: answer keys that live in the sources, such as a question set with its expected answers. Name a file by its own place: a name that leads through a link is followed only where `.claude` itself is a link to a folder of the project. `domains/it/benchmarks/` itself is always left out, because the tasks hold the expected answers and the records hold earlier runs' answers.
 - `keepMedia` (optional): binary media (images, video, audio, PDFs, archives, by extension) are left out of every source of a run by default, and the run record's `mediaLeftOut` counts the files and bytes per source. `all` keeps them; a list of run-directory-relative globs keeps those paths, for a code task whose sources or hidden tests need an image.
 - A codebase `repo` is its key as in the knowledge base, nested ones included (`shop/shop-api`).
 
@@ -68,9 +68,38 @@ The codebase under test sits at its base commit. `grader.repo` names the source 
 
 A change that spans repositories is graded in each: `also` in the grader lists the further ones, each with its own `repo`, `shippedCommit`, `hiddenTests`, `command` and, where needed, `linkDependencies`. The task passes when each does, and the check proves each. A dependency folder is shown to a run read-only and alone, so one that links to source outside it, such as a sibling package, is refused when the round is planned.
 
-`benchmark-task-scaffold` writes such a file from a closed plan task and its two commits. It also leaves out the harness copies of every file the shipped commit changed, because a harness at `head` that is the codebase under test already holds the answer. `benchmark-task-check` then runs the hidden tests at the base and at the shipped commit and writes `checks/<taskId>.json`: a task runs only when it is red at the base and green when shipped, and only while the task file is unchanged since. Both times the files a run is not given are left out: media without `keepMedia`, and what `omit` names. A check made before this was so says nothing of it; run it again for a task whose tests may need such a file. Neither starts an agent.
+`benchmark-task-scaffold` writes such a file from a closed plan task and its two commits. It also leaves out the harness copies of every file the shipped commit changed, because a harness at `head` that is the codebase under test already holds the answer. `benchmark-task-check` then runs the hidden tests at the base and at the shipped commit and writes `checks/<taskId>.json`: a task runs only when it is red at the base and green when shipped, and only while the task file is unchanged since. Both times the files a run is not given are left out: media without `keepMedia`, and what `omit` names. Neither starts an agent.
 
 If the harness itself carries the shipped change (the tool develops itself), list its source paths under `omit`; the hidden test paths are left out automatically.
+
+## Where a task is graded
+
+The grader's command and the check run in the sandbox (`docs/guides/sandbox.md`), each command in one of its own, so read this before you write a task. A grader sees:
+
+- the system and its programs;
+- the copy that is graded, which it may write;
+- the folders of packages the task links, read only;
+- a temporary folder of its own, which is its home too.
+
+It has no network, not your home, no variable of your shell beyond the path, the language, the time zone and the terminal, and nothing of the install, its workspaces or its other rounds. A file on the list of secrets files reads as empty, one the run made itself included: it is emptied in the copy, and a link with such a name is left as it is. A task whose tests need one of these is refused by its check, before a round is paid for. All a command started ends with it. The work is not staged in the copy's own repository.
+
+**Programs.** A program that lies in your home folder is not there for a grader. This is often so with pyenv, uv, rustup and cargo, and SDKMAN, and with the package caches of Go, Cargo, Maven and Gradle. Install what a task needs outside the home, or grade with a program the system has. node with `npm` and `npx` works from its own folder. git has no name or address there, so a test that commits gives them itself. The refusal of a check names a program the command did not find that lies in your home folder.
+
+**The copy.** A code task is graded in a copy of the run directory. The copy is at most 2 GB, counting what files take or claim, holds at most 200,000 files and folders, and is made within 120 seconds. A run past one of these bounds, or one graded on a full disk, is recorded as `interrupted` without a grade, `failure` says why, and the round goes on. A record that cannot be written ends the round and leaves no half file. A part nested deeper than a path can name is left out of the copy: the work is graded, and `changeNotKept` says so. A link by a whole path into the run folder leads into the copy.
+
+**Laid anew.** The settings of a run are laid anew before each of its sessions, from what the runner kept, so a change a session made to them does not hold for the next. The packages the task links are laid anew before each command, and when the run had changed them the grade's `notes` says so. Where a source tracks `.claude` or a settings file in it as a link, a link to a place inside the run directory becomes a plain copy before the first session, and any other is taken out. The built output of the harness is not laid anew.
+
+**What a record says.** `notes`, in a grade and in a check, holds what a command did not have or what was done for it, among it the files that read as empty for their name. The check cannot foresee a name the run chose. `unread`, in a record, says that a transcript that is a link, no plain file or too large was not read; what only it tells is `unmeasured`. A transcript is looked for only in the folder the CLI keeps for the run directory.
+
+A check says that it ran inside. One that does not, such as one made by an earlier version, is not taken, and planning and running a round name the command that makes it again, which starts no model:
+
+```bash
+node mcp-server/dist/cli.js benchmark-task-check '{"task":"add-total"}'
+```
+
+The grade of a run says `sandbox` in the same way. A grade that does not say it was made outside, with all a person can reach: bear that in mind when you compare rounds, since a test may pass there and fail inside. Where the sandbox cannot be built nothing is graded: the run is recorded as `interrupted` without a grade and the round stops.
+
+**The change.** What a run changed is read inside the sandbox against what the run directory held before its session, which is kept outside it until the run is recorded. Nothing in the run's `.git` is used for it, and your own git settings play no part. It is stored as `agent.diff`. A change larger than 16 MB, one git has not read within 120 seconds, one git cannot read and a run directory with a file closed to reading are graded all the same: no `agent.diff` is kept, and the record says why under `changeNotKept`. A folder the run closed to its owner is opened before the copy, so the work in it is graded. Pipes, sockets and devices are left out of the copy. Whether a commit was made is read from the objects, refs, logs and `HEAD` of the run's repository alone; a `.git` that is no folder, a repository with a worktree, or a history past the bounds of a copy, answers `unmeasured`. A commit made in a worktree that was removed again is not told. A hidden test stands where the task says: a link the run put on the way to it is replaced by a folder in the copy.
 
 ## A configuration
 

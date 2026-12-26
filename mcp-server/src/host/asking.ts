@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { readPlain } from "../utils/plain-read.js";
 
 /**
  * What a session asks the person and what the person answers, as files in two folders of the session's
@@ -47,12 +48,12 @@ export const questionSchema = z.object({ question: z.string().min(1), header: z.
 export type AskedQuestion = z.infer<typeof questionSchema>;
 const questionsSchema = z.object({ questions: z.array(questionSchema).min(1) });
 
-const answerSchema = z.discriminatedUnion("decision", [
+export const stepAnswerSchema = z.discriminatedUnion("decision", [
   z.strictObject({ format: z.literal(1), id: z.string().regex(STEP_ID), at: z.string(), decision: z.literal("allow"), input: z.record(z.string(), z.unknown()) }),
   z.strictObject({ format: z.literal(1), id: z.string().regex(STEP_ID), at: z.string(), decision: z.literal("refuse"), words: z.string().optional() }),
   z.strictObject({ format: z.literal(1), id: z.string().regex(STEP_ID), at: z.string(), decision: z.literal("answer"), questions: z.array(questionSchema), answers: z.record(z.string(), z.string()) }),
 ]);
-export type StepAnswer = z.infer<typeof answerSchema>;
+export type StepAnswer = z.infer<typeof stepAnswerSchema>;
 
 /** What the person decided, without the identifier and the time, which the writer adds. */
 export type Decision = { decision: "allow"; input: Record<string, unknown> } | { decision: "refuse"; words?: string } | { decision: "answer"; questions: AskedQuestion[]; answers: Record<string, string> };
@@ -88,12 +89,16 @@ export function writeRequest(folder: string, given: { id: string; tool: string; 
   return writeOnce(path, { format: 1, id: given.id, tool: given.tool, input: given.input, at: (given.at ?? new Date()).toISOString() } satisfies StepRequest);
 }
 
+/** What the plain reading answers for a pipe, a folder or a file too large, and an open for a link and a socket. */
+const NOT_PLAIN_CODES = new Set(["NOTPLAIN", "ELOOP", "EMLINK", "ENXIO"]);
+
 function readJson(path: string): { value: unknown } | { refused: string } | undefined {
   let text: string;
   try {
-    text = readFileSync(path, "utf-8");
-  } catch {
-    return undefined;
+    // A session writes the folder it asks in, so nothing there is waited for or followed.
+    text = readPlain(path);
+  } catch (error) {
+    return NOT_PLAIN_CODES.has((error as NodeJS.ErrnoException).code ?? "") ? { refused: "it is not a plain file of a size the host reads" } : undefined;
   }
   try {
     return { value: JSON.parse(text) };
@@ -143,7 +148,7 @@ export type WriteAnswer = { written: StepAnswer } | { answeredAlready: StepAnswe
 export function writeAnswer(folder: string, id: string, decision: Decision, at: Date = new Date()): WriteAnswer {
   const path = fileOf(folder, id);
   mkdirSync(folder, { recursive: true });
-  const answer = answerSchema.parse({ format: 1, id, at: at.toISOString(), ...decision });
+  const answer = stepAnswerSchema.parse({ format: 1, id, at: at.toISOString(), ...decision });
   if (writeOnce(path, answer)) return { written: answer };
   const present = readAnswer(folder, id);
   if (present === undefined) throw new Error(`the answer to ${id} is there and cannot be read`);
@@ -155,6 +160,6 @@ export function readAnswer(folder: string, id: string): StepAnswer | undefined {
   if (!isStepId(id)) return undefined;
   const read = readJson(fileOf(folder, id));
   if (read === undefined || "refused" in read) return undefined;
-  const checked = answerSchema.safeParse(read.value);
+  const checked = stepAnswerSchema.safeParse(read.value);
   return checked.success && checked.data.id === id ? checked.data : undefined;
 }

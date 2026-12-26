@@ -12,28 +12,24 @@ let mockHidesSpace = false;
 let mockRemoved: string[] = [];
 let mockDiskFull = false;
 
+function mockReach(step: string, path: unknown): void {
+  if (mockAt === null || mockAt.step !== step || path !== (step === "owner read" ? `${mockAt.lock}/owner` : mockAt.lock)) return;
+  const { run } = mockAt;
+  mockAt = null;
+  run();
+}
+
 jest.mock("node:fs", () => {
   const actual = jest.requireActual("node:fs");
-  const reach = (step: string, path: unknown): void => {
-    if (mockAt === null || mockAt.step !== step || path !== (step === "owner read" ? `${mockAt.lock}/owner` : mockAt.lock)) return;
-    const { run } = mockAt;
-    mockAt = null;
-    run();
-  };
   return {
     ...actual,
-    readFileSync: (path: unknown, ...rest: unknown[]) => {
-      const read = actual.readFileSync(path, ...rest);
-      reach("owner read", path);
-      return read;
-    },
     rmSync: (path: unknown, ...rest: unknown[]) => {
       mockRemoved.push(String(path));
-      reach("lock removed", path);
+      mockReach("lock removed", path);
       return actual.rmSync(path, ...rest);
     },
     renameSync: (from: unknown, to: unknown) => {
-      reach("lock removed", from);
+      mockReach("lock removed", from);
       return actual.renameSync(from, to);
     },
     writeFileSync: (path: unknown, content: unknown, ...rest: unknown[]) => {
@@ -54,6 +50,17 @@ jest.mock("node:fs", () => {
       return actual.readlinkSync(path, ...rest);
     },
   };
+});
+
+// The owner is read through the shared plain reader.
+jest.mock("../utils/plain-read.js", () => {
+  const actual = jest.requireActual("../utils/plain-read.js");
+  const readInstallText = (path: string): string => {
+    const read = actual.readInstallText(path);
+    mockReach("owner read", path);
+    return read;
+  };
+  return { ...actual, readInstallText };
 });
 
 jest.mock("../config.js", () => ({ config: { rootDir: "/nonexistent", domain: "it", projectsDir: "/nonexistent", codebasesDir: "/nonexistent" } }));

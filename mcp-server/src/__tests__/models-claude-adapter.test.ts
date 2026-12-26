@@ -259,6 +259,33 @@ describe("a run of a session of the host", () => {
     expect(claudeAdapter.hostRun({ message: "x" }).arguments).not.toContain("--tools");
   });
 
+  it("loads no folder's settings for a run with a reach, lets it read its folders and write its own, has every shell command asked, and has it remember nothing by itself", () => {
+    const reach = { read: ["/mnt/c/Files (x86)"], write: ["/home/a/install/state"], own: "/home/a/install/assistant/host/sessions/1/own" };
+    const run = claudeAdapter.hostRun({ message: "x", approvals, reach, allow: ["Bash(node:*)"] });
+    expect(run.arguments.slice(0, COMMON.length)).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--permission-mode", "default", "--setting-sources", "", "--strict-mcp-config"]);
+    expect(run.arguments.slice(COMMON.length)).toEqual(claudeAdapter.hostRun({ message: "x", approvals }).arguments.slice(COMMON.length));
+    expect(run.settings).toEqual({
+      permissions: {
+        defaultMode: "default",
+        allow: ["Read(//mnt/c/Files \\(x86\\)/**)", "Read(//home/a/install/state/**)", `Read(/${reach.own}/**)`, `Write(/${reach.own}/**)`, `Edit(/${reach.own}/**)`],
+        ask: ["Bash"],
+      },
+    });
+    expect(run.environment).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+  });
+
+  it("has no step of the other runs asked by rule", () => {
+    for (const request of [{ message: "x" }, { message: "x", approvals, allow: ["Bash(ls:*)"] }, { message: "x", readsOnly: true }]) {
+      expect(Object.keys(claudeAdapter.hostRun(request).settings.permissions as object)).toEqual(["defaultMode", "allow"]);
+    }
+  });
+
+  it("gives the other runs no variable of their own", () => {
+    for (const request of [{ message: "x" }, { message: "x", approvals, allow: ["Bash(ls:*)"] }, { message: "x", readsOnly: true }]) {
+      expect(claudeAdapter.hostRun(request)).not.toHaveProperty("environment");
+    }
+  });
+
   describe("the allow rules of a folder", () => {
     let folder: string;
     beforeEach(() => {

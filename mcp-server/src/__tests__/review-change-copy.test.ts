@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { keepWrittenAndClear, makeReviewerCopy, ReviewCopyError, writtenFiles } from "../review/copy";
@@ -105,5 +105,28 @@ describe("the reviewer's copy", () => {
   it("leaves nothing half-made when the copy fails", async () => {
     await expect(makeReviewerCopy(join(root, "not-a-repository"), copyFolder)).rejects.toThrow(ReviewCopyError);
     expect(existsSync(copyFolder)).toBe(false);
+  });
+});
+
+describe("what a session leaves in its copy that is no file", () => {
+  it("keeps the files, follows no link and opens no pipe, and keeps a line for what is no file and names it", async () => {
+    const copy = await makeReviewerCopy(repository, copyFolder);
+    put(join(root, "secret", "value.txt"), "not for the record\n");
+    symlinkSync(join(root, "secret"), join(copy.folder, "to-folder"));
+    symlinkSync(join(root, "secret", "value.txt"), join(copy.folder, "to-file"));
+    rmSync(join(copy.folder, "app", "kept.ts"));
+    symlinkSync(join(root, "secret", "value.txt"), join(copy.folder, "app", "kept.ts"));
+    execFileSync("mkfifo", [join(copy.folder, "pipe")]);
+    put(join(copy.folder, "app", "proof.test.ts"), "proof\n");
+    const keepFolder = join(root, "out.kept");
+    const notKept: string[] = [];
+
+    const kept = await keepWrittenAndClear(copy, keepFolder, notKept);
+    expect(kept.sort()).toEqual(["app/kept.ts", "app/proof.test.ts", "pipe", "to-file", "to-folder"]);
+    expect(notKept.sort()).toEqual(["app/kept.ts", "pipe", "to-file", "to-folder"]);
+    expect(readFileSync(join(keepFolder, "to-file"), "utf-8")).toContain("which was not followed");
+    expect(kept.map((path) => readFileSync(join(keepFolder, path), "utf-8")).join("")).not.toContain("not for the record");
+    expect(existsSync(copyFolder)).toBe(false);
+    expect(readFileSync(join(root, "secret", "value.txt"), "utf-8")).toBe("not for the record\n");
   });
 });

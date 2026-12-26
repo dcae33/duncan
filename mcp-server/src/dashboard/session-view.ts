@@ -211,7 +211,7 @@ function sessionTop(view: Pick<SessionPageView, "record" | "model" | "hidden" | 
   return `<div class="card session-top" id="session-top" data-state="${esc(record.state)}">
       <p class="line-head">${statePill(record)}<span class="project">${record.project === null ? '<span class="muted">No project</span>' : esc(record.project)}</span>${classAndModel(record, view.model, view.hidden)}</p>
       <p>${figuresOf(record)}<span class="muted">: ${tokens.input.toLocaleString("en-US")} in, ${tokens.output.toLocaleString("en-US")} out, ${tokens.cacheRead.toLocaleString("en-US")} read from the cache, ${tokens.cacheCreation.toLocaleString("en-US")} written to it. The cost is as the command line counted it, also on a subscription.</span></p>
-      <p class="muted">Started ${esc(agoOf(record.startedAt, now))}, changed ${esc(agoOf(record.changedAt, now))}. ${record.runs} ${record.runs === 1 ? "run" : "runs"}.${record.state === "waiting-turn" && record.place !== undefined ? ` Waits for a free place: number ${record.place} in the line.` : ""}</p>
+      <p class="muted">Started ${esc(agoOf(record.startedAt, now))}, changed ${esc(agoOf(record.changedAt, now))}. ${record.runs} ${record.runs === 1 ? "run" : "runs"}.${record.state === "waiting-turn" && record.place !== undefined ? ` Waits for a free place: number ${record.place} in the line.` : ""}${record.state === "waiting-turn" && record.behindName === true ? " Waits its turn: another session of its name is before it." : ""}</p>
     </div>`;
 }
 

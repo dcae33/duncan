@@ -5,7 +5,7 @@ import { engineFolder } from "../models/session.js";
 import { ANSWERS_FOLDER_VARIABLE, APPROVE_TOOL, ASKED_FOLDER_VARIABLE } from "./approve-tool.js";
 import { CHOICES_JOINER, QUESTION_TOOL, askingFoldersOf, questionsOf, isStepId, isTooLongToShow, readAnswer, readRequest, requestNames, writeAnswer, type AskedQuestion, type Decision, type StepAnswer } from "./asking.js";
 import { whatOf } from "./recovery.js";
-import { createEventKeeper, readSession, sessionFolder, updateSession, type EventKeeper, type HeldStep } from "./sessions.js";
+import { createEventKeeper, noSession, readSession, sessionFolder, updateSession, type EventKeeper, type HeldStep, type HostSessionRecord } from "./sessions.js";
 
 /**
  * What a session asks the person, held on the host's records while its run goes. The approval tool of
@@ -24,6 +24,9 @@ const LOOK_EVERY_MS = 200;
 
 /** The command that starts Duncan's MCP server from the engine in use, the one whose program runs a session inside the sandbox. */
 export const engineApprovalProgram = (): string[] => [process.execPath, join(engineFolder() ?? join(dirname(String(process.argv[1])), ".."), "dist", "index.js")];
+
+/** The command for a session that is not shown the install: a program that offers the approval tool alone and reads no configuration. */
+export const askingProgram = (): string[] => [process.execPath, join(engineFolder() ?? join(dirname(String(process.argv[1])), ".."), "dist", "host", "asking-server.js")];
 
 /** The server a run of the session asks, with the session's two folders named and the quiet limit of a run. */
 export function approvalServerOf(program: readonly string[], folders: { asked: string; answers: string }, quietLimitMs: number): ApprovalServer {
@@ -108,13 +111,18 @@ export interface HostApprovals {
   answerQuestion: (id: string, stepId: string, word: QuestionWord) => AnswerResult;
 }
 
-export function createHostApprovals(rootDir: string, now: () => Date = () => new Date(), events: EventKeeper = createEventKeeper(rootDir)): HostApprovals {
+/** Told which steps of a session are held, each time one is held or answered. */
+export type HeldTold = (id: string, held: string[]) => void;
+
+export function createHostApprovals(rootDir: string, now: () => Date = () => new Date(), events: EventKeeper = createEventKeeper(rootDir), told: HeldTold = () => {}): HostApprovals {
   const at = (): string => now().toISOString();
+
+  const tellHeld = (id: string, record: HostSessionRecord | undefined): void => told(id, (record?.held ?? []).map((step) => step.id));
 
   function settle(id: string, answer: StepAnswer): void {
     const step = readSession(rootDir, id)?.held?.find((held) => held.id === answer.id);
     if (step === undefined) return;
-    updateSession(
+    const after = updateSession(
       rootDir,
       id,
       ({ held, ...record }) => {
@@ -124,6 +132,7 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
       now(),
     );
     events.note(id, { run: step.run, at: at(), host: answeredLine(step, answer) });
+    tellHeld(id, after);
   }
 
   /** Refuse a request at once, without showing it, when its identifier can name an answer. */
@@ -133,8 +142,9 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
   }
 
   function hold(id: string, step: HeldStep): void {
-    updateSession(rootDir, id, (record) => ({ ...record, held: [...(record.held ?? []), step], state: record.running === undefined ? record.state : "waiting-for-person" }), now());
+    const after = updateSession(rootDir, id, (record) => ({ ...record, held: [...(record.held ?? []), step], state: record.running === undefined ? record.state : "waiting-for-person" }), now());
     events.note(id, { run: step.run, at: at(), host: askedLine(step) });
+    tellHeld(id, after);
   }
 
   function look(id: string, run: number, folders: { asked: string; answers: string }, seen: Set<string>): void {
@@ -161,7 +171,7 @@ export function createHostApprovals(rootDir: string, now: () => Date = () => new
   /** Write the person's answer to a held step, once, and take the step off the record. */
   function answerHeld(id: string, stepId: string, decide: (step: HeldStep) => Decision | { refused: string }): AnswerResult {
     const record = readSession(rootDir, id);
-    if (record === undefined) return { refused: `There is no session ${id} in this host.` };
+    if (record === undefined) return { refused: noSession(id) };
     const folders = askingFoldersOf(sessionFolder(rootDir, id));
     const step = record.held?.find((held) => held.id === stepId);
     if (step === undefined) {

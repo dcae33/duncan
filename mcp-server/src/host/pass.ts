@@ -57,7 +57,7 @@ export interface HostPass {
 }
 
 /** Compared through their digests, so the time taken says nothing of how much of a guess was right, nor of the length. */
-function isSame(given: string, kept: string): boolean {
+export function isSame(given: string, kept: string): boolean {
   const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(given), digest(kept));
 }

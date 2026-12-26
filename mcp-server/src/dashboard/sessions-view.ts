@@ -106,6 +106,7 @@ function lineOf(record: HostSessionRecord, hidden: readonly string[]): string {
     const asks = step.questions === undefined ? `Asks to use ${step.tool}: ${whatOf(step.input)}` : `Asks: ${step.questions.map((question) => question.question).join(" ")}`;
     return textLine(asks, hidden);
   }
+  if (record.state === "waiting-turn" && record.behindName === true) return "Waits its turn: another session of its name is before it.";
   if (record.state === "waiting-turn") return `Waits for a free place: number ${record.place ?? "?"} in the line.`;
   if (record.state === "interrupted") return record.lostConnection === true ? "Its connection to the model was lost. Open it to go on." : "The host stopped while it ran. Open it to go on.";
   if (record.lastEnd !== undefined && record.lastEnd.how !== "answered" && record.lastEnd.reason !== undefined) return textLine(record.lastEnd.reason, hidden);

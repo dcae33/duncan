@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { symlinkSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +13,7 @@ import {
   type AgentRunRequest,
 } from "../benchmark/agent";
 import { configurationOf } from "./helpers/benchmark-fixture";
+import { transcriptFolderName } from "../utils/claude-transcripts";
 import { INSTALL_LINE } from "../sandbox/bubblewrap";
 import { openInstall } from "./helpers/open-sessions";
 
@@ -161,6 +162,16 @@ describe("running the stub agent", () => {
     const run = await runAgent(request({}, { configuration: configurationOf("c", [], { agentCommand: ["/nonexistent/agent"] }) }));
     expect(run.outcome).toBe("agent-failed");
     expect(run.failure).toContain("could not start /nonexistent/agent");
+  });
+
+  it("finds the transcript of a run directory whose long name the CLI cut and added to", async () => {
+    const long = join(runDir, "a".repeat(100), "b".repeat(100));
+    await mkdir(long, { recursive: true });
+    const folder = join(transcriptRoot, `${transcriptFolderName(await realpath(long)).slice(0, 200)}-1x2y`);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "stub-" + "b".repeat(100) + ".jsonl"), "");
+    const run = await runAgent(request({ STUB_NO_TRANSCRIPT: "1" }, { runDir: long }));
+    expect(run.transcriptPath).toBe(join(folder, "stub-" + "b".repeat(100) + ".jsonl"));
   });
 
   it("returns the result without a transcript when none is found", async () => {

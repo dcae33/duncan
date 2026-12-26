@@ -155,6 +155,9 @@ function keepContent(content: ProposalContent, places: KeepPlaces, deps: CoreDep
       return changeRepositoryHook(content.input, places.rootDir);
     case "plan-looks":
       return import("../commands/core.js").then(({ settleLooksCore }) => settleLooksCore(content.input, deps));
+    case "review-answer":
+      if (deps.keepReviewAnswer === undefined) throw new Error("The part for the review of a change is not in this engine, so no answer to a review can be kept.");
+      return deps.keepReviewAnswer(content.input, places.rootDir);
     case "hand-over":
       return import("../hand-over/hand.js").then(({ keepHandOver }) => keepHandOver(content.input, places));
     case "hand-over-allowance":
@@ -174,7 +177,7 @@ function skillFile(places: KeepPlaces, target: string, refusal: string): string 
 
 /** Refuse at the saving what the keeping would refuse, so that the person is not asked for nothing. */
 async function checkContent(content: ProposalContent, places: KeepPlaces): Promise<void> {
-  if (content.kind === "rules-settings" || content.kind === "repository-hook" || content.kind === "rule" || content.kind === "rules-move" || content.kind === "rules-move-back" || content.kind === "plan-looks" || content.kind === "knowledge" || content.kind === "hand-over" || content.kind === "hand-over-allowance") return;
+  if (content.kind === "rules-settings" || content.kind === "repository-hook" || content.kind === "rule" || content.kind === "rules-move" || content.kind === "rules-move-back" || content.kind === "plan-looks" || content.kind === "review-answer" || content.kind === "knowledge" || content.kind === "hand-over" || content.kind === "hand-over-allowance") return;
   if (content.kind === "established") {
     if (!existsSync(resolve(places.rootDir, content.input.target))) throw new Error(`promote target "${content.input.target}" not found`);
     return;
@@ -221,6 +224,7 @@ export async function proposalSave(data: unknown, places: KeepPlaces): Promise<S
   if (data.kind === "hand-over") throw new ProposalFault("A hand-over is made and saved by the command hand-over, which masks it, so that no agent writes what the person says yes to.");
   if (MADE_KINDS.includes(String(data.kind))) throw new ProposalFault("A group of a move is saved with rules-move-save, which checks its plan first, and its taking back with rules-move-back.");
   if (data.kind === "plan-looks") throw new ProposalFault("The looks of a plan are saved by complete, from the plan as it was built, so that no agent writes what the person says yes to.");
+  if (data.kind === "review-answer") throw new ProposalFault("An answer to a review is saved by review-answer, from the page as it is on record, so that no agent writes what the person says yes to.");
   if (data.kind === "knowledge") throw new ProposalFault("Pages of knowledge are saved with knowledge-propose, which checks each statement and its source.");
   const taken = data.kind === "hand-over-allowance" ? (await import("../hand-over/allowance.js")).proposedAllowance(data.input, places) : data.input;
   const given = contentOf(data.kind, taken);

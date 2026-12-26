@@ -21,6 +21,7 @@ const SOURCE = join(ENGINE, "mcp-server", "src");
 /** Every start of git that does not go through the helper, with why it may stand by itself. */
 const BY_THEMSELVES: Record<string, string> = {
   "mcp-server/src/utils/own-git.ts": "the helper",
+  "mcp-server/src/benchmark/grade-code.ts": "reads what a benchmark session left, inside the sandbox, in a git folder of the runner's own",
   "mcp-server/src/product/drift.ts": "hashes file after file through a pipe, with the arguments and environment the helper prepares",
   "mcp-server/src/release/build.ts": "the release is built by the person from their own checkout",
   "mcp-server/src/release/walk-newcomer.ts": "the newcomer's walk runs git in a codebase it has just written in a folder of its own",

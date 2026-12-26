@@ -27,7 +27,7 @@ import {
   NIGHT_WORK_DIR_ENV,
   resolveNightShiftDir,
   resolveNightWorkDir,
-  resolveHostNetwork, type HostNetwork, resolveHostPerson, type HostPerson, resolveSessionClasses,
+  resolveHostNetwork, type HostNetwork, resolveHostProgram, type HostProgram, resolveHostPerson, type HostPerson, resolveSessionClasses,
   resolveSessionsAtOnce,
   type SessionClassesSetting,
   type SessionsAtOnce,
@@ -89,6 +89,8 @@ interface Config {
   hostSessionClasses: SessionClassesSetting;
   /** The setting that opens the host to other devices, or what is wrong with it (see workspaces/part-settings.ts) */
   hostNetwork: HostNetwork;
+  /** The setting that says another program runs the host, or what is wrong with it (see workspaces/part-settings.ts) */
+  hostProgram: HostProgram;
   hostPerson: HostPerson;
 }
 
@@ -107,6 +109,7 @@ interface ConfigOverrides {
   hostSessionClass?: unknown;
   hostProjectClasses?: unknown;
   hostNetwork?: unknown;
+  hostProgram?: unknown;
   hostPerson?: unknown;
 }
 
@@ -163,6 +166,7 @@ function buildConfig(): Config {
     hostSessionsAtOnce: resolveSessionsAtOnce(overrides.hostSessionsAtOnce),
     hostSessionClasses: resolveSessionClasses(overrides.hostSessionClass, overrides.hostProjectClasses),
     hostNetwork: resolveHostNetwork(overrides.hostNetwork),
+    hostProgram: resolveHostProgram(overrides.hostProgram, overrides.hostNetwork),
     hostPerson: resolveHostPerson(overrides.hostPerson),
   };
 }

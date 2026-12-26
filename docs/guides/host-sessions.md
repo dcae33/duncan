@@ -1,6 +1,6 @@
 # Agent sessions from the console
 
-The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, how to ask a question that changes nothing, which model it runs on, what its page shows while a run goes, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). The reference is the section on `serve` in `mcp-server/TOOLS.md`.
+The console, `serve`, can start agent sessions, show them as they work, ask you before a step they want to take, put their questions to you and stop them. You do it from your own browser, on your own machine. A session keeps going when you close the tab, and it waits for you when it needs an answer. This guide says how to open the console, how to start and answer a session, how to ask a question that changes nothing, which model it runs on, what its page shows while a run goes, what a session of the console is and what it may write, what happens when the console stops, what it costs, what the guard protects against and what it does not, and how these sessions live beside the sessions of the vendor's own apps. The sandbox these sessions run in is described in [`sandbox.md`](sandbox.md). A script of your own can run these sessions in your place, as [`host-for-a-program.md`](host-for-a-program.md) says. The reference is the section on `serve` in `mcp-server/TOOLS.md`.
 
 ## Open the console
 
@@ -88,6 +88,8 @@ A class picked in the form comes before the project's default, and the project's
 ## What a session of the console is
 
 It is a session opened at the root of the install, as one you open by hand would be. It has the install's memory, rules and hooks, and the same sign-in and spending limit as every session Duncan starts, which [`model-setting.md`](model-setting.md) describes. Each run names the model of the session's class, as the model setting names it. It starts through the one place that starts every model session, so it runs in the sandbox. A machine that cannot build the sandbox starts no session: the install is a trial, and the page says why, as [`sandbox.md`](sandbox.md) does.
+
+This part and the next are about the console's usual session. A session can also be started with a [reach](host-for-a-program.md#a-reach): it then sees the folders named for it and a folder of its own, has none of the install's memory, rules or hooks, and writes nothing else of what is listed below without a step you allow inside those folders.
 
 The install's memory is loaded when the session starts and not again at each message: the memory hook prints nothing when it sees a conversation continued.
 
@@ -215,7 +217,7 @@ A session of the console is not listed in the vendor's apps. Its conversation is
 
 All under `assistant/host/`, machine data that is never tracked:
 - `host.json` is the running console's record: its address, its process, the install's root and when it started. It holds nothing that lets a program act as you.
-- `sessions/{id}/` is one session: `session.json` is its record, `events.jsonl` is each line the command line printed and each sentence of the host, `sent.jsonl` is the messages you sent, `conversation/` is the conversation the command line keeps, `asked/` is what the session asks you and `answers/` is what you answered.
+- `sessions/{id}/` is one session: `session.json` is its record, `events.jsonl` is each line the command line printed and each sentence of the host, `sent.jsonl` is the messages you sent, `conversation/` is the conversation the command line keeps, `asked/` is what the session asks you and `answers/` is what you answered. A session with a [reach](host-for-a-program.md#a-reach) has `own/` too, the folder it runs in, which the console never clears away. Every session without a reach, and every question, can read all of these.
 
 A session whose folder is damaged is left out of the list alone, and the first page says how many it left out.
 

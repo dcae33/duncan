@@ -81,7 +81,7 @@ const context = (environment: NodeJS.ProcessEnv = {}): BenchmarkRunContext => ({
   agentEnvironment: { STUB_TRANSCRIPT_ROOT: transcriptRoot, ...environment },
 });
 
-const check = () => checkTask({ task: "add-task" }, { benchmarksDir, codebasesDir: fx.codebasesDir, harnessDir: fx.harnessDir, runsRoot: fx.runsRoot });
+const check = () => checkTask({ task: "add-task" }, { benchmarksDir, codebasesDir: fx.codebasesDir, harnessDir: fx.harnessDir, runsRoot: fx.runsRoot, install: openInstall(join(fx.base, "install")) });
 
 async function runRound(environment: NodeJS.ProcessEnv = {}): Promise<RoundResult> {
   const { plan } = (await benchmarkRun({ tasks: ["add-task"], configs: ["stub"], repeats: 1 }, context(environment))) as PlanResult;

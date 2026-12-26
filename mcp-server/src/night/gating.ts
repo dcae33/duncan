@@ -1,17 +1,28 @@
 import type { UsageReading } from "../utils/claude-output.js";
 import { readBudgetOfSetting } from "../models/gateway-budget.js";
 import { readSpendingLimit } from "../models/limit.js";
-import { readModelSetting, type ModelSetting, type SignIn } from "../workspaces/model-setting.js";
+import { loadSettings } from "../config-root.js";
+import { MODELS_KEY, readModelSetting, type ModelSetting, type SignIn } from "../workspaces/model-setting.js";
 import { readStanding, warningOfStanding, type Standing } from "../models/spending.js";
 import { decideGate, type BudgetFigures, type GateDecision, type GateRequest, type SpendingFigures } from "./gate.js";
 import { readAllRecords, latestReading, type JobKind } from "./records.js";
 import type { NightContext } from "./runner.js";
 import { readOverrideCeiling, weeklyUse } from "./weekly.js";
 
-/** Where the install's models come from; a setting with a problem reads as the subscription, since the starter refuses it before anything is spent. */
-export function signInOf(context: Pick<NightContext, "install">): SignIn {
+/** Of a refused setting: the sign-in as the machine's part writes it, which may name none that there is, and the starter's reason. */
+export function signInOf(context: Pick<NightContext, "install">): { signIn?: string; signInRefusal?: string } {
   const { install } = context;
-  return install === undefined ? "subscription" : (readModelSetting(install.rootDir, install.workspaces).setting?.signIn ?? "subscription");
+  if (install === undefined) return { signIn: "subscription" };
+  const { setting, problems } = readModelSetting(install.rootDir, install.workspaces);
+  if (setting !== null) return { signIn: setting.signIn };
+  const written = (loadSettings(install.rootDir)[MODELS_KEY] as { signIn?: unknown } | undefined)?.signIn;
+  return { ...(typeof written === "string" ? { signIn: written } : {}), signInRefusal: problems.join("; ") };
+}
+
+/** Whether the night's sessions run on the subscription; with a refused setting none runs on anything. */
+export function isOnSubscription(context: Pick<NightContext, "install">): boolean {
+  const { signIn, signInRefusal } = signInOf(context);
+  return signIn === "subscription" && signInRefusal === undefined;
 }
 
 /** What the limit has left, read from the count and never written to it. */
@@ -43,12 +54,13 @@ function spendingFigures(rootDir: string, now: Date): SpendingFigures {
 
 const budgetFigures = (setting: ModelSetting, rootDir: string, workspaceDirs: string[]): Promise<BudgetFigures> => readBudgetOfSetting(setting, [rootDir, ...workspaceDirs]);
 
-/** The sign-in and, for a key or a gateway, what is left to spend. A setting with a problem is left to the starter, which refuses it. */
-async function moneyFor(context: NightContext, kind: JobKind, now: Date): Promise<Pick<GateRequest, "signIn" | "spending" | "budget">> {
+/** The sign-in and, for a key or a gateway, what is left to spend. */
+async function moneyFor(context: NightContext, kind: JobKind, now: Date): Promise<Pick<GateRequest, "signIn" | "isSettingRefused" | "spending" | "budget">> {
   const { install } = context;
   if (install === undefined) return {};
   const { setting } = readModelSetting(install.rootDir, install.workspaces);
-  if (setting === null || setting.signIn === "subscription") return {};
+  if (setting === null) return { isSettingRefused: true };
+  if (setting.signIn === "subscription") return {};
   if (kind === "free") return { signIn: setting.signIn };
   const spending = spendingFigures(install.rootDir, now);
   if (setting.signIn !== "gateway") return { signIn: setting.signIn, spending };

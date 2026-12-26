@@ -17,7 +17,7 @@ export async function loadDesignSystemForClaim(
 ): Promise<any | null> {
   const { config } = await import("../config.js");
   const { join } = await import("node:path");
-  const { readFile } = await import("node:fs/promises");
+  const { readInstallText } = await import("../utils/plain-read.js");
   const { projectPath, fileExists, readMarkdown } = await import("../utils/files.js");
   const { parseDesignSystemDeclaration, checkPin } = await import("./resolve.js");
   const { locateDesignSystem } = await import("./locate.js");
@@ -45,7 +45,7 @@ export async function loadDesignSystemForClaim(
   }
 
   try {
-    const snapshot = JSON.parse(await readFile(join(systemDir, "tokens.json"), "utf8"));
+    const snapshot = JSON.parse(readInstallText(join(systemDir, "tokens.json")));
     const rulesPath = join(systemDir, "rules.md");
     const bindingRules = (await fileExists(rulesPath)) ? await readMarkdown(rulesPath) : undefined;
 

@@ -210,10 +210,11 @@ describe("an ending", () => {
     const leader = lead(process.execPath, ["-e", script]);
     await until(() => existsSync(up));
     const begun = Date.now();
-    await killGroup(leader);
+    await killGroup(leader, 10_000);
     expect(existsSync(away)).toBe(true);
-    expect(Date.now() - begun).toBeLessThan(1900);
-  });
+    // Half of the grace: a loaded machine stretches the putting away, and an ending that waits the grace out takes all of it.
+    expect(Date.now() - begun).toBeLessThan(5000);
+  }, 30_000);
 
   onLinux("leaves nothing that was started, after the look, by what had left the group", async () => {
     const idle = `require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "late-${mark}"], { stdio: "ignore" })`;

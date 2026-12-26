@@ -2,9 +2,10 @@ import { toKebabCase } from "../utils/naming.js";
 import { parseDoneWhen, renderDoneWhenChecklist, type DoneWhenEntry } from "../templates/plan.js";
 import type { PlanTask } from "../tools/get-next-tasks.js";
 import type { CloseChecks, PlanProofs } from "../tasks/close-checks.js";
-import { NO_RECORD, notCompared, type Built, type LooksInput, type ReaderComparison, type ReaderComparisonOptions } from "../tasks/waiting.js";
+import { NO_RECORD, notCompared, type Built, type LooksInput, type ReaderComparison, type ReaderComparisonOptions, type PlanReview, type ReviewAnswerInput } from "../tasks/waiting.js";
 import { partNotUsed } from "../layers.js";
 import { writePlain } from "../utils/plain-write.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * Callable command core — the write-command logic (claim-task, update-status,
@@ -318,13 +319,12 @@ export async function claimTaskCore(data: any, deps: CoreDeps = {}): Promise<any
   const kept = read.tasks[taskId]?.claimed ?? (await keptAtClaim(project, task, planContent, keepClaimedState));
   const { takeBackBuild } = await import("../tasks/waiting.js");
   const { stampStartDate, todayDate } = await import("../utils/history.js");
-  const keepsSince = await wholeSuiteElsewhere(project);
   const claimed = await changeMilestoneState(msPath, milestone, (msState) => {
     refuseClaim(msState, taskId, task);
     msState.plan ??= planRef;
     const first = msState.tasks[taskId]?.claimed ?? kept;
     msState.tasks[taskId] = { status: "in_progress", claimed: first };
-    if (keepsSince && "repositories" in first) keepFirst(msState, first.repositories);
+    if ("repositories" in first) keepFirst(msState, first.repositories);
     takeBackBuild(msState);
     stampStartDate(msState, todayDate());
     return first;
@@ -417,6 +417,22 @@ export interface CoreDeps {
   compareReader?: (request: ReaderComparisonOptions) => Promise<ReaderComparison>;
   /** Takes the figures a completed plan is a moment for. */
   snapshotMetrics?: () => Promise<unknown>;
+  /** How a plan stands whose work was reviewed with marks; null for one that was not. */
+  reviewOfPlan?: (rootDir: string, project: string, milestone: string, plan: string | null) => Promise<PlanReview | null>;
+  /** Keeps the person's answer to a review's page, on their yes to it. */
+  keepReviewAnswer?: (input: ReviewAnswerInput, rootDir: string) => Promise<unknown>;
+}
+
+/** The day of the person's approval that the close of a reviewed plan rests on, undefined for a plan never reviewed with marks; a plan that lacks it is refused. */
+async function approvalOf(deps: CoreDeps, project: string, milestone: string, planRef: string | undefined): Promise<string | undefined> {
+  if (deps.reviewOfPlan === undefined) return undefined;
+  const planFile = await resolvePlanFile(project, milestone, planRef);
+  const { config } = await import("../config.js");
+  // Asked also without a plan's file: a plan moved away was reviewed all the same.
+  const review = await deps.reviewOfPlan(config.rootDir, project, milestone, planFile);
+  if (!review) return undefined;
+  if ("missing" in review) throw new CommandError(`Cannot complete: ${review.missing}`);
+  return review.approvedOn;
 }
 
 /** The tasks of a milestone's plan, or none when it has no plan file. */
@@ -470,6 +486,31 @@ async function keptAtClaim(project: string, task: PlanTask | undefined, planCont
   const { parsePlanTasks } = await import("../tools/get-next-tasks.js");
   const { copies } = await copiesNamed(project, parsePlanTasks(planContent), task);
   return keep(config.codebasesDir, project, new Date(), copies?.[0]);
+}
+
+/** The tasks still open for a plan: those of the state that are not finished, then those of the plan never claimed. */
+export async function openTasksOf(tasks: Record<string, { status: string }>, unclaimed: readonly string[], superseding: ReadonlySet<string> = new Set()): Promise<string[]> {
+  const { TERMINAL_TASK_STATUSES } = await import("../utils/history.js");
+  return [...Object.entries(tasks).filter(([id, ts]) => !superseding.has(id) && !TERMINAL_TASK_STATUSES.has(ts.status)).map(([id]) => id), ...unclaimed.filter((id) => !superseding.has(id))];
+}
+
+/** What the checks of a plan's end run: the tests of its change, the commands of its Done When and its invariants, in the copies its tasks name. */
+export async function closeRequestOf(project: string, milestone: string, msState: { plan?: string; since?: unknown }, planned: string | null): Promise<import("../tasks/close-checks.js").MilestoneChecksRequest> {
+  const { projectPath } = await import("../utils/files.js");
+  const doneWhen = planned === null ? [] : parseDoneWhen(planned);
+  const saysHowSeen = doneWhen.some((entry) => entry.command !== undefined || entry.look !== undefined);
+  const prefix = `codebases/${project}/`;
+  const tasksOfPlan = await planTasksOf(project, milestone, msState.plan);
+  const files = tasksOfPlan.flatMap((task) => task.files ?? []).filter((file) => file.startsWith(prefix));
+  const { parsePlanInvariants: invariantsOf } = await import("../tools/get-next-tasks.js");
+  const commands =
+    !saysHowSeen || planned === null
+      ? []
+      : [
+          ...doneWhen.flatMap((entry) => (entry.command === undefined ? [] : [{ check: "done-when" as const, command: entry.command }])),
+          ...invariantsOf(planned).map((command) => ({ check: "invariant" as const, command })),
+        ];
+  return { project, milestone, files: files.map((file) => file.slice(prefix.length)), ...(await copiesNamed(project, tasksOfPlan)), ...((await wholeSuiteElsewhere(project)) ? { projectDir: projectPath(project), since: (msState as any).since ?? [] } : {}), ...(commands.length === 0 ? {} : { commands }) };
 }
 
 /** The tasks of the plan that the state does not hold: never claimed, so never built nor proven. */
@@ -765,15 +806,12 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   // written. A task left non-terminal is one this command was never going to close, so
   // the refusal is certain from here — and refusing after rewriting its neighbours
   // would leave the state file changed by a command that failed.
-  const remaining = [
-    ...Object.entries(tasks)
-      .filter(([id, ts]) => !superseding.has(id) && !TERMINAL_TASK_STATUSES.has(ts.status))
-      .map(([id]) => id),
-    ...unclaimed.filter((id) => !superseding.has(id)),
-  ];
+  const remaining = await openTasksOf(tasks, unclaimed, superseding);
   if (remaining.length > 0) {
     throw new CommandError(`Cannot complete: ${remaining.length} task(s) not done${neverClaimed(unclaimed.filter((id) => !superseding.has(id)))}`, remaining);
   }
+
+  const approvedOn = outcome === "superseded" ? undefined : await approvalOf(deps, project, milestone, msState.plan);
 
   // A plan that changed code in the project's codebase closes on the whole suite, run once, here after every task is done.
   // A plan whose Done When says how each part is seen also runs those commands and its invariants once, after the suite.
@@ -783,7 +821,8 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
   const saysHowSeen = doneWhenAtClose.some((entry) => entry.command !== undefined || entry.look !== undefined);
   const { looksOf } = await import("../tasks/waiting.js");
   const looks = outcome === "superseded" ? [] : looksOf(doneWhenAtClose);
-  const settledOn = msState.built?.settledOn;
+  // The approval of the review is the yes to the looks; the checks still run before it settles them.
+  const settledOn = approvedOn ?? msState.built?.settledOn;
   // A reader given now, or kept with the build the person's yes closes.
   const reader = given ?? msState.built?.reader;
   // A plan that says how its done is seen, or whose tasks kept a proof, names its reader or says there was none.
@@ -819,19 +858,8 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
     }
     return builtAnswer(project, milestone, shown, await proofsOf(), undefined, readerAnswer, readerComparison);
   }
-  if (outcome !== "superseded" && deps.checks !== undefined && settledOn === undefined) {
-    const prefix = `codebases/${project}/`;
-    const tasksOfPlan = await planTasksOf(project, milestone, msState.plan);
-    const files = tasksOfPlan.flatMap((task) => task.files ?? []).filter((file) => file.startsWith(prefix));
-    const { parsePlanInvariants: invariantsOf } = await import("../tools/get-next-tasks.js");
-    const commands =
-      !saysHowSeen || planned === null
-        ? []
-        : [
-            ...doneWhenAtClose.flatMap((entry) => (entry.command === undefined ? [] : [{ check: "done-when" as const, command: entry.command }])),
-            ...invariantsOf(planned).map((command) => ({ check: "invariant" as const, command })),
-          ];
-    const checked = await deps.checks.milestone({ project, milestone, files: files.map((file) => file.slice(prefix.length)), ...(await copiesNamed(project, tasksOfPlan)), ...((await wholeSuiteElsewhere(project)) ? { projectDir: projectPath(project), since: (msState as any).since ?? [] } : {}), ...(commands.length === 0 ? {} : { commands }) });
+  if (outcome !== "superseded" && deps.checks !== undefined && (settledOn === undefined || approvedOn !== undefined)) {
+    const checked = await deps.checks.milestone(await closeRequestOf(project, milestone, msState, planned));
     if (!checked.closes) throw new CommandError(checked.message, { checks: checked.checks });
     checks = { ...checked.checks, message: checked.message };
   }
@@ -863,6 +891,12 @@ export async function completeCore(data: any, deps: CoreDeps = {}): Promise<any>
       fresh.built = built;
     });
     return builtAnswer(project, milestone, built, await proofsOf(), checks, readerAnswer, readerComparison);
+  }
+
+  if (approvedOn !== undefined && msState.built !== undefined && msState.built.settledOn === undefined) {
+    await writeClosing((fresh) => {
+      if (fresh.built !== undefined) fresh.built.settledOn = approvedOn;
+    });
   }
 
   // Past the gate the close is happening, so the supersessions are recorded: the reason
@@ -1013,11 +1047,11 @@ async function canMakeHistory(projectDir: string): Promise<boolean> {
 
 /** Every month of a project's history as one text. */
 async function historyText(projectDir: string): Promise<string> {
-  const { readdir, readFile } = await import("node:fs/promises");
+  const { readdir } = await import("node:fs/promises");
   const { join } = await import("node:path");
   const folder = join(projectDir, "history");
   const names = await readdir(folder).catch(() => [] as string[]);
-  return (await Promise.all(names.filter((name) => name.endsWith(".md")).map((name) => readFile(join(folder, name), "utf-8")))).join("\n");
+  return names.filter((name) => name.endsWith(".md")).map((name) => readInstallText(join(folder, name))).join("\n");
 }
 
 /** The answer of a plan that is built: its proofs, and the looks with the text the person is shown and the keep that their yes runs. */
@@ -1055,6 +1089,11 @@ export async function settleLooksCore(input: LooksInput, deps: CoreDeps = {}): P
   const { todayDate } = await import("../utils/history.js");
   const msPath = projectPath(input.project, "state", "milestones", `${input.milestone}.yaml`);
   if (!(await fileExists(msPath))) throw new CommandError(`Milestone "${input.milestone}" not found`);
+  const { readYaml } = await import("../utils/files.js");
+  // A reviewed plan's looks are settled by the answer to its review, never alone.
+  if ((await approvalOf(deps, input.project, input.milestone, (await readYaml<{ plan?: string }>(msPath)).plan)) !== undefined) {
+    throw new CommandError(`The plan ${input.milestone} was reviewed with marks and your approval settles its looks: run complete, which closes it.`);
+  }
   const built = await changeMilestoneState(msPath, input.milestone, async (msState: { plan?: string; tasks?: Record<string, unknown>; built?: Built }) => {
     if (!isSameBuild(msState.built, input)) {
       throw new CommandError(`The plan ${input.milestone} is no longer as it was built at ${input.builtAt}: run complete to show the person its looks as they are now.`);

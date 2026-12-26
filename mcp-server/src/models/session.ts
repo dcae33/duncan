@@ -5,6 +5,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { currentBootId, dropEmptyLock, lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
 // The folders of sandboxed sessions lie on disk, since a folder in memory would take from what this machine has to run on, and outside the system's temporary folder, which a session sees as its own.
+import { readPlain } from "../utils/plain-read.js";
 import { replacePlain } from "../utils/plain-write.js";
 import { isStarterGone, processSpaceOf, RUN_FILE, SESSION_FOLDER_PREFIX, SESSION_FOLDERS_PARENT, startTimeOf, whoseFolder, type OwnerOf } from "../utils/session-folders.js";
 import { runProcess, type OutputFollower, type ProcessResult } from "../utils/run-program.js";
@@ -13,14 +14,14 @@ import { lookAtRepositories, newSince, type RepositoryLook } from "../sandbox/gi
 import { sandboxEnvironment } from "../sandbox/environment.js";
 import { withHidden } from "../sandbox/hidden.js";
 import { CHANGED_FOLDER, INSIDE_PROGRAM, insideArguments } from "../sandbox/inside.js";
-import { describeSandbox, machineFacts, makeSandboxFolders, type SandboxDescription, realPathOf, removePlacedFolders, type HostFiles, type PlacedFolder, type SandboxDoor } from "../sandbox/rules.js";
+import { ReachRefused, describeSandbox, machineFacts, makeSandboxFolders, type SandboxDescription, type SessionReach, realPathOf, removePlacedFolders, type HostFiles, type PlacedFolder, type SandboxDoor } from "../sandbox/rules.js";
 import { installStanding, trialSentence } from "../sandbox/setting.js";
 import { startVendorDoor, type VendorDoor } from "../sandbox/vendor-door.js";
 import { adapterFor, type HostAdapter, type SessionPass, type SignInFinding } from "./claude-adapter.js";
 import { CredentialError, hideCredential, readCredential, type Credential } from "./credential.js";
 import { holdReason, writeHold } from "./hold.js";
 import { parseAgentOutput } from "../utils/claude-output.js";
-import { secretListDenials } from "../secrets/list.js";
+import { passFileDenials, secretListDenials } from "../secrets/list.js";
 import { STARTED_SESSION_VARIABLE, WRITES_NOTHING_VARIABLE } from "../tests-for/send-back.js";
 import { KEEPER_DOOR_PORT, startKeyKeeper, type KeyKeeper } from "./key-keeper.js";
 import { SPENDING_RULE, createSpendingChecker, type SessionEnd, type SpendingAnswer } from "./spending.js";
@@ -33,7 +34,7 @@ import { joinModelSetting, readModelSetting, type ModelSetting, type SignIn, typ
  * signed in. A session that cannot start, or that fails, is never started again with another sign-in.
  */
 
-export type RefusalRule = "model-setting" | "model-hold" | "model-spending" | typeof SPENDING_RULE | "model-credential" | "model-host" | "model-settings-file" | "model-sandbox";
+export type RefusalRule = "model-setting" | "model-hold" | "model-spending" | typeof SPENDING_RULE | "model-credential" | "model-host" | "model-settings-file" | "model-sandbox" | "model-cap";
 
 export interface SessionRefusal {
   rule: RefusalRule;
@@ -91,8 +92,14 @@ export interface SessionRequest {
   modelClass?: ModelClass;
   /** The most the job wants the session to spend, in dollars. */
   capUsd?: number;
+  /** Refuse the session where its cap could not be held, as on a subscription, rather than run it without. */
+  mustHoldCap?: boolean;
+  /** Told the cap the check on spending answered, when nothing refuses any more and before the program starts. */
+  beforeRun?: (capUsd: number | undefined) => void;
   /** What the session is for, as the count records it. */
   purpose?: string;
+  /** Whom the session is for: its requests carry this to a gateway that is set to be told. */
+  name?: string;
   /** What the conversation this run continues had already reported it cost, so that only the increase is counted. */
   conversationCostUsd?: number;
   /** Without one it is the subscription, with today's models. */
@@ -111,6 +118,8 @@ export interface SessionRequest {
   readsOnly?: boolean;
   /** The folder that keeps the session's conversation, so that a later run can continue it. */
   conversationFolder?: string;
+  /** A session that reads and writes the folders named and its working folder, which is its own, and sees nothing else of the install. */
+  reach?: Omit<SessionReach, "engine" | "finish">;
   /** Told what the person should know of the run's view, before the session starts. */
   tell?: (sentence: string) => void;
   /** Told each line of the output as it comes, with the credentials hidden. */
@@ -131,6 +140,8 @@ export interface SessionResult extends ProcessResult {
   capUsd?: number;
   /** Set when the share of the day or the month at which the limit warns was passed. */
   spendingWarning?: string;
+  /** Set where no program was started, so nothing was spent. */
+  programNeverRan?: true;
   /** Set when the session was not started. */
   notStarted?: SessionRefusal;
   /** How a session that started ran: inside the sandbox, or open, as only the product's own tests ask. */
@@ -243,6 +254,15 @@ interface Admitted {
   ended: (end: SessionEnd) => Promise<void>;
 }
 
+/** A keeper that cannot be told changes nothing about the run. */
+function tellCap(request: SessionRequest, capUsd: number | undefined): void {
+  try {
+    request.beforeRun?.(capUsd);
+  } catch {
+    // As above.
+  }
+}
+
 /** Ask the check on spending, last, so that nothing after it can refuse and leave money set aside. */
 async function admit(request: SessionRequest, setting: ModelSetting): Promise<Admitted> {
   const { install } = request;
@@ -280,7 +300,7 @@ function reportedEnd(stdout: string): SessionEnd {
 async function fencedSettings(settingsPath: string | undefined, denials: string[], variables: Record<string, string>): Promise<string> {
   let settings: { env?: Record<string, string>; permissions?: { deny?: string[] } } = {};
   try {
-    if (settingsPath !== undefined) settings = JSON.parse(await readFile(settingsPath, "utf-8"));
+    if (settingsPath !== undefined) settings = JSON.parse(readPlain(settingsPath));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Refused("model-settings-file", `the session's settings file ${settingsPath} cannot be read`);
   }
@@ -320,7 +340,7 @@ function sessionEnvironment(adapter: HostAdapter, setting: ModelSetting, given: 
 const PLACED_FILE = "placed.json";
 
 async function recordRun(description: SandboxDescription, sessionFolder: string): Promise<void> {
-  const written = description.written ?? description.paths.filter((entry) => entry.access === "writable" && entry.from === undefined).map((entry) => entry.path);
+  const written = description.recorded ?? description.written ?? description.paths.filter((entry) => entry.access === "writable" && entry.from === undefined).map((entry) => entry.path);
   // Put in place whole, since a record read half written says that the run may write anything.
   replacePlain(join(sessionFolder, RUN_FILE), JSON.stringify({ written, repositories: description.repositories ?? [], whole: description.whole ?? [], boot: currentBootId() }));
 }
@@ -458,7 +478,7 @@ async function clearRunFolder(folder: string, at: RunFolders, failed: Failed): P
 export { startTimeOf };
 
 /** The prefix of a session folder: the starter's process space, number and start time, made with the folder so that no moment exists in which a folder cannot be told. */
-function sessionFolderPrefix(): string {
+export function sessionFolderPrefix(): string {
   const space = processSpaceOf();
   const started = startTimeOf(process.pid);
   return space === undefined || started === undefined ? SESSION_FOLDER_PREFIX : `${SESSION_FOLDER_PREFIX}${space}-${process.pid}-${started}-`;
@@ -509,6 +529,9 @@ export function trialRefusal(install: ModelInstall): string | undefined {
   const standing = installStanding();
   return standing.kind === "trial" ? trialSentence(standing) : undefined;
 }
+
+/** Whether an install's sessions run outside the sandbox, which the product's tests alone ask; what else runs a session's work asks it here. */
+export const runsOutsideForTests = (install: ModelInstall | undefined): boolean => install?.outsideSandboxForTests === true;
 
 /** Whether the session runs inside, and how; a session that should and cannot is refused, before anything is set aside. */
 function fenceOf(install: ModelInstall | undefined): Fence {
@@ -580,13 +603,14 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
         ...(request.isHostSession === true ? { isHostSession: true } : {}),
         ...(request.readsOnly === true ? { readsOnly: true } : {}),
         ...(request.conversationFolder === undefined ? {} : { transcriptsFolder: request.conversationFolder }),
+        ...(request.reach === undefined ? {} : { reach: { ...request.reach, engine: dirname(dirname(dirname(insideProgram))), finish: (view: SandboxDescription) => withHidden(view, run.install) } }),
         ...(run.settingsPath === undefined || !run.settingsPath.startsWith(`${sessionFolder}/`) ? {} : { settingsFile: run.settingsPath }),
         sessionFolder,
         signIn: run.signIn,
         doors: run.doors,
         environment,
         // The program inside and node, wherever they are: an install shows them already, a checkout's tests do not. A session without the install is shown the program its command names too.
-        starterFiles: [insideProgram, join(dirname(dirname(dirname(insideProgram))), "package.json"), process.execPath, ...(request.withoutInstall === true && isAbsolute(run.argv[0]) ? [run.argv[0]] : [])],
+        starterFiles: [insideProgram, join(dirname(dirname(dirname(insideProgram))), "package.json"), process.execPath, ...((request.withoutInstall === true || request.reach !== undefined) && isAbsolute(run.argv[0]) ? [run.argv[0]] : [])],
       },
       facts,
     );
@@ -611,7 +635,7 @@ async function runInside(run: InsideRun): Promise<ProcessResult> {
   }
   const result = await runProcess(command.argv, request.cwd, request.timeoutMs, command.environment, request.pidFile, run.follow, run.stop, { environmentAlone: true, ...inputOf(request) });
   const seen = before;
-  if (seen !== undefined) tellingFailure(request, () => newSince(seen, written ?? []).forEach((sentence) => say(request, sentence)));
+  if (seen !== undefined) tellingFailure(request, () => newSince(seen, written ?? [], request.reach !== undefined).forEach((sentence) => say(request, sentence)));
   return toldOfChange(request, result);
 }
 
@@ -642,6 +666,8 @@ const CHANGED_SENTENCE = (folder: string | undefined): string => `A folder chang
 
 /** A sandbox that could not be worked out or made, which a folder changing under it can cause: a run that failed, and never the end of the starter. */
 function notBuilt(request: SessionRequest, error: unknown): ProcessResult {
+  // Said as a session that was not started too, so that whoever waits with a message keeps it.
+  if (error instanceof ReachRefused) return Object.assign(failedStart(request, error, `The session did not start: ${error.message}`), { notStarted: { rule: "model-reach", reason: error.message } });
   const { code, path, message } = error as NodeJS.ErrnoException;
   const isOfMachine = error instanceof StartFault || MACHINE_FAULTS.has(code ?? "");
   return failedStart(request, error, isOfMachine ? startFault(error) : `${CHANGED_SENTENCE(path)} ${message}`);
@@ -660,6 +686,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
   // The send-back hook knows a session Duncan started by this variable, and leaves a person's own alone; it does not check one that writes nothing.
   const environment = { ...request.environment, [STARTED_SESSION_VARIABLE]: "1", ...(request.writesWorkingFolder === false ? { [WRITES_NOTHING_VARIABLE]: "1" } : {}) };
   const setting = settingOf(install);
+  if (request.mustHoldCap === true && request.capUsd !== undefined && setting.signIn === "subscription") throw new Refused("model-cap", "No cap can be held on a subscription, so the session was not started.");
   const held = install === undefined ? undefined : holdReason(install.rootDir);
   if (held !== undefined) throw new Refused("model-hold", held);
   const credential = credentialOf(setting, install);
@@ -671,6 +698,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
   const adapter = adapterFor(program);
   if (adapter === undefined && setting.signIn !== "subscription") throw new Refused("model-host", `${basename(program)} cannot be started with ${signInName(setting)}: Duncan does not know how that program signs in`);
   const fence = fenceOf(install);
+  if (request.reach !== undefined && !fence.sandboxed) throw new Refused("model-sandbox", "A session with a reach needs the sandbox, which is what holds it.");
   const folders = install?.foldersForTests ?? {};
   const runs = folders.runs ?? SESSION_FOLDERS_PARENT;
   const { failed, after, tellAll } = gathered(request);
@@ -704,31 +732,34 @@ async function run(request: SessionRequest): Promise<SessionResult> {
       let end: SessionEnd = {};
       try {
         const argv = commandWith(settingsPath, admitted.capUsd);
+        tellCap(request, admitted.capUsd);
         const follow = followerOf(request, (line) => line);
         const result =
           sessionFolder === undefined
             ? await runProcess(argv, cwd, timeoutMs, environment, pidFile, follow, stop.signal, inputOf(request))
             : await runInside({ fence, install, sessionFolder, argv, request, signIn: setting.signIn, settingsPath, doors: [], job: environment, folders, failed, ...(follow === undefined ? {} : { follow }), stop: stop.signal });
         end = endOf(result, request.conversationCostUsd);
-        return { ...result, signInFound: "not-proven", sandbox, ...recordOf(admitted) };
+        return { ...result, signInFound: "not-proven", sandbox, ...recordOf(admitted), ...neverRanOf(end) };
       } finally {
         await after("what it spent could not be recorded", () => admitted.ended(end));
       }
     }
 
-    // Whatever else it may read, a run that only reads is never shown the CLI's own sign-in: nobody is there to be asked.
-    const signInDenials = request.readsOnly === true ? signInPaths(adapter.files, { ...process.env, ...environment }).flatMap(adapter.readDenials) : [];
+    // Whatever else it may read, a run that only reads or has a reach is never shown the CLI's own sign-in by its tools.
+    const signInDenials = request.readsOnly === true || request.reach !== undefined ? signInPaths(adapter.files, { ...process.env, ...environment }).flatMap(adapter.readDenials) : [];
+    const passDenials = install === undefined ? [] : passFileDenials(install.rootDir);
     let settingsPath = request.settingsPath;
     if (credential !== undefined && setting.credentialFile !== undefined) {
-      const denials = [...secretListDenials(), ...signInDenials, ...[...new Set([setting.credentialFile, credential.realPath])].flatMap(adapter.readDenials)];
+      const denials = [...secretListDenials(), ...signInDenials, ...passDenials, ...[...new Set([setting.credentialFile, credential.realPath])].flatMap(adapter.readDenials)];
       const service = adapter.keptService({ ...setting, address: setting.address ?? install?.vendorAddress }, credential.value);
-      const kept = { ...service, onCredentialRefused: () => ((credentialRefused = true), stop.abort(`the session was ended: ${service.address} refused the credential`)) };
+      const naming = { header: setting.nameHeader, name: request.name, takenOut: setting.takenOut ?? [] };
+      const kept = { ...service, naming, onCredentialRefused: () => ((credentialRefused = true), stop.abort(`the session was ended: ${service.address} refused the credential`)) };
       keeper = sessionFolder === undefined ? await startKeyKeeper(kept) : await startKeyKeeper(kept, { port: KEEPER_DOOR_PORT, parent: sessionFolder });
       const text = await fencedSettings(request.settingsPath, denials, adapter.settingsVariables(keeper));
       ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text, sessionFolder));
     } else if (setting.signIn === "subscription") {
       // A settings file in the session's folder can name another address, and a file given with the command wins over the folder's.
-      const text = await fencedSettings(request.settingsPath, [...secretListDenials(), ...signInDenials], adapter.vendorSettingsVariables(install?.vendorAddress));
+      const text = await fencedSettings(request.settingsPath, [...secretListDenials(), ...signInDenials, ...passDenials], adapter.vendorSettingsVariables(install?.vendorAddress));
       ({ dir: settingsDir, path: settingsPath } = await writeSessionSettings(text, sessionFolder));
       if (sessionFolder !== undefined) {
         vendorDoor = await startVendorDoor({ hosts: install?.vendorAddress === undefined ? adapter.vendorHosts : [], port: VENDOR_DOOR_PORT, parent: sessionFolder });
@@ -759,6 +790,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
         signInFound = adapter.signInFinding(setting, source);
         if (signInFound === "wrong") finish(`the session was ended: it used ${source} where ${signInName(setting)} was expected, and no other starts until models-setup is run again`);
       };
+      tellCap(request, admitted.capUsd);
       const result =
         sessionFolder === undefined
           ? await runProcess(argv, cwd, timeoutMs, sessionEnvironment(adapter, setting, keeper, environment), pidFile, follow, stop.signal, inputOf(request))
@@ -797,6 +829,7 @@ async function run(request: SessionRequest): Promise<SessionResult> {
         ...(refusedHosts.length === 0 ? {} : { refusedHosts }),
         ...(credentialRefused ? { serviceRefusal: "credential" as const } : isRefusedOverMoney(result.stdout) ? { serviceRefusal: "money" as const } : {}),
         ...recordOf(admitted),
+        ...neverRanOf(end),
       };
     } finally {
       await after("what it spent could not be recorded", () => admitted.ended(end));
@@ -836,7 +869,7 @@ function followerOf(request: SessionRequest, hide: (text: string) => string): Ou
 async function ownCopy(settingsPath: string, sessionFolder: string): Promise<string> {
   let text: string;
   try {
-    text = await readFile(settingsPath, "utf-8");
+    text = readPlain(settingsPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return settingsPath;
     throw new Refused("model-settings-file", `the session's settings file ${settingsPath} cannot be read`);
@@ -852,6 +885,8 @@ function endOf(result: ProcessResult, conversationCostUsd: number | undefined): 
   // The CLI reports a continued conversation's whole total; the increase is taken here, so the conversation is not named for the count to take it again.
   return { costUsd: Math.max(0, end.costUsd - conversationCostUsd) };
 }
+
+const neverRanOf = (end: SessionEnd): Pick<SessionResult, "programNeverRan"> => (end.notStarted === true ? { programNeverRan: true } : {});
 
 const recordOf = (admitted: Admitted): Pick<SessionResult, "capUsd" | "spendingWarning"> => ({
   ...(admitted.capUsd === undefined ? {} : { capUsd: admitted.capUsd }),

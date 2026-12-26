@@ -148,7 +148,7 @@ const TEST_RECORDS = "assistant/tests, which is read-only to every session";
 /** Each file that still writes by itself, with why no session can write where it does. */
 const LISTED: Record<string, string> = {
   "benchmark/run-dir.ts": "a copy of a build into a run folder that is being made, before any session",
-  "benchmark/grade-code.ts": "the copy for grading is a new folder; what is written into it afterwards goes through the helper",
+  "benchmark/copy-run.ts": "writes only into a new copy of the runner's own; what is written into it afterwards goes through the helper",
   "benchmark/side.ts": NEW_FOLDER,
   "evals/recall-eval.ts": "assistant/evals, which is read-only to every session",
   "hand-over/place.ts": "the folder two installs share, outside the install, which no session is shown; each file is made new under a name of its own and linked into place",

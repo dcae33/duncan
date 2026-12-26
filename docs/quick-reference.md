@@ -57,6 +57,8 @@ Most people say what they want to their assistant, and it runs these.
 | Which model and sign-in the next session has | `models-status` |
 | Another sign-in | `models-setup` |
 | A fresh session to read a change | `review-change`: it shows its plan first and spends nothing until you confirm |
+| Marks and a page to approve a plan's work | `review-change` with `marks`, before the plan is closed |
+| Keep your answer to that page | `review-answer`, then your yes to `keep` |
 
 ## Looking after the install
 

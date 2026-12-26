@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "yaml";
 import { keepClaimedState } from "../tasks/claimed-state";
 import { type CloseChecked, type CloseChecksDeps, checkMilestone, checkTask } from "../tasks/close-checks";
 import { reviewPlanContent } from "../validation/plan-review";
@@ -19,7 +20,7 @@ jest.mock("../config.js", () => ({
   },
 }));
 
-import { CommandError, claimTaskCore, completeCore, updateStatusCore } from "../commands/core";
+import { closeRequestOf, CommandError, claimTaskCore, completeCore, updateStatusCore } from "../commands/core";
 
 const { root, makeProject } = makeInstall("milestone-suite");
 
@@ -266,5 +267,33 @@ describe("the end of a plan where the map runs the whole suite at night and at a
 
     expect(remarks(true)).toEqual(["P1.1"]);
     expect(remarks(false)).toEqual([]);
+  });
+});
+
+describe("the state of the folders at a plan's first claim", () => {
+  const PLAN = "# m1\n\n- task: P1.1\n  name: a\n  files: [codebases/NAME/src/a.js]\n  owner: lead\n  parallel: false\n  blockedBy: []\n  implements: [FR-001]\n  action: do\n  verify: npm test\n  done: ok\n";
+  const claimed = async (map?: string) => {
+    TEST_ROOT = root;
+    const project = makeProject();
+    const folder = join(root, "domains", "it", "projects", project.name);
+    put(folder, "project.md", `# ${project.name}\n`);
+    if (map !== undefined) put(folder, "test-map.yaml", map.replaceAll("NAME", project.name));
+    put(folder, "plans/m1.md", PLAN.replaceAll("NAME", project.name));
+    await claimTaskCore({ project: project.name, milestone: "m1", taskId: "P1.1", plan: "m1.md" });
+    const state = parse(await readFile(join(folder, "state", "milestones", "m1.yaml"), "utf-8"));
+    return { project, state, request: await closeRequestOf(project.name, "m1", state, null) };
+  };
+
+  it("is kept for every plan, also where the close runs no whole suite elsewhere, and is not handed to that close", async () => {
+    const { project, state, request } = await claimed();
+    expect(state.since).toEqual([expect.objectContaining({ path: project.name, commit: expect.stringMatching(/^[0-9a-f]{40}$/) })]);
+    expect(request).not.toHaveProperty("since");
+    expect(request).not.toHaveProperty("projectDir");
+  });
+
+  it("is handed to the close where the test map runs a whole suite elsewhere", async () => {
+    const { state, request } = await claimed("repositories:\n  - path: NAME\n    wholeSuite: at-night-and-release\n");
+    expect(request.since).toEqual(state.since);
+    expect(request.projectDir).toBeDefined();
   });
 });

@@ -1,3 +1,4 @@
+import { reachOf, toldConnections } from "./connections.js";
 import { listKnowledgeProjects, projectExists, readKnowledgeBase, repoRelative, type KnowledgeRoots, type LoadedPage } from "./layout.js";
 import { oldestVerified } from "./page.js";
 import { STOP_WORDS, stem, tokens } from "./words.js";
@@ -10,18 +11,27 @@ import { ProjectConflictError, foldersToWalk } from "../workspaces/resolve.js";
  * function with the CLI as a thin caller. Ranking is tiered: an alias or title phrase found in the
  * question outranks words shared with the topic, title or aliases, which outrank words shared with
  * the page's statements and its Where in code bullets. Where in code counts for ranking only (a
- * question naming a symbol finds its page) and is never returned as a line. Ties break on project
+ * question naming a symbol finds its page) and is never returned as a line. The name of a connected
+ * project counts for ranking like the words of a statement, its words on how do not, and only the
+ * connections that may be told take part in any of it (connections.ts). Ties break on project
  * then topic, so the same query over the same tree always prints the same bytes.
  *
  * The whole result, as printed, is held to a character budget because it lands in the asking
- * agent's context. When it does not fit, lines go first (lowest hit first), then whole hits, and
- * the top hit is always kept with its page path, the pointer to read; only a query or project list
+ * agent's context. When it does not fit, this is left out, in this order, until it does:
+ *   1. every connection but the first two of the top hit, from the last (lowest hit first);
+ *   2. the lines of the other hits (lowest hit first);
+ *   3. the other hits, lowest first;
+ *   4. the two connections of the top hit, from the last;
+ *   5. the lines of the top hit.
+ * The top hit is always kept with its page path, the pointer to read; only a query or project list
  * longer than the budget on its own can leave that floor over it.
  */
 
 export const DEFAULT_SEARCH_LIMIT = 3;
 export const DEFAULT_SEARCH_BUDGET = 1500;
 const MAX_LINES = 3;
+/** The connections of the top hit that outlast the lines and pages of the other hits. */
+const LASTING_CONNECTIONS = 2;
 
 type LineSection = "Current truth" | "Common confusions";
 
@@ -42,6 +52,8 @@ export interface SearchHit {
   verified: string;
   score: number;
   lines: SearchLine[];
+  /** The projects the page names its topic as connected to; absent when there is none to tell. */
+  connects?: { project: string; how: string }[];
 }
 
 export interface SearchResult {
@@ -83,7 +95,7 @@ interface Scored {
   lines: SearchLine[];
 }
 
-function scorePage(loaded: LoadedPage, queryTokens: string[], queryWords: Set<string>): Scored {
+function scorePage(loaded: LoadedPage, queryTokens: string[], queryWords: Set<string>, connected: readonly string[]): Scored {
   const { page } = loaded;
   const phraseTokens = queryTokens.map(stem);
   const phrases = [page.title, ...page.aliases]
@@ -99,7 +111,7 @@ function scorePage(loaded: LoadedPage, queryTokens: string[], queryWords: Set<st
     ...page.commonConfusions.map((text) => ({ section: "Common confusions" as const, text })),
   ];
   const statementWords = new Set<string>();
-  for (const word of meaningful(page.whereInCode.join(" "))) if (queryWords.has(word)) statementWords.add(word);
+  for (const word of meaningful([...page.whereInCode, ...connected].join(" "))) if (queryWords.has(word)) statementWords.add(word);
   const ranked = statements
     .map((line, order) => {
       const words = meaningful(line.text);
@@ -122,13 +134,27 @@ const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0
 const size = (query: string, projects: string[], hits: SearchHit[]): number =>
   JSON.stringify({ query, projects, hits, truncated: false } satisfies SearchResult).length;
 
-/** Cut hits to the budget: other hits' lines lowest first, then whole hits, then the top hit's lines. */
+/** Take the hit's last connection, unless it is down to the number to keep. */
+function dropConnection(hit: SearchHit, keep: number): boolean {
+  if (hit.connects === undefined || hit.connects.length <= keep) return false;
+  hit.connects.pop();
+  if (hit.connects.length === 0) delete hit.connects;
+  return true;
+}
+
+/** Cut hits to the budget, in the order given at the top of this file. */
 function fitBudget(query: string, projects: string[], hits: SearchHit[], budget: number): { hits: SearchHit[]; truncated: boolean } {
-  const kept = hits.map((hit) => ({ ...hit, lines: [...hit.lines] }));
+  const kept: SearchHit[] = hits.map((hit) => ({ ...hit, lines: [...hit.lines], ...(hit.connects === undefined ? {} : { connects: [...hit.connects] }) }));
   let truncated = false;
   const cut = (step: () => boolean): void => {
     while (size(query, projects, kept) > budget && step()) truncated = true;
   };
+  cut(() => {
+    for (let at = kept.length - 1; at >= 0; at -= 1) {
+      if (dropConnection(kept[at], at === 0 ? LASTING_CONNECTIONS : 0)) return true;
+    }
+    return false;
+  });
   cut(() => {
     for (let at = kept.length - 1; at >= 1; at -= 1) {
       if (kept[at].lines.length > 0) return kept[at].lines.pop() !== undefined;
@@ -136,6 +162,7 @@ function fitBudget(query: string, projects: string[], hits: SearchHit[], budget:
     return false;
   });
   cut(() => kept.length > 1 && kept.pop() !== undefined);
+  cut(() => kept[0] !== undefined && dropConnection(kept[0], 0));
   cut(() => kept[0]?.lines.pop() !== undefined);
   return { hits: kept, truncated };
 }
@@ -174,13 +201,15 @@ export async function searchKnowledge(roots: KnowledgeRoots, options: SearchOpti
   const projects = [...folderOf.keys()].sort(byCodeUnit);
   const queryTokens = tokens(query);
   const queryWords = meaningful(query);
+  const reach = reachOf(roots.projectsDir, roots.workspaces);
 
   const found: SearchHit[] = [];
   for (const project of projects) {
     const folder = folderOf.get(project) as { projectsDir: string; workspace?: string };
     const { pages } = await readKnowledgeBase(folder.projectsDir, project);
     for (const loaded of pages) {
-      const { score, lines } = scorePage(loaded, queryTokens, queryWords);
+      const connects = toldConnections(reach, folder.projectsDir, loaded.page.connects);
+      const { score, lines } = scorePage(loaded, queryTokens, queryWords, connects.map((connection) => connection.project));
       if (score === 0) continue;
       found.push({
         project,
@@ -191,6 +220,7 @@ export async function searchKnowledge(roots: KnowledgeRoots, options: SearchOpti
         verified: oldestVerified(loaded.page) ?? "unverified",
         score,
         lines,
+        ...(connects.length === 0 ? {} : { connects }),
       });
     }
   }

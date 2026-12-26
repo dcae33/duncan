@@ -1,12 +1,13 @@
 import { join } from "node:path";
 import type { AgentEvent } from "../metrics/agent-event.js";
 import type { RefusalRule } from "../models/session.js";
+import { SandboxNotBuilt } from "../sandbox/command.js";
 import { interruption } from "../utils/process-group.js";
 import { runAgent, type AgentRun, type AgentRunRequest, type ContinuedConversation } from "./agent.js";
 import { claimOf, contextAtFirstAnswer } from "./figures.js";
 import type { Grade } from "./grade.js";
 import { InterruptedError, type CodeGrade } from "./grade-code.js";
-import type { AttemptRecord, RecordOutcome, SessionRecord } from "./records.js";
+import { inWords, type AttemptRecord, type RecordOutcome, type SessionRecord } from "./records.js";
 import type { Task } from "./schema.js";
 
 /**
@@ -45,6 +46,8 @@ export interface Work {
   attempts: AttemptRecord[];
   /** The last grade, of a run that came to it. */
   grade?: Grade | CodeGrade;
+  /** Set when a session that was paid for could not be graded or followed by the next: recorded, and the round goes on. */
+  isNotGraded?: true;
   /** Each conversation's transcript; absent when one of them could not be read. */
   transcripts?: ReadTranscript[];
 }
@@ -56,7 +59,7 @@ interface Conversation {
 }
 
 /** A session that did not start: what ends the run in its place. */
-type Unstarted = Pick<Work, "failure" | "refused"> & { outcome: RecordOutcome };
+type Unstarted = Pick<Work, "failure" | "refused" | "isNotGraded"> & { outcome: RecordOutcome };
 
 const toMillionths = (dollars: number): number => Math.round(dollars * 1e6) / 1e6;
 
@@ -83,15 +86,24 @@ export async function workThrough(request: WorkRequest): Promise<Work> {
     if (runs.length > 0 && interruption.requested) return { outcome: "interrupted", failure: "the round was interrupted before the run's next session" };
     const left = toMillionths(capUsd - conversations.reduce((total, entry) => total + entry.costUsd, 0));
     if (left <= 0) return { outcome: "capped", failure: `the cap of the run, ${capUsd} dollars, was used up before its next session` };
-    await request.prepare();
-    const run = await runAgent({
-      ...session,
-      instruction,
-      capUsd: left,
-      ...(conversation.folder === undefined ? {} : { conversationFolder: conversation.folder }),
-      ...(continues === undefined ? {} : { continues }),
-    });
-    await request.finish();
+    let run: AgentRun;
+    try {
+      await request.prepare();
+      run = await runAgent({
+        ...session,
+        instruction,
+        capUsd: left,
+        ...(conversation.folder === undefined ? {} : { conversationFolder: conversation.folder }),
+        ...(continues === undefined ? {} : { continues }),
+      });
+    } catch (error) {
+      // Before the first session nothing is paid for, so the round may stop on it.
+      if (runs.length === 0) throw error;
+      await request.finish().catch(() => undefined);
+      return { outcome: "interrupted", failure: `the next session was not started: ${inWords(error)}`, isNotGraded: true };
+    }
+    // A process file that cannot be taken away changes nothing about a session that ran.
+    await request.finish().catch(() => undefined);
     if (run.outcome === "not-started") {
       const refused = { reason: "the session was refused", ...run.notStarted };
       return { outcome: "interrupted", failure: refused.reason, refused };
@@ -121,8 +133,9 @@ export async function workThrough(request: WorkRequest): Promise<Work> {
     const refused = "refused" in end ? end.refused : undefined;
     return {
       outcome: end.outcome === "completed" ? "graded" : (end.outcome as RecordOutcome),
-      // A run of one session keeps the record it always had.
-      ...(end.failure === undefined || sessions.length + Number(end !== runs[runs.length - 1]) < 2 ? {} : { failure: end.failure }),
+      // A run of one session keeps the record it always had, unless it has to say why there is no grade.
+      ...(end.failure === undefined || (sessions.length + Number(end !== runs[runs.length - 1]) < 2 && refused === undefined && !("isNotGraded" in end)) ? {} : { failure: end.failure }),
+      ...("isNotGraded" in end && end.isNotGraded === true ? { isNotGraded: true as const } : {}),
       ...(refused === undefined ? {} : { refused }),
       runs,
       sessions,
@@ -143,8 +156,13 @@ export async function workThrough(request: WorkRequest): Promise<Work> {
     try {
       grade = await request.grade(answer);
     } catch (error) {
-      if (!(error instanceof InterruptedError)) throw error;
-      return ended({ outcome: "interrupted" });
+      // Not graded, and the round stops as it does when a session is refused.
+      if (error instanceof SandboxNotBuilt) {
+        const reason = `the work was not graded: ${error.message}`;
+        return ended({ outcome: "interrupted", failure: reason, refused: { rule: "model-sandbox", reason } });
+      }
+      if (error instanceof InterruptedError || interruption.requested) return ended({ outcome: "interrupted" });
+      return ended({ outcome: "interrupted", failure: `the work was not graded: ${inWords(error)}`, isNotGraded: true });
     }
     if (task.corrections !== undefined) attempts.push({ grade, ...(grade.pass ? {} : { claimedSuccess: claimOf(answer) }) });
     if (grade.pass || given === corrections.length) return ended(last, grade);

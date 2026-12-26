@@ -78,6 +78,15 @@ async function held(count = 1): Promise<{ pids: number[]; release: (pid: number)
   return { pids: pids(), release: (pid) => writeFileSync(join(hold, `${pid}.release`), "") };
 }
 
+/** Wait until the session's record shows what is asked of it. */
+async function inRecord(id: string, shows: (record: HostSessionRecord | undefined) => boolean): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!shows(readSession(root, id))) {
+    if (Date.now() > end) throw new Error("the record never showed it");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 const releaseAll = async (): Promise<void> => {
   for (const pid of (await held()).pids) writeFileSync(join(hold, `${pid}.release`), "");
 };
@@ -930,6 +939,8 @@ describe("a stop", () => {
   it("is followed by a message that continues the conversation as any other", async () => {
     const { id } = startedSession(runs.start({ project: null, words: "Work." }));
     const { pids } = await held();
+    // The stand-in holds before the host need have read its first line, which names the conversation: the record says when it has.
+    await inRecord(id, (record) => record?.conversation === `fake-${pids[0]}`);
     await runs.stop(id);
     runs.send(id, "Go on differently.");
     await held(2);

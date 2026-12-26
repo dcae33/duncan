@@ -49,7 +49,8 @@ export type EntityType = (typeof ENTITY_TYPES)[number];
  * rather than by a field, and collapsing those into one predicate keeps the set closed.
  *
  * `describes` and `cites` come from knowledge pages: a topic describes each source path its
- * frontmatter lists, and cites each spec or decision its Why section links to.
+ * frontmatter lists, and cites each spec or decision its Why section links to. A topic connects to
+ * each project its page names that is there and may be told.
  */
 export const RELATION_TYPES = [
   "declares",
@@ -61,6 +62,7 @@ export const RELATION_TYPES = [
   "ledgered-as",
   "describes",
   "cites",
+  "connects",
 ] as const;
 
 export type RelationType = (typeof RELATION_TYPES)[number];

@@ -57,6 +57,43 @@ export function looksText({ project, milestone, builtAt, looks }: LooksInput): s
   ].join("\n");
 }
 
+/** What the person says yes to for the page of one review: their answer, and the words an approval hands on. */
+export interface ReviewAnswerInput {
+  project: string;
+  /** The record's name, without its ending. */
+  review: string;
+  /** The plan or spec the reviewed work is of. */
+  work: string;
+  /** The look the page asked for. */
+  look: string;
+  answer: "approve" | "send-back";
+  for?: "fault" | "changed-wish";
+  words?: string;
+  /** Of an approval: the commit message and the pull request's title, and its text. */
+  title?: string;
+  text?: string;
+}
+
+/** How a plan that was reviewed with marks stands for its close: approved on the files as they are, or what is missing. */
+export type PlanReview = { approvedOn: string } | { missing: string };
+
+const ANSWER_SAID = { approve: "approve it", fault: "send it back, for a fault", "changed-wish": "send it back, because your wish changed" } as const;
+
+// Set apart, so that nothing in the words is read as a part of this text, also where it is rendered.
+const quoted = (words: string): string[] => ["", `    ${words.replace(/\s+/g, " ").trim()}`, ""];
+
+export function reviewAnswerText({ project, review, work, look, answer, for: reason, words, title, text }: ReviewAnswerInput): string {
+  return [
+    `Your answer to the review of ${work} (project ${project}, review ${review}). The page said: ${look}`,
+    `Answer: ${ANSWER_SAID[answer === "approve" ? "approve" : (reason ?? "fault")]}.`,
+    ...(words === undefined ? [] : ["Your words:", ...quoted(words)]),
+    ...(title === undefined || text === undefined ? [] : ["For the commit message and the pull request, its title and then its text:", ...quoted(title), ...quoted(text)]),
+    answer === "approve"
+      ? "A yes keeps this answer, once and for this page. It holds for the files as they were reviewed and counts as your yes to the plan's looks. Nothing is committed, pushed or closed by it: you get the lines to run, and the plan is closed by complete."
+      : "A yes keeps this answer, once and for this page. The plan stays open until a new review is approved, and the builder gets your words with the open findings.",
+  ].join("\n");
+}
+
 /** A plan whose looks wait for the person, as the start of a session, the console and a release name it. */
 export interface WaitingPlan {
   project: string;
@@ -86,12 +123,23 @@ export async function waitingPlans(project?: string): Promise<WaitingPlan[]> {
   return found;
 }
 
-/** What the start of a session says of the waiting plans, one line each within a limit; those that do not fit are counted. */
-export function waitingLines(plans: readonly WaitingPlan[], limit: number): string {
-  if (plans.length === 0) return "";
-  const head = "Plans built whose looks wait for the person: tell the person. complete on one shows its looks and the yes to give.";
-  const lines = plans.map((plan) => `- ${plan.milestone} (project ${plan.project}): ${plan.looks.length} ${plan.looks.length === 1 ? "look" : "looks"}, built ${plan.builtAt.slice(0, 10)}`);
-  const tail = (left: number): string => `- and ${left} more ${left === 1 ? "plan" : "plans"}: ./duncan looks '{}' lists them all.`;
+/** A review's page that waits for the person's answer, as the start of a session names it. */
+export interface WaitingPage {
+  project: string;
+  /** The record's name, without its ending. */
+  name: string;
+  /** As the reviewer titled it, for a person to read. */
+  title: string;
+  /** By its plan or spec: what a line that an agent reads names it by. */
+  work: string;
+  next: "stopped" | "full-look" | "quick-look";
+  reviewed: string;
+}
+
+const LOOK_NAMED: Record<WaitingPage["next"], string> = { stopped: "stopped", "full-look": "a full look", "quick-look": "a quick look" };
+
+/** A head and its lines within a limit; those that do not fit are counted in a last line. */
+function withinLimit(head: string, lines: readonly string[], tail: (left: number) => string, limit: number): string {
   const kept: string[] = [];
   for (const [index, line] of lines.entries()) {
     const rest = index === lines.length - 1 ? "" : `\n${tail(lines.length - index - 1)}`;
@@ -99,6 +147,28 @@ export function waitingLines(plans: readonly WaitingPlan[], limit: number): stri
     kept.push(line);
   }
   return [head, ...kept, ...(kept.length < lines.length ? [tail(lines.length - kept.length)] : [])].join("\n");
+}
+
+/** What the start of a session says of what waits, one line each within one limit. */
+export function waitingLines(plans: readonly WaitingPlan[], limit: number, pages: readonly Omit<WaitingPage, "title">[] = []): string {
+  const pagesText =
+    pages.length === 0
+      ? ""
+      : withinLimit(
+          "Reviews whose page waits for the person: tell the person. The console shows each under its address.",
+          pages.map((page) => `- ${page.work} (project ${page.project}): ${LOOK_NAMED[page.next]}, reviewed ${page.reviewed}, /reviews/${page.project}/${page.name}`),
+          (left) => `- and ${left} more ${left === 1 ? "review" : "reviews"}: ./duncan looks '{}' lists them all.`,
+          // Half is left to the plans where there are both.
+          plans.length === 0 ? limit : Math.floor(limit / 2),
+        );
+  if (plans.length === 0) return pagesText;
+  const plansText = withinLimit(
+    "Plans built whose looks wait for the person: tell the person. complete on one shows its looks and the yes to give.",
+    plans.map((plan) => `- ${plan.milestone} (project ${plan.project}): ${plan.looks.length} ${plan.looks.length === 1 ? "look" : "looks"}, built ${plan.builtAt.slice(0, 10)}`),
+    (left) => `- and ${left} more ${left === 1 ? "plan" : "plans"}: ./duncan looks '{}' lists them all.`,
+    pagesText === "" ? limit : limit - pagesText.length - 1,
+  );
+  return pagesText === "" ? plansText : `${plansText}\n${pagesText}`;
 }
 
 /** What the close found when it compared the session that names the reader with the sessions that built the plan. */

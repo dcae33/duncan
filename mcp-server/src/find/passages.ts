@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, readdirSync, type Dirent } from "node:fs";
+import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 import { KNOWLEDGE_DIR, TEMPLATE_FILE } from "../knowledge/layout.js";
 import { oldestVerified, parsePage } from "../knowledge/page.js";
 import type { WorkspaceFolder } from "../workspaces/resolve.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /** The records of an instance cut into passages: a numbered decision, a section, or a bullet or paragraph of a long section, each with the heading it stands under. */
 
@@ -158,7 +159,7 @@ export function* recordsAt(rootDir: string, places: readonly SearchedPlace[]): G
     for (const file of markdownAt(path)) {
       let text: string;
       try {
-        text = readFileSync(file, "utf-8");
+        text = readInstallText(file);
       } catch {
         continue;
       }

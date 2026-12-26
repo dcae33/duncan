@@ -1,8 +1,8 @@
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync, type Stats } from "node:fs";
 import { mkdir, open, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { ENGINE_FOLDER, loadSettings, CODEBASES_FOLDER } from "../config-root.js";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ENGINE_FOLDER, loadSettings, CODEBASES_FOLDER, ROOT_OVERRIDE_ENV } from "../config-root.js";
 import { HEAVY_JOBS_DIR_ENV, resolveHeavyJobsDir } from "../heavy/settings.js";
 import type { SignIn, WorkspaceFolder } from "../workspaces/model-setting.js";
 import { CURSOR_COMMANDS_HOME, GEMINI_COMMANDS_HOME, HOST_SETTINGS_FILE, SKILLS_WRAPPER_HOME } from "../self-improving/host-folders.js";
@@ -93,6 +93,12 @@ export interface SandboxDescription {
   whole?: string[];
   /** What the person is told about this run's view, one sentence each. */
   notes?: string[];
+  /** Set for a session with a reach: its view is refused where it would take more mounts than the bound, and nothing is stepped down. */
+  reach?: true;
+  /** Folders beside the written ones whose mounts are checked inside. */
+  checked?: string[];
+  /** What the run's record says it writes, where that is more than what it is shown writable. */
+  recorded?: string[];
   home: string;
   workingFolder: string;
   temporaryFolder: string;
@@ -156,6 +162,8 @@ export interface SandboxRequest {
   readable?: readonly string[];
   /** True for a session that is given the install's sign-in, limit and denials and sees nothing of the install, its workspaces, the machine's registry of heavy jobs or the person's own settings of the host. */
   withoutInstall?: boolean;
+  /** A command of Duncan's own, for which the starter keeps nothing in the working folder: what stands there under such a name is the folder's. */
+  isCommand?: boolean;
   /** The session's own settings file, whose folder it reads and cannot change. */
   settingsFile?: string;
   /** A folder of the session's own outside, on disk, made by the starter: it holds the temporary folder and the CLI's records. */
@@ -166,7 +174,28 @@ export interface SandboxRequest {
   environment?: Record<string, string>;
   /** Files of the starter's own the command is run through, such as the program inside, read-only. */
   starterFiles?: readonly string[];
+  /** A session with a reach: it is shown these folders and its working folder, which is its own, and nothing else of the install. No other kind of session goes with it. */
+  reach?: SessionReach;
 }
+
+export interface Reach {
+  /** Folders read, each by its real full path. */
+  read: readonly string[];
+  /** Folders written, which can be read too. */
+  write: readonly string[];
+}
+
+export interface SessionReach extends Reach {
+  /** The engine's program folder in use, of which the built program, its packages and their description are shown. */
+  engine: string;
+  /** The session's two folders for what it asks the person: the one it writes and the one it reads. */
+  asking?: { asked: string; answers: string };
+  /** Finishes the view of a host's session, which says what a reach may write. */
+  finish: FinishView;
+}
+
+/** The search for the files of secrets, which finishes a view. It is handed in, since its module builds on this one. */
+export type FinishView = (description: SandboxDescription) => SandboxDescription;
 
 export interface SandboxInstall {
   rootDir: string;
@@ -460,7 +489,7 @@ const placedFrom = (sessionFolder: string, content: string): string => join(sess
  * that changes nothing is shown there, so that nothing can be made in its place. A repository where
  * that cannot be laid is read-only whole.
  */
-function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): { candidates: Candidate[]; notes: string[]; written: string[]; repositories: string[]; whole: string[] } {
+function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): { candidates: Candidate[]; notes: string[]; written: string[]; repositories: string[]; whole: string[]; held: string[] } {
   const root = realPathOf(install.rootDir);
   const codebases = realPathOf(join(root, CODEBASES_FOLDER));
   const workspaces = install.workspaces.map((workspace) => realPathOf(workspace.dir));
@@ -499,7 +528,7 @@ function hostSessionCandidates(install: SandboxInstall, sessionFolder: string): 
     ...[...engines, ...whole, ...guards.flatMap((places) => places.held)].map((path): Candidate => ({ path, access: "read-only", rank: RANK.guarded })),
     ...absent.map(({ path, kind, content = "" }): Candidate => ({ path, access: "read-only", from: kind === "folder" ? join(sessionFolder, EMPTY_FOLDER) : placedFrom(sessionFolder, content), made: true, placed: true, ...(kind === "folder" ? {} : { file: true, content }), rank: RANK.guarded })),
   ];
-  return { candidates, notes, written, repositories: guardable, whole };
+  return { candidates, notes, written, repositories: guardable, whole, held: guards.flatMap((places) => places.held) };
 }
 
 /** What a session that only reads is shown beside the root and the workspaces: what a session of the host sees and may lie elsewhere, all of it read-only. */
@@ -529,6 +558,7 @@ function keptFromEverySession(install: SandboxInstall, sessionFolder: string): C
 
 /** The sandbox a session gets, from the install, the session's request and the machine's facts. Its hidden files are added by the search for secrets files. */
 export function describeSandbox(install: SandboxInstall | undefined, request: SandboxRequest, facts: MachineFacts): SandboxDescription {
+  if (request.reach !== undefined) return describeReach(install, request, request.reach, facts);
   const readOnly = (path: string): Candidate => ({ path: realPathOf(path), access: "read-only", rank: RANK.readOnly });
   const writable = (path: string): Candidate => ({ path: realPathOf(path), access: "writable", rank: RANK.writable });
 
@@ -555,7 +585,7 @@ export function describeSandbox(install: SandboxInstall | undefined, request: Sa
     ...(request.readable ?? []).map(readOnly),
     ...(request.settingsFile === undefined ? [] : [readOnly(dirname(request.settingsFile))]),
     writesWorkingFolder ? writable(workingFolder) : readOnly(workingFolder),
-    ...(writesWorkingFolder ? STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => existsSync(path)).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })) : []),
+    ...(writesWorkingFolder && request.isCommand !== true ? STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(workingFolder, name)).filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true).map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })) : []),
     ...(hostSession?.candidates ?? []),
     ...(reader?.folders ?? []).map(readOnly),
     ...hookRecords(seenInstall, workingFolder, readsOnly),
@@ -725,6 +755,7 @@ export function holdFolders(description: SandboxDescription, hidden: readonly st
   const paths = pinned(entries, hidden, written);
   const notes = description.notes ?? [];
   if (paths.length + hidden.length <= MOUNT_BOUND) return { ...description, paths, notes: [...notes] };
+  if (description.reach === true) throw tooManyMounts(description, paths, hidden);
   const { folders, notes: said } = steppedDown(description, paths, hidden.length, written);
   const isSteppedDown = (path: string): boolean => {
     for (let folder = path; folder !== dirname(folder); folder = dirname(folder)) if (folders.has(folder)) return true;
@@ -732,6 +763,262 @@ export function holdFolders(description: SandboxDescription, hidden: readonly st
   };
   const left = [...entries.filter((entry) => !isSteppedDown(entry.path)), ...[...folders].map((path): SandboxPath => ({ path, access: "read-only" }))];
   return { ...description, paths: pinned(left, hidden, written), notes: [...notes, ...said] };
+}
+
+/** The refusal of a reach that would take more mounts than the bound, naming the written folder that holds the most of them. */
+function tooManyMounts(description: SandboxDescription, paths: readonly SandboxPath[], hidden: readonly string[]): ReachRefused {
+  const held = [...(description.written ?? []), ...(description.checked ?? [])].map((folder) => ({ folder, count: [...paths.map((entry) => entry.path), ...hidden].filter((path) => isWithin(path, folder)).length }));
+  const [most] = held.sort((first, second) => second.count - first.count);
+  return new ReachRefused(`This reach needs ${paths.length + hidden.length} mounts and the sandbox takes ${MOUNT_BOUND}. Name fewer folders, or folders that hold fewer repositories${most === undefined ? "" : `: the most are in ${most.folder}`}.`);
+}
+
+/** A reach that no session is started with; its message says why. */
+export class ReachRefused extends Error {}
+
+/** The most folders a reach names. */
+export const MAX_REACH_FOLDERS = 50;
+
+const SESSIONS_FOLDER = join("assistant", "host", "sessions");
+
+const NO_SESSION_SEES = "is, holds or lies in a place no session is given";
+
+/** A path by its real form as far as it is there, with every link followed, so that what a link leads to is judged though nothing is there. */
+function followed(path: string, links = 0): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    if (parent === path) return path;
+    const at = join(followed(parent, links), basename(path));
+    if (links > 40 || lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return at;
+    return followed(resolve(dirname(at), readlinkSync(at)), links + 1);
+  }
+}
+
+type HostGuards = ReturnType<typeof hostSessionCandidates>;
+
+/** Why one folder cannot be named, or its real path. What it says of a path outside the install is the same whether anything is there or not. */
+function judgeFolder(install: SandboxInstall, folder: string, use: "read" | "write", engine: string, host: HostGuards, hostView: SandboxDescription): { path: string } | { refused: string } {
+  const refused = (why: string): { refused: string } => ({ refused: `${folder} ${why}` });
+  if (!isAbsolute(folder)) return refused("is not a full path: a folder of a reach is named by its full path.");
+  if (folder.split(sep).includes("..")) return refused(`climbs with "..": name the folder itself.`);
+  const root = realPathOf(install.rootDir);
+  let path: string;
+  try {
+    path = followed(resolve(folder));
+  } catch {
+    // Judged as it is written, so that outside the install it is answered as any path there is.
+    path = resolve(folder);
+  }
+  if (isWithin(root, path)) return refused("is the install's root or a folder above it, which no reach holds.");
+  const tops = [root, ...install.workspaces.map((workspace) => realPathOf(workspace.dir)), realPathOf(join(root, CODEBASES_FOLDER)), realPathOf(join(root, SCRATCH_FOLDER))];
+  const [top] = tops.filter((one) => isWithin(path, one)).sort((one, other) => other.length - one.length);
+  if (top === undefined) return refused("is not inside the install or a workspace of it.");
+  const found = lookedAt(path);
+  if (typeof found === "string") return refused("is not there.");
+  if (!found.isDirectory()) return refused("is a file: a reach names folders.");
+
+  const scratch = realPathOf(join(root, SCRATCH_FOLDER));
+  const overlaps = (place: string): boolean => isWithin(path, place) || isWithin(place, path);
+  const places = [
+    ...["assistant", ...HOSTS_FOLDERS].map((name) => realPathOf(join(root, name))),
+    ...SECRET_INSTALL_FOLDERS.map((name) => realPathOf(join(root, name))),
+    ...childFolders(join(root, ENGINE_FOLDER)).map(realPathOf),
+    // The root itself stands above every folder, so an engine that is the root is left to the folder of its program.
+    realPathOf(engine),
+  ].filter((place) => place !== root);
+  const records = realPathOf(join(root, ".ai"));
+  const isInRecords = !isWithin(path, scratch) && overlaps(records);
+  const names = relative(top, path).split(sep);
+  const isGuard = names.some((name) => name === ".git" || HOSTS_FOLDERS.includes(name)) || host.held.some((held) => isWithin(path, held));
+  if (places.some(overlaps) || isInRecords || isGuard) return refused(`${NO_SESSION_SEES}: the assistant's records, the engine, a folder of settings or what git runs.`);
+  if (use === "write" && accessOf(hostView, path) !== "writable") return refused("is not writable for a session of the host, so no reach can write it.");
+  return { path };
+}
+
+/**
+ * The view a host's session of the install is given, finished: with its hidden files and with what is
+ * read-only for the mounts' sake. The guards are stated by it alone.
+ */
+function hostViewOf(install: SandboxInstall, sessionFolder: string, facts: MachineFacts, finish: FinishView, run: Partial<SandboxRequest> = {}): SandboxDescription {
+  return finish(describeSandbox(install, { signIn: "subscription", ...run, workingFolder: install.rootDir, sessionFolder, isHostSession: true }, facts));
+}
+
+function tooManyFolders(reach: Reach): string | undefined {
+  const count = reach.read.length + reach.write.length;
+  return count > MAX_REACH_FOLDERS ? `A reach names at most ${MAX_REACH_FOLDERS} folders, and this one names ${count}.` : undefined;
+}
+
+function judged(install: SandboxInstall, reach: Reach, engine: string, host: HostGuards, hostView: SandboxDescription): { read: string[]; write: string[] } | { refused: string } {
+  const tooMany = tooManyFolders(reach);
+  if (tooMany !== undefined) return { refused: tooMany };
+  const found = { read: [] as string[], write: [] as string[] };
+  for (const use of ["read", "write"] as const) {
+    for (const folder of reach[use]) {
+      const one = judgeFolder(install, folder, use, engine, host, hostView);
+      if ("refused" in one) return one;
+      found[use].push(one.path);
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether each folder of a reach may be named, by its real path: the real paths in the order given,
+ * or the sentence of the first that may not. Read: folders inside the install and its workspaces, save
+ * what no session is given. Write: of those, what a host's session writes at that very path.
+ */
+export function judgeReach(install: SandboxInstall, reach: Reach, engine: string, finish: FinishView, facts: MachineFacts = machineFacts()): { read: string[]; write: string[] } | { refused: string } {
+  // By their number first, before anything of the machine is looked at.
+  const tooMany = tooManyFolders(reach);
+  if (tooMany !== undefined) return { refused: tooMany };
+  // The session folder names only what is placed for a run, and nothing is made here.
+  return judged(install, reach, engine, hostSessionCandidates(install, "/nonexistent"), hostViewOf(install, "/nonexistent", facts, finish));
+}
+
+/** Whether the path is what it is said to be: its own real path. */
+const isItself = (path: string): boolean => realPathOf(path) === resolve(path);
+
+/** The folders a session with a reach has of its own, each inside its session's folder under the host's records and reached by no link. */
+function ownFoldersOf(root: string, request: SandboxRequest, reach: SessionReach): { own: string; asked?: string; answers?: string } {
+  const sessions = realPathOf(join(root, SESSIONS_FOLDER));
+  const own = resolve(request.workingFolder);
+  const inside = relative(sessions, own).split(sep);
+  if (!isItself(own) || !isFolder(own) || inside.length !== 2 || inside[0] === "..") throw new ReachRefused(`${request.workingFolder} is not the own folder of a session, which a reach runs in.`);
+  if (reach.asking === undefined) return { own };
+  const { asked, answers } = reach.asking;
+  for (const folder of [asked, answers]) {
+    if (!isItself(folder) || dirname(folder) !== dirname(own) || folder === own) throw new ReachRefused(`${folder} is not a folder of the session's asking.`);
+  }
+  if (asked === answers) throw new ReachRefused("The folder a session asks in and the folder of the answers must be two.");
+  return { own, asked, answers };
+}
+
+/** What of an engine a session with a reach is shown, each by its own path and from wherever it really lies. */
+const ENGINE_PARTS = ["dist", "node_modules", "package.json"];
+
+/**
+ * The view of a session with a reach: the system, the engine's program, its own folders, its
+ * conversation and the folders named. A written folder is under the guards of a host's session.
+ */
+function describeReach(install: SandboxInstall | undefined, request: SandboxRequest, reach: SessionReach, facts: MachineFacts): SandboxDescription {
+  if (install === undefined) throw new ReachRefused("A session with a reach needs the install it reaches into.");
+  if (request.isHostSession === true || request.readsOnly === true || request.withoutInstall === true || request.writable !== undefined || request.readable !== undefined || request.writesWorkingFolder === false) {
+    throw new ReachRefused("A reach goes with no other kind of session and with no other folder.");
+  }
+  const root = realPathOf(install.rootDir);
+  const { own, asked, answers } = ownFoldersOf(root, request, reach);
+  if (request.settingsFile !== undefined && !isWithin(request.settingsFile, request.sessionFolder)) throw new ReachRefused(`${request.settingsFile} is not a settings file of this run.`);
+  const host = hostSessionCandidates(install, request.sessionFolder);
+  const hostView = hostViewOf(install, request.sessionFolder, facts, reach.finish, {
+    signIn: request.signIn,
+    ...(request.transcriptsFolder === undefined ? {} : { transcriptsFolder: request.transcriptsFolder }),
+    ...(request.starterFiles === undefined ? {} : { starterFiles: request.starterFiles }),
+    ...(asked === undefined ? {} : { writable: [asked] }),
+  });
+  const found = judged(install, reach, reach.engine, host, hostView);
+  if ("refused" in found) throw new ReachRefused(found.refused);
+  for (const use of ["read", "write"] as const) {
+    const moved = reach[use].find((folder, index) => resolve(folder) !== found[use][index]);
+    if (moved !== undefined) throw new ReachRefused(`${moved} now leads to another folder than the one named.`);
+  }
+
+  // A program found in a folder that holds the home or the install would show all of it.
+  const held = [facts.home, root, ...install.workspaces.map((workspace) => workspace.dir)].map(realPathOf);
+  const programs = facts.programs.map((program) => {
+    const folder = programFolder(program.realPath);
+    if (held.some((path) => isWithin(path, folder))) throw new ReachRefused(`The program ${program.foundAt} lies in ${folder}, which holds the home or the install: a session with a reach cannot be shown it.`);
+    return folder;
+  });
+
+  const readOnly = (path: string): Candidate => ({ path: realPathOf(path), access: "read-only", rank: RANK.readOnly });
+  const writable = (path: string): Candidate => ({ path, access: "writable", rank: RANK.writable });
+  const named = [...found.read, ...found.write];
+  /** Whether the folder of the reach nearest to a path is one that is written. */
+  const isWrittenAt = (path: string): boolean => {
+    const [nearestNamed] = named.filter((folder) => isWithin(path, folder)).sort((first, second) => second.length - first.length);
+    return nearestNamed !== undefined && found.write.includes(nearestNamed);
+  };
+  const engine = realPathOf(reach.engine);
+  const conversation = request.transcriptsFolder === undefined ? undefined : realPathOf(request.transcriptsFolder);
+  const candidates: Candidate[] = [
+    ...facts.systemFolders.map(readOnly),
+    ...programs.map(readOnly),
+    ...ENGINE_PARTS.map((part) => join(engine, part))
+      .filter((path) => existsSync(path))
+      .map((path): Candidate => ({ path, access: "read-only", from: realPathOf(path), rank: RANK.readOnly })),
+    ...(request.starterFiles ?? []).map(readOnly),
+    ...(request.settingsFile === undefined ? [] : [readOnly(dirname(request.settingsFile))]),
+    ...found.read.map(readOnly),
+    ...found.write.map(writable),
+    writable(own),
+    ...STARTER_FILES_IN_WORKING_FOLDER.map((name) => join(own, name))
+      .filter((path) => existsSync(path))
+      .map((path): Candidate => ({ path, access: "read-only", rank: RANK.own })),
+    ...(asked === undefined ? [] : [writable(asked)]),
+    ...(answers === undefined ? [] : [readOnly(answers)]),
+    // Whatever a host's session is finally shown read-only inside a written folder: the guards, and what is read-only for the mounts' sake.
+    ...hostView.paths.filter((entry) => entry.access === "read-only" && isWrittenAt(entry.path)).map((entry): Candidate => ({ ...entry, rank: RANK.guarded })),
+    { path: TEMPORARY_FOLDER, access: "writable", from: join(request.sessionFolder, "tmp"), made: true, rank: RANK.own },
+    ...(facts.host === undefined ? [] : hostCandidates(facts.host, own, join(request.sessionFolder, "cli"), request.signIn, isPersonsFolder(install, own), conversation, false)),
+  ];
+  const paths = ordered(candidates);
+
+  const written = [...new Set([own, ...(asked === undefined ? [] : [asked]), ...found.write])];
+  const overlapsWritten = (repository: string): boolean => found.write.some((folder) => isWithin(repository, folder) || isWithin(folder, repository));
+  const repositories = host.repositories.filter(overlapsWritten);
+  const inWritten = (folder: string): boolean => found.write.some((other) => isWithin(folder, other));
+  const guarded = new Set(host.candidates.map((candidate) => candidate.path));
+  // Read-only in the finished view and by no guard: a folder shown so for the mounts' sake.
+  const stepped = hostView.paths.filter((entry) => entry.access === "read-only" && entry.from === undefined && !guarded.has(entry.path) && inWritten(entry.path) && isWrittenAt(entry.path)).map((entry) => entry.path);
+  const whole = [...host.whole.filter(inWritten), ...stepped];
+
+  // A link with a listed name must not blank what the run cannot do without: the engine's program above all, with which the person is asked.
+  const spared = [
+    ...facts.systemFolders,
+    ...programs,
+    ...ENGINE_PARTS.flatMap((part) => [join(engine, part), realPathOf(join(engine, part))]),
+    ...(request.starterFiles ?? []).map(realPathOf),
+  ];
+
+  const isShown = (path: string): boolean => paths.some((entry) => isWithin(path, entry.path));
+  const searchPath = request.environment?.PATH?.split(delimiter).filter((folder) => !held.slice(1).some((top) => isWithin(folder, top)) || isShown(folder));
+  const { [ROOT_OVERRIDE_ENV]: _root, ...environment } = request.environment ?? {};
+  const isSeen = (path: string): boolean => {
+    const holder = [...paths].reverse().find((entry) => isWithin(path, entry.path));
+    return holder !== undefined && (holder.from === undefined || holder.from === holder.path);
+  };
+  const programLinks = facts.programs.filter((program) => program.foundAt !== program.realPath && !isSeen(program.foundAt)).map((program) => ({ path: program.foundAt, target: program.realPath }));
+
+  return holdFolders({
+    paths,
+    links: [...facts.systemLinks, ...programLinks],
+    hidden: [],
+    spared: { folders: spared, filesOf: root },
+    notes: [
+      ...host.notes.filter((note) => found.write.some((folder) => note.startsWith(`${folder}${sep}`) || note.startsWith(`${folder} `))),
+      ...stepped.map((folder) => `${folder} is read-only for this run: the sandbox would need more mounts than it takes.`),
+    ],
+    reach: true,
+    written,
+    checked: found.read,
+    // A repository that holds a written folder is written in, though nothing that guards it is shown.
+    recorded: [...new Set([...written, ...repositories.filter((repository) => found.write.some((folder) => isWithin(folder, repository)))])],
+    repositories,
+    whole,
+    home: facts.home,
+    workingFolder: own,
+    temporaryFolder: TEMPORARY_FOLDER,
+    environment: {
+      ...environment,
+      ...(searchPath === undefined ? {} : { PATH: searchPath.join(delimiter) }),
+      [HEAVY_JOBS_DIR_ENV]: join(TEMPORARY_FOLDER, OWN_HEAVY_JOBS_FOLDER),
+      HOME: facts.home,
+      TMPDIR: TEMPORARY_FOLDER,
+      ...(facts.host === undefined ? {} : { [facts.host.files.folderVariable]: facts.host.folder }),
+    },
+    doors: [...(request.doors ?? [])],
+  }, []);
 }
 
 /** What a session may do with a path inside, as the description says once applied: the last path laid over it decides. */

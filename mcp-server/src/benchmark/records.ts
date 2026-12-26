@@ -1,6 +1,7 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rm, type FileHandle } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isFullDisk } from "../utils/plain-write.js";
 import { sumTokens, type AgentEventTokens } from "../utils/token-counts.js";
 import { BenchmarkError, type MediaLeftOut } from "./run-dir.js";
 import type { Figure, Figures } from "./figures.js";
@@ -10,6 +11,7 @@ import type { CodeGrade } from "./grade-code.js";
 import { RUNS_DIR, placesOf, type BenchmarkLocation } from "../workspaces/benchmark-places.js";
 import type { Configuration } from "./schema.js";
 import type { UsageReading } from "../utils/claude-output.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The run records. A record is the permanent result of one run, so it is written once with exclusive
@@ -70,6 +72,10 @@ export interface RunRecord {
   committed?: Figure<boolean>;
   /** A task that completed: a question's property verdicts, or a code task's hidden-test result. */
   grade?: Grade | CodeGrade;
+  /** What could not be read of what the run left, a sentence each. */
+  unread?: string[];
+  /** Why a graded run's change stands in no file of its run directory. */
+  changeNotKept?: string;
   answer: string;
   tokens: AgentEventTokens;
   /** The helper agents of all its sessions, whose tokens are in the run's; unmeasured when those of one could not be read. Absent from a record written before they were counted. */
@@ -100,17 +106,29 @@ export const recordPath = (location: BenchmarkLocation, roundId: string, runId: 
 export const recordExists = (location: BenchmarkLocation, roundId: string, runId: string): boolean =>
   placesOf(location).runs.some((folder) => existsSync(join(folder, roundId, `${runId}.json`)));
 
-/** Write a record once. An existing file is an error: the first record stands. */
+/** An error in words for a record, where a full disk or quota is named as such. */
+export const inWords = (error: unknown): string =>
+  isFullDisk(error) ? "the disk is full" : (error as Error).message;
+
+/** Write a record once. An existing file is an error: the first record stands. A write that fails leaves no file. */
 export async function writeRecord(location: BenchmarkLocation, record: RunRecord): Promise<string> {
   const path = recordPath(location, record.roundId, record.runId);
-  await mkdir(dirname(path), { recursive: true });
+  let file: FileHandle | undefined;
   try {
-    await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+    await mkdir(dirname(path), { recursive: true });
+    file = await open(path, "wx");
+    await file.writeFile(`${JSON.stringify(record, null, 2)}\n`);
+    await file.close();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") {
       throw new BenchmarkError(`Record ${path} already exists; records are written once and never overwritten.`);
     }
-    throw error;
+    // Only what this call made is taken away.
+    if (file !== undefined) {
+      await file.close().catch(() => undefined);
+      await rm(path, { force: true }).catch(() => undefined);
+    }
+    throw new BenchmarkError(`The record ${path} could not be written: ${inWords(error)}. What the run did is in its folder, ${record.runDir}.`);
   }
   return path;
 }
@@ -125,7 +143,7 @@ export async function readRecords(location: BenchmarkLocation): Promise<RunRecor
       const names = await readdir(join(root, round)).catch(() => [] as string[]);
       for (const name of names.filter((entry) => entry.endsWith(".json")).sort()) {
         try {
-          const record = JSON.parse(await readFile(join(root, round, name), "utf-8")) as RunRecord;
+          const record = JSON.parse(readInstallText(join(root, round, name))) as RunRecord;
           if (record.schemaVersion !== RECORD_SCHEMA_VERSION || seen.has(`${record.roundId}/${record.runId}`)) continue;
           seen.add(`${record.roundId}/${record.runId}`);
           records.push(record);

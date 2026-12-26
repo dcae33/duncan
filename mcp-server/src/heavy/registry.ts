@@ -4,6 +4,7 @@ import { uptime } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { replacePlain } from "../utils/plain-write.js";
 import type { JobFields } from "./activity.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The machine-wide registry of running heavy jobs: one JSON file per job in a directory under the
@@ -354,7 +355,7 @@ function isLaterProcess(start: number, recordedStart: string | undefined, madeMs
 /** A line without its end is still being written. */
 function readOwner(path: string): string | null {
   try {
-    const line = readFileSync(path, "utf-8");
+    const line = readInstallText(path);
     return line.endsWith("\n") ? line : null;
   } catch {
     return null;
@@ -477,7 +478,7 @@ export function dropEmptyLock(lock: string): void {
 function takeBack(lock: string, line: string): void {
   const owner = join(lock, LOCK_OWNER);
   try {
-    if (line.startsWith(readFileSync(owner, "utf-8"))) rmSync(owner, { force: true });
+    if (line.startsWith(readInstallText(owner))) rmSync(owner, { force: true });
   } catch {
     // Nothing was written, or the machine keeps it.
   }

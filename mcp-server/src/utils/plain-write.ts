@@ -15,6 +15,8 @@ export class NotPlainPlace extends Error {
   }
 }
 
+export const isFullDisk = (error: unknown): boolean => ["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException).code ?? "");
+
 export interface PlainPlace {
   /** The folder the file has to really lie in: a folder on the way that leads out of it is refused, and one that is missing is made. */
   within?: string;

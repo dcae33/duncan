@@ -1,17 +1,18 @@
-import { readFile, rename, mkdir, access, readdir } from "node:fs/promises";
+import { rename, mkdir, access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { config } from "../config.js";
 import { lockDeadline, releaseLock, tryLock } from "../heavy/registry.js";
 import { legacyInstance, type LoadedInstance } from "../workspaces/instance.js";
 import { UnknownWorkspaceError, defaultWorkspace, findProject, projectsDirOf, workspaceByName, type ProjectRef } from "../workspaces/resolve.js";
+import { readInstallText } from "./plain-read.js";
 import { replacePlain } from "./plain-write.js";
 
 /**
  * Read a markdown (or any text) file and return its content.
  */
 export async function readMarkdown(filePath: string): Promise<string> {
-  return readFile(filePath, "utf-8");
+  return readInstallText(filePath);
 }
 
 /**
@@ -25,7 +26,7 @@ export async function writeMarkdown(filePath: string, content: string): Promise<
  * Read and parse a YAML file, returning typed data.
  */
 export async function readYaml<T>(filePath: string): Promise<T> {
-  const content = await readFile(filePath, "utf-8");
+  const content = readInstallText(filePath);
   return parseYaml(content) as T;
 }
 

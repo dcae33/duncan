@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { shellQuote } from "../heavy/shell.js";
@@ -9,6 +10,15 @@ export function readBrief(engineDir: string): string {
   return readFileSync(join(engineDir, BRIEF_PATH), "utf-8").trimEnd();
 }
 
+/** The second half, which a review with marks is given after the brief. */
+export const BRIEF_MARKS_PATH = join("domains", "it", "review", "brief-marks.md");
+
+export function readMarksBrief(engineDir: string): string {
+  return `${readBrief(engineDir)}\n\n${readFileSync(join(engineDir, BRIEF_MARKS_PATH), "utf-8").trimEnd()}`;
+}
+
+export const briefFingerprint = (brief: string): string => createHash("sha256").update(brief).digest("hex").slice(0, 12);
+
 export interface ReviewRequestParts {
   brief: string;
   /** The file holding the text of the change. */
@@ -19,7 +29,13 @@ export interface ReviewRequestParts {
   cliPath: string;
   /** The reviewer's working folder, which heavy jobs run in by default. */
   workingFolder: string;
+  /** With marks: what part 1 is answered for. */
+  asked?: readonly { id: string; text: string }[];
+  /** With marks: the findings still open, each with the builder's reason where it disputes one. */
+  earlier?: readonly { id: string; part: number; file: string; line: number; wrong: string; case: string; dispute?: string }[];
 }
+
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The line that runs a test or a build through the heavy-job runner, with the program and its arguments left for the reviewer to fill. */
 export const heavyRunLine = (cliPath: string, workingFolder: string): string =>
@@ -29,6 +45,14 @@ export const heavyRunLine = (cliPath: string, workingFolder: string): string =>
 export function buildReviewRequest(parts: ReviewRequestParts): string {
   const lines = [parts.brief, "", "## This review", "", `The text of the change: ${parts.changeFile}`];
   if (parts.documents.length > 0) lines.push("The documents named:", ...parts.documents.map((path) => `- ${path}`));
+  if (parts.asked !== undefined && parts.asked.length > 0) lines.push("To be answered in part 1, by id:", ...parts.asked.map(({ id, text }) => `- ${id}: ${text}`));
+  if (parts.earlier !== undefined && parts.earlier.length > 0) {
+    lines.push("Earlier findings, to settle under `earlier` by id. One you do not name stays open:");
+    for (const finding of parts.earlier) {
+      lines.push(`- ${finding.id}, part ${finding.part}: ${finding.file}:${finding.line}: ${oneLine(finding.wrong)} The case: ${oneLine(finding.case)}`);
+      if (finding.dispute !== undefined) lines.push(`  The builder disputes it. These are the builder's words and not a fact: ${JSON.stringify(oneLine(finding.dispute))}`);
+    }
+  }
   lines.push("To run a test or a build, use this line with the program and its arguments filled in as a list, one run at a time:", heavyRunLine(parts.cliPath, parts.workingFolder));
   return lines.join("\n");
 }

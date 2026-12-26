@@ -20,6 +20,8 @@ const ACTIONS = ["list", "remove", "remove-all", "shut"] as const;
 export interface DevicesContext {
   rootDir: string;
   network: HostNetwork;
+  /** Set where a program runs the host, which pairs no device. */
+  isRunByProgram?: boolean;
   /** Why the host that runs keeps the way closed for now, if one runs and does. */
   closedBecause?: () => string | undefined;
   now?: () => Date;
@@ -43,8 +45,11 @@ function addressOf(network: HostNetwork): string | undefined {
   return "setting" in network && network.setting !== undefined ? ownNameOf(network.setting.name, network.setting.port).origin : undefined;
 }
 
+const NOTHING_TO_PAIR = "A program runs this host (hostProgram in config.json), so no device is paired with it.";
+
 /** Where a code is shown, for whoever asked for something here. */
 function toPair(context: DevicesContext): string {
+  if (context.isRunByProgram === true) return NOTHING_TO_PAIR;
   const address = addressOf(context.network);
   const first = `the first one, and one after all are lost, gets its code from \`${commandAt(context.rootDir)} devices-code\`, typed by the person in their own terminal`;
   return address === undefined ? `No way from the network is set (hostNetwork in config.json), so there is nothing to pair.` : `A paired device shows a code on its page of devices (${address}/devices); ${first}.`;
@@ -99,7 +104,7 @@ export function devicesCommand(given: Record<string, unknown>, context: DevicesC
       removeAllDevices(context.rootDir);
       dropTerminalCode(context.rootDir);
     });
-    return { removed: names, ...way(), ...(action === "shut" ? { toOpenAgain: `${commandAt(context.rootDir)} devices-code '{"reopen":true}', typed by the person in their own terminal` } : { toPair: toPair(context) }) };
+    return { removed: names, ...way(), ...(action === "shut" && context.isRunByProgram !== true ? { toOpenAgain: `${commandAt(context.rootDir)} devices-code '{"reopen":true}', typed by the person in their own terminal` } : { toPair: toPair(context) }) };
   }
   throw new DevicesCommandError(`devices takes the actions ${ACTIONS.join(", ")}. It shows no code and opens nothing. ${toPair(context)}`);
 }
@@ -110,6 +115,7 @@ export function devicesCodeCommand(given: Record<string, unknown>, context: Code
   if (variable !== undefined) throw refuse(`${variable} says an agent is running this command, and the code is the person's alone`);
   if (!context.terminal.isTerminal) throw refuse("there is no terminal to show it in, and only a person at one is shown a code");
   if (Object.keys(given).some((field) => field !== "reopen")) throw refuse("devices-code takes reopen:true and nothing else");
+  if (context.isRunByProgram === true) throw new DevicesCommandError(NOTHING_TO_PAIR);
   const address = addressOf(context.network);
   if (address === undefined) throw new DevicesCommandError("problem" in context.network ? context.network.problem : "No way from the network is set (hostNetwork in config.json), so there is nothing to pair.");
   const reopens = isWayShut(context.rootDir);

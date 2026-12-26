@@ -1,10 +1,11 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { EVALS_HOME } from "../workspaces/evals-dirs.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 import { readEntryFiles } from "../workspaces/layers.js";
 import { parse } from "yaml";
 import { z } from "zod";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The eval row: one question put to one workflow surface, with the properties a correct answer must
@@ -232,7 +233,7 @@ async function loadRowFiles(files: readonly { path: string; label: string }[]): 
   const sources = new Map<string, { path: string; label: string }>();
 
   for (const { path, label } of files) {
-    const parsed = parseRow(await readFile(path, "utf-8"), label);
+    const parsed = parseRow(readInstallText(path), label);
     if (!parsed.row) {
       errors.push(...parsed.errors);
       continue;

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { CONVENTIONS_FILE, PLAYBOOKS_HOME, engineReadOnly } from "../self-improving/paths.js";
@@ -6,6 +6,7 @@ import type { LoadedInstance } from "./instance.js";
 import { writeTarget, type WriteReason, type WriteScope } from "./personal.js";
 import { workspaceByName } from "./resolve.js";
 import type { SettledClash } from "./settings.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * Where an instance's built-up data is read from, layer by layer.
@@ -107,7 +108,7 @@ export interface EntryLayer extends Layer {
 export function readEntryLayers(instance: LoadedInstance, engineDir: string, kind: LayerKind): EntryLayer[] {
   return layersOf(instance, engineDir, kind).flatMap((layer) => {
     try {
-      return [{ ...layer, text: readFileSync(layer.path, "utf-8") }];
+      return [{ ...layer, text: readInstallText(layer.path) }];
     } catch {
       return [];
     }
@@ -222,7 +223,7 @@ function itemPaths(layerPath: string, name: string, shape: ItemShape): { dir: st
 
 function readMarker(path: string): { date: string; reason: string } {
   try {
-    const parsed = parseYaml(readFileSync(path, "utf-8")) as Record<string, unknown> | null;
+    const parsed = parseYaml(readInstallText(path)) as Record<string, unknown> | null;
     return { date: String(parsed?.["retired-on"] ?? ""), reason: String(parsed?.["reason"] ?? "") };
   } catch {
     return { date: "", reason: "" };

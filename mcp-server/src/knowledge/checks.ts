@@ -1,6 +1,7 @@
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Violation } from "../validation/invariants.js";
+import { connectionFindings, reachOf } from "./connections.js";
 import { KNOWLEDGE_RULES } from "./page.js";
 import {
   INDEX_FILE,
@@ -12,6 +13,7 @@ import {
   repositoryDir,
   type KnowledgeRoots,
 } from "./layout.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * The knowledge checks validate runs: the structure of a project's knowledge base, and whether the
@@ -39,7 +41,7 @@ async function kindOf(path: string): Promise<"file" | "directory" | null> {
 
 async function readText(path: string): Promise<string | null> {
   try {
-    return (await readFile(path, "utf-8")).trim();
+    return readInstallText(path).trim();
   } catch {
     return null;
   }
@@ -111,11 +113,15 @@ export async function checkKnowledge(roots: KnowledgeRoots, project: string): Pr
     }
   }
   const indexed = new Set(index?.entries.map((entry) => entry.topic) ?? []);
+  const reach = reachOf(roots.projectsDir, roots.workspaces);
 
   for (const { file, stem, page, problems } of pages) {
     const artifact = repoRelative(roots, file);
     for (const problem of problems) {
       violations.push({ rule: problem.rule, artifact, identifier: problem.identifier, message: problem.message });
+    }
+    for (const finding of connectionFindings(reach, roots.projectsDir, project, page.connects)) {
+      violations.push({ rule: KNOWLEDGE_RULES.frontmatterInvalid, artifact, ...finding });
     }
     if (index !== null && !indexed.has(stem)) {
       violations.push({

@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { contentHash } from "../utils/hash.js";
 import type { Card, CardPremise } from "./cards.js";
+import { readInstallText } from "../utils/plain-read.js";
 
 /**
  * Card staleness check — does a card's decision still rest on the ground it was
@@ -37,7 +37,7 @@ async function premiseState(premise: CardPremise, root: string): Promise<Premise
   const resolved = isAbsolute(premise.path) ? premise.path : join(root, premise.path);
   let content: string;
   try {
-    content = await readFile(resolved, "utf-8");
+    content = readInstallText(resolved);
   } catch {
     return "missing";
   }

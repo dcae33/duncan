@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from "yaml";
 import { replacePlain } from "../utils/plain-write.js";
+import { readInstallTextLater } from "../utils/plain-read.js";
 
 /**
  * Decision-card inbox — the file-canonical bus of the control-posture protocol.
@@ -204,7 +205,7 @@ function cardError(raw: unknown, index: number): string | null {
 export async function loadCards(cardPath: string): Promise<LoadResult> {
   let content: string;
   try {
-    content = await readFile(cardPath, "utf-8");
+    content = await readInstallTextLater(cardPath);
   } catch {
     return { cards: [], invalid: [] };
   }
@@ -257,7 +258,7 @@ export async function saveCards(cardPath: string, cards: Card[]): Promise<void> 
 
 /** Write the answer into the one card the load found; every other entry, key and remark of the file stays. */
 export async function answerInFile(cardPath: string, cardId: string, answer: string, answeredBy: string): Promise<void> {
-  const document = parseDocument(await readFile(cardPath, "utf-8"));
+  const document = parseDocument(await readInstallTextLater(cardPath));
   const index = (document.toJS() as CardFile).cards.findIndex((card, at) => cardError(card, at) === null && card.id === cardId);
   for (const [key, value] of Object.entries({ status: "answered", answer, answeredBy })) document.setIn(["cards", index, key], value);
   replacePlain(cardPath, document.toString({ lineWidth: 0 }));

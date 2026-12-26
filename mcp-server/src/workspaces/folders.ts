@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { readInstallText } from "../utils/plain-read.js";
 
 /** The mounted workspaces' folders as a hook reads them: without the checks of the whole instance, which take longer than the rest of its work. */
 
@@ -36,7 +37,7 @@ export function workspaceFolders(rootDir: string): { place: string; dir: string;
 /** How far a workspace's data may travel, as its own file says. */
 export function boundaryOf(dir: string): "never-leaves" | "may-sync" | undefined {
   try {
-    const found = /^boundary:\s*["']?(never-leaves|may-sync)\b/m.exec(readFileSync(join(dir, "workspace.yaml"), "utf-8"))?.[1];
+    const found = /^boundary:\s*["']?(never-leaves|may-sync)\b/m.exec(readInstallText(join(dir, "workspace.yaml")))?.[1];
     return found as "never-leaves" | "may-sync" | undefined;
   } catch {
     return undefined;
