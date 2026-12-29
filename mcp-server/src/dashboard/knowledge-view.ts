@@ -24,6 +24,14 @@ export interface KnowledgeContext {
   projectTitle: string;
   /** The knowledge directory, repo-relative (domains/it/projects/{slug}/knowledge). */
   knowledgeDir: string;
+  /** For a project with shared pages: where each decision lies, repo-relative, by file name. */
+  decisions?: ReadonlyMap<string, string>;
+}
+
+/** The repository a project's shared pages lie in, and why they are not here when they are not. */
+export interface SharedNote {
+  repository: string;
+  note?: string;
 }
 
 export interface TopicRow {
@@ -47,6 +55,10 @@ export interface KnowledgeIndexView extends KnowledgeContext {
   /** The text after the index's Stack label, as markdown, or null when it has none. */
   stack: string | null;
   topics: TopicRow[];
+  /** With shared pages alone: `topics` are the shared ones and `own` the person's. */
+  shared?: SharedNote;
+  own?: TopicRow[];
+  ownKnowledgeDir?: string;
 }
 
 export interface StampView {
@@ -67,6 +79,8 @@ export interface StaleRepository {
   commits: StaleCommit[];
   /** Every commit that touched the page's paths, of which `commits` lists the newest. */
   commitCount: number;
+  /** A shared page in its own repository alone: the sources that are not as the page has them. */
+  sources?: string[];
 }
 
 export interface PageSectionView {
@@ -87,6 +101,9 @@ export interface KnowledgePageView extends KnowledgeContext {
   sections: PageSectionView[];
   /** The connected projects that may be told; absent when there is none. */
   connects?: ConnectionView[];
+  /** For a project with shared pages alone: where the pages lie, and this one among them. */
+  shared?: SharedNote;
+  place?: "shared" | "own";
 }
 
 export interface ConnectionView {
@@ -99,6 +116,7 @@ export interface ConnectionView {
 export interface KnowledgeSearchView extends KnowledgeContext {
   query: string;
   hits: SearchHit[];
+  shared?: SharedNote;
 }
 
 const STATUS_PILLS: Record<KnowledgeStatus, { label: string; tone: string }> = {
@@ -138,6 +156,29 @@ form.search label { display: block; margin-bottom: 6px; }
 }
 `;
 
+/** For a project with shared pages alone: on a phone a row becomes a block, so its state is seen without pushing the table. */
+const SHARED_STYLE = `
+@media (max-width: 480px) {
+  .scroll table { min-width: 0; }
+  .scroll thead { display: none; }
+  .scroll tr { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .scroll td { border-bottom: 0; padding: 2px 0; }
+  .scroll td:nth-child(1) { grid-column: 1; grid-row: 1; }
+  .scroll td:nth-child(4) { grid-column: 2; grid-row: 1; }
+  .scroll td:nth-child(2), .scroll td:nth-child(3) { grid-column: 1 / -1; }
+  .scroll .day::before { content: "Verified "; }
+}
+`;
+
+const styleFor = (shared: SharedNote | undefined): string => (shared === undefined ? STYLE : `${STYLE}${SHARED_STYLE}`);
+
+/** A few words on the states that do not explain themselves, where one of them stands. */
+function explained(shared: SharedNote | undefined, isUntracked: boolean, isUnverified: boolean): string {
+  if (shared === undefined) return "";
+  const words = [...(isUntracked ? ["Untracked: the page names no code, so nothing says when it is outdated."] : []), ...(isUnverified ? ["Unverified: the page carries no date of a check."] : [])];
+  return words.length === 0 ? "" : `<p class="muted">${words.join(" ")}</p>`;
+}
+
 const ROUTABLE = /^[A-Za-z0-9._-]+$/;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const SAFE_SCHEME = /^(https?|mailto):/i;
@@ -168,8 +209,11 @@ function renderLink(text: string, target: string, context: KnowledgeContext): st
     if (stem === "INDEX") return `<a href="${indexHref(context)}">${shown(text)}</a>`;
     if (ROUTABLE.test(stem) && !stem.startsWith("_")) return `<a href="${topicHref(context, stem)}">${shown(text)}</a>`;
   }
-  if (/^(decisions|specs)\//.test(posix.relative(projectDir, resolved))) {
-    return `${shown(text)} <span class="muted">(<code>${shown(resolved)}</code>)</span>`;
+  const under = posix.relative(projectDir, resolved);
+  if (/^(decisions|specs)\//.test(under)) {
+    // A decision may lie in the other place than the page that links it.
+    const lies = under.startsWith("decisions/") ? context.decisions?.get(under.slice("decisions/".length)) : undefined;
+    return `${shown(text)} <span class="muted">(<code>${shown(lies ?? resolved)}</code>)</span>`;
   }
   return `<a href="${esc(target)}">${shown(text)}</a>`;
 }
@@ -249,18 +293,30 @@ function searchForm(context: KnowledgeContext, query = ""): string {
   </form>`;
 }
 
-const verifiedText = (date: string | null): string => (date === null ? "Unverified" : shown(date));
-
-function topicRow(row: TopicRow, context: KnowledgeContext): string {
+function topicRow(row: TopicRow, context: KnowledgeContext, isShared: boolean): string {
+  const verified = row.verified === null ? "Unverified" : isShared ? `<span class="day">${shown(row.verified)}</span>` : shown(row.verified);
   const title = row.hasPage ? `<a href="${topicHref(context, row.topic)}">${shown(row.title)}</a>` : shown(row.title);
   const flag = !row.indexed ? ` <span class="muted">Not in index</span>` : !row.hasPage ? ` <span class="muted">No page</span>` : "";
   return `<tr>
       <td>${title}${flag}</td>
       <td>${row.answer === "" ? '<span class="muted">—</span>' : renderInline(row.answer, context)}</td>
-      <td class="muted">${verifiedText(row.verified)}</td>
+      <td class="muted">${verified}</td>
       <td>${row.hasPage ? statusPill(row.status) : ""}</td>
     </tr>`;
 }
+
+const noteLine = ({ note }: SharedNote): string => (note === undefined ? "" : `<p class="muted">${shown(note)}</p>`);
+
+/** The line above the pages of a project that keeps them in the repository of its code. */
+export function sharedLineHtml(shared: SharedNote | undefined, what = "These pages lie", them = "them"): string {
+  if (shared === undefined) return "";
+  return `<p class="muted">${what} in the repository <code>codebases/${shown(shared.repository)}</code>, in docs/project/. Everybody who can read the repository reads ${them}, and so do colleagues who read a copy of ${them}.</p>${noteLine(shared)}`;
+}
+
+const topicsTable = (rows: TopicRow[], context: KnowledgeContext, shared?: SharedNote): string => `<div class="card scroll"><table>
+      <thead><tr><th>Topic</th><th>Answer</th><th>Verified</th><th>Status</th></tr></thead>
+      <tbody>${rows.map((row) => topicRow(row, context, shared !== undefined)).join("")}</tbody>
+    </table></div>${explained(shared, rows.some((row) => row.hasPage && row.status === "untracked"), rows.some((row) => row.verified === null))}`;
 
 /** A project's knowledge index: its paragraph, Stack line, search box and every topic. Pure. */
 export function renderKnowledgeIndexPage(view: KnowledgeIndexView): string {
@@ -274,17 +330,17 @@ export function renderKnowledgeIndexPage(view: KnowledgeIndexView): string {
       STYLE,
     );
   }
-  const body = `<div class="knowledge">${heading}
+  const own = view.own ?? [];
+  const body = `<div class="knowledge">${heading}${sharedLineHtml(view.shared)}
     ${view.intro === "" ? "" : `<p>${renderInline(view.intro, view)}</p>`}
     ${view.stack === null ? "" : `<p><strong>Stack:</strong> ${renderInline(view.stack, view)}</p>`}
     ${searchForm(view)}
     <h2>Topics</h2>
-    ${view.topics.length === 0 ? '<p class="muted">The index lists no topics.</p>' : `<div class="card scroll"><table>
-      <thead><tr><th>Topic</th><th>Answer</th><th>Verified</th><th>Status</th></tr></thead>
-      <tbody>${view.topics.map((row) => topicRow(row, view)).join("")}</tbody>
-    </table></div>`}
+    ${view.topics.length === 0 ? '<p class="muted">The index lists no topics.</p>' : topicsTable(view.topics, view, view.shared)}${own.length === 0 ? "" : `
+    <h2>Your own pages</h2>
+    ${topicsTable(own, { ...view, knowledgeDir: view.ownKnowledgeDir ?? view.knowledgeDir }, view.shared)}`}
   </div>`;
-  return page(`${view.projectTitle} knowledge base`, body, STYLE);
+  return page(`${view.projectTitle} knowledge base`, body, styleFor(view.shared));
 }
 
 function staleCommit(commit: StaleCommit): string {
@@ -298,8 +354,13 @@ function staleCard(stale: StaleRepository[]): string {
   const groups = stale
     .map((repository) => {
       const more = repository.commitCount - repository.commits.length;
+      const sources = repository.sources ?? [];
+      const hasSteps = repository.commits.length > 0;
+      const differing = sources.length === 0 ? "" : `<p class="muted">These sources are not as the page has them:</p>
+      <ul class="plain">${sources.map((source) => `<li><code>${shown(source)}</code></li>`).join("")}</ul>${hasSteps ? '<p class="muted">Steps that changed them:</p>' : ""}`;
+      const steps = sources.length > 0 && !hasSteps ? "" : `<ul class="plain">${repository.commits.map(staleCommit).join("")}</ul>`;
       return `${named ? `<p class="muted">${shown(repository.repository)}</p>` : ""}
-      <ul class="plain">${repository.commits.map(staleCommit).join("")}</ul>
+      ${differing}${steps}
       ${more > 0 ? `<p class="muted">${more} more ${more === 1 ? "commit" : "commits"} not listed.</p>` : ""}`;
     })
     .join("");
@@ -336,15 +397,16 @@ export function renderKnowledgePage(view: KnowledgePageView): string {
     <div class="card">${content === "" ? '<p class="muted">Nothing recorded yet.</p>' : content}</div>`;
     })
     .join("");
+  const placed = view.place === "own" ? '<p class="muted">This page is your own: it lies in your workspace, not in the repository.</p>' : sharedLineHtml(view.shared, "This page lies", "it");
   const body = `<div class="knowledge">
     <p class="muted"><a href="${indexHref(view)}">← knowledge base</a></p>
-    <h1>${shown(view.title)} ${statusPill(view.status)}</h1>
+    <h1>${shown(view.title)} ${statusPill(view.status)}</h1>${placed}
     ${view.aliases.length > 0 ? `<p class="muted">Also called: ${view.aliases.map(shown).join(", ")}</p>` : ""}
-    ${stampsLine(view.stamps)}
+    ${stampsLine(view.stamps)}${explained(view.shared, view.status === "untracked", view.stamps.length === 0)}
     ${view.status === "stale" && view.stale.length > 0 ? staleCard(view.stale) : ""}
     ${sections}${connectionsSection(view.connects)}
   </div>`;
-  return page(`${view.title} · ${view.projectTitle}`, body, STYLE);
+  return page(`${view.title} · ${view.projectTitle}`, body, styleFor(view.shared));
 }
 
 const hitConnections = ({ connects = [] }: SearchHit): string =>
@@ -354,9 +416,10 @@ function searchHit(hit: SearchHit, context: KnowledgeContext): string {
   const lines = hit.lines
     .map((line) => `<li><span class="muted">${shown(line.section)}:</span> ${renderInline(line.text, context)}</li>`)
     .join("");
+  const placed = `${hit.own ? '<p class="muted">Your own page</p>' : ""}${hit.moved === undefined ? "" : `<p class="muted">${shown(hit.moved)}</p>`}`;
   return `<div class="card">
     <h3><a href="${topicHref(context, hit.topic)}">${shown(hit.title)}</a></h3>
-    <p class="muted">${hit.verified === "unverified" ? "Unverified" : `Verified ${shown(hit.verified)}`}</p>
+    <p class="muted">${hit.verified === "unverified" ? "Unverified" : `Verified ${shown(hit.verified)}`}</p>${placed}
     ${lines === "" ? "" : `<ul class="plain">${lines}</ul>`}${hitConnections(hit)}
   </div>`;
 }
@@ -371,9 +434,9 @@ export function renderKnowledgeSearchPage(view: KnowledgeSearchView): string {
       : `<p>No page answers "${shown(view.query)}". Ask the steward: it will answer from code and record a gap.</p>`;
   const body = `<div class="knowledge">
     <p class="muted"><a href="${indexHref(view)}">← knowledge base</a></p>
-    <h1>Search ${shown(view.projectTitle)} knowledge base</h1>
+    <h1>Search ${shown(view.projectTitle)} knowledge base</h1>${sharedLineHtml(view.shared)}
     ${searchForm(view, view.query)}
-    ${results}
+    ${results}${explained(view.shared, false, view.hits.some((hit) => hit.verified === "unverified"))}
   </div>`;
-  return page(`Search · ${view.projectTitle} knowledge base`, body, STYLE);
+  return page(`Search · ${view.projectTitle} knowledge base`, body, styleFor(view.shared));
 }

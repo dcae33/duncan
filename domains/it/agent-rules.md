@@ -116,13 +116,13 @@ The repo's entities and their relationships (specs, FRs, plans, tasks, milestone
 
 ## Knowledge Base
 
-A project may hold a `knowledge/` directory: a one-screen `INDEX.md` and one page per topic saying how the project works now, where in the code, why, and what is commonly misread. The format and the commands are in `docs/guides/knowledge-base.md`.
+A project may hold `knowledge/`: a one-screen `INDEX.md` and one page per topic on how it works now, where in the code, why, and common misreadings. Format and commands: `docs/guides/knowledge-base.md`.
 
 - **One fact, one home.** `knowledge/` holds how it works now; `decisions/` holds why; specs, plans and state hold intended change; `summary.md` holds what changed when, in short entries naming the pages they changed; `todos.md` holds open work only (with `now.md`, code holds its size); `roadmap.md` holds what is next; `project.md` holds the charter (vision, contract, stakeholders, binding rules); `docs/` holds deliverables; load files are generated from the index plus active work (a later milestone). Write a fact in its home and link to it from elsewhere.
-- **Slimming existing files to this rule is operator-gated per project, never automatic.** No agent rewrites a project's summary, todos or project.md to fit it unasked.
-- **A technical question about a project goes to the steward** (`/knowledge {project} ask ...`, or `domains/it/playbooks/knowledge/SKILL.md`), the one contact point, rather than a dig through summary.md, todos.md or other history files.
+- **Slimming existing files to this rule is operator-gated per project, never automatic.** No agent rewrites summary, todos or project.md to fit it unasked.
+- **A technical question about a project goes to the steward** (`/knowledge {project} ask ...`, or `domains/it/playbooks/knowledge/SKILL.md`), the one contact point, not a dig through summary.md, todos.md or other history files.
 - **In the console**, `serve` renders a project's index at `/knowledge/{slug}`, each page at `/knowledge/{slug}/{topic}` with stale pages marked, and search at `/knowledge/{slug}?q=`.
-- **Act on the knowledge line.** When `complete` or a phase-closing `update-status` returns a `knowledge` field, write what its pages now say and what it lacks, and propose it with `knowledge-propose`, once, when the work ends.
+- **Act on the knowledge line.** When `complete` or a phase-closing `update-status` returns a `knowledge` field, write what its pages now say and what it lacks, and propose it with `knowledge-propose`, once, when the work ends. **Shared pages** in `project.md`: pages, decisions in that repository's `docs/project/`; give `copy`, propose last.
 
 ## Workflow Evals
 

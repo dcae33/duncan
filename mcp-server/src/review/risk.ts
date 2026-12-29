@@ -33,6 +33,7 @@ const SENTENCES: Record<SignKind, string> = {
   "unknown-author": "a commit is by someone the project does not name as its own",
   "local-main": "the start moved with a main branch only this machine knows, so commits may have left the change",
   unreadable: "a file of program code or settings holds what nobody could read",
+  "sensitive-page": "a page that this change meets or changes describes files that always get a full look",
 };
 
 /** Read as whole words of a folder or file name. */
@@ -211,6 +212,8 @@ export interface RiskRequest {
   state: FileState;
   /** The start moved with a main branch that only this machine knows. */
   isMovedLocally?: boolean;
+  /** The shared pages the change meets or changes, with their sources. */
+  pages?: readonly { page: string; sources: readonly string[] }[];
 }
 
 const LINK = "link:";
@@ -234,7 +237,7 @@ const isUnreadable = (file: ChangedFile): boolean => file.binary && (PROGRAM_COD
 const timesIn = (file: ChangedFile, kind: "added" | "removed", pattern: RegExp): number => file.lines.filter((line) => line.kind === kind && pattern.test(line.text)).length;
 
 /** What code sees in the change. */
-export async function riskOfChange({ folder, start, files, projectDir, first, state, isMovedLocally }: RiskRequest): Promise<Risk> {
+export async function riskOfChange({ folder, start, files, projectDir, first, state, isMovedLocally, pages = [] }: RiskRequest): Promise<Risk> {
   const list = await projectList(projectDir);
   const listed = list.paths.map((pattern) => [globToRegExp(pattern), globToRegExp(`${pattern.replace(/\/$/, "")}/**`)]);
   const found = new Map<SignKind, Set<string>>();
@@ -268,6 +271,8 @@ export async function riskOfChange({ folder, start, files, projectDir, first, st
     }
     if (!DOCUMENT.test(file.path) && file.lines.some((line) => line.kind === "added" && SILENCERS.some((silencer) => silencer.test(line.text)))) add("silenced-check", file.path);
   }
+
+  for (const { page, sources } of pages) if (sources.some((source) => signsAt(source).length > 0)) add("sensitive-page", page);
 
   const notLooked: string[] = [];
   const tree = await treeOfFiles(folder);

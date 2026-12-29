@@ -1,18 +1,20 @@
 import { stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { Violation } from "../validation/invariants.js";
 import { connectionFindings, reachOf } from "./connections.js";
-import { KNOWLEDGE_RULES } from "./page.js";
+import { KNOWLEDGE_RULES, fingerprintFault } from "./page.js";
 import {
   INDEX_FILE,
-  hasKnowledge,
+  KNOWLEDGE_DIR,
   isGitTopLevel,
   knowledgeDir,
-  readKnowledgeBase,
   repoRelative,
   repositoryDir,
+  type KnowledgeBase,
   type KnowledgeRoots,
 } from "./layout.js";
+import { PlaceFault, SHARED_FOLDER, leftOvers, readPlaces, type Places, repositoryName } from "./place.js";
+import { sharedFindings } from "./shared-checks.js";
 import { readInstallText } from "../utils/plain-read.js";
 
 /**
@@ -27,8 +29,9 @@ import { readInstallText } from "../utils/plain-read.js";
  * violation per page and repository, and its paths are not then checked one by one: a machine that
  * has not cloned the codebases gets a short report rather than one line per source.
  *
- * A project without knowledge/ produces nothing. Read-only, and spawns no process, so validate can
- * stay on the eval runner's read-only allowlist.
+ * A project without knowledge/ produces nothing. Read-only. Without shared pages no process is
+ * spawned; with them git is asked whether a given copy is one, and for the files it keeps, so that
+ * validate stays on the eval runner's read-only allowlist.
  */
 
 async function kindOf(path: string): Promise<"file" | "directory" | null> {
@@ -85,10 +88,45 @@ async function isOffDefaultBranch(repoDir: string): Promise<boolean> {
   return false;
 }
 
-export async function checkKnowledge(roots: KnowledgeRoots, project: string): Promise<Violation[]> {
-  if (!(await hasKnowledge(roots.projectsDir, project))) return [];
-  const { pages, index } = await readKnowledgeBase(roots.projectsDir, project);
-  const indexArtifact = repoRelative(roots, join(knowledgeDir(roots.projectsDir, project), INDEX_FILE));
+export async function checkKnowledge(roots: KnowledgeRoots, project: string, copy?: unknown): Promise<Violation[]> {
+  let places: Places;
+  try {
+    places = await readPlaces(roots, project, copy);
+  } catch (error) {
+    if (!(error instanceof PlaceFault)) throw error;
+    return [{ rule: KNOWLEDGE_RULES.sharedPlace, artifact: repoRelative(roots, join(roots.projectsDir, project, "project.md")), identifier: "Shared pages", message: error.message }];
+  }
+  const { shared, sharedBase, own } = places;
+  const violations = await checkBase(roots, project, own, knowledgeDir(roots.projectsDir, project), places);
+  violations.push(...(await leftFindings(roots, places)));
+  if (shared === null || sharedBase === null) return violations;
+  if (!shared.cloned) {
+    violations.push({
+      rule: KNOWLEDGE_RULES.repositoryMissing,
+      artifact: repoRelative(roots, join(places.projectDir, "project.md")),
+      identifier: shared.repository,
+      message: places.note as string,
+    });
+    return violations;
+  }
+  return [...violations, ...(await checkBase(roots, project, sharedBase, join(shared.folder, KNOWLEDGE_DIR), places)), ...(await sharedFindings(roots, places.projectDir, shared, own, sharedBase))];
+}
+
+/** What a cut-off carrying left beside. Before the line is set the repository is told by the sources of the project's pages. */
+async function leftFindings(roots: KnowledgeRoots, { projectDir, shared, own }: Places): Promise<Violation[]> {
+  const repositories = shared !== null ? [shared.root] : own.pages.flatMap(({ page }) => Object.keys(page.sources).flatMap((name) => repositoryDir(roots.codebasesDir, name) ?? []));
+  const found = await leftOvers(projectDir, [...new Set(repositories)].map((top) => join(top, SHARED_FOLDER)));
+  return found.map((file) => ({
+    rule: KNOWLEDGE_RULES.leftOver,
+    artifact: repoRelative(roots, file),
+    identifier: basename(file),
+    message: "A carrying that was cut off left this file beside the one it was writing. The next knowledge-place clears it; do not add it to git.",
+  }));
+}
+
+async function checkBase(roots: KnowledgeRoots, project: string, { pages, index }: KnowledgeBase, folder: string, { shared, projectDir }: Places): Promise<Violation[]> {
+  const isShared = folder !== join(projectDir, KNOWLEDGE_DIR);
+  const indexArtifact = repoRelative(roots, join(folder, INDEX_FILE));
   const violations: Violation[] = [];
 
   if (index === null && pages.length > 0) {
@@ -120,7 +158,8 @@ export async function checkKnowledge(roots: KnowledgeRoots, project: string): Pr
     for (const problem of problems) {
       violations.push({ rule: problem.rule, artifact, identifier: problem.identifier, message: problem.message });
     }
-    for (const finding of connectionFindings(reach, roots.projectsDir, project, page.connects)) {
+    // A shared page stands in no workspace, whose kind decides what its connections may name.
+    for (const finding of connectionFindings(reach, roots.projectsDir, project, isShared ? [] : page.connects)) {
       violations.push({ rule: KNOWLEDGE_RULES.frontmatterInvalid, artifact, ...finding });
     }
     if (index !== null && !indexed.has(stem)) {
@@ -132,8 +171,17 @@ export async function checkKnowledge(roots: KnowledgeRoots, project: string): Pr
       });
     }
 
-    for (const [repository, paths] of Object.entries(page.sources)) {
-      const repoDir = repositoryDir(roots.codebasesDir, repository);
+    for (const [written, stamp] of isShared ? Object.entries(page.verified) : []) {
+      const isOfPages = repositoryName(written) === shared?.repository;
+      const fault = isOfPages
+        ? fingerprintFault(stamp.code, page.sources[written].length)
+        : stamp.code === undefined ? undefined : `carries a code, which belongs to the stamp of ${shared?.repository} alone`;
+      if (fault !== undefined) violations.push({ rule: KNOWLEDGE_RULES.stampInvalid, artifact, identifier: written, message: `The stamp for "${written}" ${fault}; propose the page again.` });
+    }
+
+    for (const [written, paths] of Object.entries(page.sources)) {
+      const repository = isShared ? repositoryName(written) : written;
+      const repoDir = repository === shared?.repository ? shared.root : repositoryDir(roots.codebasesDir, repository);
       if (repoDir === null || !(await isGitTopLevel(repoDir))) {
         violations.push({
           rule: KNOWLEDGE_RULES.repositoryMissing,
@@ -143,11 +191,20 @@ export async function checkKnowledge(roots: KnowledgeRoots, project: string): Pr
         });
         continue;
       }
-      if (await isOffDefaultBranch(repoDir)) continue;
+      // A copy on a branch of its own is measured with the clone beside it: what only one of them lacks is on its way.
+      let beside: string | null = null;
+      if (await isOffDefaultBranch(repoDir)) {
+        if (!isShared || repository !== shared?.repository || shared.copy === undefined || (await isOffDefaultBranch(shared.clone))) continue;
+        beside = shared.clone;
+      }
       for (const path of paths) {
         const isDirectorySource = path.endsWith("/");
+        const holds = async (top: string): Promise<boolean> => {
+          const found = await kindOf(join(top, path));
+          return found !== null && (!isDirectorySource || found === "directory");
+        };
+        if ((await holds(repoDir)) || (beside !== null && (await holds(beside)))) continue;
         const kind = await kindOf(join(repoDir, path));
-        if (kind !== null && (!isDirectorySource || kind === "directory")) continue;
         violations.push({
           rule: KNOWLEDGE_RULES.sourceMissing,
           artifact,

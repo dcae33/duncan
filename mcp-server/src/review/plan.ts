@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { shellQuote } from "../heavy/shell.js";
+import { pagesOfChange, type ReviewPages } from "./pages.js";
 import { git, isAncestor, resolveCommit } from "../knowledge/git.js";
 import { type ModelInstall } from "../models/session.js";
 import { readModelSetting, type ModelSetting, type SignIn } from "../workspaces/model-setting.js";
@@ -121,6 +122,8 @@ export interface PreparedReview {
   state: FileState;
   /** Present for a review with marks. */
   marks?: PreparedWork;
+  /** For a project with shared pages. */
+  pages?: ReviewPages;
   files: ChangedFile[];
 }
 
@@ -390,9 +393,11 @@ export async function prepareReview(data: unknown, context: ReviewChangeContext)
     if (error instanceof ChangeRefusal) throw new ReviewChangeError(error.message);
     throw error;
   }
+  const changed = files;
   files = pathsKept(files, input.paths);
   if (files.length === 0) throw new ReviewChangeError(`The change from ${input.from ?? shortCommit(startCommit)} to the files as they are now is empty${input.paths === undefined ? "" : ` in ${input.paths.join(", ")}`}: there is nothing to review`);
 
+  const pages = await pagesOfChange({ rootDir: context.install.rootDir, codebasesDir: context.codebasesDir, projectDir, project: input.project, folder: repositoryDir, repository, files, changed });
   const dirty = await dirtyPaths(repositoryDir);
   const text = changeText(files);
   const hash = createHash("sha256").update(`${basename(home)}\n${startCommit}\n${text}`);
@@ -419,7 +424,7 @@ export async function prepareReview(data: unknown, context: ReviewChangeContext)
     note: `Nothing has started. This spends model usage only when run with the confirm value.${marks !== undefined && marks.work.work.plan === undefined ? ` ${PLAN_NEEDED}` : ""}`,
     ...marks?.shown,
   };
-  return { plan, repositoryDir, changeText: text, state: await readState(repositoryDir), files, ...(marks === undefined ? {} : { marks: marks.work }) };
+  return { plan, repositoryDir, changeText: text, state: await readState(repositoryDir), files, ...(marks === undefined ? {} : { marks: marks.work }), ...(pages === undefined ? {} : { pages }) };
 }
 
 export async function planReviewChange(data: unknown, context: ReviewChangeContext): Promise<ReviewChangePlan> {

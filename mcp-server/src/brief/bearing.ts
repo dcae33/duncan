@@ -1,4 +1,4 @@
-import { placesAsked, printedPassage, scoredPassages, whatHoldsFirst, type FindPlaces, type ScoredPassage } from "../find/find.js";
+import { markMoved, placesAsked, printedPassage, scoredPassages, whatHoldsFirst, withSharedPlaces, type FindPlaces, type ScoredPassage } from "../find/find.js";
 import type { PassageKind } from "../find/passages.js";
 import type { LoadedInstance } from "../workspaces/instance.js";
 
@@ -61,7 +61,7 @@ const wordsHeld = ({ found, titled }: ScoredPassage): number => new Set([...foun
 
 /** The facts and skills that bear on a task, best first; both empty when none does. */
 export async function bearsOn(places: FindPlaces, { words, project, known = [] }: TaskAsked): Promise<Bearing> {
-  const searched = placesAsked(places, project).filter(({ kind }) => SETTLED.has(kind));
+  const searched = (await withSharedPlaces(places, placesAsked(places, project), project)).searched.filter(({ kind }) => SETTLED.has(kind));
   const { scored, replaced } = await scoredPassages(places, searched, words);
   const near = (ones: ScoredPassage[], part: number): ScoredPassage[] => {
     const enough = ones.filter((one) => one.share >= part && wordsHeld(one) >= WORDS_IN_COMMON);
@@ -69,16 +69,19 @@ export async function bearsOn(places: FindPlaces, { words, project, known = [] }
   };
   const isSkill = ({ passage }: ScoredPassage): boolean => passage.record.kind === "skill";
   const facts = near(scored.filter((one) => !isSkill(one) && one.titledShare >= PART_IN_THE_TITLE && !known.includes(one.passage.record.file)), PART_FOR_A_FACT);
+  const chosen = whatHoldsFirst(facts, replaced).filter((one) => one.replaced === undefined || one.replaced.isInPart).slice(0, MOST_FACTS);
+  // A fact handed over is taken for true, so a page whose code has moved on says so.
+  await markMoved(places, chosen, new Map());
   return {
-    facts: whatHoldsFirst(facts, replaced).filter((one) => one.replaced === undefined || one.replaced.isInPart).slice(0, MOST_FACTS),
+    facts: chosen,
     skills: near(scored.filter(isSkill), PART_FOR_A_SKILL).slice(0, MOST_SKILLS),
   };
 }
 
 /** A fact on one line, with its place, kind and day. */
 export function factLine(one: ScoredPassage, room: number): string {
-  const { file, line, kind, date, text, replacedBy } = printedPassage(one, room);
-  return `${file}:${line} (${[kind, ...(date === undefined ? [] : [date])].join(", ")}${replacedBy === undefined ? "" : `; replaced by ${replacedBy}`}): ${text.replace(/\s+/g, " ")}`;
+  const { file, line, kind, date, text, replacedBy, moved } = printedPassage(one, room);
+  return `${file}:${line} (${[kind, ...(date === undefined ? [] : [date])].join(", ")}${moved === undefined ? "" : `; ${moved}`}${replacedBy === undefined ? "" : `; replaced by ${replacedBy}`}): ${text.replace(/\s+/g, " ")}`;
 }
 
 export const skillLine = ({ passage }: ScoredPassage): string => `${passage.headings[0]} (${passage.record.file}): ${passage.text}`;

@@ -57,6 +57,22 @@ describe("the steward playbook", () => {
     expect(maintain).toContain("the tip of that default branch");
     expect(maintain).toContain("Never stamp a feature branch's head");
     expect(maintain).not.toContain("rev-parse HEAD");
+    expect(playbook).toContain("once the code of the change stands, since a page proposed before the last edit");
+  });
+
+  it("has the code of a shared page read in the copy it is proposed for, brought up to the default branch first", () => {
+    const maintain = playbook.slice(playbook.indexOf("## Maintain mode"));
+    expect(maintain).toContain("For a shared page read the files of the clone or copy it is proposed for, brought up to the default branch first");
+    const shared = playbook.slice(playbook.indexOf("## Shared pages"), playbook.indexOf("## Ask mode"));
+    expect(shared).toContain("proposes the page again");
+    expect(shared).toContain("without a word");
+  });
+
+  it("has shared pages staged before the closing validate, and gives the copy to both closing commands", () => {
+    const finish = playbook.slice(playbook.indexOf("6. **Finish**"));
+    const before = finish.slice(0, finish.indexOf("```bash"));
+    expect(before).toContain("stage `docs/project/`");
+    expect(before).toContain("give `copy` to both commands");
   });
 
   it("lists every answer block field", () => {

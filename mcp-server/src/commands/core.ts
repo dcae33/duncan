@@ -705,8 +705,10 @@ async function knowledgeLineFor(project: string, taskFiles: string[], closing?: 
     const roots = { rootDir: config.rootDir, projectsDir: projectsDirFor(project), codebasesDir: config.codebasesDir };
     if (closing !== undefined) return await (await import("../knowledge/topics.js")).knowledgeAtClose(roots, project, { ...closing, files: taskFiles });
     return await (await import("../knowledge/intersect.js")).knowledgeLine(roots, project, taskFiles);
-  } catch {
-    return null;
+  } catch (error) {
+    // A line for shared pages at fault is said: without the pages' names the work would pass for one that touched none.
+    const { PlaceFault } = await import("../knowledge/place.js");
+    return error instanceof PlaceFault ? { pages: [], reminder: error.message } : null;
   }
 }
 

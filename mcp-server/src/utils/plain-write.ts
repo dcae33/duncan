@@ -31,6 +31,8 @@ export interface Written extends PlainPlace {
 export interface Replaced extends Written {
   /** The mode is given exactly, whatever the umask. */
   exactMode?: boolean;
+  /** A word in the name of the file beside, by which what a stop leaves behind is known. */
+  mark?: string;
   /** Asked between the writing and the rename; what it throws leaves the file as it was. */
   ready?: () => void;
 }
@@ -125,7 +127,7 @@ export async function appendPlainLater(path: string, content: string): Promise<v
 /** Write a new file beside and rename it over the path, so that no reader sees half of it. The new file is made so that nothing can stand there before. */
 export function replacePlain(path: string, content: string | Uint8Array, place: Replaced = {}): void {
   const target = inPlace(path, place.within);
-  const beside = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  const beside = `${target}.${process.pid}.${randomBytes(4).toString("hex")}${place.mark === undefined ? "" : `.${place.mark}`}.tmp`;
   try {
     const descriptor = openSync(beside, "wx", place.mode ?? 0o666);
     try {

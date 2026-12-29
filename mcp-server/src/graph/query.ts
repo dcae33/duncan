@@ -894,7 +894,13 @@ export function topicLine(topic: AnsweredSeed): string {
   const title = topic.title ?? topic.name;
   const verified = topic.validFrom === undefined || topic.validFrom === UNDATED ? "unverified" : `verified ${topic.validFrom}`;
   const answer = topic.description ? `: ${shortened(topic.description, TOPIC_ANSWER_SHOWN)}` : "";
-  return `${title}${answer} (${topic.source}, ${verified})`;
+  return `${title}${answer} (${topic.source}, ${verified})${answer === "" ? "" : movedUnasked(topic)}`;
+}
+
+/** The answer of a shared page is given here without looking at its code, so the line says who does. */
+function movedUnasked({ name, source }: AnsweredSeed): string {
+  if (!source.startsWith("codebases/") || !source.includes("/docs/project/knowledge/")) return "";
+  return `; whether its code has moved on is not looked at here; node mcp-server/dist/cli.js knowledge-drift '{"project":"${name.slice(0, name.indexOf("/"))}"}' tells it`;
 }
 
 /** The text cut to `limit` characters plus an ellipsis, counted by code point so nothing is split. */

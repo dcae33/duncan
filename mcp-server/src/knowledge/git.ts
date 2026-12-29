@@ -1,11 +1,12 @@
 import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { GitWithheld, ownGit } from "../utils/own-git.js";
 
 /**
  * The read-only git access knowledge drift needs, and nothing else.
  *
- * git runs through utils/own-git.ts, and only read commands (rev-parse, cat-file, merge-base
- * --is-ancestor, log) are issued here. A failure comes back as null or false rather than an exception,
+ * git runs through utils/own-git.ts, and only read commands (rev-parse, cat-file, merge-base, log,
+ * rev-list, ls-tree, ls-files, check-attr, check-ignore, and hash-object without writing) are issued here. A failure comes back as null or false rather than an exception,
  * so a missing repository or an unknown commit is a status in the report, never a crash.
  */
 
@@ -108,12 +109,17 @@ const FIELD = "\x1f";
  * one side whole is skipped and that side's own commits are listed instead. A listed merge reports
  * the files among the paths it changed relative to its first parent, which is what it brought onto
  * the branch.
+ *
+ * By steps: only the commits along first parents, each against its first parent, so that what a
+ * merge brought counts once, as that merge.
  */
-export async function commitsTouching(dir: string, from: string, to: string, paths: string[]): Promise<PathCommit[] | null> {
+export async function commitsTouching(dir: string, from: string, to: string, paths: string[], bySteps = false): Promise<PathCommit[] | null> {
   if (paths.length === 0) return [];
   const pathspecs = paths.map((path) => `:(literal)${path}`);
+  const along = bySteps ? ["--first-parent"] : [];
   const output = await git(dir, [
     "log",
+    ...along,
     "-z",
     `--format=${RECORD}%H${FIELD}%cs${FIELD}%s`,
     "--name-only",
@@ -123,7 +129,7 @@ export async function commitsTouching(dir: string, from: string, to: string, pat
     ...pathspecs,
   ]);
   // --diff-merges=first-parent also lists the merges simplification skips, so rev-list decides which commits count.
-  const simplified = await git(dir, ["rev-list", `${from}..${to}`, "--", ...pathspecs]);
+  const simplified = await git(dir, ["rev-list", ...along, `${from}..${to}`, "--", ...pathspecs]);
   if (output === null || simplified === null) return null;
   const listed = new Set(simplified.split("\n"));
   return output
@@ -137,4 +143,46 @@ export async function commitsTouching(dir: string, from: string, to: string, pat
       return { sha, date, subject, files: names.filter((name) => name !== "") };
     })
     .filter((commit) => listed.has(commit.sha));
+}
+
+export const realOf = async (path: string): Promise<string> => realpath(path).catch(() => resolve(path));
+
+/** The top folder of the working copy a directory lies in, or null. */
+export async function repositoryTop(directory: string): Promise<string | null> {
+  const top = await git(directory, ["rev-parse", "--show-toplevel"]);
+  return top === null ? null : top.trim();
+}
+
+/** git's common folder, which a repository and each of its worktrees share. */
+export async function sharedGitDir(directory: string): Promise<string | null> {
+  const found = await git(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return found === null ? null : realOf(found.trim());
+}
+
+/** The newest commit two revisions have in common, the first where git names several, or null. */
+export async function mergeBase(dir: string, one: string, other: string): Promise<string | null> {
+  const found = await git(dir, ["merge-base", one, other]);
+  return found === null ? null : found.trim().split("\n")[0] || null;
+}
+
+/** Every newest commit two revisions have in common; none where git names none or cannot be asked. */
+export async function mergeBases(dir: string, one: string, other: string): Promise<string[]> {
+  const found = await git(dir, ["merge-base", "--all", one, other]);
+  return found === null ? [] : found.split("\n").filter((base) => base !== "");
+}
+
+/** What a file holds at a commit, or null when the commit has no such file. */
+export async function textAt(dir: string, revision: string, path: string): Promise<string | null> {
+  return git(dir, ["cat-file", "blob", `${revision}:${path}`]);
+}
+
+/** Every file git keeps in a working copy, staged ones counted, or null when it cannot be asked. */
+export async function keptFiles(dir: string): Promise<string[] | null> {
+  try {
+    const found = await git(dir, ["ls-files", "-z"]);
+    return found === null ? null : found.split("\0").filter((name) => name !== "");
+  } catch (error) {
+    if (error instanceof GitWithheld) return null;
+    throw error;
+  }
 }

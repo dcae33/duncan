@@ -1000,7 +1000,9 @@ function linkKnowledgePage(graph: GraphBuilder, source: GraphSource): void {
     }
     const type = record[1] === "specs" ? "spec" : "decision";
     const citedId = entityId(type, qualify(project, record[2]));
-    if (graph.sourceOf(citedId) !== resolved) {
+    // A page left in the workspace may name a decision that has since gone into the repository.
+    const isCarried = type === "decision" && graph.sourceOf(citedId)?.endsWith(`/docs/project/decisions/${record[2]}.md`);
+    if (graph.sourceOf(citedId) !== resolved && !isCarried) {
       graph.skip(source.path, `Why link "${link.text}" (${link.target}) resolves to ${inProject}, which the project does not have`);
       continue;
     }

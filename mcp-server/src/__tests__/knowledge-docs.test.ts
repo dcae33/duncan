@@ -3,7 +3,7 @@ jest.mock("../config.js", () => ({ config: {} }));
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PAGE_SECTIONS, parsePage } from "../knowledge/page";
+import { KNOWLEDGE_RULES, PAGE_SECTIONS, parsePage } from "../knowledge/page";
 
 const repoRoot = join(__dirname, "..", "..", "..");
 const read = (...segments: string[]): string => readFileSync(join(repoRoot, ...segments), "utf-8");
@@ -41,6 +41,7 @@ describe("agent-rules: one fact, one home", () => {
   it("gates slimming on the operator, sends questions to the steward, and asks agents to act on the knowledge line", () => {
     expect(section).toContain("operator-gated per project, never automatic");
     expect(section).toContain("goes to the steward");
+    expect(section).toContain("not a dig through summary.md, todos.md or other history files");
     expect(section).toContain("Act on the knowledge line");
   });
 });
@@ -70,6 +71,16 @@ describe("the knowledge base guide", () => {
 
   it("names every frontmatter field", () => {
     for (const field of FRONTMATTER_FIELDS) expect(guide).toContain(`\`${field}\``);
+  });
+
+  it("names every rule validate reports on a knowledge base, and what two of them do not see", () => {
+    for (const rule of Object.values(KNOWLEDGE_RULES)) expect(guide).toContain(`\`${rule}\``);
+    for (const unseen of ["inside a code block", "other words"]) expect(guide).toContain(unseen);
+  });
+
+  it("says how a shared page counts as checked, and nothing of the rule before it", () => {
+    for (const said of ["fingerprint", "proposes the page again", "without a word"]) expect(guide).toContain(said);
+    for (const gone of ["completed pull requests", "One step is not counted"]) expect(`${guide}\n${readFileSync(join(__dirname, "..", "..", "TOOLS.md"), "utf-8")}`).not.toContain(gone);
   });
 
   it("names every command, the steward's two modes, the index and repository keys", () => {

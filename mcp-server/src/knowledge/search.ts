@@ -1,6 +1,9 @@
 import { reachOf, toldConnections } from "./connections.js";
-import { listKnowledgeProjects, projectExists, readKnowledgeBase, repoRelative, type KnowledgeRoots, type LoadedPage } from "./layout.js";
+import { readdir } from "node:fs/promises";
+import { projectExists, repoRelative, type KnowledgeRoots, type LoadedPage } from "./layout.js";
+import { PlaceFault, hasPages, pagesOf, readPlaces, type Places } from "./place.js";
 import { oldestVerified } from "./page.js";
+import { movedSentences } from "./drift.js";
 import { STOP_WORDS, stem, tokens } from "./words.js";
 import { ProjectConflictError, foldersToWalk } from "../workspaces/resolve.js";
 
@@ -52,6 +55,11 @@ export interface SearchHit {
   verified: string;
   score: number;
   lines: SearchLine[];
+  /** For a project with shared pages alone: where the page stands. */
+  shared?: true;
+  own?: true;
+  /** Of a shared page whose code has moved on, or may have. */
+  moved?: string;
   /** The projects the page names its topic as connected to; absent when there is none to tell. */
   connects?: { project: string; how: string }[];
 }
@@ -61,6 +69,8 @@ export interface SearchResult {
   projects: string[];
   hits: SearchHit[];
   truncated: boolean;
+  /** Said where the shared part of a project is not here or cannot be told; absent else. */
+  notes?: string[];
 }
 
 export interface SearchOptions {
@@ -127,12 +137,19 @@ function scorePage(loaded: LoadedPage, queryTokens: string[], queryWords: Set<st
   return { score, lines };
 }
 
+async function pagedProjects(projectsDir: string): Promise<string[]> {
+  const entries = await readdir(projectsDir, { withFileTypes: true }).catch(() => []);
+  const found: string[] = [];
+  for (const entry of entries) if (entry.isDirectory() && (await hasPages(projectsDir, entry.name))) found.push(entry.name);
+  return found.sort();
+}
+
 /** Locale-free ordering, so the output never depends on the machine's collation. */
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The printed size of a result, measured with the longer flag value so the flag itself never tips it over. */
-const size = (query: string, projects: string[], hits: SearchHit[]): number =>
-  JSON.stringify({ query, projects, hits, truncated: false } satisfies SearchResult).length;
+const size = (query: string, projects: string[], hits: SearchHit[], notes: string[]): number =>
+  JSON.stringify({ query, projects, hits, truncated: false, ...(notes.length === 0 ? {} : { notes }) } satisfies SearchResult).length;
 
 /** Take the hit's last connection, unless it is down to the number to keep. */
 function dropConnection(hit: SearchHit, keep: number): boolean {
@@ -143,11 +160,11 @@ function dropConnection(hit: SearchHit, keep: number): boolean {
 }
 
 /** Cut hits to the budget, in the order given at the top of this file. */
-function fitBudget(query: string, projects: string[], hits: SearchHit[], budget: number): { hits: SearchHit[]; truncated: boolean } {
+function fitBudget(query: string, projects: string[], hits: SearchHit[], budget: number, notes: string[]): { hits: SearchHit[]; truncated: boolean } {
   const kept: SearchHit[] = hits.map((hit) => ({ ...hit, lines: [...hit.lines], ...(hit.connects === undefined ? {} : { connects: [...hit.connects] }) }));
   let truncated = false;
   const cut = (step: () => boolean): void => {
-    while (size(query, projects, kept) > budget && step()) truncated = true;
+    while (size(query, projects, kept, notes) > budget && step()) truncated = true;
   };
   cut(() => {
     for (let at = kept.length - 1; at >= 0; at -= 1) {
@@ -187,7 +204,7 @@ export async function searchKnowledge(roots: KnowledgeRoots, options: SearchOpti
   const folderOf = new Map<string, { projectsDir: string; workspace?: string }>();
   if (options.project === undefined) {
     for (const folder of foldersToWalk(roots.projectsDir, roots.workspaces)) {
-      for (const name of await listKnowledgeProjects(folder.projectsDir)) {
+      for (const name of await pagedProjects(folder.projectsDir)) {
         const existing = folderOf.get(name);
         if (existing) throw new ProjectConflictError(name, [existing.workspace ?? "main", folder.workspace ?? "main"]);
         folderOf.set(name, folder);
@@ -204,11 +221,22 @@ export async function searchKnowledge(roots: KnowledgeRoots, options: SearchOpti
   const reach = reachOf(roots.projectsDir, roots.workspaces);
 
   const found: SearchHit[] = [];
+  const notes: string[] = [];
   for (const project of projects) {
     const folder = folderOf.get(project) as { projectsDir: string; workspace?: string };
-    const { pages } = await readKnowledgeBase(folder.projectsDir, project);
-    for (const loaded of pages) {
-      const connects = toldConnections(reach, folder.projectsDir, loaded.page.connects);
+    let places: Places;
+    try {
+      places = await readPlaces({ ...roots, projectsDir: folder.projectsDir }, project);
+    } catch (error) {
+      // Asked about one project the fault is the answer; over all of them it is said, and that project is left out whole.
+      if (options.project !== undefined || !(error instanceof PlaceFault)) throw error;
+      notes.push(error.message);
+      continue;
+    }
+    if (places.note !== undefined) notes.push(places.note);
+    for (const loaded of pagesOf(places)) {
+      // A shared page may name no connected project.
+      const connects = loaded.place === "shared" ? [] : toldConnections(reach, folder.projectsDir, loaded.page.connects);
       const { score, lines } = scorePage(loaded, queryTokens, queryWords, connects.map((connection) => connection.project));
       if (score === 0) continue;
       found.push({
@@ -220,11 +248,20 @@ export async function searchKnowledge(roots: KnowledgeRoots, options: SearchOpti
         verified: oldestVerified(loaded.page) ?? "unverified",
         score,
         lines,
+        ...(loaded.place === undefined ? {} : loaded.place === "shared" ? { shared: true as const } : { own: true as const }),
         ...(connects.length === 0 ? {} : { connects }),
       });
     }
   }
   found.sort((a, b) => b.score - a.score || byCodeUnit(a.project, b.project) || byCodeUnit(a.topic, b.topic));
-  const { hits, truncated } = fitBudget(query, projects, found.slice(0, limit), budget);
-  return { query, projects, hits, truncated };
+  // Reckoned for the shared pages given alone, after the order is settled; the budget counts what is said.
+  const given = found.slice(0, limit);
+  for (const project of new Set(given.filter((hit) => hit.shared).map((hit) => hit.project))) {
+    const ofProject = given.filter((hit) => hit.shared && hit.project === project);
+    const { projectsDir } = folderOf.get(project) as { projectsDir: string };
+    const sentences = await movedSentences({ ...roots, projectsDir }, project, new Set(ofProject.map(({ topic }) => topic)));
+    for (const hit of ofProject) if (sentences.has(hit.topic)) hit.moved = sentences.get(hit.topic);
+  }
+  const { hits, truncated } = fitBudget(query, projects, given, budget, notes);
+  return { query, projects, hits, truncated, ...(notes.length === 0 ? {} : { notes }) };
 }

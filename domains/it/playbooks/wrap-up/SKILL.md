@@ -169,6 +169,8 @@ node mcp-server/dist/cli.js knowledge-propose '{ "project": "{project}", "pages"
 
 On a page that is there, `replaces` in a fact names the statement it takes the place of, and `remove` lists those that no longer hold; what you do not name stays. The command refuses a source that does not exist, a statement that stands twice and a text with the form of a secret, each with its page, and writes nothing into the knowledge base. Show the operator the text it answers and run the `keep` line it gives: one yes keeps every page, a no keeps none. When they want a page left out, run the command again with its name in `leaveOut` and show the new text.
 
+For a project with shared pages (a line `**Shared pages**: {repository}` in its `project.md`) the pages and the decisions they lean on go into `docs/project/` of that repository, where others read them: the sources are code or decisions of that folder, and nothing of the workspace is named or linked. When the work was done in a working copy, the reminder under `knowledge` names it: give it as `"copy": "{path}"` to `knowledge-propose`. Propose a page last, once the code of the change stands, since it counts as checked only while its code is the code it was proposed with.
+
 ### 6. Log Questions Asked
 
 Harvest the session's **informational questions** — the ones the operator asked to *know* something ("what did I work on last week?", "what does the annotation proxy do?", "where do we stand on X?"), as opposed to task instructions ("fix the fragilities"). The phrasing is the data: record each verbatim, lazy wording included, via the CLI:

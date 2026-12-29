@@ -115,6 +115,7 @@ export const COMMANDS: Readonly<Record<string, readonly string[]>> = {
     "keep",
     "knowledge-drift",
     "knowledge-gaps",
+    "knowledge-place",
     "knowledge-propose",
     "knowledge-scaffold",
     "knowledge-search",

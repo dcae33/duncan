@@ -167,7 +167,7 @@ async function printedOf(record: MarksRecord, name: string, context: ReviewRunCo
 /** What code sees in the change, read before the session, on the files the reviewer is given. */
 function riskFor(prepared: PreparedReview, context: ReviewRunContext): Promise<Risk> {
   const { plan, marks } = prepared;
-  return riskOfChange({ folder: prepared.repositoryDir, start: plan.startCommit, files: prepared.files, projectDir: context.projectDir(plan.project) as string, first: marks?.firstProjectFile, state: prepared.state, isMovedLocally: marks?.isMovedLocally });
+  return riskOfChange({ folder: prepared.repositoryDir, start: plan.startCommit, files: prepared.files, projectDir: context.projectDir(plan.project) as string, first: marks?.firstProjectFile, state: prepared.state, isMovedLocally: marks?.isMovedLocally, pages: prepared.pages?.spoken });
 }
 
 /** A round a failed check ends: no session, and the record that counts it. */
@@ -255,10 +255,16 @@ async function runPrepared(input: unknown, confirm: string, context: ReviewRunCo
     const settingsPath = join(reviewFolder, "session-settings.json");
     writePlain(settingsPath, `${JSON.stringify(tools.settings, null, 2)}\n`, { within: context.install.rootDir });
     // With marks the install is out of view, so what the reviewer reads lies in folders of its own.
-    const given = withMarks ? await makeGivenFolder(givenFolder, prepared.changeText, plan.documents) : { changeFile, documents: plan.documents };
+    // A page that is not in the copy is given as the documents are.
+    const named = prepared.pages?.named ?? [];
+    const outside = named.flatMap((page) => page.outside?.file ?? []);
+    const given = withMarks ? await makeGivenFolder(givenFolder, prepared.changeText, [...plan.documents, ...outside]) : { changeFile, documents: [...plan.documents, ...outside] };
+    const documents = given.documents.slice(0, plan.documents.length);
+    let copied = plan.documents.length;
+    const pages = named.map(({ page, mark, isUnread, outside: held }) => ({ path: held === undefined ? page : given.documents[copied++], mark, isUnread, ...(held === undefined ? {} : { outside: held.repository }) }));
     const view = withMarks ? { withoutInstall: true, readable: [givenFolder, ...(await installedPackages(copy, context.install.rootDir)), ...engineFiles(context.engineDir, context.cliPath)] } : {};
     const earlier = openBefore(prepared).map((finding) => ({ ...finding, dispute: prepared.marks?.disputes.find((dispute) => dispute.id === finding.id)?.reason }));
-    const request = buildReviewRequest({ brief, ...given, cliPath: context.cliPath, workingFolder: copy.folder, ...(asked === undefined ? {} : { asked, earlier }) });
+    const request = buildReviewRequest({ brief, changeFile: given.changeFile, documents, pages, cliPath: context.cliPath, workingFolder: copy.folder, ...(asked === undefined ? {} : { asked, earlier }) });
     context.progress?.(`the reviewer starts on ${plan.files} files with ${plan.model}`);
     session = await (context.start ?? startSession)({
       argv: () => [...program, "-p", request, "--model", plan.model, ...tools.arguments, "--output-format", "stream-json", "--verbose"],

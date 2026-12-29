@@ -28,6 +28,13 @@ export const KNOWLEDGE_RULES = {
   sourceMissing: "knowledge-source-missing",
   repositoryMissing: "knowledge-repository-missing",
   stampInvalid: "knowledge-stamp-invalid",
+  sharedPlace: "knowledge-shared-place",
+  conflictMarker: "knowledge-conflict-marker",
+  statementTwice: "knowledge-statement-twice",
+  recordMissing: "knowledge-record-missing",
+  twoPlaces: "knowledge-two-places",
+  leftOver: "knowledge-left-over",
+  pageInFolder: "knowledge-page-in-folder",
 } as const;
 export type KnowledgeRule = (typeof KNOWLEDGE_RULES)[keyof typeof KNOWLEDGE_RULES];
 
@@ -43,6 +50,21 @@ export interface VerificationStamp {
   date: string;
   /** A 7 to 40 character hex sha. */
   commit: string;
+  /** On a shared page alone: the fingerprint of its sources, empty when the page holds no text there. */
+  code?: string;
+}
+
+/** The signs of git's name for a file or folder that a fingerprint keeps of each source. */
+export const FINGERPRINT_PART = 12;
+
+const FINGERPRINT = new RegExp(`^[0-9a-f]{${FINGERPRINT_PART}}(-[0-9a-f]{${FINGERPRINT_PART}})*$`);
+
+/** Why the code of a stamp is no fingerprint of so many sources, or undefined. */
+export function fingerprintFault(code: string | undefined, sources: number): string | undefined {
+  if (code === undefined) return "carries no fingerprint of its code";
+  if (!FINGERPRINT.test(code)) return "holds a code that is not a fingerprint";
+  const parts = code.split("-").length;
+  return parts === sources ? undefined : `holds a fingerprint of ${parts} parts for ${sources} sources`;
 }
 
 export interface WhyLink {
@@ -112,11 +134,34 @@ export interface KnowledgeIndex {
 const STAMP_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const STAMP_COMMIT = /^[0-9a-f]{7,40}$/;
 const CHANGE_DATE = /^(\d{4}-\d{2}-\d{2})\b[\s:,;.–—-]*(.*)$/;
-const LEVEL_TWO = /^##\s+(.+?)\s*#*\s*$/;
-const LEVEL_ONE = /^#\s+(.+?)\s*#*\s*$/;
 const BULLET = /^(\s*)[-*+]\s+(.*)$/;
 const LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
 const INDEX_BULLET = /^[-*+]\s+\[([^\]]+)\]\(([^)\s]+)\)\s*(?:[-–—:]\s*(.*))?$/;
+
+const BLANK = /\s/;
+const LINE_END = /[\n\r\u2028\u2029]/;
+
+/**
+ * The text of a heading: what `^#\s+(.+?)\s*#*\s*$` captures, with as many marks as are given. Found
+ * from both ends of the line, since that pattern's time grows far faster than a line of blanks.
+ */
+function headingText(line: string, marks: "#" | "##"): string | undefined {
+  if (!line.startsWith(marks)) return undefined;
+  let start = marks.length;
+  while (start < line.length && BLANK.test(line[start])) start++;
+  if (start === marks.length) return undefined;
+  if (start === line.length) {
+    // Blanks alone: the last of them that ends no line is the text, when one stands before it.
+    for (let at = line.length - 1; at > marks.length; at--) if (!LINE_END.test(line[at])) return line[at];
+    return undefined;
+  }
+  let end = line.length;
+  while (BLANK.test(line[end - 1] ?? "")) end--;
+  while (line[end - 1] === "#") end--;
+  while (BLANK.test(line[end - 1] ?? "")) end--;
+  const text = line.slice(start, Math.max(start + 1, end));
+  return LINE_END.test(text) ? undefined : text;
+}
 
 function isRealDate(value: string): boolean {
   if (!STAMP_DATE.test(value)) return false;
@@ -163,10 +208,10 @@ function splitSections(body: string): Map<string, string[]> {
   let fenced = false;
   for (const line of uncommentedLines(body)) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
-    const heading = fenced ? null : LEVEL_TWO.exec(line);
-    if (heading) {
+    const heading = fenced ? undefined : headingText(line, "##");
+    if (heading !== undefined) {
       current = [];
-      if (!sections.has(heading[1])) sections.set(heading[1], current);
+      if (!sections.has(heading)) sections.set(heading, current);
       continue;
     }
     current?.push(line);
@@ -175,25 +220,75 @@ function splitSections(body: string): Map<string, string[]> {
 }
 
 /**
- * The bullet statements of a section, one per bullet. Indented text that is not a bullet continues
- * the bullet above it; a nested bullet is a statement of its own.
+ * The bullet statements of a section, one per bullet, each with the line it begins on, counted from
+ * 0. Indented text that is not a bullet continues the bullet above it; a nested bullet is a
+ * statement of its own.
  */
-export function bulletStatements(lines: string[]): string[] {
-  const statements: string[] = [];
+function bulletsAt(lines: string[]): { text: string; at: number }[] {
+  const statements: { text: string; at: number }[] = [];
   let open = false;
-  for (const line of lines) {
+  lines.forEach((line, at) => {
     const bullet = BULLET.exec(line);
     if (bullet) {
-      statements.push(bullet[2].trim());
+      statements.push({ text: bullet[2].trim(), at });
       open = true;
     } else if (open && /^\s+\S/.test(line)) {
-      statements[statements.length - 1] = `${statements[statements.length - 1]} ${line.trim()}`;
+      const last = statements[statements.length - 1];
+      last.text = `${last.text} ${line.trim()}`;
     } else {
       open = false;
     }
-  }
-  return statements.filter((statement) => statement !== "");
+  });
+  return statements.filter(({ text }) => text !== "");
 }
+
+export function bulletStatements(lines: string[]): string[] {
+  return bulletsAt(lines).map(({ text }) => text);
+}
+
+/** The text without its HTML comments, with every line where it was. */
+export function withoutComments(content: string): string {
+  const text = unixLines(content);
+  let kept = "";
+  let from = 0;
+  // Not one pattern over the whole text: its time grows with the square of the openings nothing closes.
+  for (;;) {
+    const open = text.indexOf("<!--", from);
+    const close = open === -1 ? -1 : text.indexOf("-->", open + 4);
+    if (close === -1) return kept + text.slice(from);
+    kept += text.slice(from, open) + text.slice(open, close + 3).replace(/[^\n]/g, "");
+    from = close + 3;
+  }
+}
+
+/** The statements under Current truth and Common confusions of a page file, each with its line in the file. */
+export function statementLines(content: string): { text: string; line: number }[] {
+  const sections = new Map<string, { from: number; lines: string[] }>();
+  let current: string[] | null = null;
+  let fenced = false;
+  withoutComments(content)
+    .split("\n")
+    .forEach((line, at) => {
+      if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+      const heading = fenced ? undefined : headingText(line, "##");
+      if (heading !== undefined) {
+        current = [];
+        if (!sections.has(heading)) sections.set(heading, { from: at + 2, lines: current });
+        return;
+      }
+      current?.push(line);
+    });
+  return ["Current truth", "Common confusions"].flatMap((heading) => {
+    const section = sections.get(heading);
+    return section === undefined ? [] : bulletsAt(section.lines).map(({ text, at }) => ({ text, line: section.from + at }));
+  });
+}
+
+/** A link's text and address hold no "([", so each is read from one such place to the next and no further. */
+const SOURCE_AT_END = /\((?:\[(?:[^\](]|\((?!\[))*\]\((?:[^()]|\((?!\[))*\)|[^()]*)\)\s*$/;
+
+/** The form in which two ways of writing one statement are the same, without its source. */
+export const foldedStatement = (statement: string): string => statement.replace(SOURCE_AT_END, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 function stringList(value: unknown): string[] | null {
   if (value === undefined || value === null) return [];
@@ -262,7 +357,7 @@ function parseFault(content: string, error: Error & { linePos?: { line: number }
   return `The frontmatter does not parse as YAML${line === undefined ? "" : ` at line ${line}`}.`;
 }
 
-function readFrontmatter(content: string, stem: string, problems: KnowledgeProblem[]): { fields: FrontmatterRead; body: string } {
+function readFrontmatter(content: string, stem: string, problems: KnowledgeProblem[], isShared: boolean): { fields: FrontmatterRead; body: string } {
   const fields: FrontmatterRead = { topic: null, title: null, aliases: [], sources: {}, verified: {}, connects: [] };
   const invalid = (identifier: string, message: string): void => {
     problems.push({ rule: KNOWLEDGE_RULES.frontmatterInvalid, identifier, message });
@@ -325,12 +420,12 @@ function readFrontmatter(content: string, stem: string, problems: KnowledgeProbl
     }
   }
 
-  readStamps(raw.verified, fields, problems);
+  readStamps(raw.verified, fields, problems, isShared);
   fields.connects = readConnections(raw.connects, invalid);
   return { fields, body };
 }
 
-function readStamps(value: unknown, fields: FrontmatterRead, problems: KnowledgeProblem[]): void {
+function readStamps(value: unknown, fields: FrontmatterRead, problems: KnowledgeProblem[], isShared: boolean): void {
   const stampInvalid = (identifier: string, message: string): void => {
     problems.push({ rule: KNOWLEDGE_RULES.stampInvalid, identifier, message });
   };
@@ -367,14 +462,15 @@ function readStamps(value: unknown, fields: FrontmatterRead, problems: Knowledge
           : `The stamp commit for "${repository}" is not a 7 to 40 character hex sha.`,
       );
     }
-    if (dateOk && commitOk) fields.verified[repository] = { date: date as string, commit: commit as string };
+    const code = isShared && "code" in stamp ? { code: typeof stamp.code === "string" ? stamp.code : "" } : {};
+    if (dateOk && commitOk) fields.verified[repository] = { date: date as string, commit: commit as string, ...code };
   }
 }
 
-/** Parse a page. `stem` is the file name without .md, which the topic must equal. */
-export function parsePage(content: string, stem: string): ParsedPage {
+/** Parse a page. `stem` is the file name without .md, which the topic must equal; a shared page's stamps hand on their fingerprint. */
+export function parsePage(content: string, stem: string, isShared = false): ParsedPage {
   const problems: KnowledgeProblem[] = [];
-  const { fields, body } = readFrontmatter(unixLines(content), stem, problems);
+  const { fields, body } = readFrontmatter(unixLines(content), stem, problems, isShared);
   const sections = splitSections(body);
 
   for (const heading of PAGE_SECTIONS) {
@@ -451,14 +547,14 @@ export function parseIndex(content: string): KnowledgeIndex {
   for (const line of uncommentedLines(unixLines(content))) {
     if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
     if (fenced) continue;
-    const one = LEVEL_ONE.exec(line);
-    if (one && title === null) {
-      title = one[1];
+    const one = headingText(line, "#");
+    if (one !== undefined && title === null) {
+      title = one;
       continue;
     }
-    const two = LEVEL_TWO.exec(line);
-    if (two) {
-      inTopics = two[1].toLowerCase() === "topics";
+    const two = headingText(line, "##");
+    if (two !== undefined) {
+      inTopics = two.toLowerCase() === "topics";
       continue;
     }
     if (!inTopics) continue;

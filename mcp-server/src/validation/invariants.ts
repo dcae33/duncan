@@ -207,6 +207,8 @@ export interface DetectOptions {
   readonly rootDir?: string;
   /** The mounted workspaces with their boundaries, in workspace mode. Omitted, the repo config's. */
   readonly workspaces?: KnowledgeRoots["workspaces"];
+  /** A working copy of the repository of a project's shared pages, checked in place of the clone. */
+  readonly copy?: unknown;
 }
 
 /**
@@ -609,7 +611,7 @@ async function knowledgeViolations(project: string, options: DetectOptions): Pro
   const rootDir = options.rootDir ?? (options.projectsDir === undefined && config.instance?.mode === "instance" ? config.rootDir : undefined);
   // Left out, every name on a page would pass as one that may be told.
   const workspaces = options.workspaces ?? (config.instance?.mode === "instance" ? config.instance.workspaces : undefined);
-  return checkKnowledge({ ...rootsFromProjectsDir(projectsDir, rootDir), ...(workspaces === undefined ? {} : { workspaces }) }, project);
+  return checkKnowledge({ ...rootsFromProjectsDir(projectsDir, rootDir), ...(workspaces === undefined ? {} : { workspaces }) }, project, options.copy);
 }
 
 /** Run all cross-artifact invariants for a project and aggregate violations. */

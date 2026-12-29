@@ -100,7 +100,7 @@ export const riskSchema = z.object({
   asked: z.record(z.enum(RISK_QUESTIONS), z.object({ yes: z.boolean(), saw: z.string() })),
 });
 
-export const SIGN_KINDS = ["sensitive-path", "agent-instructions", "packages", "build-deploy", "project-path", "check-settings", "silenced-check", "weaker-tests", "unknown-author", "local-main", "unreadable"] as const;
+export const SIGN_KINDS = ["sensitive-path", "agent-instructions", "packages", "build-deploy", "project-path", "check-settings", "silenced-check", "weaker-tests", "unknown-author", "local-main", "unreadable", "sensitive-page"] as const;
 
 /** The risk as it stands: what code saw, then what the reviewer added. The project's file is kept as prints of it, never as what it holds. */
 const standingRiskSchema = z.object({

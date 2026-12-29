@@ -20,6 +20,7 @@ import { dirname, join, posix, relative, sep } from "node:path";
 import { contentHash } from "../utils/hash.js";
 import { fileExists } from "../utils/files.js";
 import { INDEX_FILE, KNOWLEDGE_DIR } from "../knowledge/layout.js";
+import { PlaceFault, sharedRecords } from "../knowledge/place.js";
 import { WORKSPACE_FILE, legacyInstance } from "../workspaces/instance.js";
 import { layersOf, type Layer } from "../workspaces/layers.js";
 import { ProjectConflictError, type WorkspaceFolder } from "../workspaces/resolve.js";
@@ -134,6 +135,41 @@ async function listDirs(dir: string): Promise<string[]> {
 }
 
 /**
+ * A project's decisions and knowledge files where they lie: with shared pages the repository's, then the
+ * workspace's own under other names. With a line at fault neither, so that nothing stands in for them.
+ * Underscore files (the scaffold's _template.md) are not pages, as everywhere else knowledge is read.
+ */
+async function recordFiles(rootDir: string, base: string, project: string): Promise<{ folder: string; kind: "decision" | "knowledge"; file: string }[]> {
+  const roots = { rootDir, projectsDir: join(rootDir, posix.dirname(base)), codebasesDir: join(rootDir, "codebases") };
+  let records;
+  try {
+    records = await sharedRecords(roots, project);
+  } catch (error) {
+    if (error instanceof PlaceFault) return [];
+    throw error;
+  }
+  const places = [
+    ...(records?.shared.cloned ? [relative(rootDir, records.shared.folder).split(sep).join("/")] : []),
+    base,
+  ];
+  const found: { folder: string; kind: "decision" | "knowledge"; file: string }[] = [];
+  for (const [kind, name] of [["decision", "decisions"], ["knowledge", KNOWLEDGE_DIR]] as const) {
+    const taken = new Set<string>();
+    for (const place of places) {
+      const folder = posix.join(place, name);
+      for (const file of await listFiles(join(rootDir, folder), [".md"])) {
+        if (kind === "knowledge" && file.startsWith("_")) continue;
+        // Both indexes are read: each holds the answers of its own pages.
+        if (file !== INDEX_FILE && taken.has(file)) continue;
+        taken.add(file);
+        found.push({ folder, kind, file });
+      }
+    }
+  }
+  return found;
+}
+
+/**
  * The memory index is a table of contents over the memory files, not a fact of its own. Deriving it
  * would add a node named after the index and edges to every memory it lists, which says nothing the
  * files do not already say.
@@ -215,8 +251,9 @@ export async function collectSources(
     for (const file of await listFiles(join(rootDir, base, "plans"), [".md"])) {
       await read(posix.join(base, "plans", file), "plan", project);
     }
-    for (const file of await listFiles(join(rootDir, base, "decisions"), [".md"])) {
-      await read(posix.join(base, "decisions", file), "decision", project);
+    const records = await recordFiles(rootDir, base, project);
+    for (const { folder, kind, file } of records) {
+      if (kind === "decision") await read(posix.join(folder, file), "decision", project);
     }
     for (const file of await listFiles(join(rootDir, base, "state", "milestones"), [".yaml", ".yml"])) {
       await read(posix.join(base, "state", "milestones", file), "milestone", project);
@@ -224,10 +261,8 @@ export async function collectSources(
     if (await fileExists(join(rootDir, base, "state", "history.yaml"))) {
       await read(posix.join(base, "state", "history.yaml"), "ledger", project);
     }
-    // Underscore files (the scaffold's _template.md) are not pages, as everywhere else knowledge is read.
-    for (const file of await listFiles(join(rootDir, base, KNOWLEDGE_DIR), [".md"])) {
-      if (file.startsWith("_")) continue;
-      await read(posix.join(base, KNOWLEDGE_DIR, file), file === INDEX_FILE ? "knowledge-index" : "knowledge-page", project);
+    for (const { folder, kind, file } of records) {
+      if (kind === "knowledge") await read(posix.join(folder, file), file === INDEX_FILE ? "knowledge-index" : "knowledge-page", project);
     }
   }
 

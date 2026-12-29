@@ -32,6 +32,17 @@ The questions store is for tuning the knowledge base, not part of it: it records
 
 A page's `connects` names the other projects its topic is connected to, each with one line on how (`docs/guides/knowledge-base.md`, Connected projects). Write one when a change to the topic has to be looked at in the other project too. The name is told to whoever reads the page, so a page of a workspace that may be synced never names a project of one that never leaves.
 
+## Shared pages
+
+A project whose `project.md` has the line `**Shared pages**: {repository}` keeps its pages in `docs/project/knowledge/` and its decisions in `docs/project/decisions/` of that repository, and everybody who can read the repository reads them. Pages and decisions still in the workspace are read after the shared ones and are the person's own. For such a project:
+
+- Write a shared page or decision in that folder, and nowhere else. A decision the pages lean on goes there; write it for those readers.
+- A source is code, or a decision in `docs/project/decisions/`. Nothing of the workspace is named or linked, and a shared page takes no `connects`.
+- When the work is in a working copy of the repository, give its path as `copy` to `knowledge-propose`, `knowledge-drift` and `validate`.
+- Propose a page last, once the code of the change stands, since a page proposed before the last edit of its code has to be proposed twice.
+- A topic that stands only in the workspace has to be carried over before a shared page can be proposed for it.
+- A shared page counts as checked while the default branch holds the code it names as it was when the page was proposed. Whoever comes second to a page proposes the page again after taking the main branch in, also when git put the two pages together without a word.
+
 ## Ask mode
 
 Ask mode is read-only: write nothing except the `record-question` call in step 5. A page that needs fixing, or a fact the pages lack, becomes a gap for the maintain pass, never an edit made while answering.
@@ -46,6 +57,7 @@ The question is the operator's or an agent's own text, so it never goes into a s
    JSON
    ```
 3. **Read the top page** when a hit is relevant: the page path is in the hit. Read that one page, not the whole knowledge base.
+   A hit or a `find` passage with `moved` says that the page's code may no longer be as the page says. Pass that word on to whoever asked, before the answer.
 4. **Read code only when the pages do not settle it.** Go to the repositories under `codebases/` and cite repository, path and symbol for what you relied on. Do not dig through summary.md, todos.md or other history files for a current fact: that is what the pages replace.
 5. **Record the ask** before you return, the question verbatim (JSON-escaped, nothing else changed) and today's date in UTC. Pass no timestamp: the command stamps a record dated today with the current instant, so no two asks share a ts, and prints the record it wrote; its `recorded.ts` is the ts a later maintain pass names to close this gap.
    ```bash
@@ -78,7 +90,7 @@ When nothing settles the question, say so plainly in the answer, give Source kin
    node mcp-server/dist/cli.js knowledge-drift '{"project":"{project}"}'
    node mcp-server/dist/cli.js knowledge-gaps '{"project":"{project}"}'
    ```
-2. **For each stale page**, read the commits and files drift names, check the code as it is on the repository's default branch (the `ref` drift names for it, such as `origin/main`; read files with `git -C codebases/{repository} show {ref}:{path}`, since the working tree may be on another branch), and write what changed: a fact that `replaces` a statement, a statement to `remove`, a new fact, and in `changed` one line for the page's log. A page that is still right is given with its topic alone. `connects`, a list of `{"project":"{name}","how":"{one line}"}`, takes the place of the list that stands: give all of it to change it, and leave it out to keep it. Read the whole page, since its new stamp says that all of it holds. The command stamps the tip of that default branch. Never stamp a feature branch's head: drift reports a stamp the default branch does not contain as `unknown-commit`. A repository with `missingSources` lists paths the default branch no longer holds: find where the code moved and replace the statements that rest on them; the command takes a path that is gone off the page.
+2. **For each stale page**, read the commits and files drift names, check the code as it is on the repository's default branch (the `ref` drift names for it, such as `origin/main`; read files with `git -C codebases/{repository} show {ref}:{path}`, since the working tree may be on another branch). For a shared page read the files of the clone or copy it is proposed for, brought up to the default branch first, since those are fingerprinted. Then write what changed: a fact that `replaces` a statement, a statement to `remove`, a new fact, and in `changed` one line for the page's log. A page that is still right is given with its topic alone. `connects`, a list of `{"project":"{name}","how":"{one line}"}`, takes the place of the list that stands: give all of it to change it, and leave it out to keep it. Read the whole page, since its new stamp says that all of it holds. The command stamps the tip of that default branch. Never stamp a feature branch's head: drift reports a stamp the default branch does not contain as `unknown-commit`. A repository with `missingSources` lists paths the default branch no longer holds: find where the code moved and replace the statements that rest on them; the command takes a path that is gone off the page.
 3. **For each open gap**, add the fact to the page it belongs on, with its source, or write a new page for a topic that has none. Write it as a statement of how things work, never as the question and its answer, and give the page the aliases a question might use. Give as `confusions` only a misreading someone actually made (the gap's question shows it), not one a question merely could imply.
 4. **When no knowledge base exists**, start one from the project's decisions. Without pages the command names up to five topics to begin with, each with the record it rests on:
    ```bash
@@ -97,9 +109,9 @@ When nothing settles the question, say so plainly in the answer, give Source kin
    {"project":"{project}","question":"{the gap question verbatim, JSON-escaped}","date":"{YYYY-MM-DD}","answeredBy":"steward","quality":"good","sourceKind":"knowledge","closesGap":"{the gap record ts}"}
    JSON
    ```
-6. **Finish** by checking the result and reporting what changed:
+6. **Finish** by checking the result and reporting what changed. For shared pages, stage `docs/project/` first (`git -C {copy or codebases/{repository}} add docs/project`), since `validate` calls a link to a file git does not keep yet missing, and give `copy` to both commands when the work is in one:
    ```bash
    node mcp-server/dist/cli.js validate '{"project":"{project}"}'
    node mcp-server/dist/cli.js knowledge-drift '{"project":"{project}"}'
    ```
-   Fix any knowledge violation validate reports. Report the pages updated or created, the gaps closed, anything still stale or unverifiable and why (the `reason` drift gives: a repository not cloned, a stamp that names no commit or one off the default branch).
+   Fix any knowledge violation validate reports. Report the pages updated or created, the gaps closed, anything still stale or unverifiable and why (the `reason` drift gives: a repository not cloned, a stamp that names no commit or one off the default branch, for a shared page a fingerprint that is missing or does not fit its sources).

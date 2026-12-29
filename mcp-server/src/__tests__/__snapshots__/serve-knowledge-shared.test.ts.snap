@@ -1,0 +1,348 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`a project without the line renders the same to the byte as before the console knew of shared pages 1`] = `
+{
+  "/knowledge/plain": "<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>plain knowledge base</title>
+<style>
+:root {
+  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;
+  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;
+  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;
+  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;
+  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;
+  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;
+    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;
+    --pending: #868e96; --blocked: #ff6b6b;
+    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;
+    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;
+    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 1.7rem; margin: 0 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 12px; }
+h3 { font-size: 1rem; margin: 0 0 6px; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }
+.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }
+.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }
+.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }
+.bar > span { display: block; height: 100%; }
+.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }
+.totals b { font-size: 1.4rem; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+td, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+pre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }
+ul.plain { margin: 6px 0; padding-left: 18px; }
+
+.knowledge { overflow-wrap: anywhere; }
+.knowledge code { font-size: 0.88em; }
+.knowledge .card > :first-child { margin-top: 0; }
+.knowledge .card > :last-child { margin-bottom: 0; }
+.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }
+.scroll { overflow-x: auto; }
+.scroll table { min-width: 560px; }
+.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }
+form.search { margin: 16px 0 var(--gap); }
+form.search label { display: block; margin-bottom: 6px; }
+.search-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stale-card { border-color: var(--blocked); }
+@media (max-width: 480px) {
+  .search-row input, .search-row button { flex-basis: 100%; }
+}
+</style>
+</head>
+<body><div class="wrap"><div class="knowledge"><p class="muted"><a href="/plain.html">← plain</a></p>
+    <h1>plain knowledge base</h1>
+    <p>Mine.</p>
+    
+    <form class="search" method="get" action="/knowledge/plain" role="search">
+    <label for="knowledge-q">Search the knowledge base</label>
+    <div class="search-row">
+      <input type="search" id="knowledge-q" name="q" value="">
+      <button type="submit">Search</button>
+    </div>
+  </form>
+    <h2>Topics</h2>
+    <div class="card scroll"><table>
+      <thead><tr><th>Topic</th><th>Answer</th><th>Verified</th><th>Status</th></tr></thead>
+      <tbody><tr>
+      <td><a href="/knowledge/plain/ovens">Ovens</a></td>
+      <td>By hand.</td>
+      <td class="muted">Unverified</td>
+      <td><span class="pill pend">Untracked</span></td>
+    </tr></tbody>
+    </table></div>
+  </div></div></body>
+</html>",
+  "/knowledge/plain/ovens": "<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ovens · plain</title>
+<style>
+:root {
+  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;
+  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;
+  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;
+  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;
+  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;
+  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;
+    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;
+    --pending: #868e96; --blocked: #ff6b6b;
+    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;
+    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;
+    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 1.7rem; margin: 0 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 12px; }
+h3 { font-size: 1rem; margin: 0 0 6px; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }
+.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }
+.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }
+.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }
+.bar > span { display: block; height: 100%; }
+.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }
+.totals b { font-size: 1.4rem; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+td, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+pre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }
+ul.plain { margin: 6px 0; padding-left: 18px; }
+
+.knowledge { overflow-wrap: anywhere; }
+.knowledge code { font-size: 0.88em; }
+.knowledge .card > :first-child { margin-top: 0; }
+.knowledge .card > :last-child { margin-bottom: 0; }
+.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }
+.scroll { overflow-x: auto; }
+.scroll table { min-width: 560px; }
+.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }
+form.search { margin: 16px 0 var(--gap); }
+form.search label { display: block; margin-bottom: 6px; }
+.search-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stale-card { border-color: var(--blocked); }
+@media (max-width: 480px) {
+  .search-row input, .search-row button { flex-basis: 100%; }
+}
+</style>
+</head>
+<body><div class="wrap"><div class="knowledge">
+    <p class="muted"><a href="/knowledge/plain">← knowledge base</a></p>
+    <h1>Ovens <span class="pill pend">Untracked</span></h1>
+    
+    <p class="muted">Unverified</p>
+    
+    <h2>Current truth</h2>
+    <div class="card"><p>Ovens start by hand, see flour <span class="muted">(<code>workspaces/main/projects/plain/decisions/2026-04-01-flour.md</code>)</span>.</p></div><h2>Where in code</h2>
+    <div class="card"><p class="muted">Nothing recorded yet.</p></div><h2>Why</h2>
+    <div class="card"><p class="muted">Nothing recorded yet.</p></div><h2>Common confusions</h2>
+    <div class="card"><p class="muted">Nothing recorded yet.</p></div><h2>Changes</h2>
+    <div class="card"><p class="muted">Nothing recorded yet.</p></div>
+  </div></div></body>
+</html>",
+  "/knowledge/plain?q=ovens": "<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search · plain knowledge base</title>
+<style>
+:root {
+  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;
+  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;
+  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;
+  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;
+  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;
+  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;
+    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;
+    --pending: #868e96; --blocked: #ff6b6b;
+    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;
+    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;
+    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 1.7rem; margin: 0 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 12px; }
+h3 { font-size: 1rem; margin: 0 0 6px; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }
+.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }
+.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }
+.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }
+.bar > span { display: block; height: 100%; }
+.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }
+.totals b { font-size: 1.4rem; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+td, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+pre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }
+ul.plain { margin: 6px 0; padding-left: 18px; }
+
+.knowledge { overflow-wrap: anywhere; }
+.knowledge code { font-size: 0.88em; }
+.knowledge .card > :first-child { margin-top: 0; }
+.knowledge .card > :last-child { margin-bottom: 0; }
+.knowledge h1 .pill { font-size: 0.8rem; font-weight: normal; vertical-align: middle; }
+.scroll { overflow-x: auto; }
+.scroll table { min-width: 560px; }
+.knowledge th, .knowledge td:nth-child(n+3), .knowledge .pill { white-space: nowrap; overflow-wrap: normal; }
+form.search { margin: 16px 0 var(--gap); }
+form.search label { display: block; margin-bottom: 6px; }
+.search-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.search-row input { flex: 1 1 240px; min-width: 0; font: inherit; padding: 6px 10px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.search-row button { font: inherit; padding: 6px 14px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.search-row input:focus-visible, .search-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stale-card { border-color: var(--blocked); }
+@media (max-width: 480px) {
+  .search-row input, .search-row button { flex-basis: 100%; }
+}
+</style>
+</head>
+<body><div class="wrap"><div class="knowledge">
+    <p class="muted"><a href="/knowledge/plain">← knowledge base</a></p>
+    <h1>Search plain knowledge base</h1>
+    <form class="search" method="get" action="/knowledge/plain" role="search">
+    <label for="knowledge-q">Search the knowledge base</label>
+    <div class="search-row">
+      <input type="search" id="knowledge-q" name="q" value="ovens">
+      <button type="submit">Search</button>
+    </div>
+  </form>
+    <div class="card">
+    <h3><a href="/knowledge/plain/ovens">Ovens</a></h3>
+    <p class="muted">Unverified</p>
+    
+  </div>
+  </div></div></body>
+</html>",
+  "/plain.html": "<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>plain</title>
+<style>
+:root {
+  --bg: #f7f7f8; --surface: #ffffff; --border: #e3e3e8; --text: #1a1a1f;
+  --muted: #6b6b76; --accent: #3b5bdb; --done: #2f9e44; --progress: #1971c2;
+  --pending: #868e96; --blocked: #e03131; --radius: 10px; --gap: 16px;
+  --soft: #eef1fd; --code: #fbfbfc; --add: #e9f7ec; --addw: #b9e8c4; --addt: #1f7a35;
+  --del: #fdeeee; --delw: #f9cccc; --delt: #b92c2c;
+  --key: #7a3fb5; --str: #17706a; --com: #73737f; --num: #a1500a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16161a; --surface: #1e1e24; --border: #2c2c34; --text: #ececf0;
+    --muted: #9a9aa6; --accent: #748ffc; --done: #51cf66; --progress: #4dabf7;
+    --pending: #868e96; --blocked: #ff6b6b;
+    --soft: #262b42; --code: #1a1a20; --add: #17301d; --addw: #245c33; --addt: #6fdc8a;
+    --del: #371c1e; --delw: #6b2b2f; --delt: #ff9c9c;
+    --key: #cda5ff; --str: #7bdcd2; --com: #8b8b98; --num: #ffb86b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 1.7rem; margin: 0 0 4px; }
+h2 { font-size: 1.15rem; margin: 28px 0 12px; }
+h3 { font-size: 1rem; margin: 0 0 6px; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); }
+.grid { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.tally { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; font-size: 0.82rem; }
+.pill { padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); }
+.pill.done { color: var(--done); } .pill.prog { color: var(--progress); }
+.pill.pend { color: var(--pending); } .pill.block { color: var(--blocked); }
+.bar { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; display: flex; margin-top: 8px; }
+.bar > span { display: block; height: 100%; }
+.totals { display: flex; gap: 24px; flex-wrap: wrap; margin: 8px 0 4px; }
+.totals b { font-size: 1.4rem; display: block; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+td, th { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+pre.summary { white-space: pre-wrap; font: inherit; color: var(--text); margin: 0; }
+ul.plain { margin: 6px 0; padding-left: 18px; }
+</style>
+</head>
+<body><div class="wrap">
+    <p class="muted"><a href="index.html">← portfolio</a></p>
+    <h1>plain</h1>
+    <p>The plain project.</p>
+    <p><a href="/knowledge/plain">Knowledge base</a></p>
+
+    <h2>Milestones</h2>
+    <p class="muted">No active milestones.</p>
+    
+
+    <h2>Decisions</h2><table><tbody><tr><td class="muted">2026-04-01</td><td>flour</td></tr></tbody></table>
+
+    
+
+    
+  </div></body>
+</html>",
+}
+`;

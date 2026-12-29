@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { givenFile, listenerOf } from "../rules/told.js";
 import { isHostPrompt, withoutHostBlocks } from "../utils/claude-transcripts.js";
 import type { FindPlaces, Passage, ScoredPassage } from "./find.js";
@@ -84,16 +84,20 @@ export function strong(scored: readonly ScoredPassage[]): ScoredPassage[] {
   return isRivalled ? [] : answering.filter((one) => one.score >= score * SECOND_SHARE);
 }
 
-function lineOf({ file, line, kind, date, workspace, boundary, text, replacedBy }: Passage): string {
-  const about = [kind, date, workspace === undefined ? undefined : `${workspace}, ${boundary}`].filter((part) => part !== undefined).join(", ");
-  return `- ${file}:${line} (${about}${replacedBy === undefined ? "" : `; replaced by ${replacedBy}`}): ${text.replace(/\s+/g, " ")}`;
+function lineOf({ file, line, kind, date, workspace, boundary, shared, own, moved, text, replacedBy }: Passage): string {
+  const about = [kind, date, workspace === undefined ? undefined : `${workspace}, ${boundary}`, shared ? "shared" : own ? "own" : undefined].filter((part) => part !== undefined).join(", ");
+  return `- ${file}:${line} (${about}${moved === undefined ? "" : `; ${moved}`}${replacedBy === undefined ? "" : `; replaced by ${replacedBy}`}): ${text.replace(/\s+/g, " ")}`;
 }
 
-/** The text of the passages, cut so that all of it stays within the limit. */
-function textOf(passages: readonly ScoredPassage[], printedPassage: typeof import("./find.js").printedPassage): string {
+/** Less of a second passage than this beside its marks says nothing. */
+const LEAST_BESIDE = 80;
+
+/** The passages that fit and their text, cut so that all of it stays within the limit; what is said of moved code can leave no room for a second. */
+export function textOf(passages: readonly ScoredPassage[], printedPassage: typeof import("./find.js").printedPassage): { given: readonly ScoredPassage[]; text: string } {
   const bare = passages.map((one) => lineOf(printedPassage(one, Number.POSITIVE_INFINITY)).length - one.passage.text.replace(/\s+/g, " ").length);
   const room = MESSAGE_LIMIT - HEADER.length - bare.reduce((sum, length) => sum + length + 1, 0);
-  return [HEADER, ...passages.map((one) => lineOf(printedPassage(one, Math.floor(room / passages.length))))].join("\n");
+  if (passages.length > 1 && room < LEAST_BESIDE * passages.length) return textOf(passages.slice(0, -1), printedPassage);
+  return { given: passages, text: [HEADER, ...passages.map((one) => lineOf(printedPassage(one, Math.max(LEAST_BESIDE, Math.floor(room / passages.length)))))].join("\n") };
 }
 
 function readGiven(file: string): string[] {
@@ -116,8 +120,8 @@ export interface MessageContext {
 /** The names a message may be about: the projects, and the topics of their knowledge pages. */
 async function namesIn(searched: readonly SearchedPlace[]): Promise<string[]> {
   const bases = searched.filter(({ kind, path }) => kind === "knowledge" && existsSync(path));
-  const { listPageTopics } = await import("../knowledge/layout.js");
-  const topics = await Promise.all(bases.map(({ path, project }) => listPageTopics(dirname(dirname(path)), project ?? "")));
+  const { topicsAt } = await import("../knowledge/layout.js");
+  const topics = await Promise.all(bases.map(({ path }) => topicsAt(path)));
   return [...new Set([...searched.flatMap(({ project }) => (project === undefined ? [] : [project])), ...topics.flat()])];
 }
 
@@ -125,12 +129,12 @@ async function messageSaying(prompt: string, session: string, context: MessageCo
   if (!mayAsk(prompt)) return "";
   // Loaded here, so that a message with nothing to look for costs no more than the start of node.
   const { boundaryOf, workspaceFolders } = await import("../workspaces/folders.js");
-  const { placesAsked, printedPassage, scoredPassages, whatHoldsFirst } = await import("./find.js");
+  const { markMoved, placesAsked, printedPassage, scoredPassages, whatHoldsFirst, withSharedPlaces } = await import("./find.js");
   const folders = workspaceFolders(context.rootDir);
   const workspaces = folders.filter(({ legacy }) => !legacy).map(({ place, dir }) => ({ name: place, projectsDir: join(dir, "projects"), personalDir: dir, boundary: boundaryOf(dir) }));
   if (folders.length === 0) return "";
   const places: FindPlaces = { rootDir: context.rootDir, projectsDir: workspaces[0]?.projectsDir ?? join(context.rootDir, "domains", "it", "projects"), workspaces };
-  const searched = placesAsked(places).filter(({ kind }) => !TELLS_OF_WORK.has(kind));
+  const searched = (await withSharedPlaces(places, placesAsked(places))).searched.filter(({ kind }) => !TELLS_OF_WORK.has(kind));
   const asked = askedOf(prompt, await namesIn(searched));
   if (asked === undefined) return "";
   const { scored, replaced } = await scoredPassages(places, searched, asked);
@@ -139,8 +143,10 @@ async function messageSaying(prompt: string, session: string, context: MessageCo
   const fresh = whatHoldsFirst(strong(scored), replaced).filter((one) => !given.includes(keyOf(one)));
   const chosen = fresh.slice(0, MOST_PASSAGES);
   if (chosen.length === 0) return "";
-  if (session !== "") writePlain(file, JSON.stringify([...given, ...chosen.map(keyOf)]));
-  return textOf(chosen, printedPassage);
+  await markMoved(places, chosen, new Map());
+  const fitting = textOf(chosen, printedPassage);
+  if (session !== "") writePlain(file, JSON.stringify([...given, ...fitting.given.map(keyOf)]));
+  return fitting.text;
 }
 
 const output = (text: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } });

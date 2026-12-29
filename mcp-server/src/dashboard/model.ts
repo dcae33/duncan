@@ -11,8 +11,11 @@ import {
   projectExists,
   readKnowledgeBase,
   repoRelative,
+  KNOWLEDGE_DIR,
+  type KnowledgeBase,
   type KnowledgeRoots,
 } from "../knowledge/layout.js";
+import { PlaceFault, decisionsOf, pagesOf, readPlaces, sharedRecords, withoutSharedLine, type Places, type SharedPlace } from "../knowledge/place.js";
 import { PAGE_SECTIONS, oldestVerified, pageSectionLines, parsePage } from "../knowledge/page.js";
 import { searchKnowledge } from "../knowledge/search.js";
 import { reachOf, toldConnections } from "../knowledge/connections.js";
@@ -22,6 +25,7 @@ import type {
   KnowledgePageView,
   KnowledgeSearchView,
   KnowledgeStatus,
+  SharedNote,
   TopicRow,
 } from "./knowledge-view.js";
 import {
@@ -72,6 +76,8 @@ export interface DecisionRef {
   title: string;
   /** ISO date parsed from the filename prefix, or empty when absent. */
   date: string;
+  /** It lies in the repository of the project's code. */
+  shared?: true;
 }
 
 export interface LedgerEntry {
@@ -95,6 +101,8 @@ export interface ProjectView {
   summary: string;
   /** Whether the project has knowledge/INDEX.md, which the project page then links. */
   hasKnowledge?: boolean;
+  /** For a project with the line for shared pages alone. */
+  sharedPages?: SharedNote | { fault: string };
   /** The pages of what changed in the project's code, newest first. Left empty in the static dashboard, which has no route to them. */
   whatChanged?: WhatChangedEntry[];
   /** The workspace that holds the project. Present only in workspace mode; legacy output has no such field. */
@@ -197,6 +205,7 @@ export interface ProjectExtras {
   /** Keyed by milestone name → its recorded task statuses. */
   milestoneExtras: Record<string, MilestoneExtras>;
   hasKnowledge?: boolean;
+  sharedPages?: ProjectView["sharedPages"];
   whatChanged?: WhatChangedEntry[];
 }
 
@@ -236,6 +245,7 @@ export function shapeProject(model: ProjectModel, extras: ProjectExtras): Projec
     decisions: extras.decisions,
     summary: extras.summary,
     hasKnowledge: extras.hasKnowledge === true,
+    ...(extras.sharedPages === undefined ? {} : { sharedPages: extras.sharedPages }),
     whatChanged: extras.whatChanged ?? [],
     ...(waitingLooks.length === 0 ? {} : { waitingLooks }),
   };
@@ -306,13 +316,7 @@ async function loadExtras(model: ProjectModel): Promise<ProjectExtras> {
     }
   }
 
-  let decisions: DecisionRef[] = [];
-  try {
-    const files = await readdir(projectPath(project, "decisions"));
-    decisions = files.filter((file) => file.endsWith(".md")).sort().reverse().map(shapeDecision);
-  } catch {
-    decisions = [];
-  }
+  const { decisions, sharedPages } = await decisionRefs(project);
 
   const milestoneExtras: Record<string, MilestoneExtras> = {};
   for (const milestone of model.milestones) {
@@ -330,7 +334,32 @@ async function loadExtras(model: ProjectModel): Promise<ProjectExtras> {
 
   const hasKnowledge = await fileExists(projectPath(project, "knowledge", INDEX_FILE));
 
-  return { projectMd, summary, ledger, decisions, milestoneExtras, hasKnowledge, whatChanged: await listWhatChanged(project) };
+  const told = sharedPages === undefined ? { projectMd, hasKnowledge } : { projectMd: withoutSharedLine(projectMd), hasKnowledge: hasKnowledge || "repository" in sharedPages, sharedPages };
+  return { ...told, summary, ledger, decisions, milestoneExtras, whatChanged: await listWhatChanged(project) };
+}
+
+/** The decisions that count, each shared one marked; a place that cannot be told is said, and nothing stands in for it. */
+async function decisionRefs(project: string): Promise<{ decisions: DecisionRef[]; sharedPages?: ProjectView["sharedPages"] }> {
+  const roots = knowledgeRoots(project);
+  try {
+    const records = await sharedRecords(roots, project);
+    if (records !== null) {
+      const found = await decisionsOf({ projectDir: join(roots.projectsDir, project), shared: records.shared });
+      return {
+        decisions: [...found.keys()].reverse().map((file) => (records.decisions.has(file) ? { ...shapeDecision(file), shared: true as const } : shapeDecision(file))),
+        sharedPages: { repository: records.shared.repository, ...(records.note === undefined ? {} : { note: records.note }) },
+      };
+    }
+  } catch (error) {
+    if (!(error instanceof PlaceFault)) throw error;
+    return { decisions: [], sharedPages: { fault: error.message } };
+  }
+  try {
+    const files = await readdir(projectPath(project, "decisions"));
+    return { decisions: files.filter((file) => file.endsWith(".md")).sort().reverse().map(shapeDecision) };
+  } catch {
+    return { decisions: [] };
+  }
 }
 
 /** List project slugs = directory names under the projects dir. Config-based IO. */
@@ -434,9 +463,11 @@ export async function loadKnowledgeIndexView(slug: string): Promise<KnowledgeInd
   const roots = knowledgeRoots(slug);
   if (!(await projectExists(roots.projectsDir, slug))) return null;
   const context = knowledgeContext(roots, slug);
-  if (!(await hasKnowledge(roots.projectsDir, slug))) return { ...context, exists: false, intro: "", stack: null, topics: [] };
+  const places = await readPlaces(roots, slug);
+  const { shared, sharedBase } = places;
+  if (shared === null && !(await hasKnowledge(roots.projectsDir, slug))) return { ...context, exists: false, intro: "", stack: null, topics: [] };
 
-  const base = await readKnowledgeBase(roots.projectsDir, slug);
+  const base = sharedBase ?? places.own;
   const drift = await driftOrNull(roots, slug);
   let prose: { intro: string; stack: string | null } = { intro: "", stack: null };
   if (base.index) {
@@ -447,6 +478,21 @@ export async function loadKnowledgeIndexView(slug: string): Promise<KnowledgeInd
     }
   }
 
+  const rows = topicRows(base, drift);
+  if (shared === null) return { ...context, exists: true, ...prose, topics: rows };
+  // A topic the repository has is shown from there.
+  const taken = new Set([...rows.map((row) => row.topic), ...base.pages.map(({ stem }) => stem)]);
+  const own = topicRows(
+    {
+      index: places.own.index && { ...places.own.index, entries: places.own.index.entries.filter((entry) => !taken.has(entry.topic)) },
+      pages: places.own.pages.filter(({ stem }) => !taken.has(stem)),
+    },
+    drift,
+  );
+  return { ...context, ...(await sharedContext(roots, places)), exists: true, ...prose, topics: rows, own, ownKnowledgeDir: context.knowledgeDir };
+}
+
+function topicRows(base: KnowledgeBase, drift: DriftReport | null): TopicRow[] {
   const byTopic = new Map(base.pages.map((loaded) => [loaded.stem, loaded]));
   const rows: TopicRow[] = (base.index?.entries ?? []).map((entry) => {
     const loaded = byTopic.get(entry.topic);
@@ -473,7 +519,18 @@ export async function loadKnowledgeIndexView(slug: string): Promise<KnowledgeInd
       hasPage: true,
     });
   }
-  return { ...context, exists: true, ...prose, topics: rows };
+  return rows;
+}
+
+/** What the views of a project with shared pages add: the line, the shared folder to resolve links in, and where each decision lies. */
+async function sharedContext(roots: KnowledgeRoots, places: Places): Promise<Pick<KnowledgeIndexView, "knowledgeDir" | "shared" | "decisions">> {
+  const shared = places.shared as SharedPlace;
+  const folders = await decisionsOf(places);
+  return {
+    knowledgeDir: repoRelative(roots, join(shared.folder, KNOWLEDGE_DIR)),
+    shared: { repository: shared.repository, ...(places.note === undefined ? {} : { note: places.note }) },
+    decisions: new Map([...folders].map(([name, folder]) => [name, repoRelative(roots, join(folder, name))])),
+  };
 }
 
 export type KnowledgePageLoad =
@@ -484,25 +541,34 @@ export type KnowledgePageLoad =
 export async function loadKnowledgePageView(slug: string, topic: string): Promise<KnowledgePageLoad> {
   const roots = knowledgeRoots(slug);
   if (!(await projectExists(roots.projectsDir, slug))) return { found: false, missing: "project" };
-  if (!(await listPageTopics(roots.projectsDir, slug)).includes(topic)) return { found: false, missing: "topic" };
+  const places = await readPlaces(roots, slug);
+  const loaded = places.shared === null ? undefined : pagesOf(places).find(({ stem }) => stem === topic);
+  if (places.shared === null ? !(await listPageTopics(roots.projectsDir, slug)).includes(topic) : loaded === undefined) return { found: false, missing: "topic" };
 
   let content: string;
   try {
-    content = readInstallText(pageFile(roots.projectsDir, slug, topic));
+    content = readInstallText(loaded?.file ?? pageFile(roots.projectsDir, slug, topic));
   } catch {
     return { found: false, missing: "topic" };
   }
-  const { page } = parsePage(content, topic);
+  const isShared = loaded?.place === "shared";
+  const { page } = parsePage(content, topic, isShared);
   const sections = pageSectionLines(content);
   const drift = (await driftOrNull(roots, slug))?.pages.find((entry) => entry.topic === topic);
   const status: KnowledgeStatus = drift?.status ?? "unknown";
   const reach = reachOf(roots.projectsDir, roots.workspaces);
-  const connects = toldConnections(reach, roots.projectsDir, page.connects).map((connection) => ({ ...connection, isHeld: reach.holds(connection.project) }));
+  // A shared page may name no connected project.
+  const connects = toldConnections(reach, roots.projectsDir, isShared ? [] : page.connects).map((connection) => ({ ...connection, isHeld: reach.holds(connection.project) }));
 
+  const context = knowledgeContext(roots, slug);
   return {
     found: true,
     view: {
-      ...knowledgeContext(roots, slug),
+      ...context,
+      ...(places.shared === null ? {} : await sharedContext(roots, places)),
+      // An own page's links resolve where it lies.
+      ...(isShared ? {} : { knowledgeDir: context.knowledgeDir }),
+      ...(loaded?.place === undefined ? {} : { place: loaded.place }),
       topic,
       title: page.title,
       aliases: page.aliases,
@@ -514,6 +580,7 @@ export async function loadKnowledgePageView(slug: string, topic: string): Promis
           repository: repository.repository,
           commits: repository.commits ?? [],
           commitCount: repository.commitCount ?? repository.commits?.length ?? 0,
+          ...(repository.changedSources === undefined ? {} : { sources: [...new Set([...repository.changedSources, ...(repository.missingSources ?? [])])] }),
         })),
       sections: PAGE_SECTIONS.map((heading) => ({ heading, lines: sections.get(heading) ?? [] })),
       ...(connects.length === 0 ? {} : { connects }),
@@ -526,5 +593,7 @@ export async function loadKnowledgeSearchView(slug: string, query: string): Prom
   const roots = knowledgeRoots(slug);
   if (!(await projectExists(roots.projectsDir, slug))) return null;
   const hits = query.trim() === "" ? [] : (await searchKnowledge(roots, { query, project: slug })).hits;
-  return { ...knowledgeContext(roots, slug), query, hits };
+  const places = await readPlaces(roots, slug);
+  const context = knowledgeContext(roots, slug);
+  return { ...context, ...(places.shared === null ? {} : await sharedContext(roots, places)), query, hits };
 }

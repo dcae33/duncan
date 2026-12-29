@@ -12,6 +12,7 @@ import { readHandOverContent, shownText, type HandOverContent } from "../hand-ov
 import { parseSetInput, rulesSet, type SetInput } from "./set.js";
 import { RULES_SETTINGS_FILE } from "./settings.js";
 import { knowledgeText, type KnowledgeInput, type ProposedFile } from "../knowledge/proposed.js";
+import type { CarryInput } from "../knowledge/carry.js";
 import { looksText, type Look, type LooksInput, reviewAnswerText, type ReviewAnswerInput } from "../tasks/waiting.js";
 import { writePlain } from "../utils/plain-write.js";
 import { readInstallText } from "../utils/plain-read.js";
@@ -26,7 +27,7 @@ import { readInstallText } from "../utils/plain-read.js";
 export const PROPOSALS_FOLDER = "assistant/rules/proposals";
 
 /** Each kind, with the command that keeps the same thing from its whole input; for a rule, a group of a move, a repository's hook, the looks of a plan, pages of knowledge and a hand-over and an answer to a review, the one that saves it, since no other keeps one. */
-export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete", "review-answer": "review-answer", knowledge: "knowledge-propose", "hand-over": "hand-over", "hand-over-allowance": "proposal-save" } as const;
+export const PROPOSAL_KINDS = { learned: "apply-proposal", established: "promote", "retired-skill": "retire", rule: "rules-propose", "rules-move": "rules-move-save", "rules-move-back": "rules-move-back", "rules-settings": "rules-set", "repository-hook": "proposal-save", "plan-looks": "complete", "review-answer": "review-answer", knowledge: "knowledge-propose", "knowledge-carry": "knowledge-place", "hand-over": "hand-over", "hand-over-allowance": "proposal-save" } as const;
 export type ProposalKind = keyof typeof PROPOSAL_KINDS;
 /** The kinds that change the memory of a place; the owner's switch of the rule on the memory speaks of these alone. */
 export const MEMORY_KINDS = ["learned", "established", "retired-skill", "rule", "rules-move", "rules-move-back"] as const;
@@ -86,6 +87,7 @@ export type ProposalContent =
   | { kind: "plan-looks"; input: LooksInput }
   | { kind: "review-answer"; input: ReviewAnswerInput }
   | { kind: "knowledge"; input: KnowledgeInput }
+  | { kind: "knowledge-carry"; input: CarryInput }
   | { kind: "hand-over"; input: HandOverContent }
   | { kind: "hand-over-allowance"; input: AllowanceChange };
 
@@ -168,11 +170,19 @@ export function contentOf(kind: unknown, data: unknown): ProposalContent {
       return { kind, input };
     }
     case "knowledge": {
-      const { files, ...input } = fieldsOf(kind, data, ["project", "place", "date"], [], ["files"]);
+      const { files, shared, ...input } = fieldsOf(kind, data, ["project", "place", "date"], [], ["files", "shared"]);
+      const isShared = (value: unknown): value is KnowledgeInput["shared"] => isFields(value) && typeof value.repository === "string" && ["string", "undefined"].includes(typeof value.copy) && (value.listed === null || (Array.isArray(value.listed) && value.listed.every((line) => typeof line === "string"))) && Object.keys(value).every((field) => ["repository", "copy", "listed"].includes(field));
+      if (shared !== undefined && !isShared(shared)) throw new ProposalFault("A proposal of the kind knowledge needs shared as repository, copy and listed.");
       const isEntries = (value: unknown): boolean => Array.isArray(value) && value.every((entry) => Number.isInteger(entry) && entry > 0);
       const isFile = (file: unknown): file is ProposedFile => isFields(file) && typeof file.file === "string" && typeof file.text === "string" && ["string", "undefined"].includes(typeof file.was) && (file.heldBack === undefined || isEntries(file.heldBack)) && Object.keys(file).every((field) => ["file", "text", "was", "heldBack"].includes(field));
       if (!Array.isArray(files) || files.length === 0 || !files.every(isFile)) throw new ProposalFault("A proposal of the kind knowledge needs files as a list of file, text and was.");
-      return { kind, input: { ...(input as Omit<KnowledgeInput, "files">), files } };
+      return { kind, input: { ...(input as Omit<KnowledgeInput, "files" | "shared">), ...(shared === undefined ? {} : { shared: shared as KnowledgeInput["shared"] }), files } };
+    }
+    case "knowledge-carry": {
+      const { request, steps, ...input } = fieldsOf(kind, data, ["place", "date", "text"], [], ["request", "steps"]);
+      const isStep = (step: unknown): boolean => isFields(step) && Object.values(step).every((value) => typeof value === "string") && (typeof step.file === "string" ? typeof step.text === "string" : typeof step.clear === "string" ? typeof step.was === "string" : typeof step.from === "string" && typeof step.to === "string" && typeof step.was === "string");
+      if (!isFields(request) || typeof request.project !== "string" || !Array.isArray(steps) || steps.length === 0 || !steps.every(isStep)) throw new ProposalFault("A proposal of the kind knowledge-carry needs its request and its steps.");
+      return { kind, input: { ...(input as Omit<CarryInput, "request" | "steps">), request: request as unknown as CarryInput["request"], steps: steps as CarryInput["steps"] } };
     }
     case "hand-over": {
       const read = readHandOverContent(data);
@@ -292,6 +302,8 @@ export function proposalText(content: ProposalContent, places: RulesPlaces, rule
       return looksText(content.input);
     case "knowledge":
       return knowledgeText(content.input);
+    case "knowledge-carry":
+      return content.input.text;
     case "review-answer":
       return reviewAnswerText(content.input);
     case "hand-over":
@@ -318,6 +330,8 @@ function aboutOf(content: ProposalContent): string {
       return `${content.input.project}-${content.input.milestone}`;
     case "knowledge":
       return content.input.project;
+    case "knowledge-carry":
+      return content.input.request.project;
     case "review-answer":
       return `${content.input.project}-${content.input.work}`;
     case "hand-over":

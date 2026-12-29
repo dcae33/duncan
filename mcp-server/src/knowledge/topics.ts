@@ -1,7 +1,7 @@
-import { readdir } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
-import { knowledgeLine, taskFileMeetsSource, type KnowledgeLine } from "./intersect.js";
-import { isGitTopLevel, readKnowledgeBase, repoRelative, type KnowledgeRoots } from "./layout.js";
+import { knowledgeLine, sharedReminder, taskFileMeetsSource, workIn, type KnowledgeLine } from "./intersect.js";
+import { isGitTopLevel, repoRelative, type KnowledgeRoots } from "./layout.js";
+import { decisionsOf, pagesOf, readPlaces } from "./place.js";
 import { stem, tokens } from "./words.js";
 import { readInstallText } from "../utils/plain-read.js";
 
@@ -46,23 +46,17 @@ async function folderOf(file: string, codebasesDir: string): Promise<{ topic: st
   return undefined;
 }
 
-async function filesIn(folder: string): Promise<string[]> {
-  try {
-    return (await readdir(folder)).filter((name) => name.endsWith(".md")).sort();
-  } catch {
-    return [];
-  }
-}
-
 /** The topics no page covers yet, at most so many. Without a piece of work it goes by the newest decisions. */
-export async function lackingTopics(roots: KnowledgeRoots, project: string, work?: FinishedWork, most = MOST_TOPICS): Promise<LackingTopic[]> {
+export async function lackingTopics(roots: KnowledgeRoots, project: string, work?: FinishedWork, most = MOST_TOPICS, copy?: unknown): Promise<LackingTopic[]> {
   const projectDir = join(roots.projectsDir, project);
-  const { pages } = await readKnowledgeBase(roots.projectsDir, project);
+  const places = await readPlaces(roots, project, copy);
+  const pages = pagesOf(places);
   const linked = new Set(pages.flatMap(({ page }) => page.why.map(({ target }) => basename(target.split("#")[0]))));
   const wordsOf = (text: string): string => tokens(text).map(stem).sort().join(" ");
   const named = new Set(pages.flatMap(({ stem: topic, page }) => [topic, page.title, ...page.aliases].map(wordsOf)));
 
-  const decisions = await filesIn(join(projectDir, "decisions"));
+  const folders = await decisionsOf(places);
+  const decisions = [...folders.keys()];
   const plan = work?.plan ?? "";
   const specs: string[] = [];
   let told = plan;
@@ -83,11 +77,11 @@ export async function lackingTopics(roots: KnowledgeRoots, project: string, work
     if (known === undefined) found.set(topic, { topic, from: [from] });
     else if (!known.from.includes(from)) known.from.push(from);
   };
-  const records = (kind: string, names: readonly string[]): void => {
-    for (const name of names) if (!linked.has(name)) add(topicOf(name), repoRelative(roots, join(projectDir, kind, name)));
+  const records = (folderOfName: (name: string) => string, names: readonly string[]): void => {
+    for (const name of names) if (!linked.has(name)) add(topicOf(name), repoRelative(roots, join(folderOfName(name), name)));
   };
-  records("specs", specs);
-  records("decisions", ofWork);
+  records(() => join(projectDir, "specs"), specs);
+  records((name) => folders.get(name) as string, ofWork);
   const isCovered = (file: string): boolean => pages.some(({ page }) => Object.entries(page.sources).some(([repository, paths]) => paths.some((path) => taskFileMeetsSource(file, repository, path))));
   // A page whose head cannot be read may cover any of the files, so none is called lacking.
   const isUnread = pages.some(({ problems }) => problems.some(({ identifier }) => identifier === "frontmatter"));
@@ -104,8 +98,10 @@ export const LACKS_REMINDER =
 
 /** What the close of a plan says of the knowledge base: the pages the work may have made wrong, and what it lacks. */
 export async function knowledgeAtClose(roots: KnowledgeRoots, project: string, work: FinishedWork): Promise<KnowledgeLine | null> {
+  const at = await workIn(roots, project, work.files);
   const line = await knowledgeLine(roots, project, work.files);
-  const lacks = await lackingTopics(roots, project, work, Math.max(0, MOST_TOPICS - (line?.pages.length ?? 0)));
+  const lacks = await lackingTopics(roots, project, { ...work, files: at.files }, Math.max(0, MOST_TOPICS - (line?.pages.length ?? 0)), at.copy);
   if (lacks.length === 0) return line;
-  return { pages: line?.pages ?? [], lacks, reminder: line === null ? LACKS_REMINDER : `${line.reminder} ${LACKS_REMINDER}` };
+  const alone = `${LACKS_REMINDER}${sharedReminder(roots, at)}`;
+  return { ...line, pages: line?.pages ?? [], lacks, reminder: line === null ? alone : `${line.reminder} ${LACKS_REMINDER}` };
 }

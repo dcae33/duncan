@@ -1,6 +1,7 @@
 import type { DashboardModel, ProjectView, MilestoneView, TaskTally } from "./model.js";
 import type { WaitingPlan } from "../tasks/waiting.js";
 import { textLine } from "./session-text.js";
+import { sharedLineHtml } from "./knowledge-view.js";
 
 /**
  * Dashboard template layer — render model in, self-contained HTML out.
@@ -179,6 +180,12 @@ function waitingLooksSection(plans: readonly WaitingPlan[]): string {
       .join("")}`;
 }
 
+function sharedPagesHtml(shared: ProjectView["sharedPages"]): string {
+  if (shared === undefined) return "";
+  if ("fault" in shared) return `<p class="muted">${shown(shared.fault)}</p>`;
+  return sharedLineHtml(shared, "Knowledge pages, and the decisions marked shared, lie");
+}
+
 /** The per-project page. Pure. */
 export function renderProjectPage(project: ProjectView): string {
   const milestones = [...project.active, ...project.readyToComplete];
@@ -187,7 +194,7 @@ export function renderProjectPage(project: ProjectView): string {
     <h1>${shown(project.title)}</h1>${project.workspace !== undefined ? `
     <p class="muted">Workspace: ${shown(project.workspace)}</p>` : ""}
     <p>${shown(project.context)}</p>${project.hasKnowledge ? `
-    <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}${(project.whatChanged ?? []).length > 0 ? `
+    <p><a href="/knowledge/${esc(project.slug)}">Knowledge base</a></p>` : ""}${sharedPagesHtml(project.sharedPages)}${(project.whatChanged ?? []).length > 0 ? `
     <h2>What changed</h2><table><tbody>${(project.whatChanged ?? [])
       .map((entry) => `<tr><td class="muted">${shown(entry.date)}</td><td><a href="/what-changed/${esc(project.slug)}/${esc(entry.name)}">${shown(entry.title)}</a></td><td class="muted">${entry.files} ${entry.files === 1 ? "file" : "files"}</td></tr>`)
       .join("")}</tbody></table>` : ""}${waitingLooksSection(project.waitingLooks ?? [])}
@@ -197,7 +204,7 @@ export function renderProjectPage(project: ProjectView): string {
     ${project.plannedNotStarted.length > 0 ? `<p class="muted">Planned, not started: ${project.plannedNotStarted.map(shown).join(", ")}</p>` : ""}
 
     ${project.decisions.length > 0 ? `<h2>Decisions</h2><table><tbody>${project.decisions
-      .map((d) => `<tr><td class="muted">${shown(d.date)}</td><td>${shown(d.title)}</td></tr>`)
+      .map((d) => `<tr><td class="muted">${shown(d.date)}</td><td>${shown(d.title)}${d.shared ? ' <span class="muted">shared</span>' : ""}</td></tr>`)
       .join("")}</tbody></table>` : ""}
 
     ${project.ledger.length > 0 ? `<h2>History ledger</h2><table>

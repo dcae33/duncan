@@ -13,6 +13,7 @@ import {
   type KnowledgeRoots,
 } from "./layout.js";
 import { parseIndex } from "./page.js";
+import { placeOf } from "./place.js";
 import { writePlain } from "../utils/plain-write.js";
 
 /**
@@ -144,6 +145,8 @@ export async function scaffoldKnowledge(roots: KnowledgeRoots, project: string, 
     throw new ScaffoldError(`Invalid topic "${String(bad)}": topic names are kebab-case (lowercase words joined by hyphens)`);
   }
   const wanted = [...new Set(topics)];
+  const { shared } = await placeOf(roots, project);
+  if (shared !== null) throw new ScaffoldError(`The pages of ${project} are shared, in codebases/${shared.repository}. Write them with knowledge-propose, which shows each one before it is written.`);
 
   const dir = knowledgeDir(roots.projectsDir, project);
   await mkdir(dir, { recursive: true });

@@ -140,7 +140,7 @@ Commands:
   sync-conv       Gather codebase data for a convention review, the answer of the MCP tool sync_conventions (requires: project) — read-only; capturing session state is /wrap-up
   sync-history    Reconcile the milestone ledger (requires: project; optional confirm[] of milestone names to record from their plans)
   revert-milestone Mark a ledgered milestone reverted (operator-confirmed) (requires: project, milestone, reason, approved:true; optional date, defaults to today) — annotates the entry in place, deletes nothing
-  validate        Detect cross-artifact drift (requires: project; optional includeArchived to
+  validate        Detect cross-artifact drift (requires: project; optional copy, a working copy of the repository of shared pages; optional includeArchived to
                   withhold nothing) — read-only. Findings on plans whose milestones are done are
                   withheld from violations and returned under exempted with a count.
   review-plan     Draft-quality review of one plan (requires: project, plan) — read-only, JSON findings
@@ -159,11 +159,12 @@ Commands:
   record-funnel   Record a proposal-funnel event (requires: event, proposalType, dedupKey, date; optional telemetryDb) — creates the telemetry DB on first use
   record-question Record one operator question a session answered, with how well it was served (requires: question, date; optional timestamp, answeredBy, quality good|partial|poor|unanswered, project, note, sourceKind knowledge|code|none, gap true|false, closesGap ts of the gap it resolves) — appends to the personal questions store
   knowledge-scaffold Scaffold a project's knowledge base: knowledge/INDEX.md and _template.md when absent, plus a page and an index bullet per named topic (requires: project; optional topics[] of kebab-case names) — additive only, never overwrites a file; returns created, kept and updated
-  knowledge-propose Save the pages a session wrote of what it learned, for one yes of the person's, writing nothing into the knowledge base (requires: project, pages[] of topic, answer, facts[] of says and source, optional title, aliases[], confusions[], connects[] of project and how, remove[], changed; optional leaveOut[] of topics, about for a new index): checks each page's form, that each source exists, that no text has the form of a secret and that no statement stands twice, and answers as proposal-save does; without pages it names up to five topics the knowledge base lacks, from the project's newest decisions
+  knowledge-propose Save the pages a session wrote of what it learned, for one yes of the person's, writing nothing into the knowledge base (requires: project, pages[] of topic, answer, facts[] of says and source, optional title, aliases[], confusions[], connects[] of project and how, remove[], changed; optional leaveOut[] of topics, about for a new index): checks each page's form, that each source exists, that no text has the form of a secret and that no statement stands twice, and answers as proposal-save does, for shared pages with notAsDefaultBranch naming the sources that are not as the default branch has them; without pages it names up to five topics the knowledge base lacks, from the project's newest decisions
   brief           Make the text to hand to a subagent, at most 6,000 characters (requires: task, in words, or project, plan and taskId; optional role, the name of a persona): the role's brief, the task, the facts and skills that bear on it by the weighing of find, the conventions, the guide on writing for a text, the proof, and that it starts no agents — read-only, no model, printed as text
   find            Answer a question in plain words with the passages of the records that decide it, best first, each with file, line, kind, date and workspace (requires: question; optional project, budget default 3000 characters) — read-only, no model, reads the files as they are now
+  knowledge-place Save the question for carrying a project's pages and decisions into docs/project/ of the repository of its code, or back, writing nothing until the person's yes (requires: project, to as repository or workspace; for the repository its name under codebases/, optional copy, topics and decisions, each a list or "all", neither setting only the line; for the workspace optional copy, withoutPages, asItIs; refused while the copy lacks what the default branch holds) — keep does it; never stages, commits or deletes
   knowledge-search Search knowledge pages by text and alias, ranked: hits with topic, title, page path, verified date and up to three matching Current truth or Common confusions lines, and the connected projects that may be told (requires: query; optional project, absent searches every project with knowledge/, limit default 3, budget default 1500 characters) — read-only, no model, compact JSON within the budget
-  knowledge-drift Report which knowledge pages are stale against their repositories' git history since each page's verified commit: per page fresh, stale, untracked or unverifiable, per repository the commits and files that touched the page's paths (capped at 10, with a count), a missing repository or unknown commit as a status (requires: project) — read-only, git read commands only, no model; exit 1 only for a missing project
+  knowledge-drift Report which knowledge pages are stale against their repositories' git history since each page's verified commit: per page fresh, stale, untracked or unverifiable, per repository the commits and files that touched the page's paths (capped at 10, with a count), a missing repository or unknown commit as a status; a shared page is judged in its own repository by the fingerprint of its sources and names those that differ, and with copy as merging that working copy would leave them (requires: project; copy) — changes no file, index or branch (with copy git keeps the objects of the copy's files), no model; exit 1 only for a missing project
   benchmark-run   Plan, then run, a harness benchmark round (tasks[] of ids or a set name such as smoke, configs[], optional repeats default 3) — without planId it validates, writes the round plan with a token estimate (unknown until records exist) and the confirm line, and starts no agent; with the planId from that plan it runs every run in order against its configuration and writes one immutable record per run under assistant/benchmarks/runs/ with an instance file (domains/it/benchmarks/runs/ without one), the plan going to the benchmarks folder of the workspace holding its tasks, spending model tokens (requires: tasks, configs for a plan, or planId for a run); a configuration may start from a prepared folder (start), and compare {side, against, margin} writes into the plan which side has to win and by how many tasks; exit 1 on a missing or stale plan, unknown tasks or configurations, or a runs root under a repository — start only on the operator's explicit request
   benchmark-status List the benchmark runs that are live now (no input) — round, run, process group id and minutes elapsed, found from the agent.pid file each run keeps in its run directory; read-only
   benchmark-stop  Stop the live benchmark runs (optional run id to stop one) — ends each run's whole process group, SIGTERM then SIGKILL, so nothing the agent started survives; the interrupted run is recorded as interrupted and its round stops
@@ -1238,7 +1239,7 @@ async function cmdSyncConv(data: any): Promise<void> {
 }
 
 async function cmdValidate(data: any): Promise<void> {
-  const { project, includeArchived } = data;
+  const { project, includeArchived, copy } = data;
   if (!project) fail("Missing required: project");
 
   const { projectPath, projectWorkspace, isWorkspaceMode, fileExists } = await import("./utils/files.js");
@@ -1252,7 +1253,7 @@ async function cmdValidate(data: any): Promise<void> {
   // Findings on archived plans are withheld from `violations` but returned in
   // `exempted` and counted, so a shrinking count never reads as work done.
   // `includeArchived` withholds nothing, reproducing the pre-exemption output.
-  const result = await runDetect(project);
+  const result = await runDetect(project, { copy });
   // The write, and the only one — kept here rather than beside the detection so
   // that "validate records telemetry" is a property of the command a reader can
   // see, and so the read-only core the eval allowlist calls can be the same
@@ -1704,13 +1705,32 @@ async function cmdKnowledgePropose(data: any): Promise<void> {
     const roots = await knowledgeRoots(String(data.project));
     if (data.pages === undefined) {
       const { lackingTopics } = await import("./knowledge/topics.js");
-      succeed({ project: data.project, lacks: await lackingTopics(roots, String(data.project)) });
+      succeed({ project: data.project, lacks: await lackingTopics(roots, String(data.project), undefined, undefined, data.copy) });
     }
     const { proposeKnowledge } = await import("./knowledge/propose.js");
     const { savedAnswer } = await import("./rules/keep.js");
     const found = findProject(config.instance, String(data.project));
     const place = found === null || config.instance.mode !== "instance" ? "this install" : `the workspace ${found.workspace} (${found.boundary})`;
-    succeed(savedAnswer({ kind: "knowledge", input: await proposeKnowledge(data, { ...roots, place }) }, config));
+    const beside = {};
+    const input = await proposeKnowledge(data, { ...roots, place }, undefined, beside);
+    succeed({ ...savedAnswer({ kind: "knowledge", input }, config), ...beside });
+  } catch (error) {
+    fail((error as Error).message);
+  }
+}
+
+/** Work out what carrying pages would do and save it for the person's one yes. */
+async function cmdKnowledgePlace(data: any): Promise<void> {
+  if (!data.project || !data.to) fail("Missing required: project, to");
+  const { config } = await import("./config.js");
+  const { findProject } = await import("./workspaces/resolve.js");
+  const { planCarry } = await import("./knowledge/carry.js");
+  const { savedAnswer } = await import("./rules/keep.js");
+  try {
+    const found = findProject(config.instance, String(data.project));
+    const place = found === null || config.instance.mode !== "instance" ? "this install" : `the workspace ${found.workspace} (${found.boundary})`;
+    const input = await planCarry(data, { ...(await knowledgeRoots(String(data.project))), place });
+    succeed(savedAnswer({ kind: "knowledge-carry", input }, config));
   } catch (error) {
     fail((error as Error).message);
   }
@@ -1741,7 +1761,7 @@ async function cmdKnowledgeDrift(data: any): Promise<void> {
   if (!data.project) fail("Missing required: project");
   const { knowledgeDrift } = await import("./knowledge/drift.js");
   try {
-    succeed(await knowledgeDrift(await knowledgeRoots(String(data.project)), String(data.project)));
+    succeed(await knowledgeDrift(await knowledgeRoots(String(data.project)), String(data.project), data.copy));
   } catch (error) {
     fail((error as Error).message);
   }
@@ -3627,9 +3647,12 @@ async function recordViolationsBestEffort(
     const db = openTelemetryDb(dbPath);
     try {
       const timestamp = new Date().toISOString();
+      // One write for all: each write of its own waits for the disk, and one line can give a thousand findings.
+      db.exec("BEGIN");
       for (const row of rows) {
         recordViolation(db, { rule: row.rule, target: row.target, project, timestamp, source: row.source });
       }
+      db.exec("COMMIT");
     } finally {
       db.close();
     }
@@ -4113,6 +4136,7 @@ async function main(): Promise<void> {
     "record-question": cmdRecordQuestion,
     "knowledge-scaffold": cmdKnowledgeScaffold,
     "knowledge-propose": cmdKnowledgePropose,
+    "knowledge-place": cmdKnowledgePlace,
     "knowledge-search": cmdKnowledgeSearch,
     "knowledge-drift": cmdKnowledgeDrift,
     "knowledge-gaps": cmdKnowledgeGaps,

@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ProjectConflictError, projectAmong, projectNotFound } from "../workspaces/resolve.js";
+import { INDEX_FILE, KNOWLEDGE_DIR } from "../knowledge/layout.js";
+import { PlaceFault, sharedRecords } from "../knowledge/place.js";
 import { COMMANDS } from "../layers.js";
 import { SKELETON_FILES } from "../workspaces/init.js";
 import { cutRecord, enginePlaces, fromRoot, isOfEngine, recordsAt, searchedPlaces, skillPassage, type CutPassage, type FindPlaces, type PassageKind, type SearchedPlace } from "./passages.js";
@@ -23,6 +25,12 @@ export interface Passage {
   month?: string;
   workspace?: string;
   boundary?: string;
+  /** Of a shared page or decision. */
+  shared?: true;
+  /** Of a record in the workspace of a project that has shared pages. */
+  own?: true;
+  /** Of a shared page whose code has moved on, or may have. */
+  moved?: string;
   heading: string;
   text: string;
   /** Present when the text is cut around the words that matched. */
@@ -33,6 +41,8 @@ export interface Passage {
 
 export interface FindAnswer {
   passages: Passage[];
+  /** Said where the shared part of a project is not here or cannot be told. */
+  notes?: string[];
   /** Said when no passage bears on the question. */
   message?: string;
   /** The folders to look in when no passage bears on the question. */
@@ -96,6 +106,7 @@ export interface ScoredPassage {
   /** The share of the question's weight that these hold, from 0 to 1. */
   titledShare: number;
   replaced?: Replaced;
+  moved?: string;
 }
 
 interface Matched {
@@ -327,7 +338,7 @@ export function shorten(text: string, found: readonly FoundWord[], room: number)
   return `${tidyEnd(text.slice(0, lead))}${CUT}${end >= text.length ? text.slice(from) : `${tidyEnd(text.slice(from, end))}${CUT.trimEnd()}`}`;
 }
 
-export function printedPassage({ passage, found, replaced }: Pick<ScoredPassage, "passage" | "found" | "replaced">, room: number): Passage {
+export function printedPassage({ passage, found, replaced, moved }: Pick<ScoredPassage, "passage" | "found" | "replaced" | "moved">, room: number): Passage {
   const { record, line, headings, date } = passage;
   const month = record.kind === "history" ? /(\d{4}-\d{2})\.md$/.exec(record.file)?.[1] : undefined;
   const text = shorten(passage.text, found, room);
@@ -339,6 +350,9 @@ export function printedPassage({ passage, found, replaced }: Pick<ScoredPassage,
     ...(month === undefined ? {} : { month }),
     ...(record.workspace === undefined ? {} : { workspace: record.workspace }),
     ...(record.boundary === undefined ? {} : { boundary: record.boundary }),
+    ...(record.shared === undefined ? {} : { shared: record.shared }),
+    ...(record.own === undefined ? {} : { own: record.own }),
+    ...(moved === undefined ? {} : { moved }),
     heading: headings.join(" › "),
     text,
     ...(text === passage.text ? {} : { shortened: true }),
@@ -351,9 +365,11 @@ const BEST_PART = 0.35;
 const OTHER_PART = 0.17;
 const REPLACED_PART = 0.1;
 
-function fit(bearingOnes: readonly ScoredPassage[], budget: number): FindAnswer {
+function fit(bearingOnes: readonly ScoredPassage[], budget: number, notes: string[]): { answer: FindAnswer; given: ScoredPassage[] } {
   const passages: Passage[] = [];
-  const size = (more: Passage): number => JSON.stringify({ passages: [...passages, more] } satisfies FindAnswer).length;
+  const given: ScoredPassage[] = [];
+  const said = notes.length === 0 ? {} : { notes };
+  const size = (more: Passage): number => JSON.stringify({ passages: [...passages, more], ...said } satisfies FindAnswer).length;
   for (const one of bearingOnes) {
     const isReplaced = one.replaced !== undefined && !one.replaced.isInPart;
     let room = Math.floor(budget * (passages.length === 0 ? BEST_PART : isReplaced ? REPLACED_PART : OTHER_PART));
@@ -367,8 +383,86 @@ function fit(bearingOnes: readonly ScoredPassage[], budget: number): FindAnswer 
       break;
     }
     passages.push(printed);
+    given.push(one);
   }
-  return { passages };
+  return { answer: { passages, ...said }, given };
+}
+
+/** The topic of a shared page's passage; the index and the decisions have no code of their own. */
+const sharedTopic = ({ record }: CutPassage): string | undefined => (record.shared && record.kind === "knowledge" && basename(record.file) !== INDEX_FILE ? basename(record.file, ".md") : undefined);
+
+const isSharedIndex = ({ record }: CutPassage): boolean => record.shared === true && record.kind === "knowledge" && basename(record.file) === INDEX_FILE;
+
+const NO_PAGE = "It could not be told whether the code this page was checked against still stands: no page of that name is in docs/project/knowledge/.";
+/** Past this the sentences for the pages of an index give way to their names. */
+const MOST_OF_INDEX = 400;
+/** A message to a session has room for no more names than these. */
+const MOST_NAMED = 12;
+
+/** What an index passage says of the pages it names: each with its sentence, or all by name where that would fill the answer. */
+function indexWord(topics: readonly string[], sentences: (topic: string) => string | undefined): string | undefined {
+  const doubtful = topics.flatMap((topic) => (sentences(topic) === undefined ? [] : [[topic, sentences(topic) as string]]));
+  if (doubtful.length === 0) return undefined;
+  const whole = doubtful.map(([topic, sentence]) => `${topic}.md: ${sentence}`).join(" ");
+  if (doubtful.length === 1 || whole.length <= MOST_OF_INDEX) return whole;
+  const names = doubtful.slice(0, MOST_NAMED).map(([topic]) => `${topic}.md`).join(", ");
+  const more = doubtful.length > MOST_NAMED ? ` and ${doubtful.length - MOST_NAMED} more` : "";
+  return `For these pages of this index the code has moved on since their last check, or it cannot be told: ${names}${more}. Ask for a page by name to hear which, and take no line of it for checked.`;
+}
+
+/** Sets on the passages of shared pages, and of the index that names them, what is to be said of their code, reckoning each page once. */
+export async function markMoved(places: Pick<FindPlaces, "rootDir" | "projectsDir" | "workspaces">, ones: readonly ScoredPassage[], reckoned: Map<string, string | undefined>): Promise<void> {
+  const named = new Map<ScoredPassage, string[]>();
+  if (ones.some(({ passage }) => isSharedIndex(passage))) {
+    const { linkTargets } = await import("../knowledge/shared-rules.js");
+    for (const one of ones.filter(({ passage }) => isSharedIndex(passage))) {
+      const targets = one.passage.text.split("\n").flatMap(linkTargets);
+      named.set(one, [...new Set(targets.flatMap((target) => /^(?:\.\/)?((?:[^/\\:#.][^/\\:#]*\/)*[^/\\:#]+)\.md(?:#.*)?$/.exec(target)?.[1] ?? []))].filter((topic) => `${topic}.md` !== INDEX_FILE));
+    }
+  }
+  const asked = new Map<string, Set<string>>();
+  const ask = (project: string, topic: string): void => {
+    if (!reckoned.has(`${project}/${topic}`)) asked.set(project, (asked.get(project) ?? new Set()).add(topic));
+  };
+  for (const one of ones) {
+    const { project, file } = one.passage.record;
+    if (project === undefined) continue;
+    const topic = sharedTopic(one.passage);
+    if (topic !== undefined) ask(project, topic);
+    for (const other of named.get(one) ?? []) {
+      // A file in a folder below is no page.
+      if (!other.includes("/") && existsSync(join(places.rootDir, dirname(file), `${other}.md`))) ask(project, other);
+      else reckoned.set(`${project}/${other}`, NO_PAGE);
+    }
+  }
+  if (asked.size > 0) {
+    const { movedSentences } = await import("../knowledge/drift.js");
+    for (const [project, topics] of asked) {
+      const { projectsDir } = askedProject(places, project);
+      const sentences = await movedSentences({ rootDir: places.rootDir, projectsDir, codebasesDir: join(places.rootDir, "codebases") }, project, topics);
+      for (const topic of topics) reckoned.set(`${project}/${topic}`, sentences.get(topic));
+    }
+  }
+  for (const one of ones) {
+    const { project } = one.passage.record;
+    const sentenceOf = (topic: string): string | undefined => reckoned.get(`${project}/${topic}`);
+    const topic = sharedTopic(one.passage);
+    if (topic !== undefined) one.moved = sentenceOf(topic);
+    const others = named.get(one);
+    if (others !== undefined) one.moved = indexWord(others, sentenceOf);
+  }
+}
+
+/** The answer within the budget, with what is to be said of the code of the shared pages in it. The order is settled before. */
+async function markedAnswer(places: FindPlaces, bearingOnes: readonly ScoredPassage[], budget: number, notes: string[]): Promise<FindAnswer> {
+  const reckoned = new Map<string, string | undefined>();
+  for (;;) {
+    const { answer, given } = fit(bearingOnes, budget, notes);
+    const before = reckoned.size;
+    await markMoved(places, given, reckoned);
+    if (reckoned.size === before) return answer;
+    // The marks take room, so the answer is fitted again with them.
+  }
 }
 
 function askedProject(places: FindPlaces, asked: string): { project: string; projectsDir: string } {
@@ -382,6 +476,42 @@ export const NOTHING_BEARS = "Nothing in the records bears on this question. Ask
 export const NO_RECORDS = "There are no records yet that could answer this.";
 export const HELD_BACK = "Texts of Duncan were held back: if you ask about Duncan, name it in the question.";
 
+/** Puts each project's pages and decisions where they lie: for one with shared pages, the repository's before the workspace's own. */
+export async function withSharedPlaces(places: FindPlaces, searched: SearchedPlace[], only?: string): Promise<{ searched: SearchedPlace[]; notes: string[] }> {
+  const notes: string[] = [];
+  let found = searched;
+  for (const { path, project } of searched.filter((place) => place.kind === "knowledge" && place.project !== undefined)) {
+    const projectDir = dirname(path);
+    const roots = { rootDir: places.rootDir, projectsDir: dirname(projectDir), codebasesDir: join(places.rootDir, "codebases") };
+    const isRecordPlace = (place: SearchedPlace): boolean => place.project === project && (place.kind === "knowledge" || (place.kind === "decision" && place.path === join(projectDir, "decisions")));
+    let records;
+    try {
+      records = await sharedRecords(roots, project as string);
+    } catch (error) {
+      // Never the workspace's pages in place of the shared ones: over all projects it is said and both are left out.
+      if (only !== undefined || !(error instanceof PlaceFault)) throw error;
+      notes.push(error.message);
+      found = found.filter((place) => !isRecordPlace(place));
+      continue;
+    }
+    if (records === null) continue;
+    const { shared, topics, decisions, note } = records;
+    if (note !== undefined) notes.push(note);
+    found = found.flatMap((place) => {
+      if (place.project !== project) return [place];
+      if (!isRecordPlace(place)) return [{ ...place, own: true as const }];
+      const isKnowledge = place.kind === "knowledge";
+      const names = isKnowledge ? [...topics].map((topic) => `${topic}.md`) : [...decisions];
+      const own = { ...place, own: true as const, passedOver: new Set(names.map((name) => join(place.path, name))) };
+      if (!shared.cloned) return [own];
+      // Shared pages lie in knowledge/ itself, where every other reader and the check of their code look.
+      const there = { ...place, path: join(shared.folder, isKnowledge ? KNOWLEDGE_DIR : "decisions"), shared: true as const, ...(isKnowledge ? { isFlat: true as const } : {}) };
+      return [there, own];
+    });
+  }
+  return { searched: found, notes };
+}
+
 /** The places a question is asked of: every record, or one project's with what holds for its workspace. */
 export function placesAsked(places: FindPlaces, project?: string): SearchedPlace[] {
   return searchedPlaces(places, project === undefined ? undefined : askedProject(places, project));
@@ -390,7 +520,7 @@ export function placesAsked(places: FindPlaces, project?: string): SearchedPlace
 export async function find(places: FindPlaces, { question, project, budget = DEFAULT_FIND_BUDGET }: FindInput): Promise<FindAnswer> {
   if (typeof question !== "string" || question.trim() === "") throw new Error("Missing required: question");
   if (!Number.isInteger(budget) || budget < 1) throw new Error("Invalid budget: expected a positive whole number of characters");
-  const searched = placesAsked(places, project);
+  const { searched, notes } = await withSharedPlaces(places, placesAsked(places, project), project === undefined ? undefined : askedProject(places, project).project);
   const all = await scoredPassages(places, [...searched, ...enginePlaces(places.engineDir)], question);
   const { replaced, hasRecords } = all;
   // A question about other work gets a text of Duncan only where its title says it is about that.
@@ -399,10 +529,11 @@ export async function find(places: FindPlaces, { question, project, budget = DEF
   const isOwn = (one: ScoredPassage): boolean => !isOfEngine(one.passage);
   const answering = (some: ScoredPassage[]): ScoredPassage[] => withEngine(todayFirst(whatHoldsFirst(bearing(some.filter(isOwn)), replaced)), bearing(some.filter((one) => !isOwn(one))), question);
   const bearingOnes = answering(all.scored.filter(isGiven));
-  if (bearingOnes.length > 0) return fit(bearingOnes, budget);
+  if (bearingOnes.length > 0) return markedAnswer(places, bearingOnes, budget, notes);
+  const said = notes.length === 0 ? {} : { notes };
   const held = answering(all.scored.filter((one) => !isGiven(one))).length > 0 ? ` ${HELD_BACK}` : "";
   // A question of one project says nothing of what the others hold.
-  if (!hasRecords && project === undefined) return { passages: [], message: `${NO_RECORDS}${held}` };
+  if (!hasRecords && project === undefined) return { passages: [], ...said, message: `${NO_RECORDS}${held}` };
   const lookIn = searched.filter(({ path }) => existsSync(path)).map(({ path }) => `${fromRoot(places.rootDir, path)}${path.endsWith(".md") ? "" : "/"}`);
-  return { passages: [], message: `${NOTHING_BEARS}${held}`, lookIn };
+  return { passages: [], ...said, message: `${NOTHING_BEARS}${held}`, lookIn };
 }

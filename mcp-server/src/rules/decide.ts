@@ -237,7 +237,7 @@ function settingsFinding(act: Act, rules: LoadedRule[], context: DecideContext, 
   if ("on" in asked) return isMemoryRuleOff ? refuse(asked.on, asked.instead) : undefined;
   const { content } = asked.saved;
   if (isOfMemory(content.kind)) return undefined;
-  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "review-answer" ? REVIEW_ANSWER_RULE : content.kind === "knowledge" ? KNOWLEDGE_RULE : content.kind === "hand-over" ? HAND_OVER_RULE : content.kind === "hand-over-allowance" ? ALLOWANCE_RULE : SETTINGS_RULE;
+  const rule = content.kind === "repository-hook" ? REPOSITORY_RULE : content.kind === "plan-looks" ? LOOKS_RULE : content.kind === "review-answer" ? REVIEW_ANSWER_RULE : content.kind === "knowledge" || content.kind === "knowledge-carry" ? KNOWLEDGE_RULE : content.kind === "hand-over" ? HAND_OVER_RULE : content.kind === "hand-over-allowance" ? ALLOWANCE_RULE : SETTINGS_RULE;
   if (keep.isWrapped) return refuse("keep through heavy-run", WITHOUT_HEAVY_RUN);
   try {
     const text = proposalText(content, { rootDir: context.rootDir, engineDir: context.rootDir }, rules.map((rule) => rule.name));

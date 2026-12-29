@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { LoadedInstance } from "../workspaces/instance";
 
 let TEST_ROOT: string;
@@ -30,7 +30,8 @@ import { searchKnowledge } from "../knowledge/search";
 import { runDetect } from "../validation/invariants";
 import { workspaceContext } from "../workspaces/commands";
 import { loadInstance } from "../workspaces/instance";
-import { PROJECT, STACK_PAGE, makeKnowledgeFixture, rolesPage, writeKnowledgeBase, writeKnowledgeFile, type KnowledgeFixture } from "./helpers/knowledge-fixture";
+import { makeInstallFixture, type InstallFixture } from "./helpers/install-fixture";
+import { commitFiles, git, PROJECT, STACK_PAGE, makeKnowledgeFixture, rolesPage, writeKnowledgeBase, writeKnowledgeFile, type KnowledgeFixture } from "./helpers/knowledge-fixture";
 
 /**
  * A knowledge base whose pages name no connected project reads, searches, validates, derives and
@@ -204,4 +205,95 @@ describe("a knowledge base written without connections", () => {
     );
     compare("workspaces", stable(value));
   });
+});
+
+/**
+ * What the built command answers to an install with no line for shared pages, recorded from the engine
+ * before there was such a line. Its repository holds a docs/project/ of its own, and its project.md
+ * speaks of shared pages in passing; neither switches anything on.
+ * RECORD_WITHOUT_LINE=1 writes the record again, which is only right on an engine without the feature.
+ */
+describe("an install without the line for shared pages, through the built command", () => {
+  const RECORD = join(__dirname, "fixtures", "knowledge-without-line.json");
+  const SHOP = "bakery-shop";
+  const REPOSITORY = "bakery/shop-api";
+  let install: InstallFixture;
+
+  beforeAll(async () => {
+    install = await makeInstallFixture("knowledge-without-line-");
+    await install.addBuiltCommand();
+  }, 60_000);
+  afterAll(() => install.cleanup());
+
+  it("gives what was recorded", async () => {
+    const project = join(install.root, "workspaces", "main", "projects", SHOP);
+    const put = (path: string, text: string): void => {
+      mkdirSync(dirname(join(project, path)), { recursive: true });
+      writeFileSync(join(project, path), text, "utf-8");
+    };
+    put("project.md", "# bakery-shop\n\n## Vision\n\nBread before eight. We may want Shared pages: some day.\n");
+    put("decisions/2026-03-04-counter.md", "# Money at the counter\n\n**Date**: 2026-03-04\n\nNobody pays on the web.\n");
+    put("state/meta.yaml", "version: 1\nlastUpdated: x\nactiveMilestones: []\n");
+    put("plans/20260101-m1.md", `# m1\n\n## Phase 1: P\n\n- task: P1.1\n  name: t\n  files: [codebases/${REPOSITORY}/src/slots.ts]\n  owner: lead\n  parallel: false\n  blockedBy: []\n  implements: [FR-001]\n  action: do\n  verify: true\n  done: ok\n\n---\n`);
+
+    const repository = join(install.root, "codebases", REPOSITORY);
+    mkdirSync(repository, { recursive: true });
+    git(repository, ["init", "-q", "-b", "main"]);
+    await commitFiles(repository, { "src/slots.ts": "export const SLOT_MINUTES = 10;\n", "src/ovens/start.ts": "export const start = 'by hand';\n", "docs/project/knowledge/unread.md": "Not a page of this install.\n" }, "First");
+
+    const answers: Record<string, unknown> = {};
+    const run = (name: string, command: string, input: unknown): any => {
+      const { status, stdout, stderr } = install.runBuiltRaw(install.engineDir, command, input);
+      const text = status === 0 ? stdout : stderr;
+      let answer: any = text;
+      try {
+        answer = JSON.parse(text);
+      } catch {
+        // Kept as text.
+      }
+      answers[name] = { status, answer };
+      return answer;
+    };
+    const keep = (name: string, { name: saved, mark }: any): void => void run(name, "keep", { name: saved, mark, approved: true });
+
+    run("scaffold", "knowledge-scaffold", { project: SHOP, topics: ["ovens"] });
+    keep(
+      "keep new",
+      run("propose new", "knowledge-propose", {
+        project: SHOP,
+        pages: [
+          { topic: "pickup-slots", answer: "Ten minutes each.", facts: [{ says: "A pickup slot lasts ten minutes.", source: `${REPOSITORY}:src/slots.ts SLOT_MINUTES` }] },
+          { topic: "payment", title: "How people pay", answer: "Only at the counter.", facts: [{ says: "Orders are paid at the counter.", source: "decisions/2026-03-04-counter.md" }] },
+        ],
+      }),
+    );
+    await commitFiles(repository, { "src/slots.ts": "export const SLOT_MINUTES = 15;\n" }, "Longer slots");
+    run("drift", "knowledge-drift", { project: SHOP });
+    keep("keep changed", run("propose changed", "knowledge-propose", { project: SHOP, pages: [{ topic: "pickup-slots", facts: [{ says: "A pickup slot lasts fifteen minutes.", source: `${REPOSITORY}:src/slots.ts`, replaces: `A pickup slot lasts ten minutes. (${REPOSITORY} src/slots.ts SLOT_MINUTES)` }] }] }));
+    run("topics lacking", "knowledge-propose", { project: SHOP });
+    run("refused source", "knowledge-propose", { project: SHOP, pages: [{ topic: "wrong", answer: "x", facts: [{ says: "x.", source: "decisions/none.md" }] }] });
+    run("search", "knowledge-search", { project: SHOP, query: "how long is a pickup slot?" });
+    run("search all", "knowledge-search", { query: "who takes money at the counter?" });
+    run("find", "find", { question: "how long does a pickup slot last?" });
+    run("find decision", "find", { question: "may somebody pay on the web?", project: SHOP });
+    run("phase closed", "update-status", { project: SHOP, milestone: "m1", taskId: "P1.1", status: "done" });
+    put("knowledge/broken.md", "---\ntopic: other\n---\n\n<<<<<<< mine\n[gone](../decisions/none.md)\n");
+    run("validate", "validate", { project: SHOP });
+    run("refresh graph", "refresh-graph", {});
+    run("query graph", "query-graph", { question: "pickup slots" });
+
+    const today = new Date().toISOString().slice(0, 10);
+    const stable = JSON.stringify(answers, null, 1)
+      .split(install.root)
+      .join("<root>")
+      .split(today)
+      .join("<today>")
+      .split(today.replaceAll("-", ""))
+      .join("<today>")
+      .replace(/\b[0-9a-f]{32}\b/g, "<mark>")
+      .replace(/\d{4}-\d{2}-\d{2}T[0-9:.]+Z/g, "<time>")
+      .replace(/("?[A-Za-z]*(?:Ms|durationMs|elapsed)\\?"?: )\d+/g, "$1<ms>");
+    if (process.env.RECORD_WITHOUT_LINE) writeFileSync(RECORD, `${stable}\n`, "utf-8");
+    expect(`${stable}\n`).toEqual(readFileSync(RECORD, "utf-8"));
+  }, 90_000);
 });

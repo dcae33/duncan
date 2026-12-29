@@ -371,6 +371,19 @@ export async function notObeyed(folder: string): Promise<string | undefined> {
   return refused.length === 0 ? undefined : notObeyedSentence((await placeOf(folder)).owner, refused);
 }
 
+/** Which filters Duncan's own git would not run in a folder as the person's git runs them. */
+export async function unobeyedFilters(folder: string): Promise<(driver: string) => boolean> {
+  refuseNotPlain(folder);
+  const settings = await settingsOf(folder);
+  const inForce = new Map(settings.map(({ name, value }) => [name, value]));
+  const overrides = new Map(judge(settings).overrides);
+  return (driver) =>
+    ["clean", "process"].some((key) => {
+      const name = `filter.${driver}.${key}`;
+      return overrides.has(name) && overrides.get(name) !== (inForce.get(name) ?? "");
+    });
+}
+
 /** The switches of a command: git asked where something lies has to answer with what is set, and a commit runs the person's checks. */
 function switchesFor(name: string, { checks }: OwnGitOptions): [string, string][] {
   if (name === "rev-parse" || name === "config") return [];

@@ -48,6 +48,7 @@ Most people say what they want to their assistant, and it runs these.
 | A rule off or on | `rules-set` |
 | Something remembered | `proposal-save`, then `keep` on your yes |
 | What a project now knows, on its knowledge pages | `knowledge-propose`, then `keep` on your yes |
+| Pages and decisions into the repository of the code, for two or three developers, or back | `knowledge-place`, then `keep` on your yes |
 
 ## Sessions and models
 

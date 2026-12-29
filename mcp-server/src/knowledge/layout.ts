@@ -81,9 +81,14 @@ export async function hasKnowledge(projectsDir: string, project: string): Promis
 
 /** The page topics of a project, sorted: every flat .md file except the index and underscore files. */
 export async function listPageTopics(projectsDir: string, project: string): Promise<string[]> {
+  return topicsAt(knowledgeDir(projectsDir, project));
+}
+
+/** The page topics in a knowledge folder, sorted. */
+export async function topicsAt(folder: string): Promise<string[]> {
   let entries;
   try {
-    entries = await readdir(knowledgeDir(projectsDir, project), { withFileTypes: true });
+    entries = await readdir(folder, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -116,9 +121,15 @@ export async function listKnowledgeProjects(projectsDir: string): Promise<string
  */
 export function repositoryDir(codebasesDir: string, key: string): string | null {
   if (key === "" || isAbsolute(key)) return null;
-  const relative = normalize(key);
-  if (relative === ".." || relative.startsWith(`..${sep}`)) return null;
-  return join(codebasesDir, relative);
+  const inside = normalize(key);
+  if (inside === ".." || inside.startsWith(`..${sep}`)) return null;
+  return join(codebasesDir, inside);
+}
+
+/** Whether a path lies below a folder, by its words alone. */
+export function isWithinFolder(folder: string, path: string): boolean {
+  const inside = relative(folder, path);
+  return inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
 }
 
 /**
@@ -149,18 +160,18 @@ export interface KnowledgeBase {
   index: (KnowledgeIndex & { file: string }) | null;
 }
 
-/** Read and parse a project's whole knowledge base; an unreadable file is skipped, never thrown. */
-export async function readKnowledgeBase(projectsDir: string, project: string): Promise<KnowledgeBase> {
+/** Read and parse the knowledge base in one folder; an unreadable file is skipped, never thrown. */
+export async function readBaseAt(folder: string, isShared = false): Promise<KnowledgeBase> {
   const pages: LoadedPage[] = [];
-  for (const stem of await listPageTopics(projectsDir, project)) {
-    const file = pageFile(projectsDir, project, stem);
+  for (const stem of await topicsAt(folder)) {
+    const file = join(folder, `${stem}.md`);
     try {
-      pages.push({ file, stem, ...parsePage(readInstallText(file), stem) });
+      pages.push({ file, stem, ...parsePage(readInstallText(file), stem, isShared) });
     } catch {
       // A page that vanished or cannot be read between listing and reading contributes nothing.
     }
   }
-  const indexPath = join(knowledgeDir(projectsDir, project), INDEX_FILE);
+  const indexPath = join(folder, INDEX_FILE);
   let index: KnowledgeBase["index"] = null;
   try {
     index = { file: indexPath, ...parseIndex(readInstallText(indexPath)) };
@@ -168,4 +179,9 @@ export async function readKnowledgeBase(projectsDir: string, project: string): P
     index = null;
   }
   return { pages, index };
+}
+
+/** The workspace's knowledge base of a project alone. A reader that follows the line for shared pages asks place.ts. */
+export async function readKnowledgeBase(projectsDir: string, project: string): Promise<KnowledgeBase> {
+  return readBaseAt(knowledgeDir(projectsDir, project));
 }

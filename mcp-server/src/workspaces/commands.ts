@@ -123,6 +123,7 @@ const NEEDS_THE_PROJECT: ReadonlySet<string> = new Set([
   "create-plan",
   "create-spec",
   "knowledge-drift",
+  "knowledge-place",
   "knowledge-propose",
   "knowledge-scaffold",
   "milestones",

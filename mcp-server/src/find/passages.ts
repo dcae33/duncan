@@ -17,6 +17,9 @@ export interface RecordFile {
   project?: string;
   workspace?: string;
   boundary?: string;
+  /** For a project with shared pages alone: whether it lies in the repository or in the workspace. */
+  shared?: true;
+  own?: true;
   text: string;
 }
 
@@ -109,11 +112,11 @@ function entriesOf(folder: string): Dirent[] {
 }
 
 /** The markdown files at a path, itself or below it, without archives and hidden folders. */
-function markdownAt(path: string): string[] {
+function markdownAt(path: string, isFlat = false): string[] {
   if (path.endsWith(".md")) return [path];
   return entriesOf(path).flatMap((entry) => {
     if (/^[_.]/.test(entry.name) || NOT_A_RECORD.has(entry.name) || entry.name === "node_modules") return [];
-    if (entry.isDirectory()) return markdownAt(join(path, entry.name));
+    if (entry.isDirectory()) return isFlat ? [] : markdownAt(join(path, entry.name));
     return entry.name.endsWith(".md") ? [join(path, entry.name)] : [];
   });
 }
@@ -125,6 +128,12 @@ export interface SearchedPlace {
   project?: string;
   workspace?: string;
   boundary?: string;
+  shared?: true;
+  own?: true;
+  /** The folders below are not searched. */
+  isFlat?: true;
+  /** Files below the path that count elsewhere. */
+  passedOver?: ReadonlySet<string>;
 }
 
 /** Every place find reads: one project's with its own workspace's when a project is named, else all of them. */
@@ -155,8 +164,9 @@ export function searchedPlaces(places: FindPlaces, only?: { project: string; pro
 export const fromRoot = (rootDir: string, path: string): string => relative(rootDir, path).split(sep).join("/");
 
 export function* recordsAt(rootDir: string, places: readonly SearchedPlace[]): Generator<RecordFile> {
-  for (const { path, ...labels } of places) {
-    for (const file of markdownAt(path)) {
+  for (const { path, isFlat, passedOver, ...labels } of places) {
+    for (const file of markdownAt(path, isFlat)) {
+      if (passedOver?.has(file)) continue;
       let text: string;
       try {
         text = readInstallText(file);

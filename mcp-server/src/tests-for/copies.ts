@@ -1,7 +1,7 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { git } from "../knowledge/git.js";
+import { realOf, repositoryTop, sharedGitDir } from "../knowledge/git.js";
 
 /**
  * Working copies: a git worktree of a repository under codebases/{project} is that project's work too,
@@ -30,18 +30,6 @@ export const isWithin = (folder: string, path: string): boolean => {
   const rest = relative(folder, path);
   return rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
 };
-
-const realOf = async (path: string): Promise<string> => realpath(path).catch(() => resolve(path));
-
-async function repositoryTop(directory: string): Promise<string | null> {
-  const top = await git(directory, ["rev-parse", "--show-toplevel"]);
-  return top === null ? null : top.trim();
-}
-
-async function sharedGitDir(directory: string): Promise<string | null> {
-  const found = await git(directory, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return found === null ? null : realOf(found.trim());
-}
 
 /** The repositories under a project's codebases folder: the folder itself when it is one, else the folders in it that are. */
 export async function findRepositories(codebase: string): Promise<string[]> {

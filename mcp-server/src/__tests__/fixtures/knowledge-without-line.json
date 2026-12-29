@@ -1,0 +1,402 @@
+{
+ "scaffold": {
+  "status": 0,
+  "answer": {
+   "project": "bakery-shop",
+   "created": [
+    "workspaces/main/projects/bakery-shop/knowledge/INDEX.md",
+    "workspaces/main/projects/bakery-shop/knowledge/_template.md",
+    "workspaces/main/projects/bakery-shop/knowledge/ovens.md"
+   ],
+   "kept": [],
+   "updated": []
+  }
+ },
+ "propose new": {
+  "status": 0,
+  "answer": {
+   "name": "knowledge-bakery-shop",
+   "mark": "<mark>",
+   "text": "Keep what is known of bakery-shop in its knowledge base, in the workspace main (never-leaves): 2 new pages, dated <today>. One yes keeps all of it; name a page to leave it out.\n\nNew page pickup-slots: Pickup slots\nIn one line: Ten minutes each.\nHow it works now:\n- A pickup slot lasts ten minutes. (bakery/shop-api src/slots.ts SLOT_MINUTES)\nWhere in code:\n- bakery/shop-api src/slots.ts SLOT_MINUTES\nNoted as changed:\n- <today> Page written.\nChecked against: bakery/shop-api at 33b52be53b98\n\nNew page payment: How people pay\nIn one line: Only at the counter.\nHow it works now:\n- Orders are paid at the counter. ([2026-03-04-counter](../decisions/2026-03-04-counter.md))\nWhy:\n- [Money at the counter](../decisions/2026-03-04-counter.md)\nNoted as changed:\n- <today> Page written.\n\nFiles: workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md (new), workspaces/main/projects/bakery-shop/knowledge/payment.md (new), workspaces/main/projects/bakery-shop/knowledge/INDEX.md",
+   "keep": "./duncan keep '{\"name\":\"knowledge-bakery-shop\",\"mark\":\"<mark>\",\"approved\":true}'"
+  }
+ },
+ "keep new": {
+  "status": 0,
+  "answer": {
+   "kept": "knowledge-bakery-shop",
+   "kind": "knowledge",
+   "result": {
+    "project": "bakery-shop",
+    "written": [
+     "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "workspaces/main/projects/bakery-shop/knowledge/payment.md",
+     "workspaces/main/projects/bakery-shop/knowledge/INDEX.md"
+    ]
+   }
+  }
+ },
+ "drift": {
+  "status": 0,
+  "answer": {
+   "project": "bakery-shop",
+   "pages": [
+    {
+     "topic": "ovens",
+     "page": "workspaces/main/projects/bakery-shop/knowledge/ovens.md",
+     "status": "untracked",
+     "repositories": []
+    },
+    {
+     "topic": "payment",
+     "page": "workspaces/main/projects/bakery-shop/knowledge/payment.md",
+     "status": "untracked",
+     "repositories": []
+    },
+    {
+     "topic": "pickup-slots",
+     "page": "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "status": "stale",
+     "repositories": [
+      {
+       "repository": "bakery/shop-api",
+       "verifiedCommit": "33b52be53b98",
+       "ref": "main",
+       "head": "7d022bb511fc66950edc8aa095655f13c78c3faf",
+       "status": "stale",
+       "commits": [
+        {
+         "sha": "7d022bb511fc66950edc8aa095655f13c78c3faf",
+         "date": "2026-10-01",
+         "subject": "Longer slots",
+         "files": [
+          "src/slots.ts"
+         ]
+        }
+       ],
+       "commitCount": 1
+      }
+     ]
+    }
+   ],
+   "summary": {
+    "fresh": 0,
+    "stale": 1,
+    "untracked": 2,
+    "unverifiable": 0
+   }
+  }
+ },
+ "propose changed": {
+  "status": 0,
+  "answer": {
+   "name": "knowledge-bakery-shop-2",
+   "mark": "<mark>",
+   "text": "Keep what is known of bakery-shop in its knowledge base, in the workspace main (never-leaves): 1 changed page, dated <today>. One yes keeps all of it; name a page to leave it out.\n\nChanged page pickup-slots: Pickup slots\nHow it works now, no longer:\n- A pickup slot lasts ten minutes. (bakery/shop-api src/slots.ts SLOT_MINUTES)\nHow it works now, from now on:\n- A pickup slot lasts fifteen minutes. (bakery/shop-api src/slots.ts)\nWhere in code, from now on:\n- bakery/shop-api src/slots.ts\nNoted as changed, from now on:\n- <today> Brought up to date.\nChecked against: bakery/shop-api at 7d022bb511fc\n\nFiles: workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+   "keep": "./duncan keep '{\"name\":\"knowledge-bakery-shop-2\",\"mark\":\"<mark>\",\"approved\":true}'"
+  }
+ },
+ "keep changed": {
+  "status": 0,
+  "answer": {
+   "kept": "knowledge-bakery-shop-2",
+   "kind": "knowledge",
+   "result": {
+    "project": "bakery-shop",
+    "written": [
+     "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md"
+    ]
+   }
+  }
+ },
+ "topics lacking": {
+  "status": 0,
+  "answer": {
+   "project": "bakery-shop",
+   "lacks": []
+  }
+ },
+ "refused source": {
+  "status": 1,
+  "answer": {
+   "error": "wrong: the source \"decisions/none.md\" is no record of the project; name one such as decisions/{file}.md, or code as {repository}:{path}"
+  }
+ },
+ "search": {
+  "status": 0,
+  "answer": {
+   "query": "how long is a pickup slot?",
+   "projects": [
+    "bakery-shop"
+   ],
+   "hits": [
+    {
+     "project": "bakery-shop",
+     "workspace": "main",
+     "topic": "pickup-slots",
+     "title": "Pickup slots",
+     "page": "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "verified": "<today>",
+     "score": 10202,
+     "lines": [
+      {
+       "section": "Current truth",
+       "text": "A pickup slot lasts fifteen minutes. (bakery/shop-api src/slots.ts)"
+      }
+     ]
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "search all": {
+  "status": 0,
+  "answer": {
+   "query": "who takes money at the counter?",
+   "projects": [
+    "bakery-shop"
+   ],
+   "hits": [
+    {
+     "project": "bakery-shop",
+     "workspace": "main",
+     "topic": "payment",
+     "title": "How people pay",
+     "page": "workspaces/main/projects/bakery-shop/knowledge/payment.md",
+     "verified": "unverified",
+     "score": 1,
+     "lines": [
+      {
+       "section": "Current truth",
+       "text": "Orders are paid at the counter. ([2026-03-04-counter](../decisions/2026-03-04-counter.md))"
+      }
+     ]
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "find": {
+  "status": 0,
+  "answer": {
+   "passages": [
+    {
+     "file": "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "line": 16,
+     "kind": "knowledge",
+     "date": "<today>",
+     "workspace": "main",
+     "boundary": "never-leaves",
+     "heading": "Pickup slots › Current truth",
+     "text": "- A pickup slot lasts fifteen minutes. (bakery/shop-api src/slots.ts)"
+    },
+    {
+     "file": "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "line": 21,
+     "kind": "knowledge",
+     "date": "<today>",
+     "workspace": "main",
+     "boundary": "never-leaves",
+     "heading": "Pickup slots › Where in code",
+     "text": "- bakery/shop-api src/slots.ts SLOT_MINUTES\n- bakery/shop-api src/slots.ts"
+    },
+    {
+     "file": "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "line": 30,
+     "kind": "knowledge",
+     "date": "<today>",
+     "workspace": "main",
+     "boundary": "never-leaves",
+     "heading": "Pickup slots › Changes",
+     "text": "- <today> Page written.\n- <today> Brought up to date."
+    },
+    {
+     "file": "workspaces/main/projects/bakery-shop/knowledge/INDEX.md",
+     "line": 7,
+     "kind": "knowledge",
+     "workspace": "main",
+     "boundary": "never-leaves",
+     "heading": "Bakery Shop › Topics",
+     "text": "- [Ovens](ovens.md) - <!-- one-line answer -->\n- [Pickup slots](pickup-slots.md) - Ten minutes each.\n- [How people pay](payment.md) - Only at the counter."
+    }
+   ]
+  }
+ },
+ "find decision": {
+  "status": 0,
+  "answer": {
+   "passages": [
+    {
+     "file": "workspaces/main/projects/bakery-shop/decisions/2026-03-04-counter.md",
+     "line": 1,
+     "kind": "decision",
+     "date": "2026-03-04",
+     "workspace": "main",
+     "boundary": "never-leaves",
+     "heading": "Money at the counter",
+     "text": "**Date**: 2026-03-04\n\nNobody pays on the web."
+    }
+   ]
+  }
+ },
+ "phase closed": {
+  "status": 0,
+  "answer": {
+   "project": "bakery-shop",
+   "milestone": "m1",
+   "taskId": "P1.1",
+   "status": "done",
+   "checks": {
+    "ran": [
+     {
+      "check": "verify",
+      "command": "true"
+     }
+    ],
+    "passed": [
+     {
+      "check": "verify",
+      "command": "true"
+     }
+    ],
+    "failed": [],
+    "outside": [],
+    "message": "Task P1.1 closes: verify passed. How it was proven: the proof: the second run was not asked for: no fault is mended, the posture is not above standard, no file is at a risky boundary and the test map does not ask it."
+   },
+   "detect": {
+    "count": 1,
+    "violations": [
+     {
+      "rule": "plan-spec-ref-missing",
+      "artifact": "plans/20260101-m1.md",
+      "identifier": "20260101-m1.md",
+      "message": "Plan \"20260101-m1.md\" has no parseable Spec reference."
+     }
+    ],
+    "exempted": 0
+   },
+   "knowledge": {
+    "pages": [
+     {
+      "topic": "pickup-slots",
+      "page": "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+      "files": [
+       "codebases/bakery/shop-api/src/slots.ts"
+      ]
+     }
+    ],
+    "reminder": "This work touched files these knowledge pages describe. When the work is finished, read each page and propose what changed in it with knowledge-propose, all pages at once and not fact by fact: one yes of the person's keeps it."
+   }
+  }
+ },
+ "validate": {
+  "status": 0,
+  "answer": {
+   "project": "bakery-shop",
+   "violations": [
+    {
+     "rule": "plan-spec-ref-missing",
+     "artifact": "plans/20260101-m1.md",
+     "identifier": "20260101-m1.md",
+     "message": "Plan \"20260101-m1.md\" has no parseable Spec reference."
+    },
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "topic",
+     "message": "The topic \"other\" does not match the file name \"broken.md\"."
+    },
+    {
+     "rule": "knowledge-frontmatter-invalid",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "title",
+     "message": "The frontmatter has no title."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "Current truth",
+     "message": "The page has no \"## Current truth\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "Where in code",
+     "message": "The page has no \"## Where in code\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "Why",
+     "message": "The page has no \"## Why\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "Common confusions",
+     "message": "The page has no \"## Common confusions\" section."
+    },
+    {
+     "rule": "knowledge-section-missing",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "Changes",
+     "message": "The page has no \"## Changes\" section."
+    },
+    {
+     "rule": "knowledge-page-not-indexed",
+     "artifact": "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "identifier": "broken",
+     "message": "The page \"broken\" has no Topics bullet in INDEX.md."
+    }
+   ],
+   "exempted": [],
+   "summary": {
+    "count": 9,
+    "exempted": 0
+   },
+   "workspace": "main"
+  }
+ },
+ "refresh graph": {
+  "status": 0,
+  "answer": {
+   "index": "<root>/assistant/graph/graph.db",
+   "refreshed": true,
+   "sources": 10,
+   "drift": {
+    "reason": "11 added",
+    "changed": [],
+    "added": [
+     "engine/1.0.28/domains/it/conventions.md",
+     "workspaces/main/projects/bakery-shop/decisions/2026-03-04-counter.md",
+     "workspaces/main/projects/bakery-shop/knowledge/INDEX.md",
+     "workspaces/main/projects/bakery-shop/knowledge/broken.md",
+     "workspaces/main/projects/bakery-shop/knowledge/ovens.md",
+     "workspaces/main/projects/bakery-shop/knowledge/payment.md",
+     "workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md",
+     "workspaces/main/projects/bakery-shop/plans/20260101-m1.md",
+     "workspaces/main/projects/bakery-shop/project.md",
+     "workspaces/main/projects/bakery-shop/state/milestones/m1.yaml",
+     "workspaces/main/workspace.yaml"
+    ],
+    "removed": []
+   },
+   "counts": {
+    "entities": 17,
+    "relations": 7,
+    "aliases": 19
+   },
+   "skipped": 1,
+   "skippedSample": [
+    {
+     "path": "workspaces/main/projects/bakery-shop/plans/20260101-m1.md",
+     "reason": "task P1.1 implements FR-001, but the plan references no spec to resolve it against"
+    }
+   ]
+  }
+ },
+ "query graph": {
+  "status": 0,
+  "answer": "Pickup slots: Ten minutes each. (workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md, verified <today>)\n\nKnowledge graph: 1 of 1 facts for \"pickup slots\"\nSeeds: topic bakery-shop/pickup-slots (matched \"Pickup slots\")\n\n- topic bakery-shop/pickup-slots describes codepath bakery/shop-api:src/slots.ts (workspaces/main/projects/bakery-shop/knowledge/pickup-slots.md, from <today>)\n"
+ }
+}
