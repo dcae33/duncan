@@ -290,6 +290,7 @@ describe("an install without the line for shared pages, through the built comman
       .join("<today>")
       .split(today.replaceAll("-", ""))
       .join("<today>")
+      .replace(/engine\/\d+\.\d+\.\d+\//g, "engine/<version>/")
       .replace(/\b[0-9a-f]{32}\b/g, "<mark>")
       .replace(/\d{4}-\d{2}-\d{2}T[0-9:.]+Z/g, "<time>")
       .replace(/("?[A-Za-z]*(?:Ms|durationMs|elapsed)\\?"?: )\d+/g, "$1<ms>");

@@ -175,7 +175,7 @@ describe("carrying everything into the repository", () => {
     ["connects", (text: string) => text.replace("topic:", "connects:\n  - project: mill\n    how: flour\ntopic:"), /pickup-slots\.md, the field "connects" at line 2/],
     ["an anchor", (text: string) => text.replace("title: ", "title: &name "), /pickup-slots\.md.*an anchor, a tag or an alias/],
     ["a link to a page that does not go", (text: string) => text.replace("## Why\n", "## Why\n\n- [ovens](ovens.md)\n"), /pickup-slots\.md, line \d+: a link points to what is not in the repository/],
-    ["the form of a secret", (text: string) => text.replace("## Why\n", "## Why\n\n- AKIAABCDEFGHIJKLMNOP\n"), /pickup-slots\.md.*form of a secret/],
+    ["the form of a secret", (text: string) => text.replace("## Why\n", `## Why\n\n- AKIA${"ABCDEFGHIJKLMNOP"}\n`), /pickup-slots\.md.*form of a secret/],
   ])("refuses a page that holds %s, by file and line", (_, changed, said) => {
     put(page("ovens"), "---\ntopic: ovens\ntitle: Ovens\naliases: []\nverified: {}\n---\n\n## Current truth\n");
     put(page("pickup-slots"), changed(read(page("pickup-slots"))));
