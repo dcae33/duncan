@@ -2,6 +2,23 @@
 
 What to read and do when you take a release into an existing install. One section per engine version, newest first. `node mcp-server/dist/cli.js upgrade '{}'` prints the sections between the version your instance recorded and the one you are moving to. The full procedure is in [`docs/guides/upgrading.md`](docs/guides/upgrading.md). A release's feature list is in [`CHANGELOG.md`](CHANGELOG.md); this file holds only what needs your attention.
 
+## 1.0.29 (2026-12-29)
+
+### What changed
+
+- **Nothing to migrate.** `upgrade` records 1.0.29 and has nothing else to apply. Shared pages are off until a project's `project.md` has the line that turns them on.
+
+### What you need to do
+
+- **End all sessions of the console and stop it before you start the new one,** and let heavy jobs finish first. Do not run two versions side by side on one install.
+- **Start a new agent session,** as after every upgrade.
+- **To share pages, everybody who shares takes 1.0.29 first.** 1.0.28 does not know the line and reads nothing of `docs/project/`. Then follow `docs/guides/shared-pages.md`.
+
+### Good to know
+
+- **No team has used shared pages yet.** What was tried and what the fingerprint cannot see stands in `CHANGELOG.md`, under "Known and open".
+- **Going back to 1.0.28 hides shared pages; it deletes none.** 1.0.28 reads neither `docs/project/` nor the folders named `_carried` where carrying moved your own pages. So `find`, the search, `knowledge-drift`, the graph and `validate` answer as if the project had neither pages nor decisions, and say nothing about it. To keep them, take the main branch into your clone and pull, then run `knowledge-place` with `"to":"workspace"` and say yes to it **before** you go back: 1.0.28 then reads the pages that were copied back. The pages in the repository stay for those who go on. Then follow "Going back to the version before" in `docs/guides/upgrading.md`; `upgrade` of 1.0.28 refuses to go backwards.
+
 ## 1.0.28 (2026-12-26)
 
 ### What changed

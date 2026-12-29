@@ -2,6 +2,51 @@
 
 Newest first. Each entry describes what a user of this repo gains; commands are `node mcp-server/dist/cli.js <command>` unless named as a hook or skill.
 
+## 1.0.29 (2026-12-29)
+
+Two or three developers can share what is known about one project: its knowledge pages and decisions lie beside its code, and Duncan says when the code has moved on since a page was checked. No team has used it yet. Without the line that turns it on, a project keeps its pages where they were.
+
+### New
+- **A project's knowledge pages and decisions can lie in the repository of its code,** in `docs/project/`. Each developer has Duncan on their own machine, and there is no server and no new sign-in. A line `**Shared pages**: {repository}` in `project.md` turns it on. `knowledge-place` carries pages and decisions there, or back, after you have read the question and said yes. What goes to the repository is moved aside in your workspace and not deleted; it stages and commits nothing. Everybody who can read the repository reads them, and what was pushed once stays in its history. Your notes, profile, memory, tasks, specs and plans stay in your workspace. The guide for the first day: `docs/guides/shared-pages.md`.
+- **A shared page says when its code has moved on.** It keeps a fingerprint of the files and folders it names, and counts as checked while the main branch holds the same content, whether the change was merged, squashed, replayed or moved by hand. `find`, `knowledge-search`, `knowledge-drift`, the console, the hook that adds passages to your message and the brief of a subagent say so. The knowledge graph does not look at the code, and names the command that does.
+- **`find` marks a passage as `shared` or `own`,** so that you see whether your colleagues have it too.
+- **`validate` names what sharing breaks:** a conflict marker, one statement on two pages, a link to a file the repository does not hold, a page whose fingerprint is missing or broken, a name both in the repository and in your workspace, and a page laid in a folder below `knowledge/`. With `copy` it looks at a working copy, as `knowledge-propose` and `knowledge-drift` do.
+- **A review of finished work is told which shared pages the change meets,** and asked whether the code bears them out. The risk is high where such a page names a file that always gets a full look.
+- **Colleagues without access to the code can read a copy** of the pages in a small repository of its own. The guide has the lines that make it.
+
+### Refused now
+For a project with shared pages:
+
+- **A page that links to a file of your workspace or gives one as its source,** or holds what the question would not show, a connected project (`connects`) or what has the form of a secret. A path or a name of your workspace written as plain words is not refused: read for it before your yes.
+- **A yes after the code has changed** since the question, and a page that names a file git would not commit as it lies on the disk, or a folder that holds a repository of its own.
+- **`knowledge-scaffold`.** Shared pages are written with `knowledge-propose`.
+- **Taking the pages back while the main branch holds what your copy lacks,** unless you ask for your copy as it is.
+
+A project without the line is refused nothing that it was not refused before.
+
+### Fixes
+- **`validate` with many findings is quicker:** it records them in one write.
+- **A heading line with thousands of blanks** no longer holds up the reading of a knowledge page.
+
+### Known and open
+- **The fingerprint does not cover a page's own text.** A statement altered by hand still counts as checked while its code stays. It also does not see code the page does not name, what a link inside a named folder leads to, somebody who writes a new fingerprint by hand, or whether the author read the code.
+- **Nothing protects from a participant who means harm.** The pages are trusted as the code is, by who may write to the repository.
+- A statement can be worded from a private note that your assistant read. No program sees that: read each line before your yes.
+- A word of your list (`.ai/deny-list.yaml`) and a hidden comment in a decision are named in the question and not refused. Without a list, no word is looked for.
+- Git can put two changes of one page together without a word. Whoever comes second proposes the page again.
+- A decision changed or added by hand passes no question. `scan-personal` knows the words on your list and the form of a secret, and does not look for characters nobody sees.
+- Answers come from your clone as it lies. Without a pull, old pages give old answers without a word.
+- A line written `**Shared pages:**`, with the colon inside the bold, or in small letters is passed over without a word.
+- Two rare ways of writing a link into your workspace are not refused. The path stands in the question; the content of the file does not go.
+- A footnote of one word is refused on a page as a link.
+- Very long lines make some commands slow, and lists nested thousands deep in a page's head end a proposal with an error that names no page.
+- No person has used it in a team. What one person tried: a program that walks the git steps of the first day with invented data and repositories on one machine, and a look at the console's page. No real model has written a shared page, and nothing was tried on Windows.
+- `validate` of 1.0.28 passes some broken plans without a word: a status that does not exist, a task that waits for one that is not there, a part of done that names a criterion the spec lacks, and two tasks with one id. This was reported from use and is not changed here.
+- Safe access to the logs of your systems is not in this release, and what was known and open in 1.0.28 stays so.
+
+### Guides and reference
+- New: `docs/guides/shared-pages.md`. `knowledge-base.md` and `review.md` in `docs/guides/`, the knowledge and wrap-up skills and `mcp-server/TOOLS.md` have the changes above.
+
 ## 1.0.28 (2026-12-26)
 
 A plan's finished work can be reviewed with marks, a program of your own can run the console's sessions, and the benchmark grades inside the sandbox. If you use the console of 1.0.27, read the first two points under Safety.
